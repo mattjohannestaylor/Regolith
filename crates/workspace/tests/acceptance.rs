@@ -1457,7 +1457,6 @@ fn sample_layout() -> VaultLayout {
             head: caret + 2,
         }],
         scroll,
-        folds: vec![4..9, 20..31],
     };
     let left = PaneNode::Leaf(PaneLayout {
         tabs: vec![tab("a.md", 3, 0.5), tab("notes/b.md", 0, 120.0)],
@@ -1554,6 +1553,21 @@ fn req_ed_13_heading_folds_are_kept_per_note_in_state_toml_and_survive_a_round_t
         layout_from_toml(&text),
         Ok(layout.clone()),
         "the fold survives a round trip"
+    );
+    // D7: a legacy tab `folds =` byte-range key (written by older versions) still reads and is
+    // ignored; the keyed folds above are the fold state now.
+    let legacy = "[[window]]\n\n[[node]]\nkind = \"leaf\"\nactive = 0\n\n[[tab]]\npath = \"a.md\"\nmode = \"live\"\nselections = \"0:0\"\nscroll = 0.5\nfolds = \"4-9;20-31\"\n";
+    let read = layout_from_toml(legacy).expect("a legacy layout reads");
+    match &read.windows[0].root {
+        PaneNode::Leaf(p) => {
+            assert_eq!(p.tabs[0].path, vp("a.md"));
+            assert_eq!(p.tabs[0].scroll, 0.5);
+        }
+        _ => panic!("expected a leaf"),
+    }
+    assert!(
+        !layout_to_toml(&read).contains("folds ="),
+        "the legacy key is not written back"
     );
     layout.set_folded_headings(&vp("notes/a.md"), vec![]);
     assert!(

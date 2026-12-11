@@ -4200,11 +4200,18 @@ impl RootView {
     /// refused or failed, clean if it was written.
     fn save_canvas(&mut self, cx: &mut Context<Self>) {
         // Commit an open card editor first (§2.6): its text is not in the document yet, and a
-        // save that stranded it in the editor would write the card's old text. This also covers
-        // the window-close path, which reaches the showing board through here. An open edge
-        // popover's label commits the same way (C3).
-        self.canvas_close_card_editor(cx);
-        self.canvas_commit_edge_popover(cx);
+        // save that stranded it in the editor would write the card's old text. An open edge
+        // popover's label commits the same way (C3). An automatic save (the autosave/instant-save
+        // timer, marked by `save_is_automatic` in `save_automatic`) must not commit-first: the
+        // user asked for no save, the board document as-is is exactly what an automatic save of a
+        // note writes while a preedit stands, and the open editor is untouched — it commits on its
+        // normal close, as one undo step. Explicit saves (ctrl+s, File → Save) and the
+        // window-close path, which reaches the showing board through `save_all_canvas` here with
+        // `save_is_automatic` false, keep the commit-first above.
+        if !self.save_is_automatic {
+            self.canvas_close_card_editor(cx);
+            self.canvas_commit_edge_popover(cx);
+        }
         let Some(mut state) = self.canvas.take() else {
             self.log
                 .event("canvas", "nothing to save: no board is open");
@@ -5926,7 +5933,6 @@ impl RootView {
             mode: regolith_markdown_editor_core::EditorMode::LivePreview,
             selections: Vec::new(),
             scroll: 0.0,
-            folds: Vec::new(),
         };
         panes::to_window_layout(
             &Panes {
@@ -6744,7 +6750,6 @@ impl RootView {
                 mode: self.editor_mode,
                 selections,
                 scroll,
-                folds: Vec::new(),
             });
         }
         regolith_markdown_workspace::PaneLayout { tabs: out, active }

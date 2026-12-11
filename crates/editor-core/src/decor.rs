@@ -13,7 +13,6 @@ const PRIORITY_MARK: i32 = 0;
 const PRIORITY_LINE: i32 = 5;
 const PRIORITY_CONCEAL: i32 = 10;
 const PRIORITY_WIDGET: i32 = 20;
-const PRIORITY_FOLD: i32 = 50;
 const PRIORITY_OVERLAY: i32 = 100;
 
 /// Everything the decorations depend on.
@@ -24,7 +23,6 @@ pub(crate) struct Inputs<'a> {
     pub reveal: &'a [Selection],
     pub mode: EditorMode,
     pub overlays: &'a [(OverlayKind, Vec<ByteRange>)],
-    pub folds: &'a [ByteRange],
 }
 
 fn conceal(range: ByteRange, substitution: Option<String>) -> Decoration {
@@ -89,7 +87,7 @@ pub(crate) fn compute(inp: &Inputs<'_>) -> Vec<Decoration> {
 }
 
 /// Compute the decorations that can touch `view`, sorted for a stable order (REQ-ED-14). With `None`, every
-/// decoration is computed. With a view, only the syntax nodes that overlap it are visited, and folds and overlays
+/// decoration is computed. With a view, only the syntax nodes that overlap it are visited, and overlays
 /// are kept when they overlap it. Every decoration this returns for the view is the same one `compute` would give.
 pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decoration> {
     let in_view = |r: &ByteRange| {
@@ -384,16 +382,6 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
         }
     }
 
-    for fold in inp.folds {
-        if fold.start < fold.end && fold.end <= len && in_view(fold) {
-            out.push(Decoration {
-                range: fold.clone(),
-                kind: DecorationKind::Fold,
-                priority: PRIORITY_FOLD,
-                source: DecorationSource::Syntax,
-            });
-        }
-    }
     for (kind, ranges) in inp.overlays {
         for range in ranges {
             if range.start <= range.end && range.end <= len && in_view(range) {
@@ -437,7 +425,6 @@ mod tests {
             reveal: &reveal,
             mode: EditorMode::LivePreview,
             overlays: &[],
-            folds: &[],
         };
         let mut v = crate::contract::concealed_ranges(&compute(&inputs));
         v.sort_by_key(|r| r.start);

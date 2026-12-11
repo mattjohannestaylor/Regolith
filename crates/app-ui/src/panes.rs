@@ -176,15 +176,12 @@ mod tests {
     use regolith_markdown_vault_core::VaultPath;
     use regolith_markdown_workspace::TabLayout;
 
-    // `folds` is a Vec of ranges; one fold is the case under test.
-    #[allow(clippy::single_range_in_vec_init)]
     fn tab(path: &str) -> TabLayout {
         TabLayout {
             path: VaultPath::new(path).expect("a valid path"),
             mode: EditorMode::LivePreview,
             selections: vec![Selection::caret(3)],
             scroll: 12.5,
-            folds: vec![1..4],
         }
     }
 

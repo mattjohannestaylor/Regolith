@@ -464,6 +464,19 @@ The host undoes in its own document and shows the result with
 built-in stacks. Off (default): upstream behaviour. `take_edits` keeps working
 in both modes.
 
+#### `set_queue_edits` / `queue_edits` (Regolith)
+
+```rust
+pub fn set_queue_edits(&mut self, on: bool)
+pub fn queue_edits(&self) -> bool
+```
+
+Turn queueing into [`take_edits`](#take_edits--has_pending_edits-regolith) off.
+Off: edits still apply and the built-in undo still snapshots, but the queue
+stays empty — for a host that never drains it (a text box), where it would
+otherwise grow for the editor's life. Turning it off does not clear edits
+already queued. On (default): every edit is queued as above.
+
 #### `selection` / `set_selection` (Regolith)
 
 ```rust

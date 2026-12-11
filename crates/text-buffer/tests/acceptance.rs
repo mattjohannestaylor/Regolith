@@ -410,6 +410,63 @@ fn req_buf_4_dirty_state_follows_the_saved_text() {
     );
 }
 
+#[test]
+fn req_buf_4_history_is_capped_and_the_saved_state_stays_tracked() {
+    // D4: undo history is capped at 256 steps (the editor engine's snapshot-cap precedent), so a
+    // long session's memory stays flat. Each edit here is a command, hence its own step.
+    let mut b = buffer("");
+    for _ in 0..300 {
+        let at = b.len_bytes();
+        b.apply(replace(at..at, "x", at, Origin::Command))
+            .expect("apply");
+    }
+    assert_eq!(whole_text(&*b), "x".repeat(300));
+    let mut undos = 0;
+    while b.undo().is_some() {
+        undos += 1;
+    }
+    assert_eq!(undos, 256, "only the newest 256 steps are kept");
+    assert_eq!(
+        whole_text(&*b),
+        "x".repeat(44),
+        "the oldest steps were dropped, so undo stops at the oldest kept step"
+    );
+    assert!(
+        b.is_dirty(),
+        "the saved (empty) text fell off the retained history, so the buffer stays dirty"
+    );
+
+    // Dropping past a saved state that is still retained shifts its index instead of losing it:
+    // undoing back to it is clean again.
+    let mut b = buffer("");
+    for _ in 0..10 {
+        let at = b.len_bytes();
+        b.apply(replace(at..at, "x", at, Origin::Command))
+            .expect("apply");
+    }
+    b.mark_saved();
+    assert!(!b.is_dirty());
+    for _ in 0..250 {
+        let at = b.len_bytes();
+        b.apply(replace(at..at, "x", at, Origin::Command))
+            .expect("apply");
+    }
+    assert_eq!(whole_text(&*b), "x".repeat(260));
+    assert!(b.is_dirty(), "260 steps in, the saved text is 250 undos away");
+    for _ in 0..250 {
+        b.undo().expect("undo");
+    }
+    assert_eq!(
+        whole_text(&*b),
+        "x".repeat(10),
+        "the saved text survived the drop-oldest shift"
+    );
+    assert!(
+        !b.is_dirty(),
+        "the saved-state index moved with the dropped steps, so the saved text reads clean"
+    );
+}
+
 // ---- REQ-BUF-5: one transaction API, deltas for downstream layers ------------------------------
 
 #[test]

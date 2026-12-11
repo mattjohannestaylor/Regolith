@@ -407,12 +407,6 @@ pub trait Editor {
     /// Replace every match as one undo step (REQ-ED-12).
     fn replace_all(&mut self, query: &FindQuery, replacement: &str)
     -> Result<Applied, EditorError>;
-
-    /// Folded ranges. Fold state lives in `state.toml`, never in the note (REQ-ED-13).
-    fn folds(&self) -> Vec<ByteRange>;
-
-    /// Replace the folded ranges.
-    fn set_folds(&mut self, folds: Vec<ByteRange>);
 }
 
 /// Create an editor for `text` (byte-exact, REQ-ED-3: creating one never changes anything).

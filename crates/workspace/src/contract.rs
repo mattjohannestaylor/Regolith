@@ -15,7 +15,6 @@
 //! text-buffer types that appear in its signatures (`Transaction`, `Applied`, `Version`,
 //! `Selection`) come from the `editor-core` re-export (D49).
 
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -941,8 +940,6 @@ pub struct TabLayout {
     pub selections: Vec<Selection>,
     /// The scroll position. Round trips exactly for values a decimal text can hold `[A]`.
     pub scroll: f32,
-    /// Folded ranges.
-    pub folds: Vec<Range<usize>>,
 }
 
 /// A pane with tabs.

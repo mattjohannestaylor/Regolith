@@ -2,7 +2,9 @@
 //! library only. Supported: literals, `.`, classes (`[a-z]`, `[^x]`, `\d \w \s` inside), the escapes
 //! `\d \D \w \W \s \S \b \B`, anchors `^ $` (per line), groups `(...)` and `(?:...)`, alternation `|`,
 //! the quantifiers `* + ? {n} {n,} {n,m}` with a lazy `?` suffix, and a leading `(?i)`. Matching is per
-//! line, so a match never spans a line break.
+//! line, so a match never spans a line break. Like the index copy it is fuelled (D5): `step`
+//! decrements before recursing, so a per-line budget bounds both the work and the recursion depth;
+//! exhaustion gives up on the rest of the line (see [`MATCH_STEPS`]).
 
 #[derive(Clone, Debug)]
 enum ClassItem {
@@ -59,11 +61,22 @@ enum Node {
     },
 }
 
+/// Matching steps allowed per line of editor find (D5). Sized for stack safety: `step` decrements
+/// before recursing, so no path nests deeper than this many steps (a few stack frames per step),
+/// which keeps the continuation-passing matcher well inside a default stack even in debug builds.
+/// The index copy allows 200_000 steps (`MATCH_STEPS` there) but also caps the searched line at
+/// 8_192 characters, bounding its depth by the line length; editor find has no line cap, so here
+/// the budget itself is the depth bound. When it runs out, matching gives up on the rest of the
+/// line — matches already found stand, the remainder reports no match — as in the index copy.
+pub(crate) const MATCH_STEPS: u64 = 4_096;
+
 /// A compiled regular expression.
 #[derive(Clone, Debug)]
 pub(crate) struct Regex {
     root: Node,
     icase: bool,
+    /// Steps left before matching gives up (`u64::MAX` for no limit). Used by editor find.
+    fuel: std::cell::Cell<u64>,
 }
 
 struct Parser {
@@ -337,7 +350,11 @@ impl Regex {
         if parser.pos != parser.chars.len() {
             return Err("unmatched closing parenthesis".to_string());
         }
-        Ok(Regex { root, icase })
+        Ok(Regex {
+            root,
+            icase,
+            fuel: std::cell::Cell::new(u64::MAX),
+        })
     }
 
     fn eq(&self, a: char, b: char) -> bool {
@@ -351,6 +368,11 @@ impl Regex {
         pos: usize,
         k: &mut dyn FnMut(usize) -> bool,
     ) -> bool {
+        let left = self.fuel.get();
+        if left == 0 {
+            return false;
+        }
+        self.fuel.set(left - 1);
         match node {
             Node::Empty => k(pos),
             Node::Char(c) => pos < input.len() && self.eq(input[pos], *c) && k(pos + 1),
@@ -438,6 +460,12 @@ impl Regex {
         }
     }
 
+    /// Limit the work of the next matches to `steps` steps in total; `find_from` then stops
+    /// searching when they are used up. Deterministic: the same pattern and text use the same steps.
+    pub(crate) fn set_fuel(&self, steps: u64) {
+        self.fuel.set(steps);
+    }
+
     /// The first match at or after `from`, as a character range.
     pub(crate) fn find_from(&self, input: &[char], from: usize) -> Option<(usize, usize)> {
         for start in from..=input.len() {
@@ -514,5 +542,56 @@ mod tests {
     #[test]
     fn empty_matches_do_not_loop() {
         assert!(found("x*", "abc").is_empty());
+    }
+
+    #[test]
+    fn a_long_line_repeat_is_bounded_by_the_fuel_budget() {
+        // D5: `a*` recurses once per character, so over a very long line it would overflow the
+        // stack unbounded. The per-line budget stops it well before that: the part matched within
+        // the budget stands and the rest of the line reports no match, instead of hanging or
+        // overflowing.
+        let line = "a".repeat(100_000);
+        let re = Regex::new("a*").expect("valid");
+        re.set_fuel(MATCH_STEPS);
+        let out = re.find_all(&line);
+        assert_eq!(out.len(), 1, "one match, truncated where the budget ran out");
+        assert_eq!(out[0].start, 0);
+        assert!(
+            out[0].end > 0 && out[0].end < line.len(),
+            "matched {} of {} bytes: the budget, not the stack, stopped it",
+            out[0].end,
+            line.len()
+        );
+        assert!(
+            (out[0].end as u64) <= MATCH_STEPS,
+            "each matched character costs a step, so the match cannot outrun the budget"
+        );
+        // Within budget, the same pattern still matches the whole run.
+        let re = Regex::new("a*").expect("valid");
+        re.set_fuel(MATCH_STEPS);
+        assert_eq!(re.find_all("aaa"), vec![0..3]);
+    }
+
+    #[test]
+    fn nested_repeats_are_bounded_by_the_fuel_budget() {
+        // D5: `(a+)+$` on a run of a's ending in `!` backtracks exponentially without a budget;
+        // with one it gives up (no match on this line) instead of hanging.
+        let line = format!("{}!", "a".repeat(40));
+        let re = Regex::new("(a+)+$").expect("valid");
+        re.set_fuel(MATCH_STEPS);
+        assert!(
+            re.find_all(&line).is_empty(),
+            "gives up rather than backtracking for ever"
+        );
+        // `(a*)*` recurses through both repeat layers per character; the budget bounds that
+        // depth too, so a very long line neither overflows nor hangs.
+        let long = "a".repeat(100_000);
+        let re = Regex::new("(a*)*").expect("valid");
+        re.set_fuel(MATCH_STEPS);
+        let out = re.find_all(&long);
+        assert!(
+            out.len() <= 1 && out.first().is_none_or(|r| r.start == 0 && r.end < long.len()),
+            "one truncated match at most: {out:?}"
+        );
     }
 }

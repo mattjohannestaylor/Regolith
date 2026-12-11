@@ -11,6 +11,12 @@ use crate::rope::Text;
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
+/// Undo steps kept per buffer (D4). 256 follows the editor engine's snapshot cap (`UNDO_LIMIT` in
+/// editor-engine); the canvas board's whole-document snapshots cap lower (50) because each holds a
+/// full board. Steps here are deltas (forward + inverse changes), so 256 bounds a long session's
+/// memory the same way, per open document.
+const MAX_HISTORY_STEPS: usize = 256;
+
 /// Forward every `TextSource` method to a `Text` field.
 macro_rules! forward_text_source {
     ($ty:ty, $field:ident) => {
@@ -262,6 +268,24 @@ impl Buffer {
         out
     }
 
+    /// Drop the oldest undo steps past [`MAX_HISTORY_STEPS`], shifting the saved-state index with
+    /// them: a saved state inside the dropped prefix is unreachable, so `saved_at` becomes `None`
+    /// (dirty until the next `mark_saved`) instead of pointing at the wrong text. The redo stack
+    /// needs no drop of its own: steps only move between the two stacks, `record` clears redo
+    /// before pushing, and undo/redo conserve the total, so capping undo in `record` (and
+    /// defensively after a redo push) bounds both.
+    fn cap_history(&mut self) {
+        let overflow = self.undo.len().saturating_sub(MAX_HISTORY_STEPS);
+        if overflow == 0 {
+            return;
+        }
+        self.undo.drain(..overflow);
+        self.saved_at = match self.saved_at {
+            Some(saved) if saved >= overflow => Some(saved - overflow),
+            _ => None,
+        };
+    }
+
     fn record(&mut self, entry: Entry, tx: TxInfo) {
         // A new edit discards the redo history. If the saved text was in it, nothing is clean.
         if !self.redo.is_empty() {
@@ -295,6 +319,7 @@ impl Buffer {
                 });
                 self.group = Group::Open { started: true };
             }
+            self.cap_history();
             self.open_typing = false;
             return;
         }
@@ -323,6 +348,7 @@ impl Buffer {
                 run: new_run,
             });
         }
+        self.cap_history();
     }
 
     /// Apply the entries of a step (inverse changes in reverse order for an undo, forward changes
@@ -452,6 +478,9 @@ impl TextBuffer for Buffer {
         let step = self.redo.pop()?;
         let applied = self.run_step(&step, false, step.selection_after.clone());
         self.undo.push(step);
+        // Total steps are conserved across undo/redo, so this never drops; it keeps the cap
+        // enforced at every site that pushes onto `undo`.
+        self.cap_history();
         Some(applied)
     }
 

@@ -2707,7 +2707,6 @@ fn req_win_5_a_layout_with_a_split_survives_the_save_and_load_conversion() {
         mode: EditorMode::LivePreview,
         selections: Vec::new(),
         scroll: 0.0,
-        folds: Vec::new(),
     };
     // The user splits, then drags the divider to a third of the column.
     let ratio = ratio_from_drag(0.5, -200.0, 1200.0);

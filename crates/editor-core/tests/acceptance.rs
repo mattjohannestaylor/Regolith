@@ -463,24 +463,33 @@ fn req_ed_12_replace_all_is_one_undo_step() {
 
 // ---- REQ-ED-13: folds are state, never text --------------------------------------------------------
 
-// The folds are one-range Vecs by design: the test asserts that shape.
-#[allow(clippy::single_range_in_vec_init)]
+/// Replaces the byte-range fold test deleted in D7. Fold state is now keyed by heading/callout
+/// line and kept beside the note in `state.toml` (workspace `req_ed_13_…` covers that storage and
+/// the legacy `folds =` key); editor-core carries no fold input at all, so no stale byte range can
+/// conceal text. What stays pinned here is the editor-core half of the requirement: no `Fold`
+/// decoration is ever produced, and folding's absence never touches the text, the version or undo.
 #[test]
-fn req_ed_13_folds_are_kept_beside_the_note_and_never_change_it() {
+fn req_ed_13_no_byte_range_fold_conceals_text_and_folds_are_not_in_the_note() {
     let text = "# One\nbody\n\n# Two\nmore\n";
     let mut e = new_editor(text);
     let version = e.version();
-    // A fold is the range that is hidden: the body under the first heading.
-    e.set_folds(vec![6..11]);
-    assert_eq!(e.folds(), vec![6..11]);
-    assert_eq!(e.text(), text, "a fold is not written into the note");
-    assert_eq!(e.version(), version);
     assert!(
         e.decorations(0..text.len())
             .iter()
-            .any(|d| d.kind == DecorationKind::Fold && d.range == (6..11))
+            .all(|d| d.kind != DecorationKind::Fold),
+        "no byte-range fold conceals anything"
     );
-    assert!(e.undo().is_none(), "folding is not an undoable edit");
+    assert_eq!(e.text(), text, "fold state is not written into the note");
+    assert_eq!(e.version(), version, "decorating is not an edit");
+    assert!(e.undo().is_none(), "nothing fold-like is an undoable edit");
+    // An edit above where a fold would have sat cannot resurrect concealment either.
+    type_at(&mut *e, 0, "x");
+    assert!(
+        e.decorations(0..e.text().len())
+            .iter()
+            .all(|d| d.kind != DecorationKind::Fold),
+        "an edit cannot bring a stale fold back"
+    );
 }
 
 // ---- INV-ED-1 to INV-ED-5 on the corpus ----------------------------------------------------------

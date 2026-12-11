@@ -826,6 +826,10 @@ pub struct EditorState {
     /// The host owns undo and redo (Regolith, REQ-WIN-2): no snapshots are kept, and the Undo and Redo actions emit
     /// `UndoRequested` / `RedoRequested` and do nothing else.
     host_history: bool,
+    /// Whether edits are queued in `pending_edits` for `take_edits` (default true). A host that never
+    /// drains the queue (a one-line text box) turns this off so the queue cannot grow without bound;
+    /// built-in undo snapshots are unaffected (`set_queue_edits`).
+    queue_edits: bool,
     /// Callout fold states the host set (D92): callout key to collapsed. The key is the callout's first line
     /// without its fold character, see [`callout_key`]. A callout with no entry uses its marker in the note.
     callout_folds: std::collections::HashMap<String, bool>,
@@ -845,6 +849,11 @@ pub struct EditorState {
     /// this range, not the marked range in the preedit-inflated text, so the queued
     /// edits still replay the host's document.
     composition_base: Option<Range<usize>>,
+    /// The text `composition_base` held when the composition started, captured with it.
+    /// A cancel (an empty explicit-range delete over the marked range) restores it in
+    /// this text; the host never lost it, so nothing is queued. Cleared wherever
+    /// `composition_base` is.
+    composition_base_text: Option<String>,
     /// The caret and selection that reveal-on-caret shapes from while an IME
     /// composition is active (R4). Captured once when the preedit appears so
     /// hidden markers do not flicker as the IME moves its caret inside it.
@@ -1166,6 +1175,7 @@ impl EditorState {
             selection_reversed: false,
             marked_range: None,
             composition_base: None,
+            composition_base_text: None,
             composition_reveal: None,
             clipboard_writer: None,
             search: None,
@@ -1265,6 +1275,7 @@ impl EditorState {
             normalize_math_on_edit: true,
             pending_edits: Vec::new(),
             host_history: false,
+            queue_edits: true,
             callout_folds: std::collections::HashMap::new(),
             heading_fold_rects: Vec::new(),
             heading_row_rects: Vec::new(),
@@ -1331,6 +1342,9 @@ impl EditorState {
             ),
             _ => None,
         };
+        if self.composition_base.is_none() {
+            self.composition_base_text = None;
+        }
         self.goal_x = None;
         self.last_edit = EditKind::Other;
         cx.notify();
@@ -1354,6 +1368,19 @@ impl EditorState {
     /// Whether the host owns undo and redo.
     pub fn host_history(&self) -> bool {
         self.host_history
+    }
+
+    /// Turn queueing edits for `take_edits` on or off (default on). Off: edits still apply and the
+    /// built-in undo still snapshots, but `pending_edits` stays empty — for a host that never drains
+    /// the queue (a text box), where the queue would otherwise grow for the entity's life. Turning it
+    /// off does not clear edits already queued.
+    pub fn set_queue_edits(&mut self, on: bool) {
+        self.queue_edits = on;
+    }
+
+    /// Whether edits are queued for `take_edits`.
+    pub fn queue_edits(&self) -> bool {
+        self.queue_edits
     }
 
     /// Hands the editor the function a screen reader gets its text from (Regolith patch `regolith-a11y`, D123,
@@ -1413,7 +1440,8 @@ impl EditorState {
     /// The edits made since the last call, oldest first, each as `(range, replacement)` in the coordinates of the
     /// text just before that edit: applying them in order to the text as it was at the last call gives `text()`.
     /// Covers every edit path (typing, IME, paste, formatting commands, table and checkbox widgets, callout default,
-    /// `replace_range`). Not covered: `set_text` (clears the queue; the host knows it loaded) and
+    /// `replace_range`), unless queueing was turned off with `set_queue_edits(false)`, when the queue is always
+    /// empty. Not covered: `set_text` (clears the queue; the host knows it loaded) and
     /// `apply_external_edit` (the host made that edit). Call after `EditorEvent::Changed`, and after a host call
     /// that edits (`replace_range` does not emit `Changed`).
     pub fn take_edits(&mut self) -> Vec<(Range<usize>, String)> {
@@ -3534,9 +3562,12 @@ impl EditorState {
     ) {
         self.content_gen += 1;
         // Regolith host sync: every edit path calls this just before it changes `content`, with exactly the range
-        // and text it is about to splice, so this queue replays the document from any earlier text.
-        self.pending_edits
-            .push((queue_range.clone(), new_text.to_string()));
+        // and text it is about to splice, so this queue replays the document from any earlier text. A host that
+        // never drains the queue opts out with `set_queue_edits(false)`; the undo snapshot below is unaffected.
+        if self.queue_edits {
+            self.pending_edits
+                .push((queue_range.clone(), new_text.to_string()));
+        }
         let kind = if new_text.is_empty()
             && !range.is_empty()
             && self.content[range.clone()]
@@ -5860,10 +5891,36 @@ impl EntityInputHandler for EditorState {
         self.marked_range.as_ref().map(|r| self.range_to_utf16(r))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        // Unmarking (GPUI fires it on a pointer press mid-composition) ends the composition with the
+        // preedit standing as ordinary text. The host never held the preedit, so queue it exactly as a
+        // commit of the current marked text would (`composition_base` -> preedit) or view and host
+        // diverge from this instant. This is not a splice: content, caret and undo snapshots are
+        // untouched, only the queue gains the edit a commit would have queued.
+        let Some(marked) = self.marked_range.clone() else {
+            self.composition_base = None;
+            self.composition_base_text = None;
+            self.composition_reveal = None;
+            return;
+        };
+        let mut queued = false;
+        if !self.read_only && self.queue_edits {
+            let queue_range = self
+                .composition_base
+                .clone()
+                .unwrap_or_else(|| marked.clone());
+            self.pending_edits
+                .push((queue_range, self.content[marked.clone()].to_string()));
+            queued = true;
+        }
         self.marked_range = None;
         self.composition_base = None;
+        self.composition_base_text = None;
         self.composition_reveal = None;
+        if queued {
+            cx.emit(EditorEvent::Changed);
+        }
+        cx.notify();
     }
 
     fn replace_text_in_range(
@@ -5885,6 +5942,42 @@ impl EntityInputHandler for EditorState {
         // diff can't reconstruct when the selection starts with the typed char.
         self.last_replaced =
             (range.start < range.end).then(|| self.content[range.clone()].to_string());
+        // A cancel, not a delete: GPUI's Wayland Done with an empty preedit and its X11 focus-loss
+        // both arrive as an explicit-range delete over the marked range. The composition was
+        // replacing `composition_base` in the host's document, which still holds that text (the
+        // preedit was never queued), so queueing `(composition_base, "")` would delete a selection
+        // the user was only composing over. Restore the captured base text here instead and queue
+        // nothing; the restored range becomes the selection again. Only the explicit-range shape
+        // counts — the editor's own `None` delete paths keep their behaviour.
+        let cancel_base_text = if range_utf16.is_some()
+            && new_text.is_empty()
+            && self
+                .marked_range
+                .clone()
+                .is_some_and(|marked| marked == range)
+        {
+            self.composition_base_text.clone()
+        } else {
+            None
+        };
+        if let Some(base_text) = cancel_base_text {
+            self.content_gen += 1;
+            self.content = self.content[0..range.start].to_owned()
+                + &base_text
+                + &self.content[range.end..];
+            self.selected_range = range.start..range.start + base_text.len();
+            self.selection_reversed = false;
+            self.marked_range = None;
+            self.composition_base = None;
+            self.composition_base_text = None;
+            self.composition_reveal = None;
+            self.goal_x = None;
+            self.last_edit = EditKind::Other;
+            self.remap_diagnostics(&range, base_text.len());
+            cx.emit(EditorEvent::Changed);
+            cx.notify();
+            return;
+        }
         // An IME commit replaces the marked preedit in this text, but the host's
         // document never held the preedit: queue the range the composition
         // originally replaced, or the queued edit cannot replay on the host.
@@ -5897,6 +5990,7 @@ impl EntityInputHandler for EditorState {
         };
         self.record_edit_queued(&range, new_text, &queue_range);
         self.composition_base = None;
+        self.composition_base_text = None;
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         let caret = range.start + new_text.len();
@@ -5939,9 +6033,11 @@ impl EntityInputHandler for EditorState {
         // `replace_text_in_range`). Later preedits replace the marked range.
         if self.marked_range.is_none() && !new_text.is_empty() {
             self.composition_base = Some(range.clone());
+            self.composition_base_text = Some(self.content[range.clone()].to_string());
         }
         if new_text.is_empty() {
             self.composition_base = None;
+            self.composition_base_text = None;
         }
         self.content_gen += 1;
         self.content =
@@ -7987,6 +8083,127 @@ mod tests {
                 assert_eq!(e.content, "abc仮名");
                 assert!(e.composition_reveal.is_none());
                 assert_eq!(e.reveal_state(true), (Some(9), (9, 9)));
+            })
+            .unwrap();
+    }
+
+    /// D1: unmarking mid-composition (GPUI fires it on a pointer press) leaves the
+    /// preedit standing as ordinary text, so it is queued exactly as a commit of the
+    /// current marked text would be: the host replays it over the range the
+    /// composition replaced, and view and host agree from that instant.
+    #[gpui::test]
+    fn ime_unmark_queues_the_preedit_over_the_composed_range(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.content, "abcかなdef");
+                assert_eq!(e.marked_range, Some(3..9));
+                assert_eq!(e.composition_base, Some(3..6));
+                assert!(e.pending_edits.is_empty(), "the preedit is not a host edit yet");
+                e.unmark_text(window, cx);
+                assert_eq!(e.content, "abcかなdef", "unmark does not splice the text");
+                assert_eq!(e.marked_range, None);
+                assert_eq!(e.composition_base, None);
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(3..6, "かな".to_string())],
+                    "the unmarked preedit queues over the range it replaced, in host coordinates"
+                );
+                // The queued edit replays on the host's pre-composition text.
+                let mut replay = "abcXYZdef".to_string();
+                replay.replace_range(3..6, "かな");
+                assert_eq!(replay, e.content);
+            })
+            .unwrap();
+    }
+
+    /// D1: an explicit-range empty delete over the marked range is a cancel (GPUI's
+    /// Wayland Done with an empty preedit and its X11 focus-loss both take this shape),
+    /// not a deletion of the composed-over selection: the captured base text is
+    /// restored in the view, becomes the selection again, and nothing is queued —
+    /// the host never lost it.
+    #[gpui::test]
+    fn ime_cancel_restores_the_composed_over_text_and_queues_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.content, "abcかなdef");
+                assert!(e.pending_edits.is_empty());
+                let marked_utf16 = e.range_to_utf16(&(3..9));
+                e.replace_text_in_range(Some(marked_utf16), "", window, cx);
+                assert_eq!(e.content, "abcXYZdef", "the cancelled composition restores the base text");
+                assert_eq!(e.selected_range, 3..6, "the composed-over selection stands again");
+                assert_eq!(e.marked_range, None);
+                assert_eq!(e.composition_base, None);
+                assert!(
+                    e.pending_edits.is_empty(),
+                    "the host still holds the base text, so a cancel queues no deletion"
+                );
+            })
+            .unwrap();
+        // The same cancel over a bare caret removes only the preedit.
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abc"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..3;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.content, "abcかな");
+                let marked_utf16 = e.range_to_utf16(&(3..9));
+                e.replace_text_in_range(Some(marked_utf16), "", window, cx);
+                assert_eq!(e.content, "abc");
+                assert!(e.pending_edits.is_empty());
+            })
+            .unwrap();
+    }
+
+    /// D6: with queueing off, edits still apply and the built-in undo still works,
+    /// but nothing is queued for a host that never drains the queue.
+    #[gpui::test]
+    fn queue_edits_opt_out_queues_nothing_but_edits_and_undo_still_work(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abc"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.set_queue_edits(false);
+                assert!(!e.queue_edits());
+                e.selected_range = 3..3;
+                e.replace_text_in_range(None, "d", window, cx);
+                e.replace_text_in_range(None, "e", window, cx);
+                assert_eq!(e.text(), "abcde", "the edits still apply");
+                assert!(e.pending_edits.is_empty(), "nothing is queued");
+                assert!(!e.has_pending_edits());
+                assert_eq!(e.undo_stack.len(), 1, "built-in undo snapshots are unaffected");
+                e.undo(&super::Undo, window, cx);
+                assert_eq!(e.text(), "abc");
             })
             .unwrap();
     }

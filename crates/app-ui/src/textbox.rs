@@ -54,6 +54,9 @@ impl TextBox {
             let mut editor = EditorState::new(window, cx).with_placeholder(placeholder);
             // A plain field: a screen reader reads its own text, as it is stored (D123).
             editor.set_a11y_plain();
+            // Nothing drains this editor's edit queue (the box's text is read directly), so do not
+            // queue: the queue would grow for the box's life. Built-in undo is unaffected (D6).
+            editor.set_queue_edits(false);
             editor
         });
         cx.subscribe(

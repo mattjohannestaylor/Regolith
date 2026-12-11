@@ -19,7 +19,7 @@ use crate::contract::{
 };
 use crate::decor::{self, Inputs};
 use crate::display::DisplayMapImpl;
-use crate::regex::Regex;
+use crate::regex::{MATCH_STEPS, Regex};
 
 pub(crate) struct EditorImpl {
     buffer: Box<dyn TextBuffer>,
@@ -29,7 +29,6 @@ pub(crate) struct EditorImpl {
     /// The selections that decide what is revealed while composing (R4).
     frozen: Option<Vec<Selection>>,
     overlays: Vec<(OverlayKind, Vec<ByteRange>)>,
-    folds: Vec<ByteRange>,
     decorations: OnceCell<Vec<Decoration>>,
     display: OnceCell<DisplayMapImpl>,
 }
@@ -57,7 +56,6 @@ impl EditorImpl {
             selections: vec![Selection::caret(0)],
             frozen: None,
             overlays: Vec::new(),
-            folds: Vec::new(),
             decorations: OnceCell::new(),
             display: OnceCell::new(),
         }
@@ -84,7 +82,6 @@ impl EditorImpl {
                 reveal,
                 mode: self.mode,
                 overlays: &self.overlays,
-                folds: &self.folds,
             })
         })
     }
@@ -98,7 +95,6 @@ impl EditorImpl {
             applied.selection.clone()
         };
         self.clamp_selections(len);
-        self.folds.retain(|f| f.end <= len);
         self.invalidate();
     }
 
@@ -142,6 +138,10 @@ impl EditorImpl {
             let mut offset = 0;
             for line in text.split_inclusive('\n') {
                 let body = line.trim_end_matches(['\n', '\r']);
+                // Per-line fuel (D5), as in the index search: a pattern that backtracks or recurses
+                // past the budget gives up on the rest of this line instead of hanging or
+                // overflowing; the other lines still search.
+                re.set_fuel(MATCH_STEPS);
                 for r in re.find_all(body) {
                     found.push(offset + r.start..offset + r.end);
                 }
@@ -438,7 +438,6 @@ impl Editor for EditorImpl {
             reveal,
             mode: self.mode,
             overlays: &self.overlays,
-            folds: &self.folds,
         };
         decor::compute_in(&inputs, Some(range.clone()))
             .iter()
@@ -504,21 +503,6 @@ impl Editor for EditorImpl {
             origin: Origin::Command,
         };
         self.apply(tx)
-    }
-
-    fn folds(&self) -> Vec<ByteRange> {
-        self.folds.clone()
-    }
-
-    fn set_folds(&mut self, folds: Vec<ByteRange>) {
-        let len = self.buffer.len_bytes();
-        let mut folds: Vec<ByteRange> = folds
-            .into_iter()
-            .filter(|f| f.start < f.end && f.end <= len)
-            .collect();
-        folds.sort_by_key(|f| (f.start, f.end));
-        self.folds = folds;
-        self.invalidate();
     }
 }
 

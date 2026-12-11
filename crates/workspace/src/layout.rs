@@ -23,8 +23,11 @@
 //! mode = "live"
 //! selections = "3:5;7:7"
 //! scroll = 0.5
-//! folds = "4-9;20-31"
 //! ```
+//!
+//! A tab's legacy `folds = "4-9;20-31"` byte-range key (written by older versions) is still read
+//! and ignored, like any key this version does not know; it is no longer written.
+//!
 //! Keys and tables from a newer version are ignored; text that is not this subset is an error.
 
 use regolith_markdown_editor_core::{EditorMode, Selection};
@@ -73,12 +76,6 @@ fn write_node(node: &PaneNode, out: &mut String) {
                     .collect();
                 out.push_str(&format!("selections = \"{}\"\n", sels.join(";")));
                 out.push_str(&format!("scroll = {:?}\n", tab.scroll));
-                let folds: Vec<String> = tab
-                    .folds
-                    .iter()
-                    .map(|f| format!("{}-{}", f.start, f.end))
-                    .collect();
-                out.push_str(&format!("folds = \"{}\"\n", folds.join(";")));
             }
         }
         PaneNode::Split {
@@ -224,7 +221,6 @@ struct RawTab {
     mode: Option<String>,
     selections: String,
     scroll: f32,
-    folds: String,
 }
 
 #[derive(Default)]
@@ -292,22 +288,11 @@ fn build_tree(nodes: &[RawNode], at: &mut usize) -> Result<PaneNode, WorkspaceEr
                         })
                     })
                     .collect::<Result<Vec<_>, WorkspaceError>>()?;
-                let folds = t
-                    .folds
-                    .split(';')
-                    .filter(|s| !s.is_empty())
-                    .map(|s| {
-                        let (a, b) = s.split_once('-').ok_or_else(|| err("bad fold"))?;
-                        Ok(a.parse().map_err(|_| err("bad fold"))?
-                            ..b.parse().map_err(|_| err("bad fold"))?)
-                    })
-                    .collect::<Result<Vec<_>, WorkspaceError>>()?;
                 tabs.push(TabLayout {
                     path: VaultPath::new(path).map_err(|e| err(format!("{e:?}")))?,
                     mode,
                     selections,
                     scroll: t.scroll,
-                    folds,
                 });
             }
             Ok(PaneNode::Leaf(PaneLayout {
@@ -445,12 +430,13 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     .and_then(|w| w.nodes.last_mut())
                     .and_then(|n| n.tabs.last_mut())
                     .ok_or_else(|| err("no tab"))?;
+                // A legacy tab `folds =` byte-range key falls into the ignored arm below, so
+                // files written by older versions still read; it is no longer written.
                 match key {
                     "path" => t.path = Some(unquote(value)?),
                     "mode" => t.mode = Some(unquote(value)?),
                     "selections" => t.selections = unquote(value)?,
                     "scroll" => t.scroll = value.parse().map_err(|_| err("bad scroll"))?,
-                    "folds" => t.folds = unquote(value)?,
                     _ => {}
                 }
             }
@@ -706,8 +692,10 @@ mod tests {
     }
 
     #[test]
-    fn heading_folds_sit_beside_byte_range_folds() {
-        // The byte-range folds of a tab are unchanged by the heading folds of its note.
+    fn heading_folds_round_trip_and_a_legacy_byte_fold_key_is_ignored() {
+        // Replaces `heading_folds_sit_beside_byte_range_folds` (D7): the byte-range fold field is
+        // deleted, so what remains to pin is that keyed heading folds still round-trip (REQ-ED-13)
+        // and that a tab's legacy `folds =` key still reads and is ignored.
         let note = VaultPath::new("a.md").unwrap();
         let mut layout = VaultLayout {
             windows: vec![WindowLayout {
@@ -718,7 +706,6 @@ mod tests {
                         mode: EditorMode::LivePreview,
                         selections: vec![],
                         scroll: 0.5,
-                        folds: vec![4..9, 20..31],
                     }],
                     active: 0,
                 }),
@@ -731,12 +718,21 @@ mod tests {
             note_folds: vec![],
         };
         layout.set_folded_headings(&note, vec!["## Intro".to_string()]);
-        let back = from_toml(&to_toml(&layout)).unwrap();
+        let text = to_toml(&layout);
+        assert!(
+            !text.contains("folds ="),
+            "byte-range folds are no longer written: {text}"
+        );
+        let back = from_toml(&text).unwrap();
         assert_eq!(back, layout);
-        match &back.windows[0].root {
-            PaneNode::Leaf(p) => assert_eq!(p.tabs[0].folds, vec![4..9, 20..31]),
-            _ => panic!("expected a leaf"),
-        }
+        assert_eq!(back.folded_headings(&note), &["## Intro".to_string()][..]);
+        // A file written by an older version carries the byte-range key on the tab: it still
+        // reads, the key changes nothing, and rewriting drops it.
+        let legacy = text.replace("scroll = 0.5\n", "scroll = 0.5\nfolds = \"4-9;20-31\"\n");
+        assert!(legacy.contains("folds = \"4-9;20-31\""), "the legacy key is present");
+        let read = from_toml(&legacy).unwrap();
+        assert_eq!(read, layout, "the legacy key is ignored");
+        assert_eq!(to_toml(&read), text, "rewriting drops the legacy key");
     }
 
     #[test]
