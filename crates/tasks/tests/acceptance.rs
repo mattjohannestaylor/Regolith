@@ -94,7 +94,7 @@ fn req_task_1_the_status_is_any_single_character() {
 
 #[test]
 fn req_task_1_list_markers_and_indentation() {
-    for marker in ["-", "*", "+", "1.", "23."] {
+    for marker in ["-", "*", "+", "1.", "23.", "1)", "2)"] {
         assert_eq!(
             task(&format!("{marker} [ ] text")).description,
             "text",
@@ -120,14 +120,183 @@ fn req_task_1_lines_that_are_not_tasks() {
         "[ ] no list marker",
         "- plain item",
         "",
-        "- [ ]",
-        "> - [ ] inside a quote is the quote's business",
     ] {
         assert!(
             parse_task_line(line).is_none(),
             "{line:?} is not a task [A]"
         );
     }
+}
+
+#[test]
+fn req_task_1_any_whitespace_after_the_marker_and_the_box() {
+    // The canonical grammar (shared with the index and the editor): any run of spaces or tabs
+    // after the marker, `.` or `)` ordered delimiters, and end-of-line or any white space after
+    // `]` — including a box at the very end of the line.
+    for line in [
+        "-\t[ ] tab after marker",
+        "-  [ ]  two spaces",
+        "1)\t[x] paren tab",
+        "- [ ]\ttab after box",
+        "- [ ]   spaced after box",
+        "- [ ]",
+        "1) [ ] ordered paren",
+    ] {
+        assert!(parse_task_line(line).is_some(), "{line:?} parses");
+    }
+    assert_eq!(task("- [ ]").description, "");
+    assert_eq!(task("-  [ ]  spaced").description, "spaced");
+    assert_eq!(task("1) [ ] ordered paren").description, "ordered paren");
+    // Still rejected: no white space after the marker, or text hard against the box.
+    for line in [
+        "-[ ] no space after marker",
+        "1.[ ] no space after marker",
+        "- [ ]no space after",
+    ] {
+        assert!(parse_task_line(line).is_none(), "{line:?} is not a task");
+    }
+}
+
+#[test]
+fn req_task_1_quoted_task_lines_parse() {
+    // The index strips `>` prefixes only for its own extraction test; the row keeps the raw
+    // line, and the editor renders quoted checkboxes — so a quoted task must parse here or
+    // `tasks_from_rows` would silently drop a line both other tiers treat as a task.
+    for line in [
+        "> - [ ] quoted",
+        "> > - [x] nested quote",
+        ">>- [ ] compact quote",
+        "> 1) [ ] quoted ordered",
+        ">- [ ] tight quote",
+    ] {
+        assert!(parse_task_line(line).is_some(), "{line:?} parses");
+    }
+    assert_eq!(task("> - [ ] quoted thing").description, "quoted thing");
+    let rows: Vec<TaskRow> = [
+        "> - [ ] quoted",
+        "1) [ ] paren",
+        "- [ ]",
+        "-  [ ]  spaced",
+        "-\t[ ]\ttabbed",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, text)| TaskRow {
+        path: "a.md".to_string(),
+        line: i,
+        line_start: i * 10,
+        text: text.to_string(),
+    })
+    .collect();
+    assert_eq!(
+        tasks_from_rows(&rows).len(),
+        5,
+        "every row the widened index grammar extracts survives into the tasks views"
+    );
+}
+
+#[test]
+fn req_task_2_set_metadata_keeps_widened_spacing() {
+    // Writers measure spans instead of assuming one-space forms: a tab-separated token is
+    // replaced in place and removed with its adjoining tab.
+    let line = format!("-\t[ ]\ta\t{DUE} 2026-10-12");
+    assert_eq!(
+        set_metadata(
+            &line,
+            &MetadataChange::Date(DateField::Due, Some(d(2026, 11, 1))),
+            WriterFormat::Emoji,
+        )
+        .expect("set"),
+        format!("-\t[ ]\ta\t{DUE} 2026-11-01")
+    );
+    assert_eq!(
+        set_metadata(
+            &line,
+            &MetadataChange::Date(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove"),
+        "-\t[ ]\ta"
+    );
+    let quoted = format!("> - [ ] a {DUE} 2026-10-12");
+    assert_eq!(
+        set_metadata(
+            &quoted,
+            &MetadataChange::Date(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove"),
+        "> - [ ] a"
+    );
+}
+
+#[test]
+fn req_task_3_toggling_keeps_widened_spacing_and_quotes() {
+    assert_eq!(
+        lines("-  [ ]  spaced", today()),
+        [format!("-  [x]  spaced {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("-\t[ ]\ttabbed", today()),
+        [format!("-\t[x]\ttabbed {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("> - [ ] quoted", today()),
+        [format!("> - [x] quoted {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("2) [ ] paren", today()),
+        [format!("2) [x] paren {DONE} 2026-10-12")]
+    );
+    assert_eq!(
+        lines("- [ ]", today()),
+        [format!("- [x] {DONE} 2026-10-12")]
+    );
+}
+
+#[test]
+fn req_task_3_recurring_spawn_drops_the_id_and_refreshes_created() {
+    let line = format!(
+        "- [ ] Pay {CREATED} 2026-09-01 {DUE} 2026-10-12 {REPEAT} every week {HIGH} {ID} rent1"
+    );
+    let out = lines(&line, today());
+    assert_eq!(out.len(), 2, "{out:?}");
+    // The completed line keeps its id and its original created date.
+    assert!(
+        out[0].contains(&format!("{ID} rent1")),
+        "completed keeps 🆔: {:?}",
+        out[0]
+    );
+    assert!(
+        out[0].contains(&format!("{CREATED} 2026-09-01")),
+        "completed keeps ➕: {:?}",
+        out[0]
+    );
+    // The spawn is a new occurrence: no 🆔 (never two live lines claiming one id), ➕ refreshed
+    // to the toggle day, 🔁, priority and description preserved, due shifted, no done date.
+    assert!(!out[1].contains(ID), "spawn has no 🆔: {:?}", out[1]);
+    assert!(
+        out[1].contains(&format!("{CREATED} 2026-10-12")),
+        "spawn ➕ is the toggle day: {:?}",
+        out[1]
+    );
+    assert!(
+        out[1].contains(&format!("{REPEAT} every week")),
+        "{:?}",
+        out[1]
+    );
+    assert!(out[1].contains(HIGH), "priority kept: {:?}", out[1]);
+    assert!(
+        out[1].contains(&format!("{DUE} 2026-10-19")),
+        "due shifted by the week: {:?}",
+        out[1]
+    );
+    assert!(!out[1].contains(DONE), "spawn is not done: {:?}", out[1]);
+    let spawned = task(&out[1]);
+    assert_eq!(spawned.description, "Pay");
+    assert_eq!(spawned.id, None);
+    assert_eq!(spawned.created, Some(today()));
+    assert_eq!(spawned.priority, Some(Priority::High));
 }
 
 // ---- REQ-TASK-2: metadata in two syntaxes ---------------------------------------------------------------

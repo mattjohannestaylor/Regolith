@@ -353,7 +353,14 @@ pub struct ChartDef {
 pub struct Query {
     /// `from`.
     pub source: Source,
-    /// `where`: all must hold.
+    /// `where`: all must hold. An empty filter — an omitted `where`, or an explicit
+    /// top-level `where: {}` — matches every row (vacuous truth in evaluation); the two
+    /// spellings are equivalent by design, since the omitted form is the documented
+    /// list-all default. The result is bounded by `limit` and by the scan budget (a
+    /// truncated scan reports `partial`), never by the emptiness itself. Empty conditions
+    /// *inside* combinators (`not: {}`, an empty `or`/`and` item) are a parse error
+    /// instead: there the author wrote a clause to restrict, and vacuous truth would
+    /// silently invert it.
     pub filter: Vec<Cond>,
     /// `sort`.
     pub sort: Vec<SortKey>,

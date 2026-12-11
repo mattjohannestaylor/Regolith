@@ -904,6 +904,25 @@ fn req_draw_1_a_simple_svg_rasterises_to_the_requested_size_and_colour() {
     );
 }
 
+#[test]
+fn req_draw_1_a_cyclic_use_svg_is_a_decode_error_not_a_hang() {
+    use regolith_markdown_media::rasterize_svg;
+    // Item 7 investigation (usvg 0.49, the expander behind `rasterize_svg`): a direct
+    // self-reference is skipped, an indirect ancestor cycle is detected, and a clean
+    // two-id cycle (a uses b, b uses a) runs into usvg's depth cap and surfaces as a
+    // `Decode` error. Either way it terminates — this test would hang, not fail, if a
+    // future usvg removed the guard. No Regolith-side cycle guard is added.
+    let cyclic = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g><rect x="0" y="0" width="10" height="10" fill="#ff0000"/></svg>"##;
+    assert!(
+        matches!(rasterize_svg(cyclic, 10, 10), Err(MediaError::Decode(_))),
+        "a cyclic <use> is a decode error, not a hang"
+    );
+    // A direct self-reference is skipped by usvg and the rest of the drawing renders.
+    let self_ref = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><g id="g"><use href="#g"/><rect x="0" y="0" width="10" height="10" fill="#ff0000"/></g></svg>"##;
+    let r = rasterize_svg(self_ref, 10, 10).expect("a self-referencing <use> is skipped");
+    assert_eq!((r.width, r.height), (10, 10));
+}
+
 // ---- REQ-IMG-1 step 2: EXIF orientation applied, location removed (D88) -----------------------------------
 
 /// A JPEG of a left-to-right, top-to-bottom gradient. Red grows with x.

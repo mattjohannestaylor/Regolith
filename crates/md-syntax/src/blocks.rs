@@ -42,6 +42,9 @@ struct BlockParser<'a> {
     text: &'a str,
     bytes: &'a [u8],
     defs: &'a HashSet<String>,
+    /// Pass 1 of `parse_document`: block structure only, no inline children. Block decisions
+    /// never depend on inline results or on `defs`, so the probe sees the same blocks.
+    collect_only: bool,
 }
 
 /// Split the text into lines. A line break is `\n` or `\r\n`.
@@ -97,22 +100,60 @@ pub(crate) fn parse_document(
 ) -> (TNode, HashSet<String>, Vec<ByteRange>) {
     let base = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let lines = split_lines(text, base);
+    // Pass 1: collect the labels of the lines block parse itself recognised as
+    // `LinkReferenceDefinition` nodes. A definition-looking line inside a fence, frontmatter,
+    // an indented code block or an HTML block is consumed by that construct and never becomes
+    // a definition node, so it cannot define a label here either — the definition set and the
+    // node layer cannot disagree (D3). Pass 2 then parses with the complete set, so a
+    // reference used before its definition still resolves.
+    let empty: HashSet<String> = HashSet::new();
+    let probe = BlockParser {
+        text,
+        bytes: text.as_bytes(),
+        defs: &empty,
+        collect_only: true,
+    };
+    let probe_blocks = probe.parse_blocks(&lines, 0, true);
     let mut defs = HashSet::new();
     let mut def_lines = Vec::new();
-    for l in &lines {
-        if let Some(label) = link_ref_label(&text[l.start..l.end]) {
-            defs.insert(label);
-            def_lines.push(l.start..l.next.min(text.len()));
-        }
-    }
+    collect_defs(text, &probe_blocks, &mut defs, &mut def_lines);
     let parser = BlockParser {
         text,
         bytes: text.as_bytes(),
         defs: &defs,
+        collect_only: false,
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
     root.children = parser.parse_blocks(&lines, 0, true);
     (root, defs, def_lines)
+}
+
+/// Collect definition labels (and their full line ranges, for the incremental bail-outs in
+/// `tree.rs`) from every `LinkReferenceDefinition` node in a probe tree.
+fn collect_defs(
+    text: &str,
+    nodes: &[TNode],
+    defs: &mut HashSet<String>,
+    def_lines: &mut Vec<ByteRange>,
+) {
+    for n in nodes {
+        if n.kind == NodeKind::LinkReferenceDefinition
+            && let Some(label) = link_ref_label(&text[n.range.clone()])
+        {
+            defs.insert(label);
+            let start = text[..n.range.start]
+                .rfind('\n')
+                .map(|p| p + 1)
+                .unwrap_or(0);
+            let end = text[n.range.start..]
+                .find('\n')
+                .map(|p| n.range.start + p + 1)
+                .unwrap_or(text.len())
+                .min(text.len());
+            def_lines.push(start..end);
+        }
+        collect_defs(text, &n.children, defs, def_lines);
+    }
 }
 
 /// Parse one slice of a document as a run of top-level blocks, resolving reference links against
@@ -124,6 +165,7 @@ pub(crate) fn parse_region(text: &str, _options: &ParseOptions, defs: &HashSet<S
         text,
         bytes: text.as_bytes(),
         defs,
+        collect_only: false,
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
     root.children = parser.parse_blocks(&lines, 0, true);
@@ -220,6 +262,9 @@ impl BlockParser<'_> {
     }
 
     fn inline(&self, segs: &[(usize, usize)]) -> Vec<TNode> {
+        if self.collect_only {
+            return Vec::new();
+        }
         inline::parse_segments(self.text, segs, self.defs)
     }
 

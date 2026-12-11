@@ -2147,14 +2147,24 @@ pub(crate) struct TableRegion {
 
 /// Detect GFM table regions in `content` (W4c). A region is a row line (trimmed
 /// text starts with `|`) immediately followed by a separator row
-/// (`| --- | :--: |`), then any further row lines. Returns regions in order.
+/// (`| --- | :--: |`) with the same number of cells as the header, then any further
+/// row lines. Tables inside fenced code blocks are not regions. Returns regions in order.
 pub(crate) fn table_regions(content: &str) -> Vec<TableRegion> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
     let mut i = 0;
+    // Fences are tracked exactly as `property_regions` tracks them: a line whose trimmed
+    // start is ``` toggles the fence, and no table is recognised inside one.
+    let mut in_fence = false;
     while i + 1 < lines.len() {
-        if is_table_row(lines[i])
-            && let Some(aligns) = separator_aligns(lines[i + 1])
+        if lines[i].trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            i += 1;
+            continue;
+        }
+        if !in_fence
+            && is_table_row(lines[i])
+            && let Some(aligns) = separator_for(lines[i], lines[i + 1])
         {
             let start = i;
             let mut end = i + 2; // header + separator
@@ -2165,7 +2175,7 @@ pub(crate) fn table_regions(content: &str) -> Vec<TableRegion> {
             // shows up as `---` cells.
             while end < lines.len()
                 && is_table_row(lines[end])
-                && separator_aligns(lines.get(end + 1).copied().unwrap_or("")).is_none()
+                && separator_for(lines[end], lines.get(end + 1).copied().unwrap_or("")).is_none()
             {
                 end += 1;
             }
@@ -2394,6 +2404,14 @@ pub(crate) fn table_cell_ranges(line: &str) -> Vec<Range<usize>> {
         seg += piece.len() + 1; // + the `|`
     }
     out
+}
+
+/// The separator for `header`: `sep` must be a separator row whose cell count equals the
+/// header's (the same rule the syntax tier applies), else `None` — a mismatched delimiter
+/// row is not a table.
+fn separator_for(header: &str, sep: &str) -> Option<Vec<Align>> {
+    let aligns = separator_aligns(sep)?;
+    (aligns.len() == table_cells(header).len()).then_some(aligns)
 }
 
 /// If `line` is a table separator row (every cell is dashes with optional
@@ -2885,6 +2903,28 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].lines, 0..3);
         assert_eq!(r[1].lines, 3..6);
+    }
+
+    #[test]
+    fn fenced_table_is_not_a_region() {
+        // A table shape inside a ``` fence is code, not a table (fences tracked exactly as
+        // `property_regions` tracks them); a table after the closing fence still is one.
+        assert!(table_regions("```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```").is_empty());
+        let r = table_regions("```rust\n| A |\n| --- |\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].lines, 4..7);
+        assert_eq!(r[0].aligns.len(), 2);
+    }
+
+    #[test]
+    fn table_header_and_separator_cell_counts_must_match() {
+        // Delimiter cell count must equal the header cell count, or it is not a table.
+        assert!(table_regions("| A | B |\n| --- |\n| 1 | 2 |").is_empty());
+        assert!(table_regions("| A |\n| --- | --- |\n| 1 |").is_empty());
+        // A matched pair still is a table.
+        let r = table_regions("| A | B |\n| --- | --- |\n| 1 | 2 |");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].aligns.len(), 2);
     }
 
     #[test]

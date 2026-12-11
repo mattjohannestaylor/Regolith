@@ -164,31 +164,67 @@ fn is_id_char(c: char) -> bool {
 }
 
 /// Parse a task line and locate its metadata tokens.
+///
+/// The grammar is the one canonical task grammar shared with the index and the editor: an
+/// optional run of blockquote prefixes (`>`, each optionally followed by white space), a marker
+/// (`-`, `*`, `+`, or digits with a `.` or `)` delimiter), any run of white space (spaces or
+/// tabs), `[c]`, then end-of-line or a run of white space. Leading indentation and quote
+/// prefixes are recorded in `indent` (bytes before the marker), never a validity rule: the
+/// index extracts rows from raw lines (it strips quote prefixes only for its own test, the row
+/// keeps the raw line), and the editor renders quoted checkboxes, so both must parse here or
+/// `tasks_from_rows` silently drops them. Every span is measured from the actual bytes; no
+/// writer may assume a one-space form.
 fn analyze(line: &str) -> Option<Analysis> {
-    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let rest = &line[indent..];
-    let marker_len = if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
-        2
+    let bytes = line.as_bytes();
+    let mut pos = 0;
+    loop {
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        if pos < bytes.len() && bytes[pos] == b'>' {
+            pos += 1;
+            continue;
+        }
+        break;
+    }
+    let indent = pos;
+    let rest = &line[pos..];
+    let after_marker = if matches!(rest.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
+        pos + 1
     } else {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 && rest[digits..].starts_with(". ") {
-            digits + 2
+        if digits > 0 && matches!(rest.as_bytes().get(digits), Some(b'.' | b')')) {
+            pos + digits + 1
         } else {
             return None;
         }
     };
-    let after_marker = indent + marker_len;
-    let mut chars = line[after_marker..].chars();
-    if chars.next() != Some('[') {
+    // Any run of white space after the marker (at least one character), then `[c]`.
+    let mut after = after_marker;
+    if after >= bytes.len() || !matches!(bytes[after], b' ' | b'\t') {
         return None;
     }
-    let status = chars.next()?;
-    if chars.next() != Some(']') || chars.next() != Some(' ') {
+    while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+        after += 1;
+    }
+    if bytes.get(after) != Some(&b'[') {
         return None;
     }
-    let status_start = after_marker + 1;
-    let status_range = status_start..status_start + status.len_utf8();
-    let body_start = status_range.end + 2;
+    let status_start = after + 1;
+    let status = line[status_start..].chars().next()?;
+    let close = status_start + status.len_utf8();
+    if bytes.get(close) != Some(&b']') {
+        return None;
+    }
+    let status_range = status_start..close;
+    // End-of-line after `]`, or any run of white space; the body starts after the run.
+    let mut body_start = close + 1;
+    if body_start < bytes.len() && !matches!(bytes[body_start], b' ' | b'\t') {
+        return None;
+    }
+    while body_start < bytes.len() && matches!(bytes[body_start], b' ' | b'\t') {
+        body_start += 1;
+    }
     let body = &line[body_start..];
 
     let mut task = Task {
@@ -457,6 +493,11 @@ fn render_slot(writer_inline: bool, key: Option<&str>, change: &MetadataChange) 
         } else {
             format!("{REPEAT} {text}")
         }),
+        MetadataChange::Id(Some(id)) => Some(if writer_inline {
+            format!("[{}:: {id}]", key.unwrap_or("id"))
+        } else {
+            format!("{ID} {id}")
+        }),
         _ => None,
     }
 }
@@ -466,16 +507,19 @@ fn slot_of(change: &MetadataChange) -> Slot {
         MetadataChange::Date(f, _) => Slot::Date(*f),
         MetadataChange::Priority(_) => Slot::Priority,
         MetadataChange::Recurrence(_) => Slot::Recurrence,
+        MetadataChange::Id(_) => Slot::Id,
     }
 }
 
-/// Remove a span and one adjoining space.
+/// Remove a span and one adjoining white-space character (a space or a tab, before the span
+/// when there is one, otherwise after it).
 fn remove_span(line: &str, range: &Range<usize>) -> String {
     let mut start = range.start;
     let mut end = range.end;
-    if line[..start].ends_with(' ') {
+    let bytes = line.as_bytes();
+    if start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
         start -= 1;
-    } else if line[end..].starts_with(' ') {
+    } else if end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
         end += 1;
     }
     format!("{}{}", &line[..start], &line[end..])
@@ -494,6 +538,7 @@ pub(crate) fn set_meta(
         MetadataChange::Date(_, None)
             | MetadataChange::Priority(None)
             | MetadataChange::Recurrence(None)
+            | MetadataChange::Id(None)
     );
     match (existing, removal) {
         (Some(span), true) => Ok(remove_span(line, &span.range)),
@@ -598,6 +643,18 @@ fn next_occurrence_line(
         &MetadataChange::Date(DateField::Done, None),
         options.writer,
     )?;
+    // Nor is it the completed occurrence: it must not claim the same 🆔 id (the completed line
+    // above keeps it, so stripping the spawn loses nothing and two live lines never claim one
+    // id). A created date it carries is refreshed to the toggle day, as `quick_add` stamps a
+    // line written today; a line with no created date gains none.
+    out = set_meta(&out, &MetadataChange::Id(None), options.writer)?;
+    if task.created.is_some() {
+        out = set_meta(
+            &out,
+            &MetadataChange::Date(DateField::Created, Some(today)),
+            options.writer,
+        )?;
+    }
     Ok(Some(out))
 }
 

@@ -126,6 +126,11 @@ pub enum Filter {
 }
 
 /// A parsed query.
+///
+/// The default (empty) query — no terms, no filters — matches every document. That is
+/// load-bearing, not an accident: filter-only searches (`tag:x`), negation-only searches
+/// (`-term`) and the switcher's empty input all start from all documents and narrow from
+/// there, so empty must mean "everything" for those forms to work at all.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     /// Words and phrases, in order.

@@ -306,11 +306,36 @@ impl Service {
 
         let region = text.slice(start..end);
         // A new definition line inside the span would change the document's definitions.
+        // An edited fence line can also change them: definitions are only the lines block
+        // parse recognises, so opening or closing a fence reclassifies the
+        // definition-looking lines after it — bail when a recorded definition sits at or
+        // after the edit (the span scan above covers definition-looking lines inside the
+        // span, including ones a removed fence used to hide).
+        let edit_range = delta_info.range.start..delta_info.range.start + delta_info.new_len;
+        let mut fence_changed = false;
+        let mut offset = start;
         for line in region.split_inclusive('\n') {
             let body = line.trim_end_matches(['\n', '\r']);
             if crate::blocks::link_ref_label(body).is_some() {
                 return None;
             }
+            let t = body.trim_start();
+            if (t.starts_with("```") || t.starts_with("~~~"))
+                && offset < edit_range.end
+                && edit_range.start < offset + line.len()
+            {
+                fence_changed = true;
+            }
+            offset += line.len();
+        }
+        if fence_changed
+            && self
+                .snapshot
+                .def_lines
+                .iter()
+                .any(|r| r.start >= delta_info.range.start)
+        {
+            return None;
         }
         let mut region_nodes = Vec::new();
         flatten_into(

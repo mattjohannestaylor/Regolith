@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::contract::{Attrs, ByteRange, NodeKind, WikiTarget};
 use crate::tree::TNode;
@@ -50,9 +51,20 @@ pub(crate) fn parse_segments(
         ends,
         defs,
         memo: RefCell::new(HashMap::new()),
+        find_fail: RefCell::new(HashMap::new()),
+        math_fail: RefCell::new(HashMap::new()),
+        delim_fail: RefCell::new(HashMap::new()),
+        code_runs: RefCell::new(HashMap::new()),
+        brackets: RefCell::new(HashMap::new()),
     };
     ctx.parse(0, buf.len(), 0)
 }
+
+/// Maximal backtick runs of one limit, shared behind `Rc` (see `code_runs`).
+type CodeRuns = Rc<Vec<(usize, usize)>>;
+
+/// One seeded bracket scan: `(matched open -> close, proven-unmatched opens)`.
+type BracketSeed = Rc<(HashMap<usize, usize>, HashSet<usize>)>;
 
 struct Inline<'a> {
     buf: &'a str,
@@ -61,7 +73,25 @@ struct Inline<'a> {
     ends: Vec<usize>,
     defs: &'a HashSet<String>,
     /// Result of `find_delim` by `(position, limit)`: marker length and closer position.
-    memo: RefCell<HashMap<(usize, usize), DelimMemo>>,
+    memo: RefCell<HashMap<(usize, usize), (DelimMemo, bool)>>,
+    /// `(needle, limit) -> from`: a plain substring search (`%%`, `$$`, `-->`) proven absent
+    /// in `[from, limit)`, so the same search from any later start with the same limit is
+    /// answered without rescanning. Exact for substring finds.
+    find_fail: RefCell<HashMap<(&'static str, usize), usize>>,
+    /// `limit -> from`: the single-`$` math scan found no closer in `[from, limit)` and met
+    /// no backslash there, so candidate evaluation is start-independent and a later start
+    /// with the same limit fails the same way.
+    math_fail: RefCell<HashMap<usize, usize>>,
+    /// `(char, marker, limit) -> from`: a depth-0 `find_closer` scan from `from` accepted no
+    /// run and skipped no nested pair, so a later opener with the same char, marker and limit
+    /// cannot close either (closer acceptance is intrinsic to the closer run).
+    delim_fail: RefCell<HashMap<(u8, usize, usize), usize>>,
+    /// Maximal backtick runs in `[0, limit)`, computed once per limit and listed for every
+    /// `code_span` with that limit (the runs a direct scan from any run start would meet).
+    code_runs: RefCell<HashMap<usize, CodeRuns>>,
+    /// Per `(limit, skip_code)`: the matches and the proven-unmatched opens of the first
+    /// bracket scan seeded for that limit (see `bracket_close`).
+    brackets: RefCell<HashMap<(usize, bool), BracketSeed>>,
 }
 
 /// The pieces of a link that depend on how it is written.
@@ -197,6 +227,129 @@ impl Inline<'_> {
         }
     }
 
+    /// Whether a search for `needle` from `from` to `hi` is already proven absent.
+    fn proven_absent(&self, needle: &'static str, from: usize, hi: usize) -> bool {
+        self.find_fail
+            .borrow()
+            .get(&(needle, hi))
+            .is_some_and(|&f| from >= f)
+    }
+
+    fn note_absent(&self, needle: &'static str, from: usize, hi: usize) {
+        let mut m = self.find_fail.borrow_mut();
+        let e = m.entry((needle, hi)).or_insert(from);
+        if from < *e {
+            *e = from;
+        }
+    }
+
+    /// The maximal backtick runs `(start, length)` in `[0, hi)`, computed once per `hi`.
+    fn backtick_runs(&self, hi: usize) -> Rc<Vec<(usize, usize)>> {
+        if let Some(r) = self.code_runs.borrow().get(&hi) {
+            return r.clone();
+        }
+        let b = self.b;
+        let mut runs = Vec::new();
+        let mut j = 0;
+        while j < hi {
+            if b[j] == b'`' {
+                let s = j;
+                while j < hi && b[j] == b'`' {
+                    j += 1;
+                }
+                runs.push((s, j - s));
+            } else {
+                j += 1;
+            }
+        }
+        let rc = Rc::new(runs);
+        self.code_runs.borrow_mut().insert(hi, rc.clone());
+        rc
+    }
+
+    /// The matching `]` for the `[` at `open` within `hi` without a fresh nesting scan per
+    /// `[` attempt. The first scan for a `(hi, skip_code)` pair seeds the cache: it is the
+    /// direct scan the caller would run anyway, recorded as a stack pass from its own
+    /// opener — every opener it matched, and every opener still on its stack at `hi`
+    /// (proven unmatched: from any later opener the nesting depth stays above zero, the
+    /// same counting the direct scan does). `skip_code` selects the link scan's skipping
+    /// (code spans are jumped over) over the caret scan's (they are not).
+    ///
+    /// Returns `Some(Some(close))` for a match, `Some(None)` for a proven non-match, and
+    /// `None` when the seed scan never covered `open` (it sits before the seed opener, or a
+    /// code span/escape in the seed scan jumped over it — alignment there is the seed
+    /// scan's, not this opener's): the caller then runs its direct scan, exactly as before.
+    fn bracket_close(&self, open: usize, hi: usize, skip_code: bool) -> Option<Option<usize>> {
+        // Clone the cached Rc out from under the borrow first: the seed scan and the
+        // insert below must not run while a shared borrow of the same cell is live.
+        let existing = self.brackets.borrow().get(&(hi, skip_code)).cloned();
+        let seeded = if let Some(m) = existing {
+            m
+        } else {
+            let (matches, unmatched) = self.bracket_stack_scan(open, hi, skip_code);
+            let rc = Rc::new((matches, unmatched));
+            self.brackets
+                .borrow_mut()
+                .insert((hi, skip_code), rc.clone());
+            rc
+        };
+        let (matches, unmatched) = &*seeded;
+        if let Some(&c) = matches.get(&open) {
+            Some(Some(c))
+        } else if unmatched.contains(&open) {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
+    /// The stack pass behind `bracket_close`'s seed: from `open` (pushed first) to `hi`,
+    /// with the direct scans' escape and code-span skipping. Returns the match map and the
+    /// opens left on the stack.
+    fn bracket_stack_scan(
+        &self,
+        open: usize,
+        hi: usize,
+        skip_code: bool,
+    ) -> (HashMap<usize, usize>, HashSet<usize>) {
+        let b = self.b;
+        let mut matches: HashMap<usize, usize> = HashMap::new();
+        let mut stack: Vec<usize> = vec![open];
+        let mut j = open + 1;
+        while j < hi {
+            match b[j] {
+                b'\\' => {
+                    j += 2;
+                    continue;
+                }
+                b'`' if skip_code => {
+                    if let Some((_, n)) = self.code_span(j, hi) {
+                        j = n;
+                    } else {
+                        while j < hi && b[j] == b'`' {
+                            j += 1;
+                        }
+                    }
+                    continue;
+                }
+                b'[' => {
+                    stack.push(j);
+                    j += 1;
+                }
+                b']' => {
+                    if let Some(o) = stack.pop() {
+                        matches.insert(o, j);
+                    }
+                    j += 1;
+                }
+                _ => {
+                    j += 1;
+                }
+            }
+        }
+        (matches, stack.into_iter().collect())
+    }
+
     // ---- escapes, code, comments, math ----------------------------------------------------
 
     fn escape(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
@@ -217,6 +370,40 @@ impl Inline<'_> {
     }
 
     fn code_span(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
+        // A start inside a backtick run (reachable only when an escape skip lands there)
+        // keeps the direct scan; a run start is answered from the shared run list: the
+        // direct scan meets exactly those maximal runs in order and takes the first of
+        // equal length. Without this every unmatched backtick rescanned to `hi`.
+        if i > 0 && self.b[i - 1] == b'`' {
+            return self.code_span_direct(i, hi);
+        }
+        let b = self.b;
+        let mut n = 0;
+        while i + n < hi && b[i + n] == b'`' {
+            n += 1;
+        }
+        if n == 0 {
+            return None;
+        }
+        let runs = self.backtick_runs(hi);
+        let first = runs.partition_point(|&(s, _)| s < i + n);
+        for &(s, m) in &runs[first..] {
+            if m == n {
+                return Some((self.code_node(i, n, s, m), s + m));
+            }
+        }
+        None
+    }
+
+    fn code_node(&self, i: usize, n: usize, j: usize, m: usize) -> TNode {
+        let mut node = TNode::new(NodeKind::InlineCode, self.r(i, j + m));
+        node.open = vec![self.r(i, i + n)];
+        node.close = vec![self.r(j, j + m)];
+        node.content = self.r(i + n, j);
+        node
+    }
+
+    fn code_span_direct(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
         let b = self.b;
         let mut n = 0;
         while i + n < hi && b[i + n] == b'`' {
@@ -230,11 +417,7 @@ impl Inline<'_> {
                     m += 1;
                 }
                 if m == n {
-                    let mut node = TNode::new(NodeKind::InlineCode, self.r(i, j + m));
-                    node.open = vec![self.r(i, i + n)];
-                    node.close = vec![self.r(j, j + m)];
-                    node.content = self.r(i + n, j);
-                    return Some((node, j + m));
+                    return Some((self.code_node(i, n, j, m), j + m));
                 }
                 j += m;
             } else {
@@ -248,7 +431,16 @@ impl Inline<'_> {
         if !(i + 1 < hi && self.b[i + 1] == b'%') {
             return None;
         }
-        let p = self.buf[i + 2..hi].find("%%")?;
+        if self.proven_absent("%%", i + 2, hi) {
+            return None;
+        }
+        let p = match self.buf[i + 2..hi].find("%%") {
+            Some(p) => p,
+            None => {
+                self.note_absent("%%", i + 2, hi);
+                return None;
+            }
+        };
         let close = i + 2 + p;
         let mut node = TNode::new(NodeKind::Comment, self.r(i, close + 2));
         node.open = vec![self.r(i, i + 2)];
@@ -260,7 +452,16 @@ impl Inline<'_> {
     fn math(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
         let b = self.b;
         if i + 1 < hi && b[i + 1] == b'$' {
-            let p = self.buf[i + 2..hi].find("$$")?;
+            if self.proven_absent("$$", i + 2, hi) {
+                return None;
+            }
+            let p = match self.buf[i + 2..hi].find("$$") {
+                Some(p) => p,
+                None => {
+                    self.note_absent("$$", i + 2, hi);
+                    return None;
+                }
+            };
             let close = i + 2 + p;
             if close == i + 2 {
                 return None;
@@ -278,10 +479,15 @@ impl Inline<'_> {
         if next.is_whitespace() {
             return None;
         }
+        if self.math_fail.borrow().get(&hi).is_some_and(|&f| i >= f) {
+            return None;
+        }
         let mut j = i + 1;
+        let mut saw_escape = false;
         while j < hi {
             match b[j] {
                 b'\\' => {
+                    saw_escape = true;
                     j += 2;
                     continue;
                 }
@@ -299,6 +505,15 @@ impl Inline<'_> {
                 _ => {}
             }
             j += 1;
+        }
+        if !saw_escape {
+            // No backslash was met, so every position was visited and candidate evaluation
+            // was start-independent: no later opener with this limit can close either.
+            let mut m = self.math_fail.borrow_mut();
+            let e = m.entry(hi).or_insert(i);
+            if i < *e {
+                *e = i;
+            }
         }
         None
     }
@@ -335,10 +550,27 @@ impl Inline<'_> {
         if start > hi {
             return None;
         }
-        let p = self.buf[start..hi].find("]]")?;
-        let close = start + p;
-        let content = &self.buf[start..close];
-        if content.is_empty() || content.contains('\n') || content.contains("[[") {
+        // One bounded scan for the first of `]]`, `[[` or a line break: the old code found
+        // `]]` and then rejected when the content held a break or an opener, which rescanned
+        // to `hi` at every `[[` with no close. The first terminator decides identically, and
+        // each attempt stops at its own segment's end.
+        let b = self.b;
+        let mut j = start;
+        let mut close: Option<usize> = None;
+        while j < hi {
+            match b[j] {
+                b'\n' => return None,
+                b']' if j + 1 < hi && b[j + 1] == b']' => {
+                    close = Some(j);
+                    break;
+                }
+                b'[' if j + 1 < hi && b[j + 1] == b'[' => return None,
+                _ => {}
+            }
+            j += 1;
+        }
+        let close = close?;
+        if close == start {
             return None;
         }
         let kind = if embed {
@@ -404,28 +636,13 @@ impl Inline<'_> {
     fn caret(&self, i: usize, hi: usize, depth: usize) -> Option<(TNode, usize)> {
         let b = self.b;
         if i + 1 < hi && b[i + 1] == b'[' {
-            let mut nest = 1usize;
-            let mut j = i + 2;
-            let mut close: Option<usize> = None;
-            while j < hi {
-                match b[j] {
-                    b'\\' => {
-                        j += 2;
-                        continue;
-                    }
-                    b'[' => nest += 1,
-                    b']' => {
-                        nest -= 1;
-                        if nest == 0 {
-                            close = Some(j);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-            let close = close?;
+            // The `[` at `i + 1` matched from the seeded stack pass (the caret scan does not
+            // skip code spans); an opener the seed scan never covered keeps the direct scan.
+            let close = match self.bracket_close(i + 1, hi, false) {
+                Some(Some(c)) => c,
+                Some(None) => return None,
+                None => self.bracket_scan_direct(i + 2, hi, false)?,
+            };
             let mut node = TNode::new(NodeKind::InlineFootnote, self.r(i, close + 1));
             node.open = vec![self.r(i, i + 2)];
             node.close = vec![self.r(close, close + 1)];
@@ -573,23 +790,20 @@ impl Inline<'_> {
         n
     }
 
-    fn link(&self, i: usize, hi: usize, depth: usize, image: bool) -> Option<(TNode, usize)> {
+    /// The direct nesting scan both bracket searches fall back to: from `from` (just after an
+    /// opening `[`) with nesting 1, escapes skipped, and code spans jumped over when
+    /// `skip_code` — the scan the stack pass in `bracket_close` reproduces per limit.
+    fn bracket_scan_direct(&self, from: usize, hi: usize, skip_code: bool) -> Option<usize> {
         let b = self.b;
-        let open = if image { 2 } else { 1 };
-        let ts = i + open;
-        if ts > hi {
-            return None;
-        }
         let mut nest = 1usize;
-        let mut j = ts;
-        let mut close: Option<usize> = None;
+        let mut j = from;
         while j < hi {
             match b[j] {
                 b'\\' => {
                     j += 2;
                     continue;
                 }
-                b'`' => {
+                b'`' if skip_code => {
                     if let Some((_, n)) = self.code_span(j, hi) {
                         j = n;
                     } else {
@@ -605,15 +819,30 @@ impl Inline<'_> {
                 b']' => {
                     nest -= 1;
                     if nest == 0 {
-                        close = Some(j);
-                        break;
+                        return Some(j);
                     }
                 }
                 _ => {}
             }
             j += 1;
         }
-        let close = close?;
+        None
+    }
+
+    fn link(&self, i: usize, hi: usize, depth: usize, image: bool) -> Option<(TNode, usize)> {
+        let b = self.b;
+        let open = if image { 2 } else { 1 };
+        let ts = i + open;
+        if ts > hi {
+            return None;
+        }
+        // The `[` at `ts - 1` matched from the seeded stack pass (link scans skip code spans
+        // whole); an opener the seed scan never covered keeps the direct nesting scan.
+        let close = match self.bracket_close(ts - 1, hi, true) {
+            Some(Some(c)) => c,
+            Some(None) => return None,
+            None => self.bracket_scan_direct(ts, hi, true)?,
+        };
         let after = close + 1;
         if after < hi
             && b[after] == b'('
@@ -682,15 +911,28 @@ impl Inline<'_> {
 
     /// For a delimiter run at `i`: the marker length and the position of the matching closer.
     fn find_delim(&self, i: usize, hi: usize) -> Option<(usize, usize)> {
+        self.find_delim_depth(i, hi, 0).0
+    }
+
+    /// `find_delim` at a skip-nesting `depth`, with whether the search was complete (not
+    /// truncated by the depth cap). The mutual recursion with `find_delim` was unbounded —
+    /// one frame pair per skipped nested delimiter — so nesting past `MAX_INLINE_DEPTH`
+    /// (the same cap `parse` applies to emphasis children) stops recursing and treats the
+    /// run as unskippable. Results are memoised by `(i, hi)` as computed, capped or not:
+    /// within the capped semantics every later search for the same opener agrees.
+    fn find_delim_depth(&self, i: usize, hi: usize, depth: usize) -> (DelimMemo, bool) {
         if let Some(v) = self.memo.borrow().get(&(i, hi)) {
             return *v;
         }
-        let v = self.find_delim_uncached(i, hi);
+        if depth > MAX_INLINE_DEPTH {
+            return (None, false);
+        }
+        let v = self.find_delim_uncached(i, hi, depth);
         self.memo.borrow_mut().insert((i, hi), v);
         v
     }
 
-    fn find_delim_uncached(&self, i: usize, hi: usize) -> Option<(usize, usize)> {
+    fn find_delim_uncached(&self, i: usize, hi: usize, depth: usize) -> (DelimMemo, bool) {
         let b = self.b;
         let c = b[i];
         let mut n = 0;
@@ -715,6 +957,7 @@ impl Inline<'_> {
                 }
             }
         };
+        let mut whole = true;
         for m in markers {
             let p = i + m;
             if p >= hi {
@@ -732,15 +975,43 @@ impl Inline<'_> {
             {
                 continue;
             }
-            if let Some(closer) = self.find_closer(hi, c, m, p) {
-                return Some((m, closer));
+            let (closer, complete) = self.find_closer(hi, c, m, p, depth);
+            if !complete {
+                whole = false;
+            }
+            if let Some(closer) = closer {
+                return (Some((m, closer)), whole);
             }
         }
-        None
+        (None, whole)
     }
 
-    fn find_closer(&self, hi: usize, c: u8, m: usize, p: usize) -> Option<usize> {
+    /// Scan from `p` for an accepting closer run, skipping nested pairs found by
+    /// `find_delim_depth` at `depth + 1` (past the cap, runs are not skipped). Returns the
+    /// closer position and whether the search was complete. At depth 0 a scan that accepted
+    /// nothing and skipped nothing is memoised in `delim_fail`: closer acceptance is
+    /// intrinsic to the closer run, so a later opener with the same char, marker and limit
+    /// reuses it instead of rescanning to `hi`.
+    fn find_closer(
+        &self,
+        hi: usize,
+        c: u8,
+        m: usize,
+        p: usize,
+        depth: usize,
+    ) -> (Option<usize>, bool) {
+        if depth == 0
+            && self
+                .delim_fail
+                .borrow()
+                .get(&(c, m, hi))
+                .is_some_and(|&f| p >= f)
+        {
+            return (None, true);
+        }
         let b = self.b;
+        let mut complete = true;
+        let mut skipped = false;
         let mut j = p;
         while j < hi {
             let cj = b[j];
@@ -763,10 +1034,19 @@ impl Inline<'_> {
                         true
                     };
                     if !prev_ws && next_ok {
-                        return Some(j);
+                        return (Some(j), complete);
                     }
                 }
-                if let Some((m2, closer2)) = self.find_delim(j, hi) {
+                let (found, found_complete) = if depth + 1 > MAX_INLINE_DEPTH {
+                    (None, false)
+                } else {
+                    self.find_delim_depth(j, hi, depth + 1)
+                };
+                if !found_complete {
+                    complete = false;
+                }
+                if let Some((m2, closer2)) = found {
+                    skipped = true;
                     j = closer2 + m2;
                     continue;
                 }
@@ -779,7 +1059,14 @@ impl Inline<'_> {
             }
             j += char_len(cj);
         }
-        None
+        if depth == 0 && !skipped {
+            let mut fails = self.delim_fail.borrow_mut();
+            let e = fails.entry((c, m, hi)).or_insert(p);
+            if p < *e {
+                *e = p;
+            }
+        }
+        (None, complete)
     }
 
     /// If a construct that hides its content starts at `j`, the position after it.
@@ -853,16 +1140,39 @@ impl Inline<'_> {
         }
         let rest = &self.buf[i + 1..hi];
         if let Some(after) = rest.strip_prefix("!--") {
-            let p = after.find("-->")?;
+            if self.proven_absent("-->", i + 4, hi) {
+                return None;
+            }
+            let p = match after.find("-->") {
+                Some(p) => p,
+                None => {
+                    self.note_absent("-->", i + 4, hi);
+                    return None;
+                }
+            };
             let end = i + 1 + 3 + p + 3;
             return Some((TNode::new(NodeKind::InlineHtml, self.r(i, end)), end));
         }
-        let gt = rest.find('>')?;
-        let inner = &rest[..gt];
-        if inner.contains('<') || inner.contains('\n') {
-            return None;
+        // Bounded by the next `<`: scan for the first of `>`, `<`, `\n`. Acceptance is
+        // unchanged (a `<` or break before the `>` rejected the construct), but an attempt
+        // now stops at its segment's end instead of scanning on to `hi`.
+        let b = self.b;
+        let mut j = i + 1;
+        let mut gt: Option<usize> = None;
+        while j < hi {
+            match b[j] {
+                b'>' => {
+                    gt = Some(j);
+                    break;
+                }
+                b'<' | b'\n' => return None,
+                _ => {}
+            }
+            j += 1;
         }
-        let end = i + 1 + gt + 1;
+        let gt = gt?;
+        let inner = &self.buf[i + 1..gt];
+        let end = gt + 1;
         if is_autolink_inner(inner) {
             let mut node = TNode::new(NodeKind::Autolink, self.r(i, end));
             node.open = vec![self.r(i, i + 1)];
@@ -921,7 +1231,12 @@ impl Inline<'_> {
 
     fn entity(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
         let rest = &self.buf[i + 1..hi];
-        let semi = rest.find(';')?;
+        // Bound the `;` search to the 33 bytes that can pass the `semi > 32` reject below —
+        // the same shape as the sanitize decoder's bounded search (`decode_one`): a text of
+        // nothing but `&` with no `;` anywhere is otherwise rescanned at every `&`. A `;`
+        // beyond the window is rejected either way, so acceptance is unchanged.
+        let window = &rest.as_bytes()[..rest.len().min(33)];
+        let semi = window.iter().position(|&b| b == b';')?;
         if semi == 0 || semi > 32 {
             return None;
         }

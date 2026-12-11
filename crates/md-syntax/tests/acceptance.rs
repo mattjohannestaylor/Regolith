@@ -555,6 +555,133 @@ fn req_md_14_contained_constructs_are_not_recognized_by_the_scanner() {
     assert!(s.block_ids.is_empty(), "block ids: {:?}", s.block_ids);
 }
 
+#[test]
+fn req_md_15_only_block_recognized_definitions_define_labels() {
+    // A definition-looking line inside a fence, frontmatter, an indented code block or an HTML
+    // block is consumed by that construct: it is not a LinkReferenceDefinition node and must
+    // not define the label document-wide.
+    for (label, text) in [
+        ("fenced", "[a][x]\n\n```\n[x]: /url\n```\n"),
+        ("frontmatter", "---\n[x]: /url\n---\n[a][x]\n"),
+        ("indented code", "[a][x]\n\n    [x]: /url\n"),
+        ("html block", "<div>\n[x]: /url\n</div>\n\n[a][x]\n"),
+    ] {
+        let t = tree(text);
+        assert!(
+            nodes_of(t.as_ref(), NodeKind::LinkReferenceDefinition).is_empty(),
+            "{label}: no definition node"
+        );
+        assert!(
+            nodes_of(t.as_ref(), NodeKind::Link).is_empty(),
+            "{label}: the reference must not resolve"
+        );
+    }
+    // A real definition after its use still resolves (forward reference), and is a node.
+    let text = "[a][x]\n\n[x]: /url\n";
+    let t = tree(text);
+    assert_eq!(
+        nodes_of(t.as_ref(), NodeKind::LinkReferenceDefinition).len(),
+        1,
+        "the definition is a node"
+    );
+    let l = only(t.as_ref(), NodeKind::Link);
+    match &l.attrs {
+        Attrs::Link {
+            reference: Some(r), ..
+        } => assert_eq!(slice(text, r), "x"),
+        other => panic!("expected a reference link, got {other:?}"),
+    }
+    // A real definition before its use resolves too.
+    let t = tree("[x]: /url\n\n[a][x]\n");
+    assert_eq!(nodes_of(t.as_ref(), NodeKind::Link).len(), 1);
+}
+
+#[test]
+fn req_md_16_pathological_inline_inputs_parse_to_the_same_nodes() {
+    // Crafted inputs that used to rescan to the end of the segment at every attempt
+    // (O(n²)) or recurse without a depth bound. Semantics are unchanged: the same nodes
+    // come out as before — failed constructs stay plain text, and long *valid* constructs
+    // below still parse (no length window rejects them).
+    let no_entity = format!("{}tail", "&".repeat(4000));
+    assert!(
+        nodes_of(tree(&no_entity).as_ref(), NodeKind::Entity).is_empty(),
+        "&-run with no ; is plain text"
+    );
+    let no_close_bracket = format!("{}x", "[".repeat(3000));
+    assert!(
+        nodes_of(tree(&no_close_bracket).as_ref(), NodeKind::Link).is_empty(),
+        "unclosed brackets are plain text"
+    );
+    let no_wiki_close = "[[".repeat(1500);
+    assert!(
+        nodes_of(tree(&no_wiki_close).as_ref(), NodeKind::Wikilink).is_empty(),
+        "unclosed wikilinks are plain text"
+    );
+    let no_caret_close = format!("{}x", "^[".repeat(1500));
+    assert!(
+        nodes_of(tree(&no_caret_close).as_ref(), NodeKind::InlineFootnote).is_empty(),
+        "unclosed inline footnotes are plain text"
+    );
+    let unmatched_ticks = format!("``{} `", "a".repeat(3000));
+    assert!(
+        nodes_of(tree(&unmatched_ticks).as_ref(), NodeKind::InlineCode).is_empty(),
+        "a backtick run with no equal-length closer is plain text"
+    );
+    let no_comment_close = format!("%%{}", "a".repeat(3000));
+    assert!(
+        nodes_of(tree(&no_comment_close).as_ref(), NodeKind::Comment).is_empty(),
+        "an unclosed %% comment is plain text"
+    );
+    let no_math_close = format!("$${}$5", "a".repeat(3000));
+    assert!(
+        nodes_of(tree(&no_math_close).as_ref(), NodeKind::InlineMath).is_empty(),
+        "unclosed $$ math is plain text"
+    );
+    let no_angle_close = format!("{}tail", "<".repeat(3000));
+    let t = tree(&no_angle_close);
+    assert!(
+        nodes_of(t.as_ref(), NodeKind::Autolink).is_empty()
+            && nodes_of(t.as_ref(), NodeKind::InlineHtml).is_empty(),
+        "<-run with no > is plain text"
+    );
+    let nested_delims = "*a ".repeat(1500);
+    let t = tree(&nested_delims);
+    assert!(
+        nodes_of(t.as_ref(), NodeKind::Emphasis).is_empty()
+            && nodes_of(t.as_ref(), NodeKind::Strong).is_empty(),
+        "delimiter runs with no valid closer are plain text"
+    );
+    // Long but valid constructs still parse to the same nodes.
+    let long_link = format!("[{}](url)", "a".repeat(4000));
+    assert_eq!(
+        nodes_of(tree(&long_link).as_ref(), NodeKind::Link).len(),
+        1,
+        "a long link label still links"
+    );
+    let long_wiki = format!("[[{}]]", "a".repeat(3000));
+    assert_eq!(
+        nodes_of(tree(&long_wiki).as_ref(), NodeKind::Wikilink).len(),
+        1,
+        "a long wikilink still links"
+    );
+    let long_entity = format!("&{};", "a".repeat(32));
+    assert_eq!(
+        nodes_of(tree(&long_entity).as_ref(), NodeKind::Entity).len(),
+        1,
+        "a 32-char entity name still parses"
+    );
+    let overlong_entity = format!("&{};", "a".repeat(33));
+    assert!(
+        nodes_of(tree(&overlong_entity).as_ref(), NodeKind::Entity).is_empty(),
+        "a 33-char entity name is rejected, as before"
+    );
+    let t = tree("**a *b* c** and `code` &amp; <https://x.y>");
+    assert_eq!(nodes_of(t.as_ref(), NodeKind::Strong).len(), 1);
+    assert_eq!(nodes_of(t.as_ref(), NodeKind::InlineCode).len(), 1);
+    assert_eq!(nodes_of(t.as_ref(), NodeKind::Entity).len(), 1);
+    assert_eq!(nodes_of(t.as_ref(), NodeKind::Autolink).len(), 1);
+}
+
 // ---- Index-and-export tier: REQ-LNK-1 data, REQ-LNK-5, REQ-LNK-6 -------------------------------
 
 /// One link as the scanner reports it: kind, target, fragment, alias, and the exact source text.

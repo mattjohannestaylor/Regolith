@@ -82,7 +82,7 @@ use gpui::{
     ScrollWheelEvent, img,
 };
 use regolith_markdown_blocks::TocEntry;
-use regolith_markdown_blocks::query::{Clock, RowTarget};
+use regolith_markdown_blocks::query::RowTarget;
 use regolith_markdown_diagram_view::canvas::CanvasDoc;
 use regolith_markdown_editor_core::{Selection, Version};
 use regolith_markdown_graph::{
@@ -98,7 +98,7 @@ use regolith_markdown_pdf_core::{
     Annotation, FitMode, NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
     PdfBackend, PdfiumBackend, RectF,
 };
-use regolith_markdown_tasks::{IndexedTask, Weekday};
+use regolith_markdown_tasks::IndexedTask;
 use regolith_markdown_workspace::CalloutFold;
 use regolith_markdown_workspace::{
     ConflictChoice, DocumentId, EventSeq, Geometry, HistoryOptions, LaunchRequest, OpenedWindow,
@@ -3310,7 +3310,7 @@ impl RootView {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+        let today = crate::clock::query_clock(now).today;
         let Some(Ok((doc, view))) = self.with_session(|s| {
             let doc = s.open_document(&vp)?;
             let view = s.attach_view(window_id, doc)?;

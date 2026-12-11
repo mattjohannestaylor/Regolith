@@ -4,6 +4,8 @@
 //! [`SystemClock`] reads the local time with `jiff`, the crate the log already uses (REQ-DAILY-2: the local day, so
 //! midnight rollover and time zone changes behave). [`civil_from_unix`] is the pure UTC conversion, kept for tests.
 
+use regolith_markdown_blocks::query::Clock as QueryClock;
+use regolith_markdown_tasks::Weekday;
 use regolith_markdown_vault_core::{CivilDate, CivilDateTime};
 use regolith_markdown_workspace::Clock;
 
@@ -43,7 +45,42 @@ pub struct SystemClock;
 
 /// The pinned instant, if `value` is a Unix second count.
 fn fixed_now(value: Option<&str>) -> Option<CivilDateTime> {
-    Some(civil_from_unix(value?.trim().parse().ok()?))
+    Some(civil_from_unix(fake_unix_secs(value)?))
+}
+
+/// The pinned Unix second count, if `value` is one.
+fn fake_unix_secs(value: Option<&str>) -> Option<i64> {
+    value?.trim().parse().ok()
+}
+
+/// The local UTC offset (seconds east of UTC) right now, from `jiff` — the same local
+/// zone [`SystemClock`] reads its civil time from.
+pub fn local_utc_offset_secs() -> i32 {
+    jiff::Zoned::now().offset().seconds()
+}
+
+/// The blocks query clock for the instant `now_secs` (seconds since the Unix epoch): the
+/// local date at the local UTC offset, so a query's "today" turns over at local midnight
+/// like the daily-note clock, not at UTC midnight. The week start stays Monday.
+///
+/// `REGOLITH_FAKE_UNIX` keeps its seam: when it pins an instant, that instant at offset
+/// zero is the clock (the same UTC reading [`SystemClock`] returns for a pinned instant),
+/// so fake instants produce the same deterministic "today" in tests and captures as
+/// before. The caller-supplied `now_secs` is then ignored, exactly as the pinned
+/// [`SystemClock`] ignores the system time.
+pub fn query_clock(now_secs: i64) -> QueryClock {
+    query_clock_with_offset(
+        now_secs,
+        std::env::var("REGOLITH_FAKE_UNIX").ok().as_deref(),
+        local_utc_offset_secs(),
+    )
+}
+
+fn query_clock_with_offset(now_secs: i64, fake: Option<&str>, offset_secs: i32) -> QueryClock {
+    if let Some(secs) = fake_unix_secs(fake) {
+        return QueryClock::from_unix(secs, 0, Weekday::Monday);
+    }
+    QueryClock::from_unix(now_secs, offset_secs, Weekday::Monday)
 }
 
 impl Clock for SystemClock {
@@ -108,6 +145,35 @@ mod tests {
         assert_eq!((fixed.hour, fixed.minute, fixed.second), (12, 0, 0));
         assert_eq!(fixed_now(Some(" not a number ")), None);
         assert_eq!(fixed_now(None), None);
+    }
+
+    #[test]
+    fn the_query_clock_uses_the_local_offset_apart_from_a_pinned_instant() {
+        // 2026-01-01T01:00:00Z: at offset -2h the local date is still 2025-12-31; at +2h it
+        // is 2026-01-01. The week start stays Monday either way.
+        let instant = 1_767_229_200;
+        let west = query_clock_with_offset(instant, None, -2 * 3600);
+        assert_eq!(
+            (west.today.year, west.today.month, west.today.day),
+            (2025, 12, 31)
+        );
+        assert_eq!(west.utc_offset_secs, -2 * 3600);
+        assert_eq!(west.week_start, Weekday::Monday);
+        let east = query_clock_with_offset(instant, None, 2 * 3600);
+        assert_eq!(
+            (east.today.year, east.today.month, east.today.day),
+            (2026, 1, 1)
+        );
+        // A pinned instant wins over both the supplied instant and the offset (offset 0,
+        // the same UTC reading SystemClock gives a pinned instant).
+        let pinned = query_clock_with_offset(instant, Some("1796385600"), 2 * 3600);
+        assert_eq!(pinned.now_secs, 1_796_385_600);
+        assert_eq!(pinned.utc_offset_secs, 0);
+        assert_eq!(
+            (pinned.today.year, pinned.today.month, pinned.today.day),
+            (2026, 12, 4)
+        );
+        assert_eq!(pinned.week_start, Weekday::Monday);
     }
 
     #[test]

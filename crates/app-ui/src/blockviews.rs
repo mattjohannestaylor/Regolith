@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use regolith_markdown_blocks::chart::ChartTheme;
 use regolith_markdown_blocks::query::{
-    Budget, Cell, Clock, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
+    Budget, Cell, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
 };
 #[cfg(feature = "window")]
 use regolith_markdown_blocks::sanitize::sanitize_svg;
@@ -42,8 +42,10 @@ use regolith_markdown_render_diagrams::Theme;
 #[cfg(feature = "window")]
 use regolith_markdown_render_diagrams::{MermaidBackend, Renderer};
 use regolith_markdown_tasks::{
-    Date, IndexedTask, ToggleOptions, View, Weekday, line_hash, verified_toggle, view_from_toml,
+    Date, IndexedTask, ToggleOptions, View, line_hash, verified_toggle, view_from_toml,
 };
+
+use crate::clock::query_clock;
 use regolith_markdown_workspace::SavedViewFile;
 
 /// The kinds the editor draws in place (D64). `mermaid` is rendered to SVG by the diagram service and drawn as a
@@ -848,7 +850,7 @@ impl BlockViews {
             data: None,
             query_stamp: None,
             dirty: false,
-            plan: RefreshPlan::new(Clock::from_unix(unix_now(), 0, Weekday::Monday).today),
+            plan: RefreshPlan::new(query_clock(unix_now()).today),
             seen_version: None,
             colors: BlockColors::builtin(theme_id),
             real_width: None,
@@ -881,7 +883,7 @@ impl BlockViews {
         if kind != QUERY_KIND {
             return key;
         }
-        let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+        let today = query_clock(now).today;
         key.with_query(self.data.as_ref().map_or(0, |d| d.version()), today)
     }
 
@@ -913,7 +915,7 @@ impl BlockViews {
                     theme: &chart,
                     width,
                     data: data.as_deref().map(|d| d as &dyn QueryData),
-                    clock: Clock::from_unix(now, 0, Weekday::Monday),
+                    clock: query_clock(now),
                     budget: Budget::scan_only(10_000),
                     cancel,
                 };
@@ -958,7 +960,7 @@ impl BlockViews {
             self.seen_version = Some(version);
             self.plan.index_changed(now_ms);
         }
-        let today = Clock::from_unix(unix_now(), 0, Weekday::Monday).today;
+        let today = query_clock(unix_now()).today;
         self.plan.poll(now_ms, today)
     }
 
@@ -977,7 +979,7 @@ impl BlockViews {
     /// keeps its old rows, marked as refreshing, until the new ones arrive. Cheap when nothing changed.
     pub fn sync_queries(&mut self) {
         let now = unix_now();
-        let today = Clock::from_unix(now, 0, Weekday::Monday).today;
+        let today = query_clock(now).today;
         let version = self.data.as_ref().map_or(0, |d| d.version());
         let stamp = (version, today.year, today.month, today.day);
         if self.query_stamp == Some(stamp) {

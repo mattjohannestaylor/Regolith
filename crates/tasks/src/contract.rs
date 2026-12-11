@@ -147,7 +147,8 @@ pub enum WriterFormat {
 pub struct Task {
     /// The status character: space, `x`, `X`, `/`, `-`, `>`, ...
     pub status: char,
-    /// Leading whitespace of the line, in bytes.
+    /// Bytes before the list marker: leading whitespace and any blockquote prefixes (`>`).
+    /// Recorded, never a validity rule.
     pub indent: usize,
     /// The description without metadata.
     pub description: String,
@@ -187,8 +188,12 @@ impl Task {
     }
 }
 
-/// Parse a line as a task (REQ-TASK-1, REQ-TASK-2). The line is a list item (`-`, `*`, `+` or `1.`)
-/// with `[c]` and a space after it, where `c` is one character. A date token with an impossible date
+/// Parse a line as a task (REQ-TASK-1, REQ-TASK-2). The line is a list item (`-`, `*`, `+`, or
+/// digits with a `.` or `)` delimiter), any run of white space (spaces or tabs), `[c]`, and then
+/// end-of-line or white space, where `c` is one character. Leading indentation and blockquote
+/// prefixes (`>`) may precede the marker and are recorded in `Task::indent`, never a validity
+/// rule: this is the same grammar the index extracts rows with and the editor renders, so a line
+/// either reaches the tasks views whole or not at all. A date token with an impossible date
 /// is not metadata and stays in the description `[A]`. Both syntaxes are read, and may be mixed.
 pub fn parse_task_line(line: &str) -> Option<Task> {
     crate::parse::parse_task(line)
@@ -220,6 +225,8 @@ pub enum MetadataChange {
     Priority(Option<Priority>),
     /// Set or remove the recurrence text (what follows 🔁).
     Recurrence(Option<String>),
+    /// Set or remove the task id (🆔 / `[id:: ...]`).
+    Id(Option<String>),
 }
 
 /// Why a task operation failed.
@@ -235,7 +242,7 @@ pub enum TaskError {
 
 /// Change one piece of metadata in a task line and nothing else. An existing token is replaced in
 /// place, keeping its syntax; a missing one is appended at the end of the line in `writer`'s syntax;
-/// `None` removes the token and one adjoining space (REQ-TASK-2).
+/// `None` removes the token and one adjoining white-space character (REQ-TASK-2).
 pub fn set_metadata(
     line: &str,
     change: &MetadataChange,
@@ -273,7 +280,9 @@ pub struct Toggled {
 /// Toggle a task line (REQ-TASK-3). A space becomes `x`; `x` and `X` become a space and lose the done
 /// date; any other status becomes `x` `[A]`. Completing a task with a recurrence rule and at least
 /// one date adds the next occurrence with start, scheduled and due moved by the same distance as the
-/// due date (or the first date present); without a date there is no next occurrence `[A]`.
+/// due date (or the first date present); without a date there is no next occurrence `[A]`. The next
+/// occurrence drops the 🆔 id and the done date (the completed line keeps both) and, if it carries a
+/// created date, has it refreshed to the toggle day.
 pub fn toggle(line: &str, today: Date, options: &ToggleOptions) -> Result<Toggled, TaskError> {
     crate::parse::toggle_line(line, today, options)
 }
