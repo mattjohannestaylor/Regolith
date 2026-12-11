@@ -252,11 +252,14 @@ fn parse_geometry(v: &str) -> Result<Geometry, WorkspaceError> {
     let n = |i: usize| -> Result<i64, WorkspaceError> {
         p[i].trim().parse().map_err(|_| err("bad geometry number"))
     };
+    // Values the writer cannot produce sanitize instead of rejecting the whole layout
+    // (Vault D9-layout, owner option B): an out-of-range or negative width/height becomes
+    // 0, which the window-open positivity gate already turns into centered bounds.
     Ok(Geometry {
-        x: n(0)? as i32,
-        y: n(1)? as i32,
-        width: n(2)? as u32,
-        height: n(3)? as u32,
+        x: i32::try_from(n(0)?).unwrap_or(0),
+        y: i32::try_from(n(1)?).unwrap_or(0),
+        width: u32::try_from(n(2)?).unwrap_or(0),
+        height: u32::try_from(n(3)?).unwrap_or(0),
         maximized: p[4].trim() == "true",
     })
 }
@@ -388,10 +391,13 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     windows.last_mut().ok_or_else(|| err("no window"))?.sidebar =
                         Some(unquote(value)?);
                 } else if key == "files_width" {
+                    // A non-finite saved width becomes the default at build (Vault
+                    // D9-layout option B), like the restore-time clamp already does.
+                    let w: f32 = value.parse().map_err(|_| err("bad files width"))?;
                     windows
                         .last_mut()
                         .ok_or_else(|| err("no window"))?
-                        .files_width = Some(value.parse().map_err(|_| err("bad files width"))?);
+                        .files_width = w.is_finite().then_some(w);
                 } else if key == "files_collapsed" {
                     windows
                         .last_mut()
@@ -399,10 +405,11 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                         .files_collapsed =
                         Some(value.parse().map_err(|_| err("bad files collapsed"))?);
                 } else if key == "outline_width" {
+                    let w: f32 = value.parse().map_err(|_| err("bad outline width"))?;
                     windows
                         .last_mut()
                         .ok_or_else(|| err("no window"))?
-                        .outline_width = Some(value.parse().map_err(|_| err("bad outline width"))?);
+                        .outline_width = w.is_finite().then_some(w);
                 } else if key == "outline_collapsed" {
                     windows
                         .last_mut()
@@ -419,7 +426,12 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                 match key {
                     "kind" => n.kind = unquote(value)?,
                     "direction" => n.direction = unquote(value)?,
-                    "ratio" => n.ratio = value.parse().map_err(|_| err("bad ratio"))?,
+                    // Non-finite becomes the downstream clamp's own default (0.5); a
+                    // finite out-of-range ratio keeps the use-site clamp's policy.
+                    "ratio" => {
+                        let r: f32 = value.parse().map_err(|_| err("bad ratio"))?;
+                        n.ratio = if r.is_finite() { r } else { 0.5 };
+                    }
                     "active" => n.active = value.parse().map_err(|_| err("bad active"))?,
                     _ => {}
                 }
@@ -436,7 +448,12 @@ pub(crate) fn from_toml(text: &str) -> Result<VaultLayout, WorkspaceError> {
                     "path" => t.path = Some(unquote(value)?),
                     "mode" => t.mode = Some(unquote(value)?),
                     "selections" => t.selections = unquote(value)?,
-                    "scroll" => t.scroll = value.parse().map_err(|_| err("bad scroll"))?,
+                    // Scroll goes straight to the scroll handle at restore, so a
+                    // non-finite or negative saved value becomes the top (Vault D9-layout).
+                    "scroll" => {
+                        let s: f32 = value.parse().map_err(|_| err("bad scroll"))?;
+                        t.scroll = if s.is_finite() && s >= 0.0 { s } else { 0.0 };
+                    }
                     _ => {}
                 }
             }
@@ -780,5 +797,52 @@ mod tests {
             ok.folded_headings(&VaultPath::new("a.md").unwrap()),
             &["## a".to_string()][..]
         );
+    }
+
+    #[test]
+    fn damaged_values_sanitize_per_field_instead_of_discarding_the_layout() {
+        // Vault D9-layout (owner option B): values the writer cannot produce are
+        // normalized in place; structural errors alone reject the file.
+        let text = "\
+[[window]]\ngeometry = \"9999999999,-5,-40,-1,false\"\nfiles_width = NaN\nfiles_collapsed = false\noutline_width = inf\noutline_collapsed = false\n\n[[node]]\nkind = \"split\"\ndirection = \"horizontal\"\nratio = NaN\n\n[[node]]\nkind = \"leaf\"\nactive = 0\n\n[[tab]]\npath = \"a.md\"\nmode = \"live\"\nselections = \"\"\nscroll = -12.5\n\n[[node]]\nkind = \"leaf\"\nactive = 0\n";
+        let layout = from_toml(text).expect("one damaged layout still parses");
+        let window = &layout.windows[0];
+        assert_eq!(
+            window.geometry,
+            Some(Geometry {
+                x: 0,
+                y: -5,
+                width: 0,
+                height: 0,
+                maximized: false,
+            }),
+            "out-of-range and negative dimensions become 0 instead of wrapping"
+        );
+        assert_eq!(window.files_width, DEFAULT_PANEL_WIDTH);
+        assert_eq!(window.outline_width, DEFAULT_PANEL_WIDTH);
+        let PaneNode::Split { ratio, first, .. } = &window.root else {
+            panic!("the split survives");
+        };
+        assert_eq!(*ratio, 0.5, "a NaN ratio takes the clamp's default");
+        let PaneNode::Leaf(pane) = &**first else {
+            panic!("the first leaf survives");
+        };
+        assert_eq!(
+            pane.tabs[0].scroll, 0.0,
+            "a negative scroll becomes the top"
+        );
+
+        let infinite = text
+            .replace("ratio = NaN", "ratio = inf")
+            .replace("scroll = -12.5", "scroll = inf");
+        let layout = from_toml(&infinite).expect("infinite values sanitize the same way");
+        let PaneNode::Split { ratio, first, .. } = &layout.windows[0].root else {
+            panic!("the split survives");
+        };
+        assert_eq!(*ratio, 0.5);
+        let PaneNode::Leaf(pane) = &**first else {
+            panic!("the first leaf survives");
+        };
+        assert_eq!(pane.tabs[0].scroll, 0.0);
     }
 }
