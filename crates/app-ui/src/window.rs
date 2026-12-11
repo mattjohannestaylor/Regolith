@@ -1378,17 +1378,10 @@ impl RootView {
 
     /// Opening skips ordinary startup events, but an offline-policy refusal is user-visible status, not
     /// a file change. Report one that was already present when this window adopted the session.
+    /// The session retains the refusal as state (Vault D8), so this reads that rather than
+    /// scanning event history, which pruning may already have dropped.
     fn report_initial_vcs_refusal(&mut self) {
-        let refusal = self
-            .with_session(|s| {
-                s.events_after(EventSeq::default())
-                    .into_iter()
-                    .find_map(|(_, event)| match event {
-                        SessionEvent::VcsRefused(error) => Some(error),
-                        _ => None,
-                    })
-            })
-            .flatten();
+        let refusal = self.with_session(|s| s.vcs_disabled_reason()).flatten();
         if let Some(error) = refusal {
             self.report_vcs_refusal(&error);
         }
@@ -1486,6 +1479,12 @@ impl RootView {
             return;
         };
         self.event_cursor = *last;
+        // Vault D8: record consumption so the session can drop events every live window
+        // has passed; the retained history then stays bounded by the slowest window.
+        if let Some(window_id) = self.window_id {
+            let seen_through = *last;
+            self.with_session(|s| s.advance_event_cursor(window_id, seen_through));
+        }
         let mut files_changed = false;
         // The paths whose files appeared or vanished in this batch. A modified file that is already
         // in the list changes nothing here, so an ordinary save costs no vault walk (D220).
@@ -2756,6 +2755,12 @@ impl RootView {
                     })
                     .flatten()
                     .unwrap_or_default();
+                // Vault D8: register the seed with the session, so pruning's floor for
+                // this window is where it actually started reading.
+                if let Some(window_id) = view.window_id {
+                    let seed = view.event_cursor;
+                    view.with_session(|s| s.advance_event_cursor(window_id, seed));
+                }
                 view.log
                     .event("vault", &format!("opened, {} files", view.files.len()));
                 // D190: a slow launch is visible in the same log as the file count, instead of
@@ -5884,6 +5889,11 @@ impl RootView {
             })
             .flatten()
             .unwrap_or_default();
+        // Vault D8: register the seed with the (possibly new) session, as at window creation.
+        if let Some(window_id) = self.window_id {
+            let seed = self.event_cursor;
+            self.with_session(|s| s.advance_event_cursor(window_id, seed));
+        }
         self.report_initial_vcs_refusal();
         self.refresh_files();
         self.log

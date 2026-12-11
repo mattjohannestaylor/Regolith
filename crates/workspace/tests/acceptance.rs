@@ -36,8 +36,9 @@ use regolith_markdown_workspace::{
     Instance, InstanceOptions, LaunchRequest, Merge3, NoteFolds, OpenedWindow, PaneLayout,
     PaneNode, RecentVault, RepositoryChoice, SaveResult, Session, SessionEvent, SessionId,
     SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout, VersionTrigger,
-    ViewClosed, ViewId, WindowClosed, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions,
-    acquire_instance, endpoint_name, layout_from_toml, layout_to_toml, merge3, new_workspace,
+    ViewClosed, ViewId, WindowClosed, WindowId, WindowLayout, Workspace, WorkspaceError,
+    WorkspaceOptions, acquire_instance, endpoint_name, layout_from_toml, layout_to_toml, merge3,
+    new_workspace,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -4735,5 +4736,94 @@ fn req_ocr_2_extract_cache_is_pruned_to_the_cap_at_open() {
     assert!(
         cache_dir.join("c.txt").exists(),
         "the newest entry survives"
+    );
+}
+
+#[test]
+fn req_vlt_11_events_are_pruned_only_behind_the_slowest_live_window() {
+    // Vault D8 (owner option A): the session drops events only once every live window has
+    // been recorded as passing them; a lagging window keeps its events, and a window that
+    // never advances keeps the history append-only.
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let w2 = e.ws.new_window(w.session).expect("second window");
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v1 = s.attach_view(w.window, doc).expect("view");
+    insert(s, v1, 0, "X");
+    let all = s.events_after(EventSeq(0));
+    assert!(!all.is_empty(), "the edit produced events");
+    let last = all.last().expect("a last event").0;
+    let version = s.editor(doc).expect("editor").version();
+    // The second window was seeded when it opened, before this edit: its position is the
+    // floor, below every event the edit produced.
+    s.advance_event_cursor(w.window, last);
+    let retained = s.events_after(EventSeq(0));
+    assert!(
+        retained
+            .iter()
+            .any(|(_, ev)| *ev == SessionEvent::DocumentChanged { doc, version }),
+        "the lagging window's unconsumed edit event is retained"
+    );
+    // Advancing the slowest window too drops everything through the edit.
+    s.advance_event_cursor(w2, last);
+    assert!(
+        s.events_after(EventSeq(0)).is_empty(),
+        "consumed events are pruned"
+    );
+    // A stale, smaller advance never resurrects or lowers anything.
+    s.advance_event_cursor(w.window, EventSeq(0));
+    assert!(s.events_after(EventSeq(0)).is_empty());
+    // New events after the prune are retained from their own sequence on.
+    insert(s, v1, 0, "Y");
+    let fresh = s.events_after(EventSeq(0));
+    assert!(!fresh.is_empty(), "post-prune events are retained");
+    assert!(
+        fresh.iter().all(|(seq, _)| *seq > last),
+        "only events after the pruned prefix remain"
+    );
+    // An unknown window records nothing and cannot prune the fresh events.
+    s.advance_event_cursor(WindowId(999_999), last);
+    assert_eq!(
+        s.events_after(EventSeq(0)).len(),
+        fresh.len(),
+        "unknown-window advances are ignored"
+    );
+}
+
+#[test]
+fn req_vlt_11_the_retained_vcs_refusal_survives_event_pruning() {
+    // Vault D8: a window adopting the session reads the retained refusal state, not the
+    // (prunable) VcsRefused event history.
+    let mut e = env();
+    let dir = git_vault(&[("a.md", "one\n")]);
+    git(
+        dir.path(),
+        &["config", "filter.marker.clean", "program-that-must-not-run"],
+    );
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let reason = s.vcs_disabled_reason().expect("the refusal is retained");
+    assert!(
+        matches!(&reason, VcsError::OfflinePolicyRefusal(message) if message.contains("filter.marker.clean")),
+        "{reason:?}"
+    );
+    let last = s
+        .events_after(EventSeq(0))
+        .last()
+        .map(|(seq, _)| *seq)
+        .expect("the refusal event was emitted");
+    s.advance_event_cursor(w.window, last);
+    assert!(
+        s.events_after(EventSeq(0)).is_empty(),
+        "the sole window consumed the whole stream"
+    );
+    assert_eq!(
+        s.vcs_disabled_reason(),
+        Some(reason),
+        "the retained refusal state survives pruning"
     );
 }

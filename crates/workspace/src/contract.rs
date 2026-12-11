@@ -754,6 +754,19 @@ pub trait Session {
     /// of the last event it saw. Every window sees the same events in the same order (REQ-WIN-8).
     fn events_after(&self, cursor: EventSeq) -> Vec<(EventSeq, SessionEvent)>;
 
+    /// Record that `window` has consumed the stream through `cursor` (Vault D8): events every
+    /// live window has passed may then be dropped, so the retained history stays bounded by
+    /// the slowest live window's lag. Windows are registered by the workspace when they open
+    /// (seeded at the latest sequence); advancing an unknown window records nothing, and
+    /// pruning never drops an event a live window has not been recorded as passing.
+    fn advance_event_cursor(&mut self, window: WindowId, cursor: EventSeq);
+
+    /// The offline-policy refusal that disabled Git for this session (REQ-OFF-1), retained
+    /// after its `VcsRefused` event has been consumed or pruned; `None` when Git was not
+    /// refused by policy. A window adopting an existing session reports this instead of
+    /// scanning event history, which pruning may already have dropped.
+    fn vcs_disabled_reason(&self) -> Option<VcsError>;
+
     /// The sides of a document in conflict.
     fn conflict(&self, doc: DocumentId) -> Option<ConflictView>;
 

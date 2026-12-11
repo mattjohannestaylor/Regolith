@@ -225,6 +225,10 @@ pub(crate) struct SessionImpl {
     docs: BTreeMap<DocumentId, DocEntry>,
     views: BTreeMap<ViewId, ViewEntry>,
     events: Vec<(EventSeq, SessionEvent)>,
+    /// Per-window consumed-through positions (Vault D8): events at or below the slowest
+    /// live window's position may be dropped. A window with no recorded position blocks
+    /// pruning entirely.
+    event_cursors: BTreeMap<WindowId, EventSeq>,
     next_seq: u64,
     focused: BTreeSet<WindowId>,
     pub(crate) focus_order: Vec<WindowId>,
@@ -402,6 +406,7 @@ impl SessionImpl {
             docs: BTreeMap::new(),
             views: BTreeMap::new(),
             events: Vec::new(),
+            event_cursors: BTreeMap::new(),
             next_seq: 1,
             focused: BTreeSet::new(),
             focus_order: Vec::new(),
@@ -427,6 +432,31 @@ impl SessionImpl {
     fn emit(&mut self, event: SessionEvent) {
         self.events.push((EventSeq(self.next_seq), event));
         self.next_seq += 1;
+    }
+
+    /// Drop events every live window has passed (Vault D8). The floor is the slowest live
+    /// window's recorded position; a live window with no recorded position, or no live
+    /// windows at all, retains everything — pruning never drops an unconsumed event.
+    /// Called from `advance_event_cursor` only, so sessions whose consumers never advance
+    /// cursors keep the previous append-only behaviour byte for byte.
+    fn prune_events(&mut self) {
+        let mut floor: Option<EventSeq> = None;
+        for window in &self.windows {
+            let Some(cursor) = self.event_cursors.get(window).copied() else {
+                return;
+            };
+            floor = Some(match floor {
+                None => cursor,
+                Some(floor) => floor.min(cursor),
+            });
+        }
+        let Some(floor) = floor else {
+            return;
+        };
+        let drop_to = self.events.partition_point(|(seq, _)| *seq <= floor);
+        if drop_to > 0 {
+            self.events.drain(..drop_to);
+        }
     }
 
     /// Record a swallowed background failure (F7): the step named by `operation` failed, the
@@ -477,6 +507,10 @@ impl SessionImpl {
     pub(crate) fn add_window(&mut self, window: WindowId) {
         self.windows.push(window);
         self.focus_order.insert(0, window);
+        // Seed at the latest emitted sequence (Vault D8): a window opening or adopting
+        // the session does not replay history, matching the app's cursor seeding.
+        let latest = EventSeq(self.next_seq.saturating_sub(1));
+        self.event_cursors.insert(window, latest);
     }
 
     pub(crate) fn most_recent_window(&self) -> Option<WindowId> {
@@ -547,6 +581,7 @@ impl SessionImpl {
             self.drop_view(v);
         }
         self.windows.retain(|w| *w != window);
+        self.event_cursors.remove(&window);
         self.focused.remove(&window);
         self.focus_order.retain(|w| *w != window);
         if self.focused.is_empty() && self.blur_since.is_none() {
@@ -1656,6 +1691,21 @@ impl Session for SessionImpl {
             .filter(|(seq, _)| *seq > cursor)
             .cloned()
             .collect()
+    }
+
+    fn advance_event_cursor(&mut self, window: WindowId, cursor: EventSeq) {
+        if !self.windows.contains(&window) {
+            return;
+        }
+        let recorded = self.event_cursors.entry(window).or_default();
+        if cursor > *recorded {
+            *recorded = cursor;
+        }
+        self.prune_events();
+    }
+
+    fn vcs_disabled_reason(&self) -> Option<VcsError> {
+        self.vcs_disabled_reason.clone()
     }
 
     fn conflict(&self, doc: DocumentId) -> Option<ConflictView> {
