@@ -2918,7 +2918,8 @@ impl RootView {
             .iter()
             .map(|h| TocEntry {
                 level: h.level,
-                text: h.text.clone(),
+                // Display text (Md 2): rendered plain, unlike the raw identity text.
+                text: h.plain.clone(),
                 offset: h.range.start,
             })
             .collect();

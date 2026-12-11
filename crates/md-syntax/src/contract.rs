@@ -382,8 +382,14 @@ pub struct FrontmatterScan {
 pub struct HeadingRef {
     /// Level 1 to 6.
     pub level: u8,
-    /// Heading text without markers.
+    /// Heading source text without the `#` markers, inline markup kept as written. This is
+    /// the heading's identity: index heading rows, query `headings.text`, link fragments
+    /// and jump-by-heading all compare against it, so it never changes spelling.
     pub text: String,
+    /// The heading as rendered for display (Md 2): inline markers dropped (link, code,
+    /// image and wikilink text kept; escapes and entities decoded; comments and HTML tags
+    /// dropped). The outline and `[TOC]` draw this; identity stays [`HeadingRef::text`].
+    pub plain: String,
     /// The heading line without its line break.
     pub range: ByteRange,
 }

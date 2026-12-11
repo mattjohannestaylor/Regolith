@@ -916,6 +916,57 @@ fn req_lnk_7_scan_lists_headings_block_ids_and_callouts_for_completion() {
     assert_eq!(s.callouts[0].title.as_deref(), Some("Title"));
 }
 
+#[test]
+fn req_md_17_a_heading_plain_text_is_rendered_while_its_text_stays_raw() {
+    // Md 2 (owner option C): `text` is the raw source identity, `plain` the rendered
+    // display text — markers dropped, link/code/image/wiki text kept, escapes and
+    // entities decoded, comments and HTML tags dropped.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "# **Bold** and `code` plans\n",
+            "**Bold** and `code` plans",
+            "Bold and code plans",
+        ),
+        (
+            "## See [the guide](other.md) now\n",
+            "See [the guide](other.md) now",
+            "See the guide now",
+        ),
+        (
+            "## ![alt words](x.png) shot\n",
+            "![alt words](x.png) shot",
+            "alt words shot",
+        ),
+        (
+            "## [[Target|Shown]] here\n",
+            "[[Target|Shown]] here",
+            "Shown here",
+        ),
+        ("## [[Target]] here\n", "[[Target]] here", "Target here"),
+        (
+            "## Tom \\& Jerry &amp; Co &#65;\n",
+            "Tom \\& Jerry &amp; Co &#65;",
+            "Tom & Jerry & Co A",
+        ),
+        (
+            "## A <b>bold</b>%%hidden%% end\n",
+            "A <b>bold</b>%%hidden%% end",
+            "A bold end",
+        ),
+        (
+            "Setext **bold** title\n=====\n",
+            "Setext **bold** title",
+            "Setext bold title",
+        ),
+    ];
+    for (source, raw, plain) in cases {
+        let s = scan(source);
+        assert_eq!(s.headings.len(), 1, "{source:?}");
+        assert_eq!(s.headings[0].text, *raw, "{source:?} raw identity");
+        assert_eq!(s.headings[0].plain, *plain, "{source:?} display text");
+    }
+}
+
 // ---- REQ-TBL-1 and REQ-TBL-6: table structure ---------------------------------------------------
 
 #[test]

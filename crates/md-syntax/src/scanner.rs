@@ -7,7 +7,8 @@
 
 use crate::contract::{
     Attrs, BlockIdRef, ByteRange, CalloutRef, FrontmatterScan, HeadingRef, LinkFragment, LinkKind,
-    LinkRef, Node, NodeKind, NoteScan, ParseOptions, Property, PropertyValue, TagRef, WikiTarget,
+    LinkRef, Node, NodeId, NodeKind, NoteScan, ParseOptions, Property, PropertyValue, TagRef,
+    WikiTarget,
 };
 use crate::tree::build_nodes;
 use crate::util::{is_ws, percent_decode};
@@ -30,6 +31,7 @@ pub(crate) fn scan_note(text: &str) -> NoteScan {
                     scan.headings.push(HeadingRef {
                         level,
                         text: text[n.content_range.clone()].trim().to_string(),
+                        plain: plain_heading_text(text, &nodes, n),
                         range: n.range.clone(),
                     });
                 }
@@ -88,6 +90,107 @@ pub(crate) fn scan_note(text: &str) -> NoteScan {
     }
     scan.tags.extend(frontmatter_tags);
     scan
+}
+
+/// The rendered display text of a heading (Md 2): inline markers dropped, link/code/image/
+/// wikilink text kept, escapes and entities decoded, comments and HTML tags dropped.
+/// Display only — the heading's identity stays the raw [`HeadingRef::text`].
+fn plain_heading_text(text: &str, nodes: &[Node], heading: &Node) -> String {
+    let mut out = String::new();
+    for child in &heading.children {
+        plain_node_text(text, nodes, *child, &mut out);
+    }
+    out.trim().to_string()
+}
+
+fn plain_node_text(text: &str, nodes: &[Node], id: NodeId, out: &mut String) {
+    let Some(n) = nodes.get(id.0 as usize) else {
+        return;
+    };
+    match n.kind {
+        // Content between the markers is exactly what a reader sees.
+        NodeKind::Text
+        | NodeKind::InlineCode
+        | NodeKind::InlineMath
+        | NodeKind::Autolink
+        | NodeKind::Escape => out.push_str(&text[n.content_range.clone()]),
+        NodeKind::Entity => out.push_str(&decode_entity(&text[n.content_range.clone()])),
+        NodeKind::Comment | NodeKind::InlineHtml => {}
+        NodeKind::HardBreak => out.push(' '),
+        NodeKind::Image => {
+            if !n.children.is_empty() {
+                for child in &n.children {
+                    plain_node_text(text, nodes, *child, out);
+                }
+            } else if let Attrs::Image { alt, .. } = &n.attrs {
+                out.push_str(text[alt.clone()].trim());
+            }
+        }
+        NodeKind::Wikilink | NodeKind::Embed => {
+            let target = match &n.attrs {
+                Attrs::Wikilink(t) | Attrs::Embed(t) => Some(t),
+                _ => None,
+            };
+            if let Some(t) = target {
+                let range = t.alias.as_ref().unwrap_or(&t.target);
+                out.push_str(text[range.clone()].trim());
+            }
+        }
+        // A tag or block id in a heading shows as written.
+        NodeKind::Tag | NodeKind::BlockId => out.push_str(&text[n.range.clone()]),
+        NodeKind::FootnoteReference => {
+            if let Attrs::Footnote { label } = &n.attrs {
+                out.push_str(&text[label.clone()]);
+            }
+        }
+        // Emphasis, strong, strikethrough, highlight, links and inline footnotes show
+        // their children's text; anything else recurses the same way.
+        _ => {
+            for child in &n.children {
+                plain_node_text(text, nodes, *child, out);
+            }
+        }
+    }
+}
+
+/// Decode one entity body (`&amp;`, `&#65;`, `&#x41;`) for display; an unknown named
+/// entity stays as written. The named set mirrors the sanitizer's small table in
+/// `blocks` — display text needs the common cases, not the full HTML name list.
+fn decode_entity(raw: &str) -> String {
+    let Some(body) = raw.strip_prefix('&').and_then(|s| s.strip_suffix(';')) else {
+        return raw.to_string();
+    };
+    if let Some(num) = body.strip_prefix('#') {
+        let value = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => num.parse::<u32>().ok(),
+        };
+        return value
+            .and_then(char::from_u32)
+            .map_or_else(|| raw.to_string(), |c| c.to_string());
+    }
+    let decoded = match body {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        "copy" => '\u{a9}',
+        "reg" => '\u{ae}',
+        "trade" => '\u{2122}',
+        "mdash" => '\u{2014}',
+        "ndash" => '\u{2013}',
+        "hellip" => '\u{2026}',
+        "laquo" => '\u{ab}',
+        "raquo" => '\u{bb}',
+        "middot" => '\u{b7}',
+        "times" => '\u{d7}',
+        "bull" => '\u{2022}',
+        "deg" => '\u{b0}',
+        _ => return raw.to_string(),
+    };
+    decoded.to_string()
 }
 
 /// The end of the first line of a node, without its line break.

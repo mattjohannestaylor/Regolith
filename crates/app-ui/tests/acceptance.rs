@@ -809,6 +809,19 @@ fn req_toc_1_headings_form_a_tree_with_sections_and_jump_targets() {
 }
 
 #[test]
+fn req_toc_2_the_outline_displays_rendered_heading_text() {
+    // Md 2 (owner option C): outline rows draw the rendered plain text, while the
+    // scanner's raw heading text — the identity links and queries compare — is unchanged.
+    let note = "# **Bold** plans\nSee [the guide](other.md) later\n## `code` &amp; more\n";
+    let scanned = scan(note);
+    assert_eq!(scanned.headings[0].text, "**Bold** plans");
+    let o = build_outline(&scanned.headings, note.len());
+    assert_eq!(o.nodes.len(), 1);
+    assert_eq!(o.nodes[0].text, "Bold plans");
+    assert_eq!(o.nodes[0].children[0].text, "code & more");
+}
+
+#[test]
 fn req_toc_1_the_current_section_follows_the_caret() {
     let o = build_outline(&scan(OUTLINE_NOTE).headings, OUTLINE_NOTE.len());
     let at = |needle: &str| OUTLINE_NOTE.find(needle).expect("in the note");

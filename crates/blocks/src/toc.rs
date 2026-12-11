@@ -1,14 +1,15 @@
 //! The `[TOC]` widget (6.18.9, REQ-TOC-1): the outline of a note as the rows the window draws.
 //!
 //! The entries come from the scanner (`md-syntax`, `HeadingRef`); this module only names their
-//! shape and sizes the widget. Written, not compiled (D54).
+//! shape and sizes the widget. Written, not compiled (D54). The text is the scanner's rendered
+//! display string (`HeadingRef::plain`, Md 2), not the heading's raw identity text.
 
 /// One heading of the note: its level (1 to 6), its text and the byte offset of its line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TocEntry {
     /// The heading level, 1 to 6.
     pub level: u8,
-    /// The heading's text.
+    /// The heading's rendered display text (inline markup dropped).
     pub text: String,
     /// Byte offset of the heading in the note.
     pub offset: usize,

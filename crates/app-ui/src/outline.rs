@@ -10,7 +10,8 @@ use regolith_markdown_syntax::HeadingRef;
 pub struct OutlineNode {
     /// Level 1 to 6.
     pub level: u8,
-    /// Heading text without markers.
+    /// Rendered heading text for display (Md 2): `HeadingRef::plain`, inline markup
+    /// dropped. Identity comparisons use the raw source text, never this string.
     pub text: String,
     /// Where the heading line starts: the jump target.
     pub offset: usize,
@@ -86,7 +87,7 @@ pub fn build_outline(headings: &[HeadingRef], text_len: usize) -> Outline {
             .map_or(text_len, |n| n.range.start);
         flat.push(Flat {
             level: h.level,
-            text: h.text.clone(),
+            text: h.plain.clone(),
             offset: h.range.start,
             end,
         });
