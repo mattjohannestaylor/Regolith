@@ -3340,20 +3340,31 @@ fn canvas_file_opens_as_a_drawn_board() {
     );
 }
 
-/// Canvas C5a (D332): the seeded Embed.md embeds Board.canvas at |480 — the note draws the
-/// fitted miniature (read-only), the caret on the embed line restores the raw text, and the
-/// missing-board line below it shows its placeholder. There is no app-log marker for an embed
-/// build, so the evidence is the three captures themselves (the pictures are the assert, D138).
+/// Canvas C5a (D332) + C5b (D333): the seeded Embed.md embeds Board.canvas at |480 — the note
+/// draws the fitted miniature, the caret on the embed line restores the raw text, and the
+/// missing-board line below it shows its placeholder (there is no app-log marker for an embed
+/// build, so those three captures are the evidence, D138). The gestures then prove the C5b
+/// half by their log lines: a double-click on the miniature's file card opens Welcome.md in
+/// its own tab (`click_file`, the tree dispatch), ctrl+wheel zooms inside the rectangle, and
+/// a drag pans — none of it edits or scrolls the note underneath.
 #[test]
 fn canvas_embed_draws_a_miniature_in_the_note() {
     let _turn = take_turn();
     run_scenario(
         "canvas-embed",
-        &[],
+        &[
+            "canvas-embed double-click opens Welcome.md",
+            "click    file Welcome.md",
+            "canvas-embed zoom",
+            "canvas-embed panned",
+        ],
         &[
             "embed-open.png",
             "embed-raw-on-caret.png",
             "embed-miniature-again.png",
+            "embed-welcome-opened.png",
+            "embed-zoom-shown.png",
+            "embed-pan-shown.png",
         ],
     );
 }

@@ -899,6 +899,10 @@ struct RootView {
     /// right after a build still shows the pre-build placement (a placeholder overlays
     /// the miniature beside it) until one more frame runs.
     embed_relayout: Vec<embed::EmbedHost>,
+    /// The file opens a miniature's double-click queued (C5b, `window/embed.rs`): vault
+    /// paths from file cards, performed in `render` through `click_file` beside the block
+    /// actions (`perform_embed_open_requests`, called from `perform_block_actions`).
+    embed_open_requests: Rc<RefCell<Vec<String>>>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
     graph: Option<GraphView>,
     /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
@@ -2765,6 +2769,7 @@ impl RootView {
             embed_board_cache: HashMap::new(),
             embed_stamp: None,
             embed_relayout: Vec::new(),
+            embed_open_requests: Rc::new(RefCell::new(Vec::new())),
         };
         view.load_prose_font(cx);
         view.add_tab(window, cx);
@@ -3007,6 +3012,9 @@ impl RootView {
     /// provider never draws a `[TOC]`. Open and Toggle act on the row's own note, so they
     /// run as they do from a note — from a face as from the shared card.
     fn perform_block_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // C5b: the embed miniatures' queued file opens drain here too, in the same
+        // render-side perform step, through the tree's `click_file` dispatch.
+        self.perform_embed_open_requests(window, cx);
         let queued: Vec<QueuedBlockAction> = self.block_actions.borrow_mut().drain(..).collect();
         for queued_action in queued {
             let action = queued_action.action;

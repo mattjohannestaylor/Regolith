@@ -1043,6 +1043,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
     # in the trailing comments; the tuples stay unchanged until measured.
     "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
+    # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
+    # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
+    "canvas.embed_file_card": (666, 315),  # centre of card b (Welcome.md) in the miniature
+    "canvas.embed_tree_row": (70, 404),  # Embed.md tree row, to return after the card opens Welcome.md
+    "canvas.embed_centre": (525, 391),  # centre of the miniature box (wheel-zoom point)
+    "canvas.embed_pan_from": (450, 350),  # inside the miniature (drag-pan start)
+    "canvas.embed_pan_to": (550, 400),  # inside the miniature (drag-pan end)
     "canvas.card_close": (433, 308),  # the card editor's Done button at the fitted pan
     # Canvas C2 slice 4: the panel's formatting row. At the panel's 400 px floor the room
     # (400-16-40 = 344) sends the text, lists and blocks groups to the `»` overflow
@@ -2402,7 +2409,7 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=card-saved",
         "waitlog:canvas   saved Board.canvas|20=card-saved-on-disk",
     ],
-    # Canvas C5a (D332): a note embedding a board draws the fitted live miniature (read-only);
+    # Canvas C5a (D332) + C5b (D333): a note embedding a board draws the fitted live miniature;
     # caret on the embed line restores the raw text (engine rule), and a missing board shows its
     # placeholder under it. The seeded Embed.md carries both lines; no clicks, keys only.
     "canvas-embed": [
@@ -2413,6 +2420,16 @@ SCENARIOS: dict[str, list[str]] = {
         "key:Up=embed-caret-up-1",
         "key:Up=embed-caret-up-2",
         "wait:1=embed-miniature-again",
+        # C5b (D333): double-click the miniature's file card opens Welcome.md in its own tab
+        # (logs asserted in the Rust suite); back to the note tab, then ctrl+wheel zoom and a
+        # drag pan inside the rectangle — the note must not scroll or edit under any of it.
+        "doubleclick:@canvas.embed_file_card=embed-open-welcome",
+        "wait:1=embed-welcome-opened",
+        "click:@canvas.embed_tree_row=embed-back-to-note",
+        "wheelctrl:@canvas.embed_centre,3=embed-zoomed",
+        "wait:1=embed-zoom-shown",
+        "drag:@canvas.embed_pan_from>@canvas.embed_pan_to=embed-panned",
+        "wait:1=embed-pan-shown",
     ],
     # Pan/zoom slice 2 (D3/D4/D10): gestures move the camera only — the board document must
     # reach disk byte-for-byte the seed (the Rust suite asserts node rects). The plain wheel

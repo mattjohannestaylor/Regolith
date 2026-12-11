@@ -26,9 +26,17 @@
 //! (`depth_allows`) as the backstop for any future nesting (C5b faces), which then shows
 //! the placeholder instead of recursing.
 //!
-//! Read-only: the miniature carries no press handlers and no editing path. Presses over it
-//! are inert here (the engine's overlay occludes them from the text layer); pan/zoom inside
-//! the rectangle and double-click-a-card are C5b, deliberately not built.
+//! Read-only (C5b): there is no editing path inside a note, but the miniature pans and
+//! zooms inside its own rectangle with the full board's gesture vocabulary (plain wheel
+//! pans, ctrl/cmd+wheel zooms at the pointer, left-drag pans — the pane's D3/D4 rules in
+//! `canvas_wheel_action` / `CanvasViewport`), and a double-click on a file card queues its
+//! file to open in its own tab through the tree's `click_file` dispatch. Every other press
+//! is consumed inertly: a single click opens, drags and selects nothing, and a text, link,
+//! group or unknown card does not open on double-click. Gesture state lives in the cached
+//! `CanvasEmbedView` entity and changes only through its own handlers; the provider (which
+//! runs twice per frame during editor layout) never touches it. A stamp clear in
+//! `tick_canvas_embeds` drops the cached entities, so a pan/zoom the user made resets to
+//! the fitted view then — acceptable, and the same moment the board itself is rebuilt.
 
 use super::*;
 
@@ -291,6 +299,143 @@ pub(super) fn segment_intersects_visible(
         && y1.max(y2) >= visible.1
 }
 
+/// One left-drag pan in progress on a miniature (C5b): the pointer's last window point and
+/// whether it has moved since the press. `pan_to` is the same delta-since-last-move rule as
+/// the full pane's `CanvasTab::pan_to` (D4), minus its space/middle variants — a left press
+/// is the miniature's one drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct EmbedPanDrag {
+    /// The last pointer position, window pixels.
+    pub(super) last_x: f32,
+    /// The last pointer position, window pixels.
+    pub(super) last_y: f32,
+    /// Whether the pointer has moved since the press (what logs `panned` once, on release).
+    pub(super) moved: bool,
+}
+
+impl EmbedPanDrag {
+    /// Arm a pan at a window point (a left press with `click_count == 1`).
+    pub(super) fn new(x: f32, y: f32) -> Self {
+        EmbedPanDrag {
+            last_x: x,
+            last_y: y,
+            moved: false,
+        }
+    }
+
+    /// Pan `view` to the pointer: the board follows by the distance since the last move.
+    /// `false` when the pointer has not moved. Delta-only in window pixels, so it needs no
+    /// surface origin (unlike zoom-at-pointer and hit-testing, which are box-local).
+    pub(super) fn pan_to(&mut self, view: &mut CanvasViewport, x: f32, y: f32) -> bool {
+        let (dx, dy) = (x - self.last_x, y - self.last_y);
+        if dx == 0.0 && dy == 0.0 {
+            return false;
+        }
+        self.last_x = x;
+        self.last_y = y;
+        self.moved = true;
+        view.pan_by(dx, dy);
+        true
+    }
+}
+
+/// The view a miniature draws through (C5b): the user's view once any gesture has taken
+/// one (`user_view`), else the C5a fitted view of the whole board in the box. Once set, a
+/// later box change (the column measure landing, a window resize) never refits over the
+/// user's camera — the full pane's `user_took_camera` ruling (D304).
+pub(super) fn embed_view(
+    user_view: Option<CanvasViewport>,
+    doc: &CanvasDoc,
+    box_w: f32,
+    box_h: f32,
+) -> CanvasViewport {
+    user_view.unwrap_or_else(|| fit_viewport(board_bounds(doc), box_w, box_h))
+}
+
+/// Apply one wheel ruling to a miniature's view (C5b): the pane's `canvas_wheel_action`
+/// decision (D3) made concrete — ctrl/cmd zooms at the box-local pointer with
+/// `CanvasViewport::zoom_at` (which clamps the scale to `CANVAS_ZOOM_MIN`..=`CANVAS_ZOOM_MAX`
+/// and keeps the board point under the pointer fixed), plain/shift pans by the delta, and
+/// `ScrollableOnly` (a non-finite delta; a miniature has no face or panel to own the wheel)
+/// changes nothing.
+pub(super) fn embed_wheel_view(
+    view: CanvasViewport,
+    action: CanvasWheelAction,
+    local_x: f32,
+    local_y: f32,
+) -> CanvasViewport {
+    match action {
+        CanvasWheelAction::Zoom(factor) => {
+            let mut next = view;
+            next.zoom_at(factor, local_x, local_y);
+            next
+        }
+        CanvasWheelAction::Pan { dx, dy } => {
+            let mut next = view;
+            next.pan_by(dx, dy);
+            next
+        }
+        CanvasWheelAction::ScrollableOnly => view,
+    }
+}
+
+/// The card a double-click landed on, in board terms (C5b): its node id, its kind name
+/// (`text`/`file`/`link`/`group`/`unknown`, `CanvasNode::kind_name`) and, for a file card
+/// only, the vault path it points at.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct EmbedHit {
+    /// The node's id. Read by the hit-test tests (and carried for the harness's anchors);
+    /// production reads only `file`.
+    #[allow(dead_code)]
+    pub(super) id: String,
+    /// The node's kind name, read by the hit-test tests as `id` is.
+    #[allow(dead_code)]
+    pub(super) kind: &'static str,
+    /// The file a file card points at; `None` for every other kind.
+    pub(super) file: Option<String>,
+}
+
+/// The topmost card under a box-local screen point, through `view` (C5b): the point goes
+/// back to board pixels (`view.to_board`) and the last node in document order whose frame
+/// contains it wins — document order is the spec's z-order (first is bottom-most), as the
+/// pane draws. Frames are the raw board frames (`canvas_node_frame`, unknown nodes at their
+/// rounded raw frame); an empty frame contains nothing.
+pub(super) fn embed_card_at(
+    doc: &CanvasDoc,
+    view: CanvasViewport,
+    local_x: f32,
+    local_y: f32,
+) -> Option<EmbedHit> {
+    let (board_x, board_y) = view.to_board(local_x, local_y);
+    for node in doc.nodes.iter().rev() {
+        let Some(rect) = canvas_node_frame(node) else {
+            continue;
+        };
+        let left = rect.x as f32;
+        let top = rect.y as f32;
+        let right = left + rect.width.max(0) as f32;
+        let bottom = top + rect.height.max(0) as f32;
+        if board_x >= left && board_x < right && board_y >= top && board_y < bottom {
+            return Some(EmbedHit {
+                id: node.id().to_string(),
+                kind: node.kind_name(),
+                file: match node {
+                    CanvasNode::File(card) => Some(card.file.clone()),
+                    _ => None,
+                },
+            });
+        }
+    }
+    None
+}
+
+/// Whether a double-clicked card opens its file (ticket §10/Q8): only a file card, and
+/// only with a path to open — a text, link, group or unknown card is inert (no editing
+/// inside the note, and no browser hop for links from here).
+pub(super) fn embed_hit_openable_file(hit: &EmbedHit) -> Option<String> {
+    hit.file.clone().filter(|path| !path.is_empty())
+}
+
 /// What an embed view draws: a fitted miniature of a parsed board, or a placeholder box
 /// naming the path as written and why there is no board.
 #[derive(Clone, Debug)]
@@ -368,12 +513,13 @@ pub(super) struct CanvasEmbedRequest {
 /// same written target differently never share a drawing), the inner text and the depth.
 pub(super) type EmbedProviderKey = (u64, String, u32);
 
-/// A miniature board drawn read-only, fitted into its embed box (C5a): the board's cards,
-/// edges and colours through the full tab's viewport transform and projection helpers, with
-/// no handlers — a press over it does nothing here (C5b owns gestures). The surface size is
-/// measured by an inner canvas into `client` (the `CanvasTab::client` pattern) so a
-/// column-width embed fits the note column it actually landed in; a fixed-width embed
-/// knows its box at render time and never measures.
+/// A miniature board drawn read-only, fitted into its embed box (C5a) and pannable and
+/// zoomable inside that box (C5b): the board's cards, edges and colours through the full
+/// tab's viewport transform and projection helpers. The surface is measured by an inner
+/// canvas into `client` (the `CanvasTab::client` pattern) — a column-width embed fits the
+/// note column it actually landed in, and every gesture converts its window point against
+/// the measured origin. Until the first measure lands, gestures that need box-local points
+/// (wheel, hit-testing) are ignored; a drag needs only window deltas and always works.
 pub(super) struct CanvasEmbedView {
     /// What to draw.
     pub(super) content: EmbedContent,
@@ -387,6 +533,46 @@ pub(super) struct CanvasEmbedView {
     /// The surface as last laid out, `(origin x, origin y, width, height)` in window
     /// pixels, recorded by the measuring canvas.
     pub(super) client: Rc<Cell<(f32, f32, f32, f32)>>,
+    /// The view the user's gestures have taken, once any of them has (`embed_view`): `None`
+    /// is the untouched C5a fitted view. Set only by this entity's own wheel/drag handlers
+    /// — never by the provider — and dropped with the entity on a stamp clear.
+    pub(super) user_view: Option<CanvasViewport>,
+    /// A left-drag pan in progress, armed by a single click's press and ended by its
+    /// release (or by a double-click, which never pans).
+    pub(super) drag: Option<EmbedPanDrag>,
+    /// File opens queued by a double-click on a file card, performed by the window in
+    /// `render` (the `BlockCard` actions precedent): this entity has no `Window`, and the
+    /// open route (`click_file`) needs one.
+    pub(super) open_requests: Rc<RefCell<Vec<String>>>,
+    /// The window to wake when an open is queued, so it is performed on the very next frame.
+    pub(super) root: WeakEntity<RootView>,
+    /// Logs the gestures, so a capture can show a pan, a zoom or an opened card was reached.
+    pub(super) log: Arc<AppLog>,
+}
+
+impl CanvasEmbedView {
+    /// A window point made box-local against the measured surface, or `None` before it has
+    /// been measured (no usable origin yet — the first-frame guard the pane's wheel uses).
+    fn local_point(&self, window_x: f32, window_y: f32) -> Option<(f32, f32)> {
+        let (origin_x, origin_y, measured_w, measured_h) = self.client.get();
+        if measured_w <= 1.0
+            || measured_h <= 1.0
+            || !measured_w.is_finite()
+            || !measured_h.is_finite()
+            || !window_x.is_finite()
+            || !window_y.is_finite()
+        {
+            return None;
+        }
+        Some((window_x - origin_x, window_y - origin_y))
+    }
+
+    /// End a drag pan, keeping the panned view: `true` when the board moved, which logs
+    /// `panned` once per gesture. A release and a release-out cannot double-log (the drag
+    /// is taken, as `CanvasTab::finish_pan`).
+    fn finish_drag(&mut self) -> bool {
+        self.drag.take().is_some_and(|drag| drag.moved)
+    }
 }
 
 impl Render for CanvasEmbedView {
@@ -444,12 +630,142 @@ impl Render for CanvasEmbedView {
                         .width
                         .unwrap_or(if measured_w > 1.0 { measured_w } else { 600.0 });
                 let box_h = height;
-                let view = fit_viewport(board_bounds(doc), box_w, box_h);
+                // The view this frame draws through (C5b): the user's pan/zoom once a
+                // gesture has taken one, else the C5a fit of the whole board. Everything
+                // below — dots, cards, edges and the visible-rect cull — follows it, so a
+                // board panned past the box draws nothing but the background and dots.
+                let view = embed_view(self.user_view, doc, box_w, box_h);
                 let scale = view.scale_or_one();
-                // Measure the surface (only a column-width embed needs it): when the
-                // measured size changes, notify once so the next frame refits — the
-                // `CanvasTab::client` pattern from the full pane's dot grid.
-                if embed_size.width.is_none() {
+                // Gestures (C5b), the pane's vocabulary (D3/D4) in miniature: plain wheel
+                // pans, ctrl/cmd+wheel zooms at the pointer, a left press arms a drag-pan
+                // and a left double-click opens a file card's file. Every handler consumes
+                // the event (`stop_propagation`): the wheel must not scroll the note under
+                // the miniature, and a press here is read-only — a single click selects,
+                // opens and drags nothing in the note. Handlers read the live `content`,
+                // `user_view` and measured origin at event time (`this`), capturing only
+                // this frame's box size, as the pane's wheel captures its guard rects.
+                root = root
+                    .on_scroll_wheel(cx.listener(
+                        move |this, ev: &ScrollWheelEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let pointer = window_point(ev.position);
+                            let Some((local_x, local_y)) = this.local_point(pointer.0, pointer.1)
+                            else {
+                                return;
+                            };
+                            let current = match &this.content {
+                                EmbedContent::Miniature { doc, .. } => {
+                                    embed_view(this.user_view, doc, box_w, box_h)
+                                }
+                                EmbedContent::Placeholder { .. } => return,
+                            };
+                            let delta = ev.delta.pixel_delta(px(16.));
+                            let action = canvas_wheel_action(
+                                ev.modifiers.control || ev.modifiers.platform,
+                                ev.modifiers.shift,
+                                f32::from(delta.x),
+                                f32::from(delta.y),
+                                false,
+                                false,
+                            );
+                            let next = embed_wheel_view(current, action, local_x, local_y);
+                            if next != current {
+                                this.user_view = Some(next);
+                                if let CanvasWheelAction::Zoom(_) = action {
+                                    this.log.event(
+                                        "canvas-embed",
+                                        &format!("zoom {:.0}%", next.percent()),
+                                    );
+                                }
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let pointer = window_point(ev.position);
+                            if ev.click_count == 2 {
+                                // A double-click never pans (the pane clears its drag the
+                                // same way): it either opens the card's file or is inert.
+                                this.drag = None;
+                                let hit = match &this.content {
+                                    EmbedContent::Miniature { doc, .. } => this
+                                        .local_point(pointer.0, pointer.1)
+                                        .and_then(|(local_x, local_y)| {
+                                            embed_card_at(
+                                                doc,
+                                                embed_view(this.user_view, doc, box_w, box_h),
+                                                local_x,
+                                                local_y,
+                                            )
+                                        }),
+                                    EmbedContent::Placeholder { .. } => None,
+                                };
+                                if let Some(hit) = hit.as_ref()
+                                    && let Some(path) = embed_hit_openable_file(hit)
+                                {
+                                    this.log.event(
+                                        "canvas-embed",
+                                        &format!("double-click opens {path}"),
+                                    );
+                                    this.open_requests.borrow_mut().push(path);
+                                    if let Some(root) = this.root.upgrade() {
+                                        root.update(cx, |_, cx| cx.notify());
+                                    }
+                                }
+                                return;
+                            }
+                            // One click arms the drag-pan and nothing else; a third or later
+                            // rapid press is inert. The view changes only once the pointer
+                            // moves (`pan_to`), so a plain click leaves the fitted view be.
+                            this.drag = (ev.click_count == 1)
+                                .then(|| EmbedPanDrag::new(pointer.0, pointer.1));
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
+                        let pointer = window_point(ev.position);
+                        let mut view = match &this.content {
+                            EmbedContent::Miniature { doc, .. } => {
+                                embed_view(this.user_view, doc, box_w, box_h)
+                            }
+                            EmbedContent::Placeholder { .. } => return,
+                        };
+                        let moved = {
+                            let Some(drag) = this.drag.as_mut() else {
+                                return;
+                            };
+                            drag.pan_to(&mut view, pointer.0, pointer.1)
+                        };
+                        if moved {
+                            cx.stop_propagation();
+                            this.user_view = Some(view);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                            if this.finish_drag() {
+                                this.log.event("canvas-embed", "panned");
+                            }
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                            if this.finish_drag() {
+                                this.log.event("canvas-embed", "panned");
+                            }
+                        }),
+                    );
+                // Measure the surface: a column-width embed refits to the column it landed
+                // in, and the gestures above convert their window points against the
+                // measured origin (C5b measures a fixed-width embed too, for its origin).
+                // When the measured rect changes, notify once so the next frame refits —
+                // the `CanvasTab::client` pattern from the full pane's dot grid.
+                {
                     let client = Rc::clone(&self.client);
                     let me = cx.entity_id();
                     root = root.child(
@@ -928,6 +1244,26 @@ impl RootView {
         }
     }
 
+    /// Perform the file opens the embed views queued (C5b): a double-click on a file card
+    /// inside a miniature pushes the card's path onto `embed_open_requests` and wakes this
+    /// window; the drain runs in `render` beside `perform_block_actions` (which calls this),
+    /// where the `Window` the route needs exists. Each path goes through `click_file` — the
+    /// tree's own dispatch, the same route a file card's double-click takes on the full
+    /// board (`canvas_card_press`, C4) — so a `.md` opens a note tab, a `.canvas` a canvas
+    /// tab, a diagram or PDF its own viewer, and anything else its attachment tab (or its
+    /// error tab, unresolved). The click logs as the tree click logs.
+    pub(super) fn perform_embed_open_requests(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let queued: Vec<String> = self.embed_open_requests.borrow_mut().drain(..).collect();
+        for path in queued {
+            self.log.event("click", &format!("file {path}"));
+            self.click_file(&path, window, cx);
+        }
+    }
+
     /// Build the views for the embeds the editors asked for since the last tick (C5a):
     /// resolve each at the current stamps, create its entity once, cache the view and
     /// height the providers read, and wake the asking editors. A stamp change (the file
@@ -986,12 +1322,22 @@ impl RootView {
                 continue;
             };
             let height = embed_content_height(&content);
+            let open_requests = Rc::clone(&self.embed_open_requests);
+            let root = cx.weak_entity();
+            let log = self.log.clone();
             let entity = cx.new(|_| CanvasEmbedView {
                 content,
                 palette: self.palette,
                 text_px: self.metrics.text(1),
                 caption_px: TypeRole::Caption.size(&self.metrics),
                 client: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+                // A fresh entity starts at the fitted view (C5b); a stamp clear drops the
+                // entity whole, which is also what resets a user's pan/zoom.
+                user_view: None,
+                drag: None,
+                open_requests,
+                root,
+                log,
             });
             self.embed_cache
                 .borrow_mut()
@@ -1268,5 +1614,263 @@ mod tests {
         assert!(bad_json.contains("not valid JSON"), "{bad_json}");
         let bad_utf8 = parse_embed_board(&[0xff, 0xfe, 0x00]).expect_err("non-UTF-8 refuses");
         assert!(bad_utf8.contains("not UTF-8"), "{bad_utf8}");
+    }
+
+    /// C5b (req_canvas_8): the fitted view is the untouched starting state — with no user
+    /// view the miniature draws through the C5a fit, and once a gesture has taken a view
+    /// that view stands verbatim (a later box change never refits over it, D304).
+    #[test]
+    fn req_canvas_8_1_the_fitted_view_is_the_untouched_starting_view() {
+        let doc = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","x":0,"y":0,"width":400,"height":100,"text":"A"}
+            ]}"#,
+        );
+        let fitted = embed_view(None, &doc, 200.0, 200.0);
+        assert_eq!(
+            fitted,
+            fit_viewport(Some((0.0, 0.0, 400.0, 100.0)), 200.0, 200.0)
+        );
+        assert_eq!(fitted.scale, 0.5);
+        let taken = CanvasViewport {
+            pan_x: 12.0,
+            pan_y: -7.0,
+            scale: 2.0,
+        };
+        assert_eq!(embed_view(Some(taken), &doc, 200.0, 200.0), taken);
+        assert_eq!(
+            embed_view(Some(taken), &doc, 900.0, 50.0),
+            taken,
+            "a different box does not refit over the user's camera"
+        );
+    }
+
+    /// C5b (req_canvas_8): wheel adjustment mirrors the pane (D3) — plain wheel pans by
+    /// the delta, ctrl+wheel zooms about the pointer keeping the board point under it
+    /// fixed, and the scale clamps to the pane's 0.1..=8 range (`zoom_at`'s clamp).
+    #[test]
+    fn req_canvas_8_2_wheel_pans_and_ctrl_wheel_zooms_at_the_pointer_within_the_clamp() {
+        let view = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        // Plain wheel: the pane's ruling pans by both deltas, sign included.
+        let action = canvas_wheel_action(false, false, 10.0, -30.0, false, false);
+        assert_eq!(
+            action,
+            CanvasWheelAction::Pan {
+                dx: 10.0,
+                dy: -30.0
+            }
+        );
+        let panned = embed_wheel_view(view, action, 40.0, 40.0);
+        assert_eq!(
+            (panned.pan_x, panned.pan_y, panned.scale),
+            (10.0, -30.0, 1.0)
+        );
+        // Ctrl+wheel: factor 1 + 500 * 0.002 = 2, about the pointer (200, 150).
+        let action = canvas_wheel_action(true, false, 0.0, 500.0, false, false);
+        assert_eq!(action, CanvasWheelAction::Zoom(2.0));
+        let zoomed = embed_wheel_view(view, action, 200.0, 150.0);
+        assert_eq!(zoomed.scale, 2.0);
+        assert_eq!(
+            zoomed.to_board(200.0, 150.0),
+            view.to_board(200.0, 150.0),
+            "the board point under the pointer stays under it"
+        );
+        assert_eq!(zoomed.to_board(200.0, 150.0), (200.0, 150.0));
+        // The clamps: the pane's bounds, reached through the same `zoom_at`.
+        assert_eq!(
+            embed_wheel_view(view, CanvasWheelAction::Zoom(1000.0), 0.0, 0.0).scale,
+            CANVAS_ZOOM_MAX
+        );
+        assert_eq!(
+            embed_wheel_view(view, CanvasWheelAction::Zoom(1e-9), 0.0, 0.0).scale,
+            CANVAS_ZOOM_MIN
+        );
+        // Nothing scrollable owns a miniature's wheel, but a non-finite delta still
+        // decides nothing, and a bogus factor changes nothing.
+        let undecided = canvas_wheel_action(false, false, f32::NAN, 1.0, false, false);
+        assert_eq!(undecided, CanvasWheelAction::ScrollableOnly);
+        assert_eq!(embed_wheel_view(view, undecided, 0.0, 0.0), view);
+        assert_eq!(
+            embed_wheel_view(view, CanvasWheelAction::Zoom(0.0), 5.0, 5.0),
+            view
+        );
+    }
+
+    /// C5b (req_canvas_8): a left-drag pans by the distance since the last move (the
+    /// pane's `pan_to` rule): no movement, no pan and no `moved`; movement follows the
+    /// pointer in window pixels and repeats from the new point.
+    #[test]
+    fn req_canvas_8_3_a_drag_pan_follows_the_pointer_from_the_last_move() {
+        let mut view = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        let mut drag = EmbedPanDrag::new(100.0, 100.0);
+        assert!(!drag.moved);
+        assert!(!drag.pan_to(&mut view, 100.0, 100.0), "no movement, no pan");
+        assert_eq!((view.pan_x, view.pan_y), (0.0, 0.0));
+        assert!(drag.pan_to(&mut view, 130.0, 90.0));
+        assert!(drag.moved);
+        assert_eq!((view.pan_x, view.pan_y), (30.0, -10.0));
+        assert!(
+            !drag.pan_to(&mut view, 130.0, 90.0),
+            "still pointer, still view"
+        );
+        assert!(drag.pan_to(&mut view, 120.0, 95.0));
+        assert_eq!(
+            (view.pan_x, view.pan_y),
+            (20.0, -5.0),
+            "each move pans from the last, as the pane's pan does"
+        );
+    }
+
+    /// The C5b fixture board: one card of each kind at known frames, plus a text card
+    /// overlapping the file card later in document order (on top of it in z-order).
+    fn gesture_board() -> CanvasDoc {
+        board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","x":400,"y":0,"width":200,"height":200,"label":"G"},
+                {"id":"a","type":"text","x":0,"y":0,"width":100,"height":50,"text":"A"},
+                {"id":"b","type":"file","x":200,"y":0,"width":100,"height":50,"file":"notes/b.md"},
+                {"id":"c","type":"link","x":0,"y":100,"width":100,"height":50,"url":"https://example.test"},
+                {"id":"u","type":"weird","x":600,"y":0,"width":80,"height":40},
+                {"id":"d","type":"text","x":200,"y":0,"width":50,"height":50,"text":"D"}
+            ]}"#,
+        )
+    }
+
+    /// C5b (req_canvas_8): hit-testing a box-local point through the current view — the
+    /// fitted identity view, then the same screen point under a panned view and a zoomed
+    /// view lands on the board point those views put there; empty board space hits
+    /// nothing, and the later (topmost) card wins an overlap.
+    #[test]
+    fn req_canvas_8_4_hit_testing_follows_the_panned_and_zoomed_view() {
+        let doc = gesture_board();
+        let identity = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        // (250, 25) is inside file card b; (50, 25) inside text a; (650, 20) inside the
+        // unknown placeholder; (150, 75) is empty board between the cards.
+        let hit = embed_card_at(&doc, identity, 250.0, 25.0).expect("b is under the point");
+        assert_eq!((hit.id.as_str(), hit.kind), ("b", "file"));
+        assert_eq!(hit.file.as_deref(), Some("notes/b.md"));
+        let hit = embed_card_at(&doc, identity, 50.0, 25.0).expect("a is under the point");
+        assert_eq!((hit.id.as_str(), hit.kind), ("a", "text"));
+        let hit = embed_card_at(&doc, identity, 650.0, 20.0).expect("u is under the point");
+        assert_eq!((hit.id.as_str(), hit.kind), ("u", "unknown"));
+        assert_eq!(embed_card_at(&doc, identity, 150.0, 75.0), None);
+        // The overlap: (210, 10) is inside both b and the later text card d; d is on top.
+        let hit = embed_card_at(&doc, identity, 210.0, 10.0).expect("d is on top there");
+        assert_eq!((hit.id.as_str(), hit.kind), ("d", "text"));
+        // Panned left by 200: screen (50, 25) now shows board (250, 25) — file card b,
+        // where the same screen point before showed text card a.
+        let panned = CanvasViewport {
+            pan_x: -200.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        let hit = embed_card_at(&doc, panned, 50.0, 25.0).expect("b moved under the point");
+        assert_eq!((hit.id.as_str(), hit.kind), ("b", "file"));
+        // Zoomed 2x about the origin: screen (500, 50) shows board (250, 25) — b again.
+        let zoomed = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 2.0,
+        };
+        let hit = embed_card_at(&doc, zoomed, 500.0, 50.0).expect("b zoomed under the point");
+        assert_eq!((hit.id.as_str(), hit.kind), ("b", "file"));
+        // A fitted-down view: at 50 % the file card's screen span is (100..150, 0..25).
+        let fitted = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 0.5,
+        };
+        let hit = embed_card_at(&doc, fitted, 140.0, 10.0).expect("b fitted under the point");
+        assert_eq!(hit.id.as_str(), "b");
+    }
+
+    /// C5b (req_canvas_8): double-click eligibility (ticket §10/Q8) — a file card opens
+    /// its file; a text, link, group or unknown card is inert, as is a file card with no
+    /// path to open.
+    #[test]
+    fn req_canvas_8_5_only_a_file_card_opens_on_double_click() {
+        let doc = gesture_board();
+        let identity = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        let openable = |x: f32, y: f32| {
+            embed_card_at(&doc, identity, x, y)
+                .as_ref()
+                .and_then(embed_hit_openable_file)
+        };
+        assert_eq!(openable(270.0, 25.0).as_deref(), Some("notes/b.md"));
+        assert_eq!(openable(50.0, 25.0), None, "a text card never opens");
+        assert_eq!(
+            openable(50.0, 125.0),
+            None,
+            "a link card opens nothing from here"
+        );
+        assert_eq!(openable(500.0, 150.0), None, "a group card never opens");
+        assert_eq!(openable(650.0, 20.0), None, "an unknown card never opens");
+        assert_eq!(
+            openable(150.0, 75.0),
+            None,
+            "empty board space opens nothing"
+        );
+        let pathless = EmbedHit {
+            id: "x".to_string(),
+            kind: "file",
+            file: Some(String::new()),
+        };
+        assert_eq!(
+            embed_hit_openable_file(&pathless),
+            None,
+            "a file card with an empty path has nothing to open"
+        );
+    }
+
+    /// C5b (req_canvas_8): panned past the board, the visible board rectangle holds no
+    /// card — the cull draws nothing (empty space shows through: no placeholder, no
+    /// crash), exactly as the fitted view draws what it shows.
+    #[test]
+    fn req_canvas_8_6_panning_off_the_board_culls_every_card() {
+        let doc = gesture_board();
+        let identity = CanvasViewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        let visible = visible_board_rect(identity, 800.0, 200.0);
+        assert_eq!(visible, (0.0, 0.0, 800.0, 200.0));
+        assert!(
+            doc.nodes.iter().any(|node| canvas_node_frame(node)
+                .is_some_and(|rect| frame_intersects_visible(&rect, visible))),
+            "the identity view shows cards"
+        );
+        // The user's view panned 100000 px left: the box now looks at board x >= 100000,
+        // past every card and every edge span on the board.
+        let off_board = CanvasViewport {
+            pan_x: -100000.0,
+            pan_y: 0.0,
+            scale: 1.0,
+        };
+        assert_eq!(embed_view(Some(off_board), &doc, 800.0, 200.0), off_board);
+        let visible = visible_board_rect(off_board, 800.0, 200.0);
+        assert_eq!(visible.0, 100000.0);
+        assert!(
+            doc.nodes.iter().all(|node| canvas_node_frame(node)
+                .is_none_or(|rect| !frame_intersects_visible(&rect, visible))),
+            "no card draws in empty space far past the board"
+        );
+        assert!(!segment_intersects_visible(0.0, 0.0, 680.0, 40.0, visible));
     }
 }
