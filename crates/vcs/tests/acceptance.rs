@@ -70,6 +70,28 @@ fn configure(dir: &Path) {
     git(dir, &["config", "commit.gpgsign", "false"]);
 }
 
+/// `detect` through a just-published git wrapper, retrying the one transient spawn failure the
+/// parallel suite can inflict: a sibling test's fork during the wrapper write leaves a child
+/// holding the wrapper inode open for writing, so exec fails ETXTBSY ("Text file busy (os
+/// error 26)") until that child exits — probe-verified on this kernel; the rename publish in
+/// `TempDir::write` (see testkit) does not stop fork-during-write inheritance. Bounded at ~5 s;
+/// every other outcome returns unchanged, and callers assert exactly as before.
+fn detect_with_retry(path: &Path, options: &VcsOptions) -> Result<Option<Box<dyn Vcs>>, VcsError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match detect(path, options) {
+            Err(VcsError::Io(message)) if message.contains("Text file busy") => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "detect kept failing with ETXTBSY: {message}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// A repository with one commit holding `files`, on branch `main`.
 fn repo_with(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new("vcs").expect("temp dir");
@@ -757,7 +779,6 @@ fn req_git_4_the_snapshot_tree_trailer_protects_after_the_referenced_commit_is_u
 
     let dir = repo_with(&[("n.md", "start\n")]);
     let wrapper_dir = TempDir::new("tree-trailer-wrapper").expect("temp dir");
-    let wrapper = wrapper_dir.path().join("git-wrapper");
     let real = String::from_utf8(
         Command::new("sh")
             .arg("-c")
@@ -788,14 +809,16 @@ fn req_git_4_the_snapshot_tree_trailer_protects_after_the_referenced_commit_is_u
          if [ \"$cmd\" = \"rev-parse\" ] && [ -n \"$quiet\" ] && [ -n \"$tree\" ]; then exit 1; fi\n\
          exec \"$REAL\" \"$@\"\n",
     );
-    std::fs::write(&wrapper, script).expect("write the wrapper");
+    let wrapper = wrapper_dir
+        .write("git-wrapper", script.as_bytes())
+        .expect("write the wrapper");
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
         .expect("make the wrapper executable");
     let options = VcsOptions {
         device: "laptop".to_string(),
         git_binary: Some(wrapper),
     };
-    let mut v = match detect(dir.path(), &options) {
+    let mut v = match detect_with_retry(dir.path(), &options) {
         Ok(Some(v)) => v,
         Ok(None) => panic!("the folder is a repository"),
         Err(e) => panic!("detect: {e:?}"),
@@ -1501,7 +1524,6 @@ fn req_git_5_a_version_does_not_overwrite_a_moved_branch() {
     let dir = repo_with(&[("n.md", "base\n")]);
     let marker = TempDir::new("moved-branch").expect("temp dir");
     let flag = marker.path().join("moved");
-    let wrapper = marker.path().join("git-wrapper");
     let real = String::from_utf8(
         Command::new("sh")
             .arg("-c")
@@ -1543,14 +1565,16 @@ fn req_git_5_a_version_does_not_overwrite_a_moved_branch() {
          exec \"$REAL\" \"$@\"\n",
         flag = flag.to_str().expect("UTF-8 flag")
     );
-    std::fs::write(&wrapper, script).expect("write the wrapper");
+    let wrapper = marker
+        .write("git-wrapper", script.as_bytes())
+        .expect("write the wrapper");
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
         .expect("make the wrapper executable");
     let options = VcsOptions {
         device: "laptop".to_string(),
         git_binary: Some(wrapper),
     };
-    let mut v = match detect(dir.path(), &options) {
+    let mut v = match detect_with_retry(dir.path(), &options) {
         Ok(Some(v)) => v,
         Ok(None) => panic!("the folder is a repository"),
         Err(e) => panic!("detect: {e:?}"),
