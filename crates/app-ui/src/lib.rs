@@ -41,6 +41,7 @@ pub mod statusbar;
 pub mod surfaces;
 pub mod sync;
 pub mod tabs;
+mod thumbnail;
 pub mod trash;
 // Only the window build draws the graph; the headless build still compiles it and runs its unit tests.
 mod graphnav;
@@ -83,9 +84,10 @@ pub use templates::*;
 #[cfg(feature = "window")]
 pub use textbox::{TextBox, TextBoxEvent};
 pub use themepref::{
-    AUTOSAVE_KEY, AUTOSAVE_ON_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_SCALE, DEFAULT_TRASH_TTL_SECS,
-    INSTANT_SAVE_KEY, INSTANT_SAVE_MS, MAX_SCALE, MIN_SCALE, OCR_DETECTION_KEY, OCR_ENABLED_KEY,
-    OCR_RECOGNITION_KEY, OcrSettings, SaveMode, ScaleSettings, TEXT_SCALE_KEY, THEME_FILE_KEY,
+    AUTOSAVE_KEY, AUTOSAVE_ON_KEY, DEFAULT_AUTOSAVE_MS, DEFAULT_SCALE,
+    DEFAULT_THUMBNAIL_CACHE_MAX_BYTES, DEFAULT_TRASH_TTL_SECS, INSTANT_SAVE_KEY, INSTANT_SAVE_MS,
+    MAX_SCALE, MIN_SCALE, OCR_DETECTION_KEY, OCR_ENABLED_KEY, OCR_RECOGNITION_KEY, OcrSettings,
+    SaveMode, ScaleSettings, TEXT_SCALE_KEY, THEME_FILE_KEY, THUMBNAIL_CACHE_MAX_MB_KEY,
     TRASH_TTL_KEY, UI_SCALE_KEY, accent_setting, autosave_ms, clear_custom_theme,
     custom_theme_path, custom_theme_path_at, dark_for, hex_color, high_contrast_setting,
     load_custom_theme, load_custom_theme_at, mode_text, ocr_settings, parse_hex_color, save_accent,
@@ -96,8 +98,9 @@ pub use themepref::{
     set_ocr_settings, set_save_mode, set_scale, set_trash_ttl_secs, settings_with_accent,
     settings_with_save_mode, settings_with_scale, settings_with_theme, settings_with_theme_file,
     settings_with_theme_mode, starts_dark, theme_file_setting, theme_mode, theme_setting,
-    trash_ttl_secs,
+    thumbnails_cache_max_bytes, thumbnails_cache_max_bytes_in, trash_ttl_secs,
 };
+pub use thumbnail::*;
 
 #[cfg(feature = "window")]
 pub use window::{LaunchOptions, run_window};

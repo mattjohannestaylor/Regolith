@@ -49,8 +49,9 @@ fn sniff(bytes: &[u8]) -> Option<RasterFormat> {
     }
 }
 
-/// A WebP (lossless or lossy, as the `image` crate reads it) as pixels.
-fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
+/// A WebP (lossless or lossy, as the `image` crate reads it) as pixels. Crate-visible so the
+/// thumbnail producer can dispatch to it beside the other decoders (REQ-IMG-5).
+pub(crate) fn decode_webp(bytes: &[u8]) -> Result<Raster, MediaError> {
     let decoder =
         WebPDecoder::new(Cursor::new(bytes)).map_err(|e| MediaError::Decode(e.to_string()))?;
     let image = image::DynamicImage::from_decoder(decoder)

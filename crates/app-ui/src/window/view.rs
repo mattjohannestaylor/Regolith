@@ -122,6 +122,18 @@ impl Render for RootView {
         let last = (top + visible + overscan + 1).min(tree_rows.len());
         let before_px = first as f32 * tree_row_h;
         let after_px = (tree_rows.len() - last) as f32 * tree_row_h;
+        // REQ-IMG-5: the pictures the visible file rows draw, asked for before any element is
+        // built (each key is made once while in flight, and failures are not retried until the
+        // file changes), so the row closure below only reads what is ready. A row with no
+        // picture here draws exactly as it always has. The pitch above does not move.
+        let mut tree_pictures: HashMap<usize, Arc<Vec<u8>>> = HashMap::new();
+        for (j, row) in tree_rows[first..last].iter().enumerate() {
+            if matches!(row.kind, RowKind::File)
+                && let Some(bytes) = self.tree_thumbnail(&row.path, cx)
+            {
+                tree_pictures.insert(first + j, bytes);
+            }
+        }
         // D257: the OS title bar carries the note and the vault; the unsaved state is the tab's dot.
         let window_title = match self.open_ref() {
             Some(open) => format!(
@@ -245,7 +257,26 @@ impl Render for RootView {
                             // Folder rows above get no press: they never arm a drag.
                             let drag_path = path.clone();
                             let drag_name = row.name.clone();
-                            line.child(div().w(px(22. * self.metrics.ui_scale))).child(
+                            // The spacer's slot, filled with the picture when one is ready
+                            // (REQ-IMG-5): the same 22 px at UI scale, name text untouched.
+                            let slot: AnyElement = match tree_pictures.get(&i) {
+                                Some(bytes) => div()
+                                    .w(px(22. * self.metrics.ui_scale))
+                                    .h(px(22. * self.metrics.ui_scale))
+                                    .flex_none()
+                                    .child(
+                                        img(Arc::new(Image::from_bytes(
+                                            ImageFormat::Png,
+                                            (**bytes).clone(),
+                                        )))
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Contain),
+                                    )
+                                    .into_any_element(),
+                                None => div().w(px(22. * self.metrics.ui_scale)).into_any_element(),
+                            };
+                            line.child(slot).child(
                                 self.clickable(
                                     ("tree-file", i),
                                     act(move |this, window, cx| {

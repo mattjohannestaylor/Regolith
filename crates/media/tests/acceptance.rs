@@ -846,6 +846,174 @@ fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
     assert!(cache.get_or_create(b"not an image", 50).is_err());
 }
 
+#[test]
+fn req_img_5_jpeg_and_jpeg_xl_and_webp_sources_get_thumbnails() {
+    use regolith_markdown_media::{Raster, ThumbnailCache, decode_png};
+    use regolith_markdown_testkit::tempdir::TempDir;
+    let dir = TempDir::new("thumbs-formats").expect("tempdir");
+    let cache = ThumbnailCache::new(dir.path());
+    let thumb_size = |source: &[u8], max_side: u32, what: &str| {
+        let path = cache.get_or_create(source, max_side).expect(what);
+        let thumb =
+            decode_png(&std::fs::read(&path).expect("thumbnail file")).expect("thumbnail decodes");
+        (thumb.width, thumb.height)
+    };
+    // JPEG: decoded through decode_jpeg_raster, so EXIF orientation turns the pixels; an oriented
+    // 40x20 photo thumbnails to a portrait (10, 20), where a raw decode would give (20, 10).
+    assert_eq!(
+        thumb_size(&gradient_jpeg(40, 20), 20, "jpeg thumbnail"),
+        (20, 10)
+    );
+    // The same photo with an EXIF orientation of 6 (rotate 90 degrees clockwise), built inline:
+    // a little-endian TIFF holding only the orientation tag, in an APP1 segment after SOI.
+    let mut tiff = b"II".to_vec();
+    tiff.extend(42u16.to_le_bytes());
+    tiff.extend(8u32.to_le_bytes());
+    tiff.extend(1u16.to_le_bytes());
+    tiff.extend(0x0112u16.to_le_bytes());
+    tiff.extend(3u16.to_le_bytes());
+    tiff.extend(1u32.to_le_bytes());
+    tiff.extend(6u16.to_le_bytes());
+    tiff.extend([0, 0]);
+    tiff.extend(0u32.to_le_bytes());
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend(tiff);
+    let jpeg = gradient_jpeg(40, 20);
+    let mut oriented = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    oriented.extend(((payload.len() + 2) as u16).to_be_bytes());
+    oriented.extend(payload);
+    oriented.extend(&jpeg[2..]);
+    assert_eq!(
+        thumb_size(&oriented, 20, "oriented jpeg thumbnail"),
+        (10, 20),
+        "EXIF orientation 6 turns the thumbnail portrait, it does not lie sideways"
+    );
+    // JPEG XL: encoded by the crate's own encoder, decoded back by the dispatch. The encoder
+    // exists without the feature (it refuses there), so this branch is runtime-gated instead.
+    if cfg!(feature = "jpegxl") {
+        let jxl_source = regolith_markdown_media::encode_jpegxl(
+            &Raster::from_fn(40, 20, |x, y| [(x * 6) as u8, (y * 12) as u8, 40, 255]),
+            regolith_markdown_media::LOSSLESS_QUALITY,
+        )
+        .expect("encode jpeg xl");
+        assert!(regolith_markdown_media::is_jxl(&jxl_source));
+        assert_eq!(thumb_size(&jxl_source, 20, "jpeg xl thumbnail"), (20, 10));
+    }
+    // WebP: built by the crate's own lossless batch encoder, decoded by the dispatch.
+    let flat = Raster::from_fn(40, 20, |x, y| [(x * 6) as u8, (y * 12) as u8, 40, 255]);
+    let webp = convert_one("flat.png", encode_png(&flat), RasterFormat::WebP);
+    assert_eq!(thumb_size(&webp, 20, "webp thumbnail"), (20, 10));
+}
+
+#[test]
+fn req_img_5_thumbnail_paths_carry_the_format_segment() {
+    use regolith_markdown_media::{ThumbnailCache, content_hash, thumbnail_rel_path};
+    use regolith_markdown_testkit::tempdir::TempDir;
+    let hash = content_hash(b"some source bytes");
+    let rel = thumbnail_rel_path(&hash, 48);
+    assert!(
+        rel.starts_with(".regolith/cache/thumbnails/thumb-v1/48/"),
+        "the format segment leads the size bucket: {rel}"
+    );
+    assert_eq!(
+        rel,
+        format!(
+            ".regolith/cache/thumbnails/thumb-v1/48/{}/{hash}.png",
+            &hash[..2]
+        )
+    );
+    let dir = TempDir::new("thumbs-segment").expect("tempdir");
+    assert_eq!(
+        ThumbnailCache::new(dir.path()).path_for(b"some source bytes", 48),
+        dir.path().join(&rel),
+        "path_for goes through thumbnail_rel_path"
+    );
+}
+
+#[test]
+fn req_img_5_cache_is_pruned_to_the_cap_oldest_first() {
+    use regolith_markdown_media::ThumbnailCache;
+    use regolith_markdown_testkit::tempdir::TempDir;
+    let dir = TempDir::new("thumbs-cap").expect("tempdir");
+    let cache = ThumbnailCache::new(dir.path());
+    // Seed the nested tree directly, oldest first, like the extract cap test seeds its cache.
+    let shard = dir.path().join(".regolith/cache/thumbnails/thumb-v1/48/aa");
+    std::fs::create_dir_all(&shard).expect("cache shard");
+    for (i, name) in ["old.png", "mid.png", "new.png"].iter().enumerate() {
+        let path = shard.join(name);
+        std::fs::write(&path, vec![b'x'; 100]).expect("seed cache entry");
+        let modified = std::time::SystemTime::UNIX_EPOCH
+            + std::time::Duration::from_secs(1_700_000_000 + i as u64 * 100);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open entry");
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .expect("set mtime");
+    }
+    cache.prune_to_cap(150);
+    assert!(
+        !shard.join("old.png").exists(),
+        "the oldest entry goes first"
+    );
+    assert!(
+        !shard.join("mid.png").exists(),
+        "eviction continues until within the cap"
+    );
+    assert!(shard.join("new.png").exists(), "the newest entry survives");
+    // A zero cap is unbounded: nothing is evicted however large the tree grows.
+    std::fs::write(shard.join("old.png"), vec![b'x'; 100]).expect("reseed");
+    cache.prune_to_cap(0);
+    assert!(shard.join("old.png").exists(), "a zero cap never prunes");
+    assert!(shard.join("new.png").exists());
+}
+
+#[test]
+fn req_img_5_an_unsupported_or_damaged_source_writes_nothing() {
+    use regolith_markdown_media::{Raster, ThumbnailCache, ThumbnailError};
+    use regolith_markdown_testkit::tempdir::TempDir;
+    let dir = TempDir::new("thumbs-refused").expect("tempdir");
+    let cache = ThumbnailCache::new(dir.path());
+    // GIF has no thumbnail decoder: refused, however well-formed its header.
+    let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;";
+    assert!(cache.get_or_create(gif, 48).is_err(), "GIF is refused");
+    // A truncated PNG is damaged: refused by the decoder.
+    let mut damaged = encode_png(&Raster::from_fn(4, 4, |_, _| [1, 2, 3, 255]));
+    damaged.truncate(24);
+    assert!(
+        cache.get_or_create(&damaged, 48).is_err(),
+        "damaged PNG is refused"
+    );
+    // A PNG header claiming more pixels than the budget is refused before decoding, by name.
+    let mut huge = encode_png(&Raster::from_fn(4, 4, |_, _| [1, 2, 3, 255]));
+    huge[16..20].copy_from_slice(&20_000u32.to_be_bytes());
+    huge[20..24].copy_from_slice(&20_000u32.to_be_bytes());
+    assert!(
+        matches!(
+            cache.get_or_create(&huge, 48),
+            Err(ThumbnailError::Media(MediaError::Decode(reason))) if reason.contains("pixel budget")
+        ),
+        "an over-budget header is refused by the pixel budget"
+    );
+    // Nothing was written for any of them: no entry and no temp left anywhere in the cache.
+    fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                files_under(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut left = Vec::new();
+    files_under(dir.path(), &mut left);
+    assert!(left.is_empty(), "refused sources write nothing: {left:?}");
+}
+
 // ---- the OCR test images (fixtures/ocr-corpus, from the Tesseract project; D8, REQ-OCR-2) -----------------
 
 #[test]

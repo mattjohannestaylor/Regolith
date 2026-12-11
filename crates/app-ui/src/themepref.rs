@@ -404,6 +404,36 @@ pub fn extract_cache_max_bytes() -> u64 {
     extract_cache_max_bytes_in(&text)
 }
 
+/// The thumbnail cache size cap (same cap policy as the extract cap above, D321: a user setting,
+/// 200 MB to start). `0` means unbounded; a missing, invalid or negative value uses the default cap.
+pub const THUMBNAIL_CACHE_MAX_MB_KEY: &str = "thumbnails.cache_max_mb";
+
+/// The default thumbnail cache cap in bytes: 200 MB, matching the extract default.
+pub const DEFAULT_THUMBNAIL_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+
+/// The thumbnail cap from settings text, in bytes (the pure half of
+/// `thumbnails_cache_max_bytes`, for tests).
+pub fn thumbnails_cache_max_bytes_in(text: &str) -> u64 {
+    let Ok(doc) = parse_settings(text) else {
+        return DEFAULT_THUMBNAIL_CACHE_MAX_BYTES;
+    };
+    match doc.get(THUMBNAIL_CACHE_MAX_MB_KEY) {
+        Some(Value::Int(mb)) if (0..=1_000_000).contains(&mb) => (mb as u64) * 1024 * 1024,
+        _ => DEFAULT_THUMBNAIL_CACHE_MAX_BYTES,
+    }
+}
+
+/// The saved thumbnail cache cap, in bytes. A missing or unparsable file uses the default.
+pub fn thumbnails_cache_max_bytes() -> u64 {
+    let Some(path) = user_settings_path() else {
+        return DEFAULT_THUMBNAIL_CACHE_MAX_BYTES;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return DEFAULT_THUMBNAIL_CACHE_MAX_BYTES;
+    };
+    thumbnails_cache_max_bytes_in(&text)
+}
+
 /// The week start for date queries (Md 9a, owner decision 2026-12-11: a user setting,
 /// Monday to start). `week_start = "sunday"` — full names and three-letter forms, any
 /// case; a missing, invalid or non-text value uses Monday.
@@ -969,6 +999,31 @@ mod tests {
             extract_cache_max_bytes_in("extract.cache_max_mb = -3\n"),
             200 * 1024 * 1024,
             "a negative value is invalid and falls back to the default"
+        );
+    }
+
+    #[test]
+    fn thumbnails_cache_cap_defaults_to_200mb_and_reads_the_setting() {
+        // The thumbnail cap follows the extract cap's policy (D321): a user setting
+        // (thumbnails.cache_max_mb), 200 MB to start; 0 = unbounded.
+        assert_eq!(thumbnails_cache_max_bytes_in(""), 200 * 1024 * 1024);
+        assert_eq!(
+            thumbnails_cache_max_bytes_in("thumbnails.cache_max_mb = 50\n"),
+            50 * 1024 * 1024
+        );
+        assert_eq!(
+            thumbnails_cache_max_bytes_in("thumbnails.cache_max_mb = 0\n"),
+            0
+        );
+        assert_eq!(
+            thumbnails_cache_max_bytes_in("thumbnails.cache_max_mb = -3\n"),
+            200 * 1024 * 1024,
+            "a negative value is invalid and falls back to the default"
+        );
+        assert_eq!(
+            thumbnails_cache_max_bytes_in("thumbnails.cache_max_mb = \"lots\"\n"),
+            200 * 1024 * 1024,
+            "a non-numeric value is invalid and falls back to the default"
         );
     }
 

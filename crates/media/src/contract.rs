@@ -9,8 +9,9 @@
 //!
 //! What is not here, because it needs a real decoder, renderer or window and so cannot be tested
 //! yet: EXIF orientation and location stripping on JPEG, lossy encoders, SVG rendering (REQ-DRAW-1,
-//! resvg), the image-editor annotation tools, thumbnail files, and batch application. Those have
-//! pending acceptance tests.
+//! resvg), the image-editor annotation tools, and batch application. Those have pending acceptance
+//! tests. Thumbnail files are the exception that proves the rule: `ThumbnailCache` makes them
+//! here (REQ-IMG-5), and the app-ui file tree draws them in its rows.
 
 /// Raster formats the pipeline decodes (REQ-IMG-1, D38). HEIC is not supported, as in Obsidian.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

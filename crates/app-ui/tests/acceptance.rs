@@ -4611,3 +4611,106 @@ fn req_win_12_a_loose_tab_title_is_the_whole_path() {
     let path = Path::new("/home/me/notes/one-off.md");
     assert_eq!(title(path), path.display().to_string());
 }
+
+// ---- REQ-IMG-5: thumbnail requests are made once, failures wait for a change, the cap defers ----
+
+fn thumb_key(path: &str, len: u64) -> regolith_markdown_app_ui::ThumbnailKey {
+    regolith_markdown_app_ui::ThumbnailKey {
+        path: path.to_string(),
+        max_side: 48,
+        fingerprint: regolith_markdown_app_ui::ThumbFingerprint {
+            len,
+            modified_ns: 1_700_000_000_000_000_000,
+        },
+    }
+}
+
+#[test]
+fn req_img_5_thumbnail_requests_are_made_once_while_in_flight() {
+    use regolith_markdown_app_ui::{ThumbnailModel, WantOutcome};
+    let mut model = ThumbnailModel::new();
+    let key = thumb_key("img/photo.png", 100);
+    assert_eq!(model.want(&key), WantOutcome::Start);
+    assert_eq!(
+        model.want(&key),
+        WantOutcome::InFlight,
+        "a second want for the same key starts nothing while the first runs"
+    );
+    assert_eq!(model.in_flight(), 1);
+    let bytes = std::sync::Arc::new(vec![1u8, 2, 3]);
+    assert!(model.complete_ready(&key, bytes.clone()));
+    assert_eq!(model.want(&key), WantOutcome::Ready);
+    assert_eq!(model.ready(&key), Some(&bytes));
+    assert_eq!(model.ready_for("img/photo.png", 48), Some(bytes));
+}
+
+#[test]
+fn req_img_5_a_failed_thumbnail_is_not_retried_until_the_file_changes() {
+    use regolith_markdown_app_ui::{ThumbnailModel, WantOutcome};
+    let mut model = ThumbnailModel::new();
+    let key = thumb_key("img/broken.png", 100);
+    assert_eq!(model.want(&key), WantOutcome::Start);
+    assert!(model.complete_failed(&key));
+    assert_eq!(
+        model.want(&key),
+        WantOutcome::Failed,
+        "the same file version is not decoded again"
+    );
+    // The file changes (a new fingerprint): the picture is asked for again.
+    let changed = thumb_key("img/broken.png", 101);
+    assert_eq!(
+        model.want(&changed),
+        WantOutcome::Start,
+        "a changed file replaces its failed thumbnail request"
+    );
+}
+
+#[test]
+fn req_img_5_thumbnail_cap_defers_instead_of_failing() {
+    use regolith_markdown_app_ui::{MAX_THUMBNAIL_IN_FLIGHT, ThumbnailModel, WantOutcome};
+    let mut model = ThumbnailModel::new();
+    let mut keys = Vec::new();
+    for i in 0..MAX_THUMBNAIL_IN_FLIGHT {
+        let key = thumb_key(&format!("img/p{i}.png"), 100);
+        assert_eq!(model.want(&key), WantOutcome::Start, "job {i} starts");
+        keys.push(key);
+    }
+    let overflow = thumb_key("img/overflow.png", 100);
+    assert_eq!(
+        model.want(&overflow),
+        WantOutcome::Deferred,
+        "past the cap the request waits instead of failing"
+    );
+    assert_eq!(
+        model.want(&overflow),
+        WantOutcome::Deferred,
+        "deferral recorded nothing: still deferred, not failed"
+    );
+    // A slot frees, and the deferred key starts on its next want.
+    assert!(model.complete_failed(&keys[0]));
+    assert_eq!(model.want(&overflow), WantOutcome::Start);
+}
+
+#[test]
+fn req_img_5_a_changed_file_replaces_its_thumbnail() {
+    use regolith_markdown_app_ui::{ThumbnailModel, WantOutcome};
+    let mut model = ThumbnailModel::new();
+    let before = thumb_key("img/photo.png", 100);
+    assert_eq!(model.want(&before), WantOutcome::Start);
+    assert!(model.complete_ready(&before, std::sync::Arc::new(vec![1u8])));
+    // The file changed: a new fingerprint is a new request, and its picture replaces the old one.
+    let after = thumb_key("img/photo.png", 200);
+    assert_eq!(model.want(&after), WantOutcome::Start);
+    let fresh = std::sync::Arc::new(vec![2u8, 3]);
+    assert!(model.complete_ready(&after, fresh.clone()));
+    assert_eq!(
+        model.ready(&before),
+        None,
+        "the old fingerprint's picture is gone"
+    );
+    assert_eq!(model.ready_for("img/photo.png", 48), Some(fresh));
+    // A watcher invalidation forgets the path outright, ready picture included.
+    model.invalidate("img/photo.png");
+    assert_eq!(model.ready_for("img/photo.png", 48), None);
+    assert_eq!(model.want(&after), WantOutcome::Start);
+}

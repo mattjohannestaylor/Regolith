@@ -7,8 +7,10 @@ Tests: `crates/media/tests/acceptance.rs`.
 
 Plain data and pure functions around images: what a file is, where an ingested image goes and what it
 is called, link text and drag-resize, pixel operations for the image editor, the ingest pipeline, and the
-plan for a batch run. No workspace dependencies; it reads and writes no files. `workspace` takes the
-snapshot, writes and rewrites links (REQ-WIN-8).
+plan for a batch run. No workspace dependencies; it reads and writes no files, with one exception:
+the thumbnail cache (REQ-IMG-5) writes small PNG copies under `.regolith/cache/thumbnails/`, built
+from PNG, JPEG, JPEG XL and WebP sources, and app-ui draws them in its file-tree rows. `workspace`
+takes the snapshot, writes and rewrites links (REQ-WIN-8).
 
 ## Decisions `[A]`
 
@@ -39,7 +41,8 @@ user asks for it explicitly.
 ## Not covered (pending)
 
 EXIF orientation and location stripping (needs JPEG fixtures), lossy encoders, SVG render goldens
-(resvg), annotation tools and free rotation, thumbnails (REQ-IMG-5), applying a batch.
+(resvg), annotation tools and free rotation, applying a batch. Thumbnails (REQ-IMG-5) are covered:
+the cache is tested here and app-ui wires it into the file tree.
 
 ## PNG output (0.1.3, D53)
 

@@ -791,6 +791,9 @@ struct RootView {
     link_candidates: Rc<RefCell<Vec<regolith_markdown_vault_core::LinkCandidate>>>,
     link_candidates_version: Option<u64>,
     tree_rows_cache: Option<(u64, FileTreeState, Arc<Vec<crate::filetree::TreeRow>>)>,
+    /// The tree rows' thumbnail pictures for this window's vault (REQ-IMG-5): the disk cache and
+    /// the in-memory request state, rebuilt at every vault open and emptied at close.
+    thumbnails: thumbnail::ThumbnailManager,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
     /// SET-6: the Settings popup. Each page has its own scroll handle so switching a page keeps
@@ -1409,6 +1412,11 @@ impl RootView {
             self.with_session(|s| {
                 s.pump_paths(&batch);
             });
+            // REQ-IMG-5: a changed file's picture is forgotten here, where the watcher batch is
+            // applied, so size+mtime alone never has to spot a same-size edit (preserved mtime).
+            for (path, _) in &batch {
+                self.invalidate_thumbnails(path);
+            }
             let elapsed = started.elapsed();
             if elapsed >= Duration::from_millis(2) {
                 self.log.event(
@@ -2681,6 +2689,7 @@ impl RootView {
             link_candidates: Rc::new(RefCell::new(Vec::new())),
             link_candidates_version: None,
             tree_rows_cache: None,
+            thumbnails: thumbnail::ThumbnailManager::empty(),
             tree_scroll: ScrollHandle::new(),
             settings_open: false,
             settings_page: SettingsPage::default(),
@@ -2747,6 +2756,7 @@ impl RootView {
                 view.window_id = Some(opened.window);
                 view.session_id = Some(opened.session);
                 view.refresh_files();
+                view.thumbnail_vault_opened();
                 view.event_cursor = view
                     .with_session(|s| {
                         s.events_after(EventSeq::default())
@@ -5775,6 +5785,7 @@ impl RootView {
         self.window_id = None;
         self.session_id = None;
         self.vault_root = PathBuf::new();
+        self.thumbnail_vault_closed();
         self.files.clear();
         // The tree rows are cached by file-list version. Clearing the list without a bump left the
         // empty window drawing the closed vault's files (found by the empty-state capture).
@@ -5903,6 +5914,7 @@ impl RootView {
         self.session_id = Some(opened.session);
         self.window_id = Some(opened.window);
         self.vault_root = root;
+        self.thumbnail_vault_opened();
         self.tabs = TabList::new();
         self.tab_messages.reset();
         self.other = None;
@@ -8160,6 +8172,7 @@ mod state;
 use state::*;
 pub use state::{LaunchOptions, accessible_role};
 mod templates;
+mod thumbnail;
 mod view;
 #[cfg(feature = "screenshots")]
 pub use capture::{

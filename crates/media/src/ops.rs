@@ -316,8 +316,9 @@ pub(crate) fn duplicate<'a>(existing: &'a [(String, String)], hash: &str) -> Opt
         .map(|(p, _)| p.as_str())
 }
 
-/// Width and height from a file header, for formats that are not decoded here.
-fn header_size(format: RasterFormat, b: &[u8]) -> Option<(u32, u32)> {
+/// Width and height from a file header, for formats that are not decoded here. Also used by the
+/// thumbnail producer to refuse oversized sources before decoding them (REQ-IMG-5).
+pub(crate) fn header_size(format: RasterFormat, b: &[u8]) -> Option<(u32, u32)> {
     match format {
         RasterFormat::Png => png::header_size(b),
         RasterFormat::Gif if b.len() >= 10 => Some((

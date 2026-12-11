@@ -10,8 +10,9 @@ fn decode_err(msg: &str) -> MediaError {
 
 /// Largest picture the decoder will unfold, in pixels. A PNG header declares its size before any
 /// data is read, so an unchecked ceiling lets a small file claim gigabytes of memory; 100 MP is
-/// still more than double the largest phone photo (owner decision, media item 1).
-const MAX_PIXELS: u64 = 100_000_000;
+/// still more than double the largest phone photo (owner decision, media item 1). The thumbnail
+/// producer refuses sources over the same ceiling before decoding them (REQ-IMG-5).
+pub(crate) const MAX_PIXELS: u64 = 100_000_000;
 
 struct Bits<'a> {
     data: &'a [u8],
