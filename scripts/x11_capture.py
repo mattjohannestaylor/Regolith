@@ -1076,6 +1076,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.embed_file_card": (666, 315),  # centre of card b (Welcome.md) in the miniature
     "canvas.embed_link_card": (666, 460),  # centre of link card d in the miniature, derived from card b (D337, measured)
     "canvas.embed_tree_row": (70, 404),  # Embed.md tree row, to return after the card opens Welcome.md
+    "canvas.fitted_embed_row": (70, 375),  # Embed.md row in canvas-fitted (text band 361-370 of fitted-tab-shown.png, D345)
     "canvas.embed_centre": (525, 391),  # centre of the miniature box (wheel-zoom point)
     "canvas.embed_pan_from": (450, 350),  # inside the miniature (drag-pan start)
     "canvas.embed_pan_to": (550, 400),  # inside the miniature (drag-pan end)
@@ -2695,6 +2696,17 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=face-saved",
         "waitlog:canvas   saved FaceProof.canvas|20=face-saved-on-disk",
     ],
+    # Canvas sub-1.0 fitted rendering measurement (D345, spike §4): a ~4000x2000 board fits
+    # far below 100% in the full tab, and below that again as a |480 embed. Measurement only:
+    # the waits key on the opened/face log lines, the captures are eyeballed by the integrator,
+    # and no pixel or disk assert is made.
+    "canvas-fitted": [
+        "waitlog:canvas   opened the board Board.canvas|30=fitted-board-open",
+        "waitlog:canvas   card face updated t29|30=fitted-faces-ready",
+        "wait:1=fitted-tab-shown",
+        "click:@canvas.fitted_embed_row=fitted-embed-open",
+        "wait:2=fitted-embed-shown",
+    ],
     # Canvas C3 edges: connect a->b (derived sides on disk), select the new edge at its
     # midpoint, double-click it open, type its label, set preset 2 then a hex colour, toggle
     # both ends, Done commits the label; then select the seeded e1 at its midpoint and take
@@ -3702,6 +3714,49 @@ def run_capture_locked(args) -> dict:
                 layout.write_text(
                     '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Embed.md"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "canvas-fitted":
+                # Sub-1.0 fitted rendering measurement (D345): one ~4000x2000 board with 30
+                # faced text cards in a 6x5 grid, a group behind the last rows, and file/link/
+                # unknown cards in the first inter-row gap, plus labelled edges both ways. The
+                # full tab fits it far below 100%; Embed.md embeds it at |480 for the miniature
+                # comparison. Nothing here is edited or saved.
+                nodes = [
+                    {"id": "g-fitted", "type": "group", "label": "Fitted group",
+                     "x": 2400, "y": 1500, "width": 1400, "height": 380},
+                ]
+                for i in range(30):
+                    nodes.append(
+                        {"id": f"t{i}", "type": "text",
+                         "text": f"Fitted card {i}\nBody text for the fitted face measurement.",
+                         "x": 80 + (i % 6) * 660, "y": 80 + (i // 6) * 400,
+                         "width": 560, "height": 240}
+                    )
+                nodes.append({"id": "f", "type": "file", "file": "Welcome.md",
+                              "x": 740, "y": 330, "width": 200, "height": 120})
+                nodes.append({"id": "l", "type": "link", "url": "https://example.com/fitted",
+                              "x": 2060, "y": 330, "width": 200, "height": 90})
+                nodes.append({"id": "u", "type": "future-thing",
+                              "x": 2720, "y": 330, "width": 160, "height": 90, "note": "kept raw"})
+                (work_vault / "Board.canvas").write_text(
+                    json.dumps({"nodes": nodes, "edges": [
+                        {"id": "e1", "fromNode": "t0", "toNode": "t7", "label": "Fitted edge"},
+                        {"id": "e2", "fromNode": "t29", "toNode": "f",
+                         "fromEnd": "arrow", "toEnd": "none"},
+                        {"id": "e3", "fromNode": "l", "toNode": "u"},
+                    ]}),
+                    encoding="utf-8",
+                )
+                (work_vault / "Embed.md").write_text(
+                    "# Fitted proof\n\n![[Board.canvas|480]]\n", encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )

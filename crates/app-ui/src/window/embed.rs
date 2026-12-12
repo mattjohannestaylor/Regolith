@@ -1006,7 +1006,8 @@ impl Render for CanvasEmbedView {
                 // The edge layer, as the pane paints it (C3): endpoints by the one rule
                 // (`canvas_edge_endpoint`), lines through the view, arrowheads and labels.
                 // Stroke and head floors are screen pixels so a fitted-down board's edges
-                // stay visible where the pane's pure board scaling would vanish.
+                // stay visible; the helpers are shared with the pane since D345 measured
+                // pure board scaling vanishing there too.
                 struct MiniEdge {
                     x1: f32,
                     y1: f32,
@@ -1055,13 +1056,15 @@ impl Render for CanvasEmbedView {
                                     point(bounds.origin.x + px(x), bounds.origin.y + px(y))
                                 };
                                 for line in &mini_edges {
-                                    let mut path = PathBuilder::stroke(px((2.0 * scale).max(1.0)));
+                                    let mut path = PathBuilder::stroke(px(
+                                        canvas_edge_screen_stroke(2.0, scale),
+                                    ));
                                     path.move_to(at(line.x1, line.y1));
                                     path.line_to(at(line.x2, line.y2));
                                     if let Ok(path) = path.build() {
                                         window.paint_path(path, rgb(line.colour));
                                     }
-                                    let head_size = (CANVAS_EDGE_ARROW_BOARD_PX * scale).max(4.0);
+                                    let head_size = canvas_edge_screen_head(scale);
                                     if line.to_arrow
                                         && let Some(tri) = crate::diagramtab::arrowhead(
                                             (line.x1, line.y1),

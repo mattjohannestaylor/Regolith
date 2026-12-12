@@ -1305,6 +1305,21 @@ pub(super) const CANVAS_EDGE_HIT_PX: f32 = 6.0;
 /// (`diagramtab::arrowhead` at its call site) as a board measure, so at 100 % the head is
 /// exactly that precedent's size and it scales with zoom like the stroke does.
 pub(super) const CANVAS_EDGE_ARROW_BOARD_PX: f32 = 8.0;
+/// An edge stroke's screen width (D345, measured on the fitted-board seed): the board width
+/// (2 normal / 3 hovered / 4 selected board px) times zoom, floored at 1 screen px — at a
+/// sub-100 % fit pure scaling made a normal edge 0.4 px at 20 % and 0.2 px at the 10 % zoom
+/// floor, a dotted ghost in the pane capture while the miniature (floored since C5a) stayed
+/// solid. One rule for both surfaces; the floor bites only below 50 % (normal), so the
+/// 100 % drawing is exactly as before.
+pub(super) fn canvas_edge_screen_stroke(board_width: f32, scale: f32) -> f32 {
+    (board_width * scale).max(1.0)
+}
+/// An arrowhead's screen length (D345): [`CANVAS_EDGE_ARROW_BOARD_PX`] times zoom, floored
+/// at 4 screen px on both surfaces — the miniature's C5a floor, now the pane's too, so a
+/// fitted-down board keeps legible heads instead of 1.6 px specks at 20 %.
+pub(super) fn canvas_edge_screen_head(scale: f32) -> f32 {
+    (CANVAS_EDGE_ARROW_BOARD_PX * scale).max(4.0)
+}
 /// The edge popover's size in window pixels (C3): chrome, not board content, so it does not
 /// scale with zoom (D9's panel rule). The pane draws at this size and
 /// [`CanvasTab::edge_popover_rect`] / [`canvas_popover_origin`] use the same numbers.
@@ -8247,6 +8262,34 @@ mod tests {
             card.file, "assets/paper.png",
             "the prepared doc is the ORIGINAL (the caller's temp tab rewrites it)"
         );
+    }
+
+    /// Sub-1.0 fitted rendering (req_canvas_18, D345): edge stroke/head screen sizes are the
+    /// board measures times zoom with floors (stroke 1 px, head 4 px) shared by pane and
+    /// miniature — pure at 100 % and above the bite point, floored where scaling would
+    /// vanish (the measured 20 % fit: a 0.4 px normal stroke before the floor).
+    #[test]
+    fn req_canvas_18_1_edge_screen_sizes_floor_at_small_zooms_and_are_pure_at_full_zoom() {
+        // At 100 % the drawing is exactly today's: 2/3/4 px strokes, 8 px heads.
+        assert_eq!(canvas_edge_screen_stroke(2.0, 1.0), 2.0);
+        assert_eq!(canvas_edge_screen_stroke(3.0, 1.0), 3.0);
+        assert_eq!(canvas_edge_screen_stroke(4.0, 1.0), 4.0);
+        assert_eq!(canvas_edge_screen_head(1.0), 8.0);
+        // The normal stroke reaches the floor exactly at 50 %.
+        assert_eq!(canvas_edge_screen_stroke(2.0, 0.5), 1.0);
+        assert_eq!(canvas_edge_screen_stroke(4.0, 0.5), 2.0);
+        assert_eq!(canvas_edge_screen_head(0.5), 4.0);
+        // The measured fitted board (20 %): pure scaling gave 0.4/0.6/0.8 px strokes and a
+        // 1.6 px head; the floors give a solid 1 px stroke and a legible 4 px head.
+        assert_eq!(canvas_edge_screen_stroke(2.0, 0.2), 1.0);
+        assert_eq!(canvas_edge_screen_stroke(3.0, 0.2), 1.0);
+        assert_eq!(canvas_edge_screen_stroke(4.0, 0.2), 1.0);
+        assert_eq!(canvas_edge_screen_head(0.2), 4.0);
+        // At the 10 % zoom floor the floors still hold, and zooming in past 100 % is unfloored.
+        assert_eq!(canvas_edge_screen_stroke(2.0, 0.1), 1.0);
+        assert_eq!(canvas_edge_screen_head(0.1), 4.0);
+        assert_eq!(canvas_edge_screen_stroke(2.0, 2.0), 4.0);
+        assert_eq!(canvas_edge_screen_head(2.0), 16.0);
     }
 
     /// C6 embed backgrounds (req_canvas_16, D343): the shared source collection — groups

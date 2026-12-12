@@ -36,6 +36,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-edges",
     "canvas-embed",
     "canvas-face",
+    "canvas-fitted",
     "canvas-file",
     "canvas-groups",
     "canvas-group-bg",
@@ -3635,6 +3636,31 @@ fn canvas_embed_draws_a_miniature_in_the_note() {
             "embed-link-opened.png",
             "embed-zoom-shown.png",
             "embed-pan-shown.png",
+        ],
+    );
+}
+
+/// Sub-1.0 fitted rendering measurement (D345): the seeded ~4000x2000 board opens fitted far
+/// below 100 % in the full tab (20 % in the measured capture — every text card's face builds,
+/// logged per card) and draws again as a |480 miniature in Embed.md, reached by tree click.
+/// Existence/log class only: the captures are the integrator's eyeball evidence (dots absent
+/// below the 0.25 spacing cutoff, floored edges solid on both surfaces, face text present but
+/// illegible at fit), recorded in D345 — no pixel or disk assert.
+#[test]
+fn canvas_fitted_board_opens_below_full_zoom_in_tab_and_embed() {
+    let _turn = take_turn();
+    run_scenario(
+        "canvas-fitted",
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   card face updated t0",
+            "canvas   card face updated t29",
+            "click    file Embed.md",
+        ],
+        &[
+            "fitted-board-open.png",
+            "fitted-tab-shown.png",
+            "fitted-embed-shown.png",
         ],
     );
 }

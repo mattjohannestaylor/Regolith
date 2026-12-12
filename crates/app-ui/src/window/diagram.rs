@@ -4351,13 +4351,14 @@ impl RootView {
                             } else {
                                 2.0
                             };
-                            let mut path = PathBuilder::stroke(px(width * scale));
+                            let mut path =
+                                PathBuilder::stroke(px(canvas_edge_screen_stroke(width, scale)));
                             path.move_to(at(line.x1, line.y1));
                             path.line_to(at(line.x2, line.y2));
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, rgb(line.colour));
                             }
-                            let head_size = CANVAS_EDGE_ARROW_BOARD_PX * scale;
+                            let head_size = canvas_edge_screen_head(scale);
                             if line.to_arrow
                                 && let Some(tri) = crate::diagramtab::arrowhead(
                                     (line.x1, line.y1),
@@ -4433,7 +4434,8 @@ impl RootView {
                             }
                         }
                         if let Some((x1, y1, x2, y2)) = link_preview {
-                            let mut path = PathBuilder::stroke(px(2.0 * scale));
+                            let mut path =
+                                PathBuilder::stroke(px(canvas_edge_screen_stroke(2.0, scale)));
                             path.move_to(at(x1, y1));
                             path.line_to(at(x2, y2));
                             if let Ok(path) = path.build() {
