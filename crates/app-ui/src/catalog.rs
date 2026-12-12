@@ -140,6 +140,10 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     // C6 link cards (D337): opens the address prompt, hence the ellipsis.
     ("menu.canvas_link_card", "Add link card\u{2026}"),
+    // C6 colours + z-order (D338): Set node colour opens the floating popover, hence the ellipsis.
+    ("menu.canvas_node_colour", "Set node colour\u{2026}"),
+    ("menu.canvas_bring_to_front", "Bring to front"),
+    ("menu.canvas_send_to_back", "Send to back"),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),
@@ -518,6 +522,10 @@ const MESSAGES: &[(&str, &str)] = &[
     ("canvas.edge_from_arrow", "Start arrow"),
     ("canvas.edge_hex_apply", "Apply"),
     ("canvas.edge_to_arrow", "End arrow"),
+    // The node-colour popover's chrome (D338), beside the edge popover's keys.
+    ("canvas.node_colour", "Colour"),
+    ("canvas.node_colour_default", "Default"),
+    ("canvas.node_hex_apply", "Apply"),
     ("canvas.link", "Connect"),
     ("canvas.link_pick_target", "Connect: pick target"),
     ("canvas.none_open", "No canvas is open."),

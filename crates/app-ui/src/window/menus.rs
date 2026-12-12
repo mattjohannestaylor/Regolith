@@ -166,6 +166,18 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_link_card", |t, w, c| {
         t.canvas_open_link_prompt(w, c)
     }),
+    // C6 colours + z-order (D338): appended after Add link card, at the very end for the
+    // same no-anchor-shift reason. Set node colour opens the floating popover on the
+    // selected node (hence `window`); bring/send act on the selection immediately.
+    ("menu.canvas_node_colour", |t, w, c| {
+        t.canvas_set_node_colour(w, c)
+    }),
+    ("menu.canvas_bring_to_front", |t, _, c| {
+        t.canvas_bring_to_front(c)
+    }),
+    ("menu.canvas_send_to_back", |t, _, c| {
+        t.canvas_send_to_back(c)
+    }),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -543,6 +555,9 @@ impl RootView {
             | "menu.canvas_group_background"
             | "menu.canvas_group_background_clear"
             | "menu.canvas_link_card"
+            | "menu.canvas_node_colour"
+            | "menu.canvas_bring_to_front"
+            | "menu.canvas_send_to_back"
             | "menu.canvas_link"
             | "menu.canvas_delete"
             | "menu.canvas_zoom_in"

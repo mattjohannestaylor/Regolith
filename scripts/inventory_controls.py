@@ -189,6 +189,12 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "canvas-edge-from-end": ("canvas-edges", "canvas   edge end "),
     "canvas-edge-to-end": ("canvas-edges", "canvas   edge end "),
     "canvas-edge-done": ("canvas-edges", "canvas   edge label "),
+    # Canvas C6 colours (D338): the node popover's controls (scenario `canvas-colours`).
+    # The swatch family is `("canvas-node-colour", index)` — index 0 is Default, 1–6 the
+    # presets; the hex Apply shares the colour-set marker; Done logs the popover close.
+    "canvas-node-colour": ("canvas-colours", "canvas   node colour set "),
+    "canvas-node-hex-apply": ("canvas-colours", "canvas   node colour set "),
+    "canvas-node-done": ("canvas-colours", "canvas   node colour popover closed "),
     # --- graph ------------------------------------------------------------------------------
     "graph-less": ("graph-local-controls", "graph    less depth"),
     "graph-more": ("graph-local-controls", "graph    more depth"),
@@ -242,6 +248,8 @@ CONTROL_NOT_RUN: dict[str, str] = {
     "floating card editor from reaching the board behind it (Canvas C2 slice 3)",
     "canvas-edge-popover": "not a control: its press handler only keeps a click inside the "
     "floating edge popover from reaching the board behind it (Canvas C3)",
+    "canvas-node-popover": "not a control: its press handler only keeps a click inside the "
+    "floating node-colour popover from reaching the board behind it (Canvas C6 colours, D338)",
 }
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in

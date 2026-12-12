@@ -896,6 +896,26 @@ impl Render for CanvasEmbedView {
                     );
                     width = width.max(0.0);
                     height = height.max(0.0);
+                    // D338 tint, mirroring the pane: the node's colour spec (an unknown
+                    // node's raw `"color"`, read-only) replaces the kind border; a
+                    // coloured group also mixes its fill. No selection here, so no
+                    // accent/source precedence to mirror.
+                    let kind_border = if is_group || is_unknown {
+                        p.border_subtle
+                    } else {
+                        p.border
+                    };
+                    let node_spec: Option<&str> = match node {
+                        CanvasNode::Unknown(value) => value.get("color").and_then(|c| c.as_str()),
+                        _ => node.color(),
+                    };
+                    let node_tint = node_spec.map(|spec| {
+                        canvas_colour_rgb(
+                            Some(spec),
+                            kind_border,
+                            [p.error, p.warning, p.success, p.info, p.link, p.accent],
+                        )
+                    });
                     let card = div()
                         .absolute()
                         .left(px(left))
@@ -904,13 +924,12 @@ impl Render for CanvasEmbedView {
                         .h(px(height))
                         .p_2()
                         .border_2()
-                        .border_color(rgb(if is_group || is_unknown {
-                            p.border_subtle
-                        } else {
-                            p.border
-                        }))
+                        .border_color(rgb(node_tint.unwrap_or(kind_border)))
                         .bg(rgb(if is_group {
-                            mix(p.background, p.surface, 0.5)
+                            match node_tint {
+                                Some(tint) => mix(tint, mix(p.background, p.surface, 0.5), 0.5),
+                                None => mix(p.background, p.surface, 0.5),
+                            }
                         } else {
                             p.surface
                         }))
@@ -971,7 +990,7 @@ impl Render for CanvasEmbedView {
                         y1,
                         x2,
                         y2,
-                        colour: canvas_edge_rgb(edge.color.as_deref(), p.accent, presets),
+                        colour: canvas_colour_rgb(edge.color.as_deref(), p.accent, presets),
                         label: crate::oneline::one_line(edge.label.as_deref().unwrap_or("")),
                         from_arrow: edge.from_shape()
                             == &regolith_markdown_diagram_view::canvas::EdgeEnd::Arrow,

@@ -1050,6 +1050,21 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.canvas_group_background": (440, 438),  # after Add group (412), +26 (D335)
     "menurow.view.canvas_group_background_clear": (440, 464),  # last leaf, +26 (D335)
     "menurow.view.canvas_link_card": (440, 490),  # after Clear group background (464), +26 (D337)
+    "menurow.view.canvas_node_colour": (440, 516),  # after Add link card (490), +26 (D338)
+    "menurow.view.canvas_bring_to_front": (440, 542),  # +26 (D338)
+    "menurow.view.canvas_send_to_back": (440, 568),  # +26 (D338)
+    # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
+    # (surface origin (262,129), pan (58,77.5), scale 1), proven by the direct canvas-colours
+    # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
+    # (284x120) centres on the node's centre: for a, board-local origin (96,143) -> window
+    # (358,272); rows are 28 px with 6 px gaps after 8 px padding (swatches 280..308, hex
+    # 314..342, Done 348..376 right-aligned). For c the origin shifts by (+150,+160).
+    "canvas.colours_c_card": (650, 492),
+    "canvas.node_colour_2_a": (475, 293),
+    "canvas.node_done_a": (608, 361),
+    "canvas.node_hex_box_c": (619, 487),
+    "canvas.node_hex_apply_c": (756, 487),
+    "canvas.node_done_c": (758, 521),
     "canvas.link_card_centre": (640, 411),  # centre of the created link card at the fitted view (D337, measured)
     "canvas.bg_cover_point": (350, 250),  # inside the cover group, off its card (D335, measure)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
@@ -2424,6 +2439,49 @@ SCENARIOS: dict[str, list[str]] = {
     # a valid https address creates a centred card, an invalid one is refused with the prompt
     # staying open (Esc cancels), and a double-click on the card opens its address through
     # the shared policy (log marker asserted in the Rust suite; saved board asserted on disk).
+    # Canvas C6 colours + z-order (D338): select card a, open its colour popover from the
+    # Canvas menu and pick preset 2; select card c, open its popover and apply a hex; then
+    # send c to the back and bring a to the front. The saved copy is asserted in the Rust
+    # suite (both colour specs on disk, id order c<b<a).
+    "canvas-colours": [
+        "wait:3=colours-board-open",
+        "click:@canvas.board.empty=colours-empty-warmup",
+        "wait:1=colours-board-settled",
+        "click:@canvas.first_card=colours-select-a",
+        "wait:1=colours-a-selected",
+        "click:@menu.view=colours-menu-open",
+        "click:@menurow.view.canvas=colours-canvas-parent",
+        "wait:1=colours-add-menu-open",
+        "click:@menurow.view.canvas_node_colour=colours-open-popover-a",
+        "wait:1=colours-popover-a",
+        "click:@canvas.node_colour_2_a=colours-preset-2",
+        "wait:1=colours-preset-applied",
+        "click:@canvas.node_done_a=colours-done-a",
+        "wait:1=colours-popover-closed-a",
+        "click:@canvas.colours_c_card=colours-select-c",
+        "wait:1=colours-c-selected",
+        "click:@menu.view=colours-menu-open-2",
+        "click:@menurow.view.canvas=colours-canvas-parent-2",
+        "click:@menurow.view.canvas_node_colour=colours-open-popover-c",
+        "wait:1=colours-popover-c",
+        "click:@canvas.node_hex_box_c=colours-hex-box-c",
+        "key:ctrl+a=colours-hex-select-all",
+        "type:#12ab34=colours-hex-typed",
+        "click:@canvas.node_hex_apply_c=colours-hex-applied",
+        "wait:1=colours-hex-set",
+        "click:@canvas.node_done_c=colours-done-c",
+        "click:@menu.view=colours-menu-open-3",
+        "click:@menurow.view.canvas=colours-canvas-parent-3",
+        "click:@menurow.view.canvas_send_to_back=colours-send-c-back",
+        "wait:1=colours-c-at-back",
+        "click:@canvas.first_card=colours-reselect-a",
+        "click:@menu.view=colours-menu-open-4",
+        "click:@menurow.view.canvas=colours-canvas-parent-4",
+        "click:@menurow.view.canvas_bring_to_front=colours-bring-a-front",
+        "wait:1=colours-a-at-front",
+        "key:ctrl+s=colours-saved",
+        "waitlog:canvas   saved Board.canvas|20=colours-saved-on-disk",
+    ],
     "canvas-link": [
         "wait:3=link-board-open",
         "click:@menu.view=link-menu-open",
@@ -3185,6 +3243,12 @@ def run_capture_locked(args) -> dict:
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
+            if args.scenario == "canvas-colours":
+                # Autosave off for this scenario only (the canvas-edges reason beside it):
+                # popover steps cannot reliably beat the 2 s re-arm window, and the explicit
+                # ctrl+s still saves and asserts.
+                with settings.open("a", encoding="utf-8") as fh:
+                    fh.write("[editor]\nautosave = false\n")
             if args.scenario == "canvas-edges":
                 # Autosave off for this scenario only: its commit-first save closes the
                 # open edge popover, and popover steps (screenshot + settle between
@@ -3502,8 +3566,8 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario == "canvas-link":
-                # Canvas C6 link cards (D337): the canvas-file board seed (same bbox, so the
+            if args.scenario in ("canvas-link", "canvas-colours"):
+                # Canvas C6 link cards (D337) / colours (D338): the canvas-file board seed (same bbox, so the
                 # fitted view and centre derivations match canvas-groups). The created card
                 # (200x90 at the visible centre) is asserted in the Rust suite from the saved copy.
                 (work_vault / "Board.canvas").write_text(
@@ -4172,7 +4236,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link", "canvas-colours"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4185,7 +4249,8 @@ def run_capture_locked(args) -> dict:
                                           "canvas-edges": "Board.canvas",
                                           "canvas-groups": "Board.canvas",
                                           "canvas-group-bg": "Board.canvas",
-                                          "canvas-link": "Board.canvas"}.get(
+                                          "canvas-link": "Board.canvas",
+                                          "canvas-colours": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

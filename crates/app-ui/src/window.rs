@@ -8567,6 +8567,10 @@ mod command_registry_tests {
             "menu.canvas_group_background_clear",
             // C6 link cards (D337): Add link card guards the canvas surface like the adds.
             "menu.canvas_link_card",
+            // C6 colours + z-order (D338): the popover and the two order rows guard it too.
+            "menu.canvas_node_colour",
+            "menu.canvas_bring_to_front",
+            "menu.canvas_send_to_back",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",

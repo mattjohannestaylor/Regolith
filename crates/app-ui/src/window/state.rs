@@ -1286,6 +1286,12 @@ pub(super) const CANVAS_EDGE_ARROW_BOARD_PX: f32 = 8.0;
 pub(super) const CANVAS_EDGE_POPOVER_W: f32 = 284.0;
 /// See [`CANVAS_EDGE_POPOVER_W`].
 pub(super) const CANVAS_EDGE_POPOVER_H: f32 = 176.0;
+/// The node-colour popover's size in window pixels (D338): the edge popover's chrome
+/// discipline (fixed, unscaled, clamped on-surface) without its label box or end toggles —
+/// a colour-swatch row, a hex row, and a Done row at the same 28 px row height.
+pub(super) const CANVAS_NODE_POPOVER_W: f32 = 284.0;
+/// See [`CANVAS_NODE_POPOVER_W`].
+pub(super) const CANVAS_NODE_POPOVER_H: f32 = 120.0;
 /// The text a new text card starts with.
 pub(super) const CANVAS_NEW_CARD_TEXT: &str = "New card";
 /// The long edge, in pixels, a group background picture is made at through the media thumbnail
@@ -1589,6 +1595,19 @@ pub(super) struct CanvasEdgeEdit {
     pub(super) hex_input: Entity<crate::textbox::TextBox>,
 }
 
+/// The floating node-colour popover's state (D338): the node id plus the hex box. Unlike
+/// the edge popover it carries no pending document edit — swatches and a valid hex apply
+/// immediately, one undo step each — so closing it (Done, Esc, or any commit-first path)
+/// only drops this state. It travels with the tab like `edge_edit`, and `restore` clears
+/// it so an undo cannot resurrect a stale popover.
+#[derive(Clone)]
+pub(super) struct CanvasNodeEdit {
+    /// The document id of the node being coloured.
+    pub(super) id: String,
+    /// The one-line hex colour box.
+    pub(super) hex_input: Entity<crate::textbox::TextBox>,
+}
+
 /// One text card's rendered face (spike, canvas rendered-face slice 1): a read-only editor built
 /// from the floating editor's setup half, holding the card's text as last synced from its node.
 /// `synced_text` is the text the editor shows; the pane compares it with the node's text each
@@ -1711,6 +1730,9 @@ pub(super) struct CanvasTab {
     /// The floating edge popover currently open, if any (C3). Like `editing` it travels with
     /// the tab through the stash/restore swap, and `restore` clears it.
     pub(super) edge_edit: Option<CanvasEdgeEdit>,
+    /// The floating node-colour popover currently open, if any (D338). Like `edge_edit`
+    /// it travels with the tab through the stash/restore swap, and `restore` clears it.
+    pub(super) node_edit: Option<CanvasNodeEdit>,
     /// The rendered faces of the board's text cards, by node id (spike). One read-only editor
     /// per non-empty text card, created and resynced lazily by the pane; travels with the tab
     /// through the stash/restore swap like `editing`.
@@ -2286,15 +2308,16 @@ pub(super) fn distance_to_segment(x: f32, y: f32, x1: f32, y1: f32, x2: f32, y2:
     ((x - px) * (x - px) + (y - py) * (y - py)).sqrt()
 }
 
-/// An edge colour spec's RGB (C3): `None` is the caller's fallback (the palette accent at the
-/// paint site); a preset `"1"`..`"6"` is one of the six palette tokens the caller passes in
-/// `presets`, chosen by role at the paint site — 1 error, 2 warning, 3 success, 4 info,
-/// 5 link, 6 accent — so no colour literal lives in the window code (D255); any other string
-/// is read as a hex colour by the settings parser (`themepref::parse_hex_color`, alpha
-/// dropped: an edge stroke is opaque), and a string that is neither a preset nor a hex colour
-/// falls back rather than vanishing. The palette values arrive as arguments because this module
-/// stays headless-testable without a theme.
-pub(super) fn canvas_edge_rgb(spec: Option<&str>, fallback: u32, presets: [u32; 6]) -> u32 {
+/// A colour spec's RGB (C3 edges, D338 nodes): `None` is the caller's fallback (the palette
+/// accent at the edge paint site, the node's kind border at the node paint sites); a preset
+/// `"1"`..`"6"` is one of the six palette tokens the caller passes in `presets`, chosen by
+/// role at the paint site — 1 error, 2 warning, 3 success, 4 info, 5 link, 6 accent — so no
+/// colour literal lives in the window code (D255); any other string is read as a hex colour
+/// by the settings parser (`themepref::parse_hex_color`, alpha dropped: strokes and borders
+/// are opaque), and a string that is neither a preset nor a hex colour falls back rather
+/// than vanishing. The palette values arrive as arguments because this module stays
+/// headless-testable without a theme.
+pub(super) fn canvas_colour_rgb(spec: Option<&str>, fallback: u32, presets: [u32; 6]) -> u32 {
     let Some(spec) = spec else {
         return fallback;
     };
@@ -2321,12 +2344,32 @@ pub(super) fn canvas_popover_origin(
     client_w: f32,
     client_h: f32,
 ) -> (f32, f32) {
+    canvas_popover_origin_sized(
+        mid_x,
+        mid_y,
+        client_w,
+        client_h,
+        CANVAS_EDGE_POPOVER_W,
+        CANVAS_EDGE_POPOVER_H,
+    )
+}
+
+/// [`canvas_popover_origin`] at a caller's popover size (D338's node-colour popover):
+/// centred on the anchor point, clamped on-surface with the same 12 px margin.
+pub(super) fn canvas_popover_origin_sized(
+    mid_x: f32,
+    mid_y: f32,
+    client_w: f32,
+    client_h: f32,
+    popover_w: f32,
+    popover_h: f32,
+) -> (f32, f32) {
     let margin = 12.0;
-    let max_x = (client_w - CANVAS_EDGE_POPOVER_W - margin).max(margin);
-    let max_y = (client_h - CANVAS_EDGE_POPOVER_H - margin).max(margin);
+    let max_x = (client_w - popover_w - margin).max(margin);
+    let max_y = (client_h - popover_h - margin).max(margin);
     (
-        (mid_x - CANVAS_EDGE_POPOVER_W / 2.0).clamp(margin, max_x),
-        (mid_y - CANVAS_EDGE_POPOVER_H / 2.0).clamp(margin, max_y),
+        (mid_x - popover_w / 2.0).clamp(margin, max_x),
+        (mid_y - popover_h / 2.0).clamp(margin, max_y),
     )
 }
 
@@ -2531,6 +2574,7 @@ impl CanvasTab {
         self.pan_gesture = None;
         self.editing = None;
         self.edge_edit = None;
+        self.node_edit = None;
     }
 
     /// Undo one structural change; `false` when the history is empty.
@@ -2650,6 +2694,19 @@ impl CanvasTab {
             self.view.to_screen(to.0, to.1),
         );
         Some(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0))
+    }
+
+    /// A node's centre in board-local screen pixels (D338): where its colour popover
+    /// anchors. `None` when the node is gone or has no frame (an unknown node without a
+    /// readable raw frame — unreachable from the popover, which only opens on a selection,
+    /// and selections only ever name framed kinds).
+    pub(super) fn node_screen_centre(&self, node_id: &str) -> Option<(f32, f32)> {
+        let node = self.doc.nodes.iter().find(|node| node.id() == node_id)?;
+        let rect = node.rect()?;
+        Some(self.view.to_screen(
+            rect.x as f32 + rect.width as f32 / 2.0,
+            rect.y as f32 + rect.height as f32 / 2.0,
+        ))
     }
 
     /// The open edge popover's screen rect (board-local pixels): its midpoint clamped
@@ -2833,6 +2890,73 @@ impl CanvasTab {
             return false;
         };
         edge.color = colour.map(ToString::to_string);
+        true
+    }
+
+    /// Write a node's colour (C6 colours, D338): the node's `frame.color`, with
+    /// `set_edge_colour`'s discipline — one board undo step for a real change, none (and
+    /// `false`) when the node is absent, is an unknown node (no frame to write; its raw
+    /// `"color"` key stays verbatim), or the spec is unchanged. `None` clears the colour
+    /// (the key leaves the file). Only `frame.color` is written; every other field,
+    /// including unknown ones, rides through untouched (P2).
+    pub(super) fn set_node_colour(&mut self, id: &str, colour: Option<&str>) -> bool {
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(node) => {
+                if node.frame().is_none() {
+                    return false;
+                }
+                node.color() == colour
+            }
+            None => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(node) = self.doc.nodes.iter_mut().find(|node| node.id() == id) else {
+            return false;
+        };
+        let Some(frame) = node.frame_mut() else {
+            return false;
+        };
+        frame.color = colour.map(ToString::to_string);
+        true
+    }
+
+    /// Bring a node to the front of the board's array (C6 z-order, D338): remove and push,
+    /// one board undo step restoring the whole prior order. `false`, with no step, when the
+    /// node is absent or already last. Selection names the node by id, so it follows the
+    /// move for free; edges reference ids and are untouched. Honest semantics: paint in
+    /// both surfaces is pass-based (groups, then edges, then cards — C3), so "front" is
+    /// topmost *within its pass*; a group stays behind every card. Unknown nodes reorder
+    /// mechanically with the rest (the operation is kind-agnostic array order).
+    pub(super) fn bring_to_front(&mut self, id: &str) -> bool {
+        let Some(position) = self.doc.nodes.iter().position(|node| node.id() == id) else {
+            return false;
+        };
+        if position + 1 >= self.doc.nodes.len() {
+            return false;
+        }
+        self.push_undo();
+        let node = self.doc.nodes.remove(position);
+        self.doc.nodes.push(node);
+        true
+    }
+
+    /// Send a node to the back of the board's array (C6 z-order, D338): remove and insert
+    /// at the front, one board undo step. `false`, with no step, when absent or already
+    /// first. Pass-relative like [`Self::bring_to_front`]: a card sent to back stays above
+    /// the edge layer and the groups.
+    pub(super) fn send_to_back(&mut self, id: &str) -> bool {
+        let Some(position) = self.doc.nodes.iter().position(|node| node.id() == id) else {
+            return false;
+        };
+        if position == 0 {
+            return false;
+        }
+        self.push_undo();
+        let node = self.doc.nodes.remove(position);
+        self.doc.nodes.insert(0, node);
         true
     }
 
@@ -5679,30 +5803,30 @@ mod tests {
     fn req_canvas_6_22_an_edge_colour_spec_maps_to_the_palette_or_fallback() {
         let presets = [11, 22, 33, 44, 55, 66];
         assert_eq!(
-            canvas_edge_rgb(None, 99, presets),
+            canvas_colour_rgb(None, 99, presets),
             99,
             "no spec: the fallback"
         );
         for (index, spec) in ["1", "2", "3", "4", "5", "6"].into_iter().enumerate() {
             assert_eq!(
-                canvas_edge_rgb(Some(spec), 99, presets),
+                canvas_colour_rgb(Some(spec), 99, presets),
                 presets[index],
                 "preset {spec} is token {index}"
             );
         }
         assert_eq!(
-            canvas_edge_rgb(Some("#ff0000"), 99, presets),
+            canvas_colour_rgb(Some("#ff0000"), 99, presets),
             0xff0000,
             "a hex spec reads as its RGB"
         );
         assert_eq!(
-            canvas_edge_rgb(Some("#abc"), 99, presets),
+            canvas_colour_rgb(Some("#abc"), 99, presets),
             0xaabbcc,
             "a short hex spec expands like the settings parser"
         );
         for bad in ["red", "#12", "7", "", "0"] {
             assert_eq!(
-                canvas_edge_rgb(Some(bad), 99, presets),
+                canvas_colour_rgb(Some(bad), 99, presets),
                 99,
                 "{bad:?} is neither a preset nor a hex colour: the fallback"
             );
@@ -6947,6 +7071,225 @@ mod tests {
             "the query is a case-insensitive substring, as the other pickers"
         );
         assert!(group_background_files(&files, "paper").is_empty());
+    }
+
+    /// C6 colours (req_canvas_12, D338): a preset writes as one undo step, round-trips a
+    /// save, and leaves unknown fields and a group background untouched.
+    #[test]
+    fn req_canvas_12_1_a_preset_node_colour_is_one_undo_step_and_round_trips() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Ideas","background":"img/paper.png","backgroundStyle":"cover","x":100,"y":100,"width":400,"height":300},
+                {"id":"a","type":"text","text":"in","x-keep":{"pinned":true},"x":150,"y":150,"width":100,"height":80}
+              ]}"#,
+        );
+        assert!(!tab.is_dirty());
+        assert!(tab.set_node_colour("a", Some("2")));
+        assert!(tab.is_dirty());
+        assert_eq!(tab.undo.len(), 1, "one step for the colour write");
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a dirty board plans a write: {other:?}"),
+        };
+        assert!(
+            written.contains("\"color\": \"2\""),
+            "preset stored: {written:?}"
+        );
+        assert!(
+            written.contains("\"x-keep\""),
+            "the unknown field rides through untouched: {written:?}"
+        );
+        assert!(
+            written.contains("\"background\": \"img/paper.png\""),
+            "the group background is untouched: {written:?}"
+        );
+        let read_back = CanvasDoc::parse(&written).expect("the written board reads");
+        assert_eq!(read_back.nodes[1].color(), Some("2"));
+        assert!(tab.undo());
+        assert_eq!(tab.doc.nodes[1].color(), None, "undo removes the colour");
+        assert!(tab.redo());
+        assert_eq!(tab.doc.nodes[1].color(), Some("2"), "redo reapplies it");
+    }
+
+    /// C6 colours (req_canvas_12, D338): a hex spec is stored exactly as typed, and
+    /// clearing (`None`) removes the key from the written board.
+    #[test]
+    fn req_canvas_12_2_a_hex_node_colour_is_stored_as_typed_and_clear_removes_it() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"a","type":"text","text":"in","x":0,"y":0,"width":100,"height":80}]}"#,
+        );
+        assert!(tab.set_node_colour("a", Some("#12ab34")));
+        assert_eq!(tab.doc.nodes[0].color(), Some("#12ab34"), "stored as typed");
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a dirty board plans a write: {other:?}"),
+        };
+        assert!(
+            written.contains("\"color\": \"#12ab34\""),
+            "the hex is written exactly as typed: {written:?}"
+        );
+        assert!(tab.set_node_colour("a", None));
+        assert_eq!(tab.doc.nodes[0].color(), None);
+        assert!(
+            !tab.is_dirty(),
+            "clearing back to the on-disk board is clean again"
+        );
+        assert!(tab.undo());
+        assert_eq!(
+            tab.doc.nodes[0].color(),
+            Some("#12ab34"),
+            "undo restores the cleared hex"
+        );
+    }
+
+    /// C6 colours (req_canvas_12, D338): refusals take no undo step — a missing id, an
+    /// unknown node (no frame to write), and an unchanged spec.
+    #[test]
+    fn req_canvas_12_3_node_colour_refusals_take_no_step() {
+        let mut tab = board(
+            r##"{"nodes":[
+                {"id":"a","type":"text","text":"in","color":"3","x":0,"y":0,"width":100,"height":80},
+                {"id":"u","type":"future-thing","color":"#ff0000","x":120,"y":0,"width":80,"height":50}
+              ]}"##,
+        );
+        assert!(
+            !tab.set_node_colour("missing", Some("1")),
+            "an absent id refuses"
+        );
+        assert!(
+            !tab.set_node_colour("u", Some("1")),
+            "an unknown node has no frame to write"
+        );
+        assert!(
+            !tab.set_node_colour("a", Some("3")),
+            "an unchanged spec refuses"
+        );
+        assert!(!tab.set_node_colour("a", Some("3")) && tab.undo.is_empty());
+        assert!(!tab.is_dirty(), "no refusal dirtied the board");
+    }
+
+    /// C6 colours (req_canvas_12, D338): the shared spec resolver paints a node's stored
+    /// spec through the palette presets, with the kind border as fallback (sentinels).
+    #[test]
+    fn req_canvas_12_4_a_node_colour_spec_resolves_through_the_palette_presets() {
+        let presets = [10, 20, 30, 40, 50, 60];
+        assert_eq!(
+            canvas_colour_rgb(None, 99, presets),
+            99,
+            "no spec: the fallback"
+        );
+        assert_eq!(canvas_colour_rgb(Some("2"), 99, presets), 20, "preset 2");
+        assert_eq!(canvas_colour_rgb(Some("6"), 99, presets), 60, "preset 6");
+        assert_eq!(
+            canvas_colour_rgb(Some("#0a141e"), 99, presets),
+            0x0a141e,
+            "a hex spec"
+        );
+        assert_eq!(
+            canvas_colour_rgb(Some("not-a-colour"), 99, presets),
+            99,
+            "an unparseable spec from another tool falls back, never vanishes"
+        );
+    }
+
+    /// C6 colours (req_canvas_12, D338): colouring a group leaves its label, background
+    /// and style fields exactly as they were.
+    #[test]
+    fn req_canvas_12_5_a_group_colour_coexists_with_its_background_fields() {
+        let mut tab = board(
+            r#"{"nodes":[{"id":"g","type":"group","label":"Ideas","background":"img/paper.png","backgroundStyle":"repeat","x":0,"y":0,"width":300,"height":200}]}"#,
+        );
+        assert!(tab.set_node_colour("g", Some("4")));
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("the node is the group: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.frame.color.as_deref(), Some("4"));
+        assert_eq!(group.label.as_deref(), Some("Ideas"));
+        assert_eq!(group.background.as_deref(), Some("img/paper.png"));
+        assert_eq!(group.background_style, Some(BackgroundStyle::Repeat));
+    }
+
+    /// C6 z-order (req_canvas_12, D338): bring-to-front reorders the array as one undo
+    /// step; selection follows the node and edges are untouched.
+    #[test]
+    fn req_canvas_12_6_bring_to_front_reorders_as_one_undo_step() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"A","x":0,"y":0,"width":10,"height":10},
+                {"id":"b","type":"text","text":"B","x":20,"y":0,"width":10,"height":10},
+                {"id":"c","type":"text","text":"C","x":40,"y":0,"width":10,"height":10}
+              ],
+              "edges":[{"id":"e1","fromNode":"a","toNode":"b"}]}"#,
+        );
+        let edges_before = tab.doc.edges.clone();
+        tab.selected = Some(CanvasSelection::Node("a".to_string()));
+        assert!(tab.bring_to_front("a"));
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["b", "c", "a"]);
+        assert_eq!(
+            tab.doc.edges, edges_before,
+            "edges reference ids, untouched"
+        );
+        assert_eq!(
+            tab.selected,
+            Some(CanvasSelection::Node("a".to_string())),
+            "selection follows the moved node"
+        );
+        assert_eq!(tab.undo.len(), 1);
+        assert!(tab.undo());
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["a", "b", "c"], "undo restores the prior order");
+        assert!(tab.redo());
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["b", "c", "a"], "redo reapplies the move");
+    }
+
+    /// C6 z-order (req_canvas_12, D338): send-to-back mirrors bring-to-front, and the
+    /// already-front / already-back and missing-id cases refuse with no step.
+    #[test]
+    fn req_canvas_12_7_send_to_back_and_the_refusals_take_no_step() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"A","x":0,"y":0,"width":10,"height":10},
+                {"id":"b","type":"text","text":"B","x":20,"y":0,"width":10,"height":10},
+                {"id":"c","type":"text","text":"C","x":40,"y":0,"width":10,"height":10}
+              ]}"#,
+        );
+        assert!(tab.send_to_back("c"));
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        assert_eq!(tab.undo.len(), 1);
+        assert!(!tab.bring_to_front("missing"), "an absent id refuses");
+        assert!(!tab.send_to_back("missing"), "an absent id refuses");
+        assert!(!tab.send_to_back("c"), "already at the back refuses");
+        assert!(tab.bring_to_front("a"));
+        assert!(!tab.bring_to_front("a"), "already at the front refuses");
+        assert_eq!(tab.undo.len(), 2, "only the two real moves took steps");
+        assert!(tab.undo());
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(
+            ids,
+            ["c", "a", "b"],
+            "undo of the bring restores send-to-back order"
+        );
+    }
+
+    /// C6 z-order (req_canvas_12, D338): a group moves within the array like every node
+    /// (pass-relative paint is the pane's C3 behaviour; the model order is what moves).
+    #[test]
+    fn req_canvas_12_8_a_group_moves_within_the_array() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"G","x":0,"y":0,"width":100,"height":100},
+                {"id":"a","type":"text","text":"A","x":10,"y":10,"width":10,"height":10}
+              ]}"#,
+        );
+        assert!(tab.bring_to_front("g"));
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["a", "g"]);
+        assert!(tab.send_to_back("g"));
+        let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids, ["g", "a"]);
     }
 
     /// C6 link cards (req_canvas_11, D337): a link card is created centred at the link

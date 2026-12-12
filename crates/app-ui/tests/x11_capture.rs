@@ -40,6 +40,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-groups",
     "canvas-group-bg",
     "canvas-link",
+    "canvas-colours",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3466,6 +3467,60 @@ fn canvas_link_card_creation_and_open() {
     assert!(
         !saved.contains("javascript"),
         "the refused address was never stored: {saved:?}"
+    );
+}
+
+/// Canvas C6 colours + z-order (D338): card a takes preset colour 2 from its popover
+/// swatches, card c takes the hex `#12ab34` from its popover's hex box, then c is sent to
+/// the back and a brought to the front. The saved copy carries both specs and the new id
+/// order (c, b, a) — string-scan segments, the canvas-file pattern.
+#[test]
+fn canvas_node_colours_and_order_reach_disk() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-colours");
+    run_scenario(
+        "canvas-colours",
+        &[
+            "menu item menu.canvas_node_colour",
+            "canvas   node colour editing a",
+            "canvas   node colour set a 2",
+            "canvas   node colour popover closed a",
+            "canvas   node colour set c #12ab34",
+            "menu item menu.canvas_send_to_back",
+            "canvas   node sent to back c",
+            "menu item menu.canvas_bring_to_front",
+            "canvas   node brought to front a",
+            "canvas   saved Board.canvas",
+        ],
+        &[
+            "colours-popover-a.png",
+            "colours-preset-applied.png",
+            "colours-popover-c.png",
+            "colours-hex-set.png",
+            "colours-a-at-front.png",
+        ],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D338)");
+    let id_at = |id: &str| -> usize {
+        // The app's pretty writer spells `"id": "a"`; tolerate the compact seed spelling.
+        saved
+            .find(&format!("\"id\": \"{id}\""))
+            .or_else(|| saved.find(&format!("\"id\":\"{id}\"")))
+            .unwrap_or_else(|| panic!("node {id} is in the saved board: {saved:?}"))
+    };
+    let (pos_a, pos_b, pos_c) = (id_at("a"), id_at("b"), id_at("c"));
+    assert!(
+        pos_c < pos_b && pos_b < pos_a,
+        "send-to-back then bring-to-front left the array c, b, a: {saved:?}"
+    );
+    assert!(
+        saved[pos_a..].contains("\"color\": \"2\""),
+        "card a's preset colour reached disk: {saved:?}"
+    );
+    assert!(
+        saved.contains("\"color\": \"#12ab34\""),
+        "card c's hex colour reached disk: {saved:?}"
     );
 }
 

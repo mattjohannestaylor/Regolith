@@ -1973,7 +1973,7 @@ impl RootView {
         let Some(state) = self.canvas.as_ref() else {
             return;
         };
-        if state.editing.is_some() || state.edge_edit.is_some() {
+        if state.editing.is_some() || state.edge_edit.is_some() || state.node_edit.is_some() {
             return;
         }
         if !self.focus.is_focused(window) {
@@ -2079,11 +2079,9 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, "zoom canvas") {
             return;
         }
-        if self
-            .canvas
-            .as_ref()
-            .is_some_and(|state| state.editing.is_some() || state.edge_edit.is_some())
-        {
+        if self.canvas.as_ref().is_some_and(|state| {
+            state.editing.is_some() || state.edge_edit.is_some() || state.node_edit.is_some()
+        }) {
             return;
         }
         let Some(state) = self.canvas.as_mut() else {
@@ -2113,11 +2111,9 @@ impl RootView {
         if !self.surface_ready(TabView::Canvas, "fit canvas") {
             return;
         }
-        if self
-            .canvas
-            .as_ref()
-            .is_some_and(|state| state.editing.is_some() || state.edge_edit.is_some())
-        {
+        if self.canvas.as_ref().is_some_and(|state| {
+            state.editing.is_some() || state.edge_edit.is_some() || state.node_edit.is_some()
+        }) {
             return;
         }
         let Some(state) = self.canvas.as_mut() else {
@@ -2408,6 +2404,10 @@ impl RootView {
     /// opening, toolbar actions, save, leaving the tab) comes through here. A no-op with no
     /// popover open.
     pub(super) fn canvas_commit_edge_popover(&mut self, cx: &mut Context<Self>) {
+        // D338: the node-colour popover holds no pending edit, so every commit-first path
+        // that comes here to commit the edge popover closes it too — the two floating
+        // popovers never coexist, exactly like the card editor discipline.
+        self.canvas_close_node_popover(cx);
         let Some(state) = self.canvas.as_mut() else {
             return;
         };
@@ -2552,6 +2552,241 @@ impl RootView {
         }
     }
 
+    /// Open the node-colour popover on the selected node (C6 colours, D338): the Canvas
+    /// submenu row `menu.canvas_node_colour` (and its palette command). Guarded and
+    /// commit-first exactly like the group-background rows (an open card editor and edge
+    /// popover commit as their own steps first; a node popover holds no pending edit, so
+    /// its close is part of that same commit path). With no node selected (or an edge
+    /// selected) the popover never opens: `node colour set refused: no node is selected`.
+    /// The hex box is prefilled with the node's current spec; swatches and a valid hex
+    /// apply immediately, one undo step each, and the popover stays open for them. Focus
+    /// before store, `canvas_refocus_root` cleared after — the D307 race discipline.
+    pub(super) fn canvas_set_node_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "set node colour") {
+            return;
+        }
+        let Some(id) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_node().map(ToString::to_string))
+        else {
+            self.log
+                .event("canvas", "node colour set refused: no node is selected");
+            cx.notify();
+            return;
+        };
+        if let Some(edit) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.node_edit.as_ref())
+            .filter(|edit| edit.id == id)
+        {
+            let input = edit.hex_input.clone();
+            input.update(cx, |b, cx| b.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let spec = self
+            .canvas
+            .as_ref()
+            .and_then(|state| {
+                state
+                    .doc
+                    .nodes
+                    .iter()
+                    .find(|node| node.id() == id)
+                    .and_then(|node| node.color().map(ToString::to_string))
+            })
+            .unwrap_or_default();
+        let hex_input = cx.new(|cx| TextBox::new("Node colour", window, cx));
+        hex_input.update(cx, |b, cx| b.set_text(&spec, cx));
+        cx.subscribe(
+            &hex_input,
+            |this: &mut RootView, _source, event: &TextBoxEvent, cx| match event {
+                TextBoxEvent::Submit => this.canvas_apply_node_hex(cx),
+                TextBoxEvent::Cancel => this.canvas_cancel_node_popover(cx),
+                _ => {}
+            },
+        )
+        .detach();
+        hex_input.update(cx, |b, cx| b.focus(window, cx));
+        if let Some(state) = self.canvas.as_mut() {
+            state.node_edit = Some(CanvasNodeEdit {
+                id: id.clone(),
+                hex_input,
+            });
+        }
+        self.canvas_refocus_root = false;
+        self.log
+            .event("canvas", &format!("node colour editing {id}"));
+        cx.notify();
+    }
+
+    /// Close the node-colour popover (D338): it holds no pending document edit (colours
+    /// applied immediately), so closing only drops its state and hands focus back to the
+    /// root — the editor-less half of `canvas_commit_edge_popover`, which calls this first
+    /// so every commit-first path (board press, card press, editor opens, toolbar actions,
+    /// save, leaving the tab) closes both popovers. A no-op with no popover open.
+    pub(super) fn canvas_close_node_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(edit) = state.node_edit.take() else {
+            return;
+        };
+        self.canvas_refocus_root = true;
+        self.log
+            .event("canvas", &format!("node colour popover closed {}", edit.id));
+        cx.notify();
+    }
+
+    /// Close the node-colour popover discarding its unapplied hex text (D338, Esc): the
+    /// document is untouched (colours already picked stay — they applied immediately).
+    pub(super) fn canvas_cancel_node_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(edit) = state.node_edit.take() else {
+            return;
+        };
+        self.canvas_refocus_root = true;
+        self.log.event(
+            "canvas",
+            &format!("node colour popover cancelled {}", edit.id),
+        );
+        cx.notify();
+    }
+
+    /// Apply the node popover's hex box (D338): a spelling `parse_hex_color` accepts is
+    /// stored exactly as typed (trimmed) as the node's colour spec, one undo step;
+    /// anything else changes nothing and logs the refusal.
+    pub(super) fn canvas_apply_node_hex(&mut self, cx: &mut Context<Self>) {
+        let Some((id, text)) = self.canvas.as_ref().and_then(|state| {
+            state
+                .node_edit
+                .as_ref()
+                .map(|edit| (edit.id.clone(), edit.hex_input.read(cx).text(cx)))
+        }) else {
+            return;
+        };
+        let spec = text.trim();
+        if crate::themepref::parse_hex_color(spec).is_none() {
+            self.log
+                .event("canvas", &format!("node colour rejected {id} {spec}"));
+            cx.notify();
+            return;
+        }
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.set_node_colour(&id, Some(spec)) {
+            self.log
+                .event("canvas", &format!("node colour set {id} {spec}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("node colour unchanged {id} {spec}"));
+            cx.notify();
+        }
+    }
+
+    /// A colour swatch in the node popover (D338): `None` is Default (no spec, the kind
+    /// border), `Some("1")`..`Some("6")` a preset. Commits immediately, one undo step; the
+    /// popover stays open so the person can keep shaping the same node.
+    pub(super) fn canvas_set_node_colour_choice(
+        &mut self,
+        spec: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.node_edit.as_ref().map(|edit| edit.id.clone()))
+        else {
+            return;
+        };
+        let shown = spec.unwrap_or("default");
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.set_node_colour(&id, spec) {
+            self.log
+                .event("canvas", &format!("node colour set {id} {shown}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("node colour unchanged {id} {shown}"));
+            cx.notify();
+        }
+    }
+
+    /// Bring the selected node to the front of the board's array (C6 z-order, D338):
+    /// guarded and commit-first like the other Canvas rows, one board undo step. With no
+    /// node selected the command refuses with a logged reason. "Front" is topmost within
+    /// the node's paint pass (groups still paint behind cards — C3).
+    pub(super) fn canvas_bring_to_front(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "bring to front") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some(id) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_node().map(ToString::to_string))
+        else {
+            self.log
+                .event("canvas", "bring to front refused: no node is selected");
+            cx.notify();
+            return;
+        };
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.bring_to_front(&id) {
+            self.log
+                .event("canvas", &format!("node brought to front {id}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("bring to front unchanged {id}"));
+            cx.notify();
+        }
+    }
+
+    /// Send the selected node to the back of the board's array (C6 z-order, D338): the
+    /// mirror of `canvas_bring_to_front`.
+    pub(super) fn canvas_send_to_back(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "send to back") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some(id) = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_node().map(ToString::to_string))
+        else {
+            self.log
+                .event("canvas", "send to back refused: no node is selected");
+            cx.notify();
+            return;
+        };
+        let Some(state) = self.canvas.as_mut() else {
+            return;
+        };
+        if state.send_to_back(&id) {
+            self.log.event("canvas", &format!("node sent to back {id}"));
+            self.canvas_changed(cx);
+        } else {
+            self.log
+                .event("canvas", &format!("send to back unchanged {id}"));
+            cx.notify();
+        }
+    }
+
     /// Whether a space keydown landed within the auto-repeat grace (300 ms — several
     /// repeat periods; measured flicker at integration, D305). The press consults this
     /// beside the held record so a repeat pair escaping GPUI's filter cannot flicker
@@ -2580,6 +2815,7 @@ impl RootView {
         };
         if state.editing.is_some()
             || state.edge_edit.is_some()
+            || state.node_edit.is_some()
             || self.rename.is_some()
             || self.settings_open
             || self.tab().view != TabView::Canvas
@@ -2689,7 +2925,7 @@ impl RootView {
         if self
             .canvas
             .as_ref()
-            .is_some_and(|state| state.edge_edit.is_some())
+            .is_some_and(|state| state.edge_edit.is_some() || state.node_edit.is_some())
         {
             self.canvas_commit_edge_popover(cx);
         }
@@ -2819,7 +3055,7 @@ impl RootView {
         if self
             .canvas
             .as_ref()
-            .is_some_and(|state| state.edge_edit.is_some())
+            .is_some_and(|state| state.edge_edit.is_some() || state.node_edit.is_some())
         {
             self.canvas_commit_edge_popover(cx);
         }
@@ -3164,7 +3400,7 @@ impl RootView {
                 let colour = if is_selected || is_hovered {
                     p.accent
                 } else {
-                    canvas_edge_rgb(edge.color.as_deref(), p.accent, presets)
+                    canvas_colour_rgb(edge.color.as_deref(), p.accent, presets)
                 };
                 Some(CanvasEdgeLine {
                     x1,
@@ -3403,7 +3639,7 @@ impl RootView {
                     if this
                         .canvas
                         .as_ref()
-                        .is_some_and(|state| state.edge_edit.is_some())
+                        .is_some_and(|state| state.edge_edit.is_some() || state.node_edit.is_some())
                     {
                         this.canvas_commit_edge_popover(cx);
                     }
@@ -3551,6 +3787,15 @@ impl RootView {
                 });
                 let label = canvas_unknown_label(node);
                 // A neutral placeholder kept on save: it is never turned into editable data.
+                // D338: a raw `"color"` this build did not interpret still tints its border
+                // (read-only — the popover never opens on an unknown node).
+                let raw_tint = match node {
+                    CanvasNode::Unknown(value) => value
+                        .get("color")
+                        .and_then(|c| c.as_str())
+                        .map(|spec| canvas_colour_rgb(Some(spec), p.border_subtle, presets)),
+                    _ => None,
+                };
                 let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
                 let (width, height) =
                     view.size(rect.width.max(60) as f32, rect.height.max(30) as f32);
@@ -3563,7 +3808,7 @@ impl RootView {
                         .h(px(height))
                         .p_2()
                         .border_1()
-                        .border_color(rgb(p.border_subtle))
+                        .border_color(rgb(raw_tint.unwrap_or(p.border_subtle)))
                         .bg(rgb(p.surface))
                         .text_size(TypeRole::Caption.size(&self.metrics) * view.scale_or_one())
                         .text_color(rgb(p.muted))
@@ -3587,14 +3832,22 @@ impl RootView {
             let (label, is_group) = canvas_node_label(node);
             let drag_ok = true;
             let is_text = matches!(node, CanvasNode::Text(_));
+            // D338 tint precedence: link-source green > selected accent > the node's own
+            // colour spec (through the palette presets, kind border as fallback) > the
+            // kind border. Text/file/link cards tint their border only; a group also
+            // mixes its fill toward its colour (below, only when a spec is present).
+            let kind_border = if is_group { p.border_subtle } else { p.border };
+            let node_tint = node
+                .color()
+                .map(|spec| canvas_colour_rgb(Some(spec), kind_border, presets));
             let border = if source {
                 0x00aa00
             } else if chosen {
                 p.accent
-            } else if is_group {
-                p.border_subtle
+            } else if let Some(tint) = node_tint {
+                tint
             } else {
-                p.border
+                kind_border
             };
             let press_id = id;
             // Spike face: a non-empty text card draws its read-only face editor instead of the
@@ -3650,7 +3903,12 @@ impl RootView {
                 .border_2()
                 .border_color(rgb(border))
                 .bg(rgb(if is_group {
-                    mix(p.background, p.surface, 0.5)
+                    match node_tint {
+                        // D338: a coloured group's fill mixes halfway toward its colour;
+                        // uncoloured groups keep the plain fill exactly.
+                        Some(tint) => mix(tint, mix(p.background, p.surface, 0.5), 0.5),
+                        None => mix(p.background, p.surface, 0.5),
+                    }
                 } else {
                     p.surface
                 }))
@@ -4173,6 +4431,152 @@ impl RootView {
                                 Size::Sm,
                                 ButtonState::default(),
                                 act(|this, _window, cx| this.canvas_commit_edge_popover(cx)),
+                                cx,
+                            ),
+                        )),
+                );
+        }
+        // The floating node-colour popover (D338): the edge popover's chrome without its
+        // label box or end toggles — a colour-swatch row (Default + presets 1–6 as
+        // palette fills), a hex box with its Apply button, and Done. Colours commit
+        // immediately, one undo step each, and the popover stays open for them; Done/Esc
+        // (and every commit-first path, via `canvas_commit_edge_popover`) close it. It
+        // occludes the board, and a press inside never reaches it.
+        if let Some(edit) = state.node_edit.as_ref()
+            && let Some(centre) = state.node_screen_centre(&edit.id)
+        {
+            let current_spec = nodes
+                .iter()
+                .find(|node| node.id() == edit.id)
+                .and_then(|node| node.color().map(ToString::to_string));
+            let (_, _, client_w, client_h) = state.client.get();
+            let (origin_x, origin_y) = canvas_popover_origin_sized(
+                centre.0,
+                centre.1,
+                client_w,
+                client_h,
+                CANVAS_NODE_POPOVER_W,
+                CANVAS_NODE_POPOVER_H,
+            );
+            let fills = [
+                p.surface, p.error, p.warning, p.success, p.info, p.link, p.accent,
+            ];
+            let mut swatches = div().flex().flex_row().items_center().gap(px(6.));
+            for (index, fill) in fills.iter().enumerate() {
+                let spec: Option<String> = if index == 0 {
+                    None
+                } else {
+                    Some(index.to_string())
+                };
+                let is_current = match &spec {
+                    None => current_spec.is_none(),
+                    Some(s) => current_spec.as_deref() == Some(s.as_str()),
+                };
+                let click_spec = spec.clone();
+                let aria = if index == 0 {
+                    self.msg("canvas.node_colour_default")
+                } else {
+                    index.to_string()
+                };
+                swatches = swatches.child(
+                    div()
+                        .id(("canvas-node-colour", index))
+                        .flex_none()
+                        .w(px(22.))
+                        .h(px(22.))
+                        .rounded(self.metrics.radius())
+                        .border_2()
+                        .border_color(rgb(if is_current {
+                            p.accent
+                        } else {
+                            p.border_strong
+                        }))
+                        .bg(rgb(*fill))
+                        .cursor_pointer()
+                        .aria_label(aria)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                                this.canvas_set_node_colour_choice(click_spec.as_deref(), cx);
+                            }),
+                        ),
+                );
+            }
+            board =
+                board.child(
+                    div()
+                        .id("canvas-node-popover")
+                        .occlude()
+                        .capture_any_mouse_down(
+                            cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                        )
+                        .absolute()
+                        .left(px(origin_x))
+                        .top(px(origin_y))
+                        .w(px(CANVAS_NODE_POPOVER_W))
+                        .h(px(CANVAS_NODE_POPOVER_H))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.border_strong))
+                        .bg(rgb(p.surface))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(TypeRole::Caption.size(&self.metrics))
+                                        .text_color(rgb(p.muted))
+                                        .child(self.msg("canvas.node_colour")),
+                                )
+                                .child(swatches),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .h(px(28.))
+                                        .flex()
+                                        .items_center()
+                                        .px(px(8.))
+                                        .border_1()
+                                        .border_color(rgb(p.border_subtle))
+                                        .bg(rgb(p.background))
+                                        .child(edit.hex_input.clone()),
+                                )
+                                .child(self.button(
+                                    "canvas-node-hex-apply",
+                                    Content::Label(self.msg("canvas.node_hex_apply")),
+                                    Variant::Secondary,
+                                    Size::Sm,
+                                    ButtonState::default(),
+                                    act(|this, _window, cx| this.canvas_apply_node_hex(cx)),
+                                    cx,
+                                )),
+                        )
+                        .child(div().flex_none().flex().flex_row().justify_end().child(
+                            self.button(
+                                "canvas-node-done",
+                                Content::Label(self.msg("canvas.done")),
+                                Variant::Secondary,
+                                Size::Sm,
+                                ButtonState::default(),
+                                act(|this, _window, cx| this.canvas_close_node_popover(cx)),
                                 cx,
                             ),
                         )),

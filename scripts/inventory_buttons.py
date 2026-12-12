@@ -95,6 +95,11 @@ MENU_CLICKS = {
     "menu.canvas_group_background": ("canvas-group-bg", "bg-set-open"),
     "menu.canvas_group_background_clear": ("canvas-group-bg", "bg-clear-group"),
     "menu.canvas_link_card": ("canvas-link", "link-open-prompt"),
+    # Canvas C6 colours + z-order (D338): the popover opener and the two order rows,
+    # clicked by canvas-colours.
+    "menu.canvas_node_colour": ("canvas-colours", "colours-open-popover-a"),
+    "menu.canvas_bring_to_front": ("canvas-colours", "colours-bring-a-front"),
+    "menu.canvas_send_to_back": ("canvas-colours", "colours-send-c-back"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),
