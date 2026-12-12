@@ -153,7 +153,8 @@ fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, PdfError>) -> Result<T, 
     })
 }
 
-/// Run `f` for the bare-`Vec` entry points (`outline`, `links`), whose contract has no error channel:
+/// Run `f` for the bare-`Vec` entry points (`outline`, `links`, `attachments`, `form_field_values`),
+/// whose contract has no error channel:
 /// on a panic, answer empty (the shape the hayro backend gives for the outline and links it does not
 /// support) rather than unwinding through the caller.
 fn guarded_vec<T>(f: impl FnOnce() -> Vec<T>) -> Vec<T> {
@@ -396,25 +397,32 @@ impl PdfDocument for PdfiumDocument {
             2 => PdfPageRenderRotation::Degrees180,
             _ => PdfPageRenderRotation::Degrees270,
         };
-        let mut pdf_page = self.document.pages().get(index).map_err(damaged)?;
-        pdf_page.set_rotation(rotation);
-        drop(pdf_page);
-        let rect = self.document.pages().page_size(index).map_err(damaged)?;
-        self.sizes[usize::try_from(index).unwrap_or(0)] = (rect.width().value, rect.height().value);
-        Ok(())
+        guarded("rotating the page", || {
+            let mut pdf_page = self.document.pages().get(index).map_err(damaged)?;
+            pdf_page.set_rotation(rotation);
+            drop(pdf_page);
+            let rect = self.document.pages().page_size(index).map_err(damaged)?;
+            self.sizes[usize::try_from(index).unwrap_or(0)] =
+                (rect.width().value, rect.height().value);
+            Ok(())
+        })
     }
 
     fn save_bytes(&self) -> Result<Vec<u8>, PdfError> {
-        self.document.save_to_bytes().map_err(damaged)
+        guarded("writing the edited PDF", || {
+            self.document.save_to_bytes().map_err(damaged)
+        })
     }
 
     fn delete_page(&mut self, page: u32) -> Result<(), PdfError> {
         let (index, _, _) = self
             .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
-        let pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
-        pdf_page.delete().map_err(damaged)?;
-        self.refresh_sizes()
+        guarded("deleting the page", || {
+            let pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+            pdf_page.delete().map_err(damaged)?;
+            self.refresh_sizes()
+        })
     }
 
     fn set_crop_box(&mut self, page: u32, rect: RectF) -> Result<(), PdfError> {
@@ -422,11 +430,13 @@ impl PdfDocument for PdfiumDocument {
             .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let pdf_rect = to_pdf_rect(rect, height);
-        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
-        pdf_page
-            .boundaries_mut()
-            .set_crop(pdf_rect)
-            .map_err(damaged)
+        guarded("setting the crop box", || {
+            let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+            pdf_page
+                .boundaries_mut()
+                .set_crop(pdf_rect)
+                .map_err(damaged)
+        })
     }
 
     fn add_annotation(&mut self, spec: &NewPdfAnnotation) -> Result<u32, PdfError> {
@@ -435,77 +445,83 @@ impl PdfDocument for PdfiumDocument {
             .ok_or_else(|| PdfError::Damaged(format!("page {} does not exist", spec.page)))?;
         let bounds = to_pdf_rect(spec.rect, height);
         let text = spec.text.as_deref().unwrap_or("");
-        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
-        let annotations = pdf_page.annotations_mut();
-        match spec.kind {
-            PdfAnnotationKind::FreeText => configure_annotation(
-                annotations
-                    .create_free_text_annotation(text)
-                    .map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Highlight => configure_annotation(
-                annotations.create_highlight_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Ink => configure_annotation(
-                annotations.create_ink_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Square => configure_annotation(
-                annotations.create_square_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Stamp => configure_annotation(
-                annotations.create_stamp_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Strikeout => configure_annotation(
-                annotations.create_strikeout_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Underline => configure_annotation(
-                annotations.create_underline_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Text => configure_annotation(
-                annotations.create_text_annotation(text).map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Link => configure_annotation(
-                annotations
-                    .create_link_annotation(spec.link.as_deref().unwrap_or(""))
-                    .map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-            PdfAnnotationKind::Popup => configure_annotation(
-                annotations.create_popup_annotation().map_err(damaged)?,
-                spec,
-                bounds,
-            ),
-        }
-        .map_err(damaged)?;
-        Ok(u32::try_from(annotations.len().saturating_sub(1)).unwrap_or(u32::MAX))
+        guarded("adding the annotation", || {
+            let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+            let annotations = pdf_page.annotations_mut();
+            match spec.kind {
+                PdfAnnotationKind::FreeText => configure_annotation(
+                    annotations
+                        .create_free_text_annotation(text)
+                        .map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Highlight => configure_annotation(
+                    annotations.create_highlight_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Ink => configure_annotation(
+                    annotations.create_ink_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Square => configure_annotation(
+                    annotations.create_square_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Stamp => configure_annotation(
+                    annotations.create_stamp_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Strikeout => configure_annotation(
+                    annotations.create_strikeout_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Underline => configure_annotation(
+                    annotations.create_underline_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Text => configure_annotation(
+                    annotations.create_text_annotation(text).map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Link => configure_annotation(
+                    annotations
+                        .create_link_annotation(spec.link.as_deref().unwrap_or(""))
+                        .map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+                PdfAnnotationKind::Popup => configure_annotation(
+                    annotations.create_popup_annotation().map_err(damaged)?,
+                    spec,
+                    bounds,
+                ),
+            }
+            .map_err(damaged)?;
+            Ok(u32::try_from(annotations.len().saturating_sub(1)).unwrap_or(u32::MAX))
+        })
     }
 
     fn annotation_count(&self, page: u32) -> usize {
         let Some((index, _, _)) = self.locate_edit(page) else {
             return 0;
         };
-        self.document
-            .pages()
-            .get(index)
-            .map(|p| p.annotations().len())
-            .unwrap_or(0)
+        guarded("counting annotations", || {
+            Ok(self
+                .document
+                .pages()
+                .get(index)
+                .map(|p| p.annotations().len())
+                .unwrap_or(0))
+        })
+        .unwrap_or(0)
     }
 
     fn delete_annotation(&mut self, page: u32, index: u32) -> Result<(), PdfError> {
@@ -514,48 +530,58 @@ impl PdfDocument for PdfiumDocument {
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
         let annotation_index = usize::try_from(index)
             .map_err(|_| PdfError::Damaged("annotation index is too large".to_string()))?;
-        let mut pdf_page = self.document.pages_mut().get(page_index).map_err(damaged)?;
-        let annotations = pdf_page.annotations_mut();
-        let annotation = annotations.get(annotation_index).map_err(damaged)?;
-        annotations.delete_annotation(annotation).map_err(damaged)
+        guarded("deleting the annotation", || {
+            let mut pdf_page = self.document.pages_mut().get(page_index).map_err(damaged)?;
+            let annotations = pdf_page.annotations_mut();
+            let annotation = annotations.get(annotation_index).map_err(damaged)?;
+            annotations.delete_annotation(annotation).map_err(damaged)
+        })
     }
 
     fn flatten_annotations(&mut self, page: u32) -> Result<(), PdfError> {
         let (index, _, _) = self
             .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;
-        let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
-        pdf_page.flatten().map_err(damaged)
+        guarded("flattening the annotations", || {
+            let mut pdf_page = self.document.pages_mut().get(index).map_err(damaged)?;
+            pdf_page.flatten().map_err(damaged)
+        })
     }
 
     fn add_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<(), PdfError> {
-        self.document
-            .attachments_mut()
-            .create_attachment_from_bytes(name, bytes)
-            .map(|_| ())
-            .map_err(damaged)
+        guarded("adding the attachment", || {
+            self.document
+                .attachments_mut()
+                .create_attachment_from_bytes(name, bytes)
+                .map(|_| ())
+                .map_err(damaged)
+        })
     }
 
     fn delete_attachment(&mut self, index: u32) -> Result<(), PdfError> {
         let i = u16::try_from(index)
             .map_err(|_| PdfError::Damaged("attachment index is too large".to_string()))?;
-        self.document
-            .attachments_mut()
-            .delete_at_index(i)
-            .map_err(damaged)
+        guarded("deleting the attachment", || {
+            self.document
+                .attachments_mut()
+                .delete_at_index(i)
+                .map_err(damaged)
+        })
     }
 
     fn attachments(&self) -> Vec<ContractAttachment> {
-        let mut out = Vec::new();
-        for attachment in self.document.attachments().iter() {
-            if let Ok(bytes) = attachment.save_to_bytes() {
-                out.push(ContractAttachment {
-                    name: attachment.name(),
-                    bytes,
-                });
+        guarded_vec(|| {
+            let mut out = Vec::new();
+            for attachment in self.document.attachments().iter() {
+                if let Ok(bytes) = attachment.save_to_bytes() {
+                    out.push(ContractAttachment {
+                        name: attachment.name(),
+                        bytes,
+                    });
+                }
             }
-        }
-        out
+            out
+        })
     }
 
     fn copy_pages_from(
@@ -565,87 +591,93 @@ impl PdfDocument for PdfiumDocument {
         pages: &[u32],
     ) -> Result<(), PdfError> {
         let pdfium = library()?;
-        let source = pdfium
-            .load_pdf_from_byte_vec(other.to_vec(), password)
-            .map_err(|error| map_error(&error, password.is_some()))?;
-        for page in pages {
-            // Edit pages are 1-based throughout this trait; page 0 has no page to copy and is
-            // refused rather than quietly copying the first page (`saturating_sub`).
-            let source_index = i32::try_from(
-                page.checked_sub(1)
-                    .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?,
-            )
-            .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
-            let destination = self.document.pages().len();
-            self.document
-                .pages_mut()
-                .copy_page_from_document(&source, source_index, destination)
-                .map_err(damaged)?;
-        }
-        self.refresh_sizes()
+        guarded("copying pages", || {
+            let source = pdfium
+                .load_pdf_from_byte_vec(other.to_vec(), password)
+                .map_err(|error| map_error(&error, password.is_some()))?;
+            for page in pages {
+                // Edit pages are 1-based throughout this trait; page 0 has no page to copy and is
+                // refused rather than quietly copying the first page (`saturating_sub`).
+                let source_index = i32::try_from(
+                    page.checked_sub(1)
+                        .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?,
+                )
+                .map_err(|_| PdfError::Damaged("page index is too large".to_string()))?;
+                let destination = self.document.pages().len();
+                self.document
+                    .pages_mut()
+                    .copy_page_from_document(&source, source_index, destination)
+                    .map_err(damaged)?;
+            }
+            self.refresh_sizes()
+        })
     }
 
     fn form_field_values(&self) -> Vec<PdfFormFieldValue> {
-        let mut out = Vec::new();
-        for page_index in 0..self.document.pages().len() {
-            let Ok(page) = self.document.pages().get(page_index) else {
-                continue;
-            };
-            for annotation in page.annotations().iter() {
-                if let Some(field) = annotation.as_form_field()
-                    && let Some(name) = field.name()
-                {
-                    out.push(PdfFormFieldValue {
-                        name,
-                        value: field_value(field).unwrap_or_default(),
-                    });
+        guarded_vec(|| {
+            let mut out = Vec::new();
+            for page_index in 0..self.document.pages().len() {
+                let Ok(page) = self.document.pages().get(page_index) else {
+                    continue;
+                };
+                for annotation in page.annotations().iter() {
+                    if let Some(field) = annotation.as_form_field()
+                        && let Some(name) = field.name()
+                    {
+                        out.push(PdfFormFieldValue {
+                            name,
+                            value: field_value(field).unwrap_or_default(),
+                        });
+                    }
                 }
             }
-        }
-        out
+            out
+        })
     }
 
     fn set_form_field_value(&mut self, name: &str, value: &str) -> Result<(), PdfError> {
         let wanted = name.to_string();
-        for page_index in 0..self.document.pages().len() {
-            let Ok(mut page) = self.document.pages_mut().get(page_index) else {
-                continue;
-            };
-            for annotation_index in 0..page.annotations().len() {
-                let Ok(mut annotation) = page.annotations_mut().get(annotation_index) else {
+        guarded("setting the form field", || {
+            for page_index in 0..self.document.pages().len() {
+                let Ok(mut page) = self.document.pages_mut().get(page_index) else {
                     continue;
                 };
-                let Some(field) = annotation.as_form_field_mut() else {
-                    continue;
-                };
-                if field.name().as_deref() != Some(wanted.as_str()) {
-                    continue;
-                }
-                match field {
-                    PdfFormField::Text(text) => {
-                        text.set_value(value).map_err(damaged)?;
-                        return Ok(());
+                for annotation_index in 0..page.annotations().len() {
+                    let Ok(mut annotation) = page.annotations_mut().get(annotation_index) else {
+                        continue;
+                    };
+                    let Some(field) = annotation.as_form_field_mut() else {
+                        continue;
+                    };
+                    if field.name().as_deref() != Some(wanted.as_str()) {
+                        continue;
                     }
-                    PdfFormField::Checkbox(checkbox) => {
-                        // Anything but a recognised spelling is an error, never a silent
-                        // uncheck: a mistyped value must not clear the box behind the caller's back.
-                        let checked = match value.to_ascii_lowercase().as_str() {
-                            "true" | "1" | "yes" | "on" => true,
-                            "false" | "0" | "no" | "off" | "" => false,
-                            other => {
-                                return Err(PdfError::Unsupported(format!(
-                                    "a checkbox value must be true or false, not '{other}'"
-                                )));
-                            }
-                        };
-                        checkbox.set_checked(checked).map_err(damaged)?;
-                        return Ok(());
+                    match field {
+                        PdfFormField::Text(text) => {
+                            text.set_value(value).map_err(damaged)?;
+                            return Ok(());
+                        }
+                        PdfFormField::Checkbox(checkbox) => {
+                            // Anything but a recognised spelling is an error, never a silent
+                            // uncheck: a mistyped value must not clear the box behind the caller's back.
+                            let checked = match value.to_ascii_lowercase().as_str() {
+                                "true" | "1" | "yes" | "on" => true,
+                                "false" | "0" | "no" | "off" | "" => false,
+                                other => {
+                                    return Err(PdfError::Unsupported(format!(
+                                        "a checkbox value must be true or false, not '{other}'"
+                                    )));
+                                }
+                            };
+                            checkbox.set_checked(checked).map_err(damaged)?;
+                            return Ok(());
+                        }
+                        _ => continue,
                     }
-                    _ => continue,
                 }
             }
-        }
-        Err(PdfError::Damaged(format!("no editable field named {name}")))
+            Err(PdfError::Damaged(format!("no editable field named {name}")))
+        })
     }
 
     fn outline(&self) -> Vec<OutlineItem> {
@@ -745,5 +777,37 @@ mod tests {
         ));
         let format = PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError);
         assert!(matches!(map_error(&format, false), PdfError::Damaged(_)));
+    }
+
+    /// D346: the guard every pdfium entry point now runs under (the edit methods joined the
+    /// read path): a panicking closure answers `Damaged` naming the operation instead of
+    /// unwinding through the window handler; a returned error or value passes through
+    /// untouched, and the bare-`Vec` twin answers empty. No library needed — the mechanism is
+    /// what is pinned here; the real-library edit round-trips are `req_pdf_2/3/4` in
+    /// `tests/pdfium_edit.rs` (gate-only, they need the shared library).
+    #[test]
+    fn req_pdf_9_a_panicking_renderer_closure_answers_damaged_instead_of_unwinding() {
+        let panicked: Result<(), PdfError> =
+            super::guarded("writing the edited PDF", || panic!("damaged file"));
+        assert!(
+            matches!(&panicked, Err(PdfError::Damaged(msg)) if msg.contains("writing the edited PDF")),
+            "{panicked:?}"
+        );
+        let answered: Result<u32, PdfError> = super::guarded("adding the annotation", || Ok(7));
+        assert_eq!(answered.unwrap(), 7, "a returned value passes through");
+        let refused: Result<(), PdfError> = super::guarded("setting the form field", || {
+            Err(PdfError::Unsupported("nope".to_string()))
+        });
+        assert!(
+            matches!(refused, Err(PdfError::Unsupported(_))),
+            "a returned error passes through untouched: {refused:?}"
+        );
+        let empty: Vec<u32> = super::guarded_vec(|| panic!("damaged file"));
+        assert!(
+            empty.is_empty(),
+            "the bare-Vec twin answers empty on a panic"
+        );
+        let full: Vec<u32> = super::guarded_vec(|| vec![1, 2]);
+        assert_eq!(full, vec![1, 2], "and passes a returned Vec through");
     }
 }
