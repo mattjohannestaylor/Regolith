@@ -2497,6 +2497,21 @@ SCENARIOS: dict[str, list[str]] = {
         "waitlog:canvas   exported|20=export-exported",
         "wait:1=export-done",
     ],
+    # Canvas C6 broken cards (D340): card b points at Gone.md, which is not in the vault;
+    # its double-click opens the Locate picker instead of opening anything, and choosing
+    # Welcome.md rewrites the card (subpath preserved — asserted in the Rust suite).
+    "canvas-locate": [
+        "wait:3=locate-board-open",
+        "doubleclick:@canvas.wheel_filecard=locate-open-picker",
+        "wait:1=locate-picker",
+        "type:Welcome=locate-filter",
+        "wait:1=locate-filtered",
+        "key:Return=locate-chosen",
+        "waitlog:canvas   card located|20=locate-located",
+        "wait:1=locate-done",
+        "key:ctrl+s=locate-saved",
+        "waitlog:canvas   saved Board.canvas|20=locate-saved-on-disk",
+    ],
     "canvas-link": [
         "wait:3=link-board-open",
         "click:@menu.view=link-menu-open",
@@ -3604,6 +3619,29 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
+            if args.scenario == "canvas-locate":
+                # Canvas C6 broken cards (D340): the canvas-file seed with card b pointing
+                # at a file that is not in the vault (Gone.md, subpath #Head preserved
+                # through the locate). Same bbox, so the fitted-view anchors hold.
+                (work_vault / "Board.canvas").write_text(
+                    '{\n'
+                    '  "nodes": [\n'
+                    '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
+                    '    {"id":"b","type":"file","file":"Gone.md","subpath":"#Head","x":360,"y":80,"width":200,"height":120},\n'
+                    '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90}\n'
+                    '  ],\n'
+                    '  "edges": []\n'
+                    '}\n',
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario == "canvas-embed":
                 # Canvas C5a (D332): the canvas-file board seed, plus Embed.md whose third line
                 # embeds it at |480 and whose fifth line embeds a board that does not exist.
@@ -4251,7 +4289,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link", "canvas-colours", "canvas-export"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link", "canvas-colours", "canvas-export", "canvas-locate"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4266,7 +4304,8 @@ def run_capture_locked(args) -> dict:
                                           "canvas-group-bg": "Board.canvas",
                                           "canvas-link": "Board.canvas",
                                           "canvas-colours": "Board.canvas",
-                                          "canvas-export": "Board.canvas"}.get(
+                                          "canvas-export": "Board.canvas",
+                                          "canvas-locate": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")

@@ -4875,9 +4875,10 @@ impl RootView {
             OverlayKind::Switch => "overlay.switch_placeholder",
             OverlayKind::Palette => "overlay.palette_placeholder",
             OverlayKind::Slash => "overlay.slash_placeholder",
-            OverlayKind::Files(_) | OverlayKind::AllFiles | OverlayKind::GroupBackground => {
-                "overlay.files_placeholder"
-            }
+            OverlayKind::Files(_)
+            | OverlayKind::AllFiles
+            | OverlayKind::GroupBackground
+            | OverlayKind::LocateFile => "overlay.files_placeholder",
         })
     }
 
@@ -4899,6 +4900,7 @@ impl RootView {
             rows: Vec::new(),
             selected: 0,
             group_background_for: None,
+            locate_for: None,
         });
         self.refresh_overlay(cx);
         let input = self.overlay.as_ref().expect("opened").input.clone();
@@ -4976,6 +4978,17 @@ impl RootView {
                 let files: Vec<String> =
                     self.files.iter().map(|p| p.as_str().to_string()).collect();
                 group_background_files(&files, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
+            // C6 broken cards (D340): the Locate picker lists every vault file, the C4
+            // all-files picker's rows verbatim; a choice queues `LocateCanvasFile` for the
+            // card the overlay state captured, in `activate_overlay_row`.
+            OverlayKind::LocateFile => {
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
+                all_files(&files, &query)
                     .into_iter()
                     .map(|path| OverlayRow::File { path })
                     .collect()
@@ -5072,6 +5085,27 @@ impl RootView {
                                 "canvas",
                                 "group background set refused: no group is selected",
                             ),
+                        }
+                    } else if self
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.kind == OverlayKind::LocateFile)
+                    {
+                        // C6 broken cards (D340): the Locate picker cards nothing — it
+                        // queues the captured broken card and the picked file for the
+                        // drain. A picker with no captured card (unreachable through the
+                        // double-click, which verifies before opening) chooses nothing.
+                        match self
+                            .overlay
+                            .as_ref()
+                            .and_then(|overlay| overlay.locate_for.clone())
+                        {
+                            Some(card) => self
+                                .deferred
+                                .push(Deferred::LocateCanvasFile { card, path }),
+                            None => self
+                                .log
+                                .event("canvas", "card locate refused: no card is selected"),
                         }
                     } else {
                         self.deferred.push(Deferred::OpenFile(path));

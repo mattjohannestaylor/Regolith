@@ -974,6 +974,11 @@ pub(super) enum OverlayKind {
     /// lands on rides on the overlay state (`group_background_for`), because this kind must stay
     /// `Copy` like every other.
     GroupBackground,
+    /// Every vault file (the C4 all-files picker's rows): the picker a broken file card's
+    /// double-click opens to locate its file again (C6 broken cards, D340). The card the
+    /// choice lands on rides on the overlay state (`locate_for`), because this kind must
+    /// stay `Copy` like every other.
+    LocateFile,
 }
 
 /// A text box and the list under it. The box is an [`Entity<TextBox>`] so typing and input methods
@@ -987,6 +992,10 @@ pub(super) struct OverlayState {
     /// when the menu command opens the picker, read when a row is chosen. `None` for every
     /// other overlay kind, and dead with the overlay on cancel.
     pub(super) group_background_for: Option<String>,
+    /// The broken file card a `LocateFile` picker's choice lands on (C6 broken cards,
+    /// D340): captured when the double-click opens the picker, read when a row is chosen.
+    /// `None` for every other overlay kind, and dead with the overlay on cancel.
+    pub(super) locate_for: Option<String>,
 }
 
 /// An action from a text box that needs a `Window` to finish (D121).
@@ -1011,6 +1020,16 @@ pub(super) enum Deferred {
         /// The group node id captured when the picker opened.
         group: String,
         /// The picked vault-relative image path.
+        path: VaultPath,
+    },
+    /// A file chosen in the Locate picker for a broken file card (C6 broken cards, D340):
+    /// the card it was opened for and the picked vault path, written to that card's `file`
+    /// (subpath preserved) on the next frame, beside `SetGroupBackground` for the same
+    /// no-`Window` reason.
+    LocateCanvasFile {
+        /// The file-card node id captured when the picker opened.
+        card: String,
+        /// The picked vault-relative path.
         path: VaultPath,
     },
     /// The board the creation prompt just wrote atomically (C4), opened file-backed on the next
@@ -2128,6 +2147,18 @@ pub(super) fn canvas_edge_endpoint(
 /// Markdown (or the pane's `(empty card)` for a blank one), a file card's base name, a link
 /// card's URL, a group card's label (or `Group`). An unknown node yields an empty label and
 /// `false` — the pane draws those from [`canvas_unknown_label`] before ever asking here.
+/// Whether a file card's path is broken (C6 broken cards, D340; ticket §8): the path is
+/// not a vault-relative path a card could hold, or it names no file in the vault's file
+/// list. The window's `files` list is sorted (built from the session walk), so membership
+/// is one binary search. Pure, so the pane, the double-click routing, and the tests share
+/// one answer.
+pub(super) fn canvas_file_broken(files: &[VaultPath], path: &str) -> bool {
+    match VaultPath::new(path) {
+        Ok(valid) => files.binary_search(&valid).is_err(),
+        Err(_) => true,
+    }
+}
+
 pub(super) fn canvas_node_label(node: &CanvasNode) -> (String, bool) {
     match node {
         CanvasNode::Text(card) => (
@@ -3071,6 +3102,29 @@ impl CanvasTab {
     /// `backgroundStyle` are written — the label, the frame and every unknown field on the
     /// group ride through untouched (P2), and the path is stored exactly as given (the picker
     /// hands a vault-relative `VaultPath`).
+    /// Point a file card at a located file (C6 broken cards, D340 — the Locate picker's
+    /// write): the card's `file`, one board undo step for a real change, none (and
+    /// `false`) when the node is absent, is not a file card, or already names that path.
+    /// `subpath` is preserved verbatim: the primary Locate case is the same file renamed
+    /// outside the app, and its `#heading` still applies (dropping user data unasked is
+    /// the worse default; pinned by test). Every other field rides through untouched (P2).
+    pub(super) fn set_card_file_path(&mut self, id: &str, path: &str) -> bool {
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(CanvasNode::File(node)) => node.file == path,
+            _ => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::File(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.file = path.to_string();
+        true
+    }
+
     pub(super) fn set_group_background(&mut self, id: &str, path: &str) -> bool {
         if path.trim().is_empty() {
             return false;
@@ -7740,6 +7794,112 @@ mod tests {
             canvas_export_raster(&doc, &view, 120.0, 90.0, &palette, 14.0).is_some(),
             "a measured client rasterises even an empty board"
         );
+    }
+
+    /// C6 broken cards (req_canvas_14, D340): the broken predicate — a listed path is
+    /// healthy; an unlisted, empty, absolute, or parent-escaping path is broken.
+    #[test]
+    fn req_canvas_14_1_a_card_path_is_broken_when_it_names_no_vault_file() {
+        let files: Vec<VaultPath> = ["Welcome.md", "img/paper.png", "notes/Plan.md"]
+            .iter()
+            .map(|p| VaultPath::new(p).expect("a vault path"))
+            .collect();
+        assert!(!canvas_file_broken(&files, "Welcome.md"), "listed: healthy");
+        assert!(
+            !canvas_file_broken(&files, "notes/Plan.md"),
+            "listed nested: healthy"
+        );
+        assert!(
+            canvas_file_broken(&files, "Gone.md"),
+            "unlisted: broken (the externally-renamed case)"
+        );
+        assert!(canvas_file_broken(&files, ""), "empty: broken");
+        assert!(
+            canvas_file_broken(&files, "/etc/passwd"),
+            "absolute: broken"
+        );
+        assert!(
+            canvas_file_broken(&files, "../outside.md"),
+            "escaping: broken"
+        );
+        assert!(
+            canvas_file_broken(&[], "Welcome.md"),
+            "no vault files at all: broken"
+        );
+    }
+
+    /// C6 broken cards (req_canvas_14, D340): locating writes the picked path as one undo
+    /// step, preserving the subpath and every other field; refusals take no step.
+    #[test]
+    fn req_canvas_14_2_locating_a_card_is_one_undo_step_and_preserves_the_subpath() {
+        let mut tab = board(
+            r##"{"nodes":[
+                {"id":"b","type":"file","file":"Gone.md","subpath":"#Head","x-keep":true,"x":10,"y":10,"width":100,"height":60},
+                {"id":"a","type":"text","text":"note","x":150,"y":10,"width":100,"height":60}
+              ]}"##,
+        );
+        assert!(!tab.is_dirty());
+        assert!(tab.set_card_file_path("b", "Welcome.md"));
+        assert!(tab.is_dirty());
+        assert_eq!(tab.undo.len(), 1, "one step for the locate write");
+        let CanvasNode::File(card) = &tab.doc.nodes[0] else {
+            panic!("the node is the file card: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(card.file, "Welcome.md");
+        assert_eq!(
+            card.subpath.as_deref(),
+            Some("#Head"),
+            "the subpath survives the locate"
+        );
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a dirty board plans a write: {other:?}"),
+        };
+        assert!(
+            written.contains("\"file\": \"Welcome.md\""),
+            "the located path reached the written board: {written:?}"
+        );
+        assert!(
+            written.contains("\"x-keep\""),
+            "the unknown field rides through untouched: {written:?}"
+        );
+        assert!(tab.undo());
+        let CanvasNode::File(card) = &tab.doc.nodes[0] else {
+            panic!("the node is the file card: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(card.file, "Gone.md", "undo restores the broken path");
+        assert!(tab.redo());
+    }
+
+    /// C6 broken cards (req_canvas_14, D340): the locate writer refuses — same path, a
+    /// missing id, a text card, a group — with no undo step and no dirt.
+    #[test]
+    fn req_canvas_14_3_locate_refusals_take_no_step() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"b","type":"file","file":"Welcome.md","x":10,"y":10,"width":100,"height":60},
+                {"id":"a","type":"text","text":"note","x":150,"y":10,"width":100,"height":60},
+                {"id":"g","type":"group","x":10,"y":120,"width":200,"height":100}
+              ]}"#,
+        );
+        assert!(
+            !tab.set_card_file_path("b", "Welcome.md"),
+            "the same path refuses"
+        );
+        assert!(
+            !tab.set_card_file_path("missing", "Welcome.md"),
+            "an absent id refuses"
+        );
+        assert!(
+            !tab.set_card_file_path("a", "Welcome.md"),
+            "a text card refuses"
+        );
+        assert!(
+            !tab.set_card_file_path("g", "Welcome.md"),
+            "a group refuses"
+        );
+        assert!(tab.undo.is_empty(), "no refusal took a step");
+        assert!(!tab.is_dirty(), "no refusal dirtied the board");
     }
 
     /// C6 link cards (req_canvas_11, D337): a link card is created centred at the link

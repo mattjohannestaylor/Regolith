@@ -1679,6 +1679,103 @@ impl RootView {
         }
     }
 
+    /// Open the Locate picker for a broken file card (C6 broken cards, D340; ticket §8/Q7):
+    /// a broken card's double-click routes here instead of `click_file` (which today does
+    /// extension-dependent nonsense on a missing file). Guarded and commit-first exactly
+    /// like `canvas_set_group_background`, then the all-files picker
+    /// (`OverlayKind::LocateFile`) with the card captured on the overlay state — the choice
+    /// rewrites the card's `file` (subpath preserved) when the deferred drain lands it, one
+    /// board undo step. A card that is not a broken file card never opens the picker:
+    /// `card locate refused {id}: no such broken file card`.
+    pub(super) fn canvas_locate_file(
+        &mut self,
+        card_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::Canvas, "locate file") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let broken = self.canvas.as_ref().is_some_and(|state| {
+            matches!(
+                state.doc.nodes.iter().find(|node| node.id() == card_id),
+                Some(CanvasNode::File(card)) if canvas_file_broken(&self.files, &card.file)
+            )
+        });
+        if !broken {
+            self.log.event(
+                "canvas",
+                &format!("card locate refused {card_id}: no such broken file card"),
+            );
+            cx.notify();
+            return;
+        }
+        self.open_overlay(OverlayKind::LocateFile, window, cx);
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.locate_for = Some(card_id.to_string());
+        }
+        // The commits above arm the root refocus, which would steal focus from the picker's
+        // box on the next frame (the D307 race `canvas_add_file_card` clears the same way).
+        self.canvas_refocus_root = false;
+    }
+
+    /// A file chosen in the Locate picker (C6 broken cards, D340), drained beside
+    /// `SetGroupBackground` where the window is. Commit-first, then the captured card gets
+    /// the picked path as one undo step (`CanvasTab::set_card_file_path`, subpath preserved)
+    /// and the save is armed. A card that left the board or stopped being a file card
+    /// between the pick and the drain refuses with its log line and writes nothing; an
+    /// unchanged choice takes no step.
+    pub(super) fn canvas_locate_file_chosen(
+        &mut self,
+        card: &str,
+        path: &VaultPath,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::Canvas, "locate file") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let old_path = self.canvas.as_ref().and_then(|state| {
+            state
+                .doc
+                .nodes
+                .iter()
+                .find(|node| node.id() == card)
+                .and_then(|node| match node {
+                    CanvasNode::File(f) => Some(f.file.clone()),
+                    _ => None,
+                })
+        });
+        let Some(old_path) = old_path else {
+            self.log.event(
+                "canvas",
+                &format!("card locate refused {card}: no such broken file card"),
+            );
+            cx.notify();
+            return;
+        };
+        let changed = self
+            .canvas
+            .as_mut()
+            .is_some_and(|state| state.set_card_file_path(card, path.as_str()));
+        if changed {
+            self.log.event(
+                "canvas",
+                &format!("card located {card} {old_path} -> {}", path.as_str()),
+            );
+            self.canvas_changed(cx);
+        } else {
+            self.log.event(
+                "canvas",
+                &format!("card locate unchanged {card} {}", path.as_str()),
+            );
+            cx.notify();
+        }
+    }
+
     /// Clear the selected group's background (C6 groups, slice 1b): the Canvas submenu row
     /// `menu.canvas_group_background_clear` and the same-named palette command. Guarded and
     /// commit-first like the set, then `CanvasTab::clear_group_background` removes path and
@@ -3027,6 +3124,7 @@ impl RootView {
         let mut open_editor = false;
         let mut open_file: Option<String> = None;
         let mut open_url: Option<String> = None;
+        let mut locate_card: Option<String> = None;
         if let Some(state) = self.canvas.as_mut() {
             // The SE resize handle (slice 3), tested before the selection moves: it answers
             // only for the already-selected card, so the selecting press itself can never
@@ -3066,9 +3164,15 @@ impl RootView {
                 // C4 (ticket §7, ruling 8): a file card's double-click opens its file through
                 // the tree's own `click_file` dispatch below — the SE handle above keeps its
                 // priority, and the armed drag from the first click clears, exactly as the
-                // text editor branch does.
+                // text editor branch does. C6 broken cards (D340): a broken card's
+                // double-click locates instead — `click_file` on a missing file is
+                // extension-dependent accident (error tabs, silent returns), while the
+                // card's own hint line names this remedy.
                 state.drag = None;
                 open_file = Some(card.file.clone());
+                if canvas_file_broken(&self.files, &card.file) {
+                    locate_card = Some(press_id.to_string());
+                }
             } else if ev.click_count == 2
                 && let Some(CanvasNode::Link(card)) =
                     state.doc.nodes.iter().find(|node| node.id() == press_id)
@@ -3089,13 +3193,18 @@ impl RootView {
             self.canvas_open_card_editor(press_id, window, cx);
         }
         if let Some(path) = open_file {
-            // The dispatch the tree uses, with the tree click's own log line: another card's
-            // editor and the edge popover already committed at the top of this press, and
-            // `click_file`'s own routes commit again through `leave_active_tab` where they
-            // switch tabs. An unresolved file does whatever `click_file` does today (a canvas
-            // or diagram logs and opens nothing; anything else opens its error tab).
-            self.log.event("click", &format!("file {path}"));
-            self.click_file(&path, window, cx);
+            if let Some(card_id) = &locate_card {
+                // C6 broken cards (D340): locate, not open — the picker refusal-logs if
+                // the card stopped being a broken file card since the press.
+                self.canvas_locate_file(card_id, window, cx);
+            } else {
+                // The dispatch the tree uses, with the tree click's own log line: another
+                // card's editor and the edge popover already committed at the top of this
+                // press, and `click_file`'s own routes commit again through
+                // `leave_active_tab` where they switch tabs.
+                self.log.event("click", &format!("file {path}"));
+                self.click_file(&path, window, cx);
+            }
         }
         if let Some(url) = open_url {
             // The shared link policy (D336): another card's editor and the edge popover
@@ -3927,10 +4036,23 @@ impl RootView {
             let (label, is_group) = canvas_node_label(node);
             let drag_ok = true;
             let is_text = matches!(node, CanvasNode::Text(_));
-            // D338 tint precedence: link-source green > selected accent > the node's own
-            // colour spec (through the palette presets, kind border as fallback) > the
-            // kind border. Text/file/link cards tint their border only; a group also
-            // mixes its fill toward its colour (below, only when a spec is present).
+            // C6 broken file cards (D340; ticket §8): a file card whose path names no
+            // vault file draws its full old path in the error colour with a locate hint
+            // under it (below), instead of today's healthy basename. Broken-only layout:
+            // healthy cards keep their exact current drawing.
+            let broken_path = match node {
+                CanvasNode::File(card) if canvas_file_broken(&self.files, &card.file) => {
+                    Some(card.file.clone())
+                }
+                _ => None,
+            };
+            let broken = broken_path.is_some();
+            let label = broken_path.unwrap_or(label);
+            // D338 tint precedence, with D340's broken error inserted: link-source green >
+            // selected accent > broken error > the node's own colour spec (through the
+            // palette presets, kind border as fallback) > the kind border. Text/file/link
+            // cards tint their border only; a group also mixes its fill toward its colour
+            // (below, only when a spec is present).
             let kind_border = if is_group { p.border_subtle } else { p.border };
             let node_tint = node
                 .color()
@@ -3939,6 +4061,8 @@ impl RootView {
                 0x00aa00
             } else if chosen {
                 p.accent
+            } else if broken {
+                p.error
             } else if let Some(tint) = node_tint {
                 tint
             } else {
@@ -4018,7 +4142,13 @@ impl RootView {
                         self.metrics.text(1)
                     }) * view.scale_or_one(),
                 )
-                .text_color(rgb(if is_group { p.muted } else { p.text }))
+                .text_color(rgb(if is_group {
+                    p.muted
+                } else if broken {
+                    p.error
+                } else {
+                    p.text
+                }))
                 .when(is_group, |card| card.flex().items_start().justify_start())
                 .overflow_hidden()
                 .cursor_pointer()
@@ -4090,6 +4220,16 @@ impl RootView {
                         .min_h(px(0.))
                         .overflow_y_scroll()
                         .child(div().child(editor)),
+                )
+            } else if broken {
+                // D340: the full old path (the label above) with the locate hint under it;
+                // a broken card is never a text card, so no face ever reaches here.
+                card.child(
+                    div().flex().flex_col().child(label).child(
+                        div()
+                            .text_size(TypeRole::Caption.size(&self.metrics) * view.scale_or_one())
+                            .child(self.msg("canvas.file_missing")),
+                    ),
                 )
             } else {
                 card.child(label)

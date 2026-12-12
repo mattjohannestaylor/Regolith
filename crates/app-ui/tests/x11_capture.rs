@@ -42,6 +42,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-link",
     "canvas-colours",
     "canvas-export",
+    "canvas-locate",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3558,6 +3559,39 @@ fn canvas_export_png_writes_a_real_png() {
     assert!(
         saved.contains("\"id\":\"a\"") && saved.contains("\"x\":80"),
         "the board file is the untouched compact seed (export did not dirty it): {saved:?}"
+    );
+}
+
+/// Canvas C6 broken cards (D340): card b points at Gone.md (not in the vault), so its
+/// double-click opens the Locate picker instead of opening anything; choosing Welcome.md
+/// rewrites the card with its subpath preserved (the externally-renamed case). The saved
+/// copy carries both facts.
+#[test]
+fn canvas_broken_card_locates_its_file() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-locate");
+    run_scenario(
+        "canvas-locate",
+        &[
+            "canvas   opened the board Board.canvas",
+            "canvas   card located b Gone.md -> Welcome.md",
+            "canvas   saved Board.canvas",
+        ],
+        &["locate-picker.png", "locate-done.png"],
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D340)");
+    assert!(
+        saved.contains("\"file\": \"Welcome.md\""),
+        "the located path reached disk: {saved:?}"
+    );
+    assert!(
+        saved.contains("\"subpath\": \"#Head\""),
+        "the subpath survived the locate: {saved:?}"
+    );
+    assert!(
+        !saved.contains("Gone.md"),
+        "the broken path is gone from disk: {saved:?}"
     );
 }
 

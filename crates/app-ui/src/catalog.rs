@@ -519,6 +519,11 @@ const MESSAGES: &[(&str, &str)] = &[
     ("canvas.delete_card", "Delete card"),
     ("canvas.delete_edge", "Delete edge"),
     ("canvas.done", "Done"),
+    // The broken file card's hint line (D340; ticket §8): the card itself carries the remedy.
+    (
+        "canvas.file_missing",
+        "Not in the vault \u{2014} double-click to locate it\u{2026}",
+    ),
     ("canvas.edge_colour", "Colour"),
     ("canvas.edge_colour_default", "Default"),
     ("canvas.edge_from_arrow", "Start arrow"),

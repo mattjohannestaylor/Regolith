@@ -107,6 +107,11 @@ impl Render for RootView {
                 Deferred::SetGroupBackground { group, path } => {
                     self.canvas_set_group_background_chosen(&group, &path, cx)
                 }
+                // C6 broken cards (D340): a located file for a broken card, drained beside
+                // the picked group background where the window is for the same reason.
+                Deferred::LocateCanvasFile { card, path } => {
+                    self.canvas_locate_file_chosen(&card, &path, cx)
+                }
                 Deferred::OpenCreatedCanvas(path) => self.open_canvas_file(&path, window, cx),
             }
         }
