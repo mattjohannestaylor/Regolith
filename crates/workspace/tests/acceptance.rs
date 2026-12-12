@@ -2117,6 +2117,62 @@ fn req_win_8_an_open_renamed_note_keeps_its_document_and_changes_path() {
     );
 }
 
+/// S9 (residuals I): a folder rename reloads an edited inner note at its NEW path. The
+/// inner note is open and stale (an outside rewrite changed it on disk after opening);
+/// the folder rename's plan edits its link, so the reload loop maps the pre-rename edited
+/// path into the renamed folder and reloads the on-disk (externally rewritten, then
+/// link-rewritten) text there — the open document follows its file with the new content,
+/// not the stale buffer.
+#[test]
+fn req_vlt_12_a_folder_rename_reloads_an_inner_note_edited_elsewhere() {
+    let mut e = env();
+    let dir = vault_with(&[
+        ("sub/target.md", "# Target\n"),
+        ("sub/inner.md", "see [[sub/target]]\n"),
+    ]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("sub/inner.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    assert_eq!(text_of(&*s, v), "see [[sub/target]]\n");
+    // Edited elsewhere while open (no pump: the session has not seen it).
+    dir.write("sub/inner.md", b"see [[sub/target]] edited outside\n")
+        .expect("outside rewrite");
+    let report = s.rename(&vp("sub"), &vp("sub2")).expect("folder rename");
+    assert!(
+        report.edited.contains(&vp("sub/inner.md")),
+        "the plan edits the inner note's link: {:?}",
+        report.edited
+    );
+    assert_eq!(
+        s.document(doc).expect("the document survives").path,
+        vp("sub2/inner.md"),
+        "the document follows its file into the renamed folder"
+    );
+    assert_eq!(
+        text_of(&*s, v),
+        "see [[sub2/target]] edited outside\n",
+        "the reloaded text is the on-disk rewrite with the link rewritten"
+    );
+    assert!(
+        !s.document(doc).expect("doc").dirty,
+        "the reload is clean, buffer and disk agree"
+    );
+    assert_eq!(
+        String::from_utf8(dir.read("sub2/inner.md").expect("read")).expect("utf-8"),
+        "see [[sub2/target]] edited outside\n"
+    );
+    assert!(
+        dir.read("sub/inner.md").is_err() && dir.read("sub2/target.md").is_ok(),
+        "the folder moved on disk"
+    );
+    assert_eq!(
+        s.open_document(&vp("sub2/inner.md")),
+        Ok(doc),
+        "the new path finds the same document"
+    );
+}
+
 #[test]
 fn req_vlt_7_a_rename_takes_a_snapshot_first_and_applies_as_one_operation() {
     let mut e = env();
@@ -3666,6 +3722,35 @@ fn req_tpl_1_the_template_folder_is_a_setting_and_obsidian_is_never_read() {
         Ok(vec![]),
         "a missing folder is an empty list"
     );
+}
+
+/// W1 (residuals I): every escaping template-folder spelling refuses the vault open at
+/// acceptance level — absolute, `..` components anywhere, and a first component of
+/// `.obsidian` reached through `..` — with `InvalidSetting`, and the refusal creates no
+/// session (a later default open is still the first, creating one). The predicate itself
+/// is unit-pinned in `workspace_impl.rs`; this pins the open-path enforcement.
+#[test]
+fn req_tpl_5_an_escaping_template_folder_refuses_the_vault_open() {
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    for folder in ["../outside", "/abs", "Templates/../.obsidian", "a/../../b"] {
+        let mut e = env();
+        let options = SessionOptions {
+            template_folder: folder.to_string(),
+            ..SessionOptions::default()
+        };
+        assert!(
+            matches!(
+                e.ws.open_vault(dir.path(), &options),
+                Err(WorkspaceError::InvalidSetting(_))
+            ),
+            "{folder:?} must refuse the open"
+        );
+        let opened = open(&mut e, &dir);
+        assert!(
+            opened.created_session,
+            "{folder:?}: the refusal created no session to join"
+        );
+    }
 }
 
 #[test]

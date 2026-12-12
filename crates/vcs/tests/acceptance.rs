@@ -619,6 +619,50 @@ fn req_git_3_a_reported_path_that_is_gitignored_is_not_snapshotted() {
     );
 }
 
+/// V2 (residuals I): a file that becomes gitignored AFTER it was snapshotted leaves the
+/// NEXT INCREMENTAL snapshot's tree — the seeded tree drops its stale entry exactly as a
+/// full scan from an empty index would (distinct from req_git_3's never-added ignored
+/// path, which was never in any tree).
+#[test]
+fn req_git_13_a_newly_ignored_file_leaves_the_next_incremental_snapshot() {
+    // a.md is untracked in the repository (snapshots hold the working tree, tracked or
+    // not); a tracked file would never be reported by check-ignore, which is exactly why
+    // the newly-ignored case arises for files like this one.
+    let dir = repo_with(&[("keep.md", "keep\n")]);
+    dir.write("a.md", b"alpha\n").expect("write");
+    let mut v = open(dir.path());
+    v.snapshot(&request(SnapshotTrigger::Idle, None, Some(1_700_000_000)))
+        .expect("full snapshot");
+    let tree = |dir: &Path| {
+        git(dir, &["ls-tree", "-r", "--name-only", HIDDEN_REF])
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        tree(dir.path()).iter().any(|p| p == "a.md"),
+        "the first snapshot holds a.md"
+    );
+    dir.write(".gitignore", b"a.md\n").expect("ignore rule");
+    let incremental = v
+        .snapshot(&request(
+            SnapshotTrigger::Idle,
+            Some(&["a.md"]),
+            Some(1_700_000_050),
+        ))
+        .expect("incremental snapshot");
+    assert!(incremental.created && !incremental.full_scan);
+    let after = tree(dir.path());
+    assert!(
+        !after.iter().any(|p| p == "a.md"),
+        "the newly ignored file is dropped from the seeded tree: {after:?}"
+    );
+    assert!(
+        after.iter().any(|p| p == "keep.md"),
+        "and the rest of the tree is untouched: {after:?}"
+    );
+}
+
 // ---- REQ-GIT-4: thinning --------------------------------------------------------------------------------------
 
 #[test]
