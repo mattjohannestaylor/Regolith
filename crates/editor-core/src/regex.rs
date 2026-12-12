@@ -68,6 +68,11 @@ enum Node {
 /// 8_192 characters, bounding its depth by the line length; editor find has no line cap, so here
 /// the budget itself is the depth bound. When it runs out, matching gives up on the rest of the
 /// line — matches already found stand, the remainder reports no match — as in the index copy.
+/// Measured (D347, throwaway probe since removed): on a 2 MiB-stack thread, `a*` and `(a*)*`
+/// over a 200_000-char line survive 4_096 steps in debug and release, but overflow at 6_144
+/// (debug) and at 16_384/65_536/200_000 (release). 4_096 is therefore the measured budget,
+/// not an estimate with room to spare — do not raise it toward the index copy's number; that
+/// copy's line-length cap, not its fuel, is what bounds its depth.
 pub(crate) const MATCH_STEPS: u64 = 4_096;
 
 /// A compiled regular expression.

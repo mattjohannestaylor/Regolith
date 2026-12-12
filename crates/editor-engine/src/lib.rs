@@ -8188,6 +8188,203 @@ mod tests {
             .unwrap();
     }
 
+    /// D313 follow-up (residuals H1): committing a composition that replaced a selection
+    /// queues the commit over the ORIGINAL selection range (`composition_base`), not over
+    /// the marked preedit range — the host never held the preedit, so the queued edit must
+    /// replay on the host's pre-composition text.
+    #[gpui::test]
+    fn ime_commit_over_a_selection_queues_the_base_range(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.marked_range, Some(3..9));
+                assert_eq!(e.composition_base, Some(3..6));
+                e.replace_text_in_range(None, "仮名", window, cx);
+                assert_eq!(e.content, "abc仮名def");
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(3..6, "仮名".to_string())],
+                    "the commit queues over the base range the composition replaced"
+                );
+                assert_eq!(e.marked_range, None);
+                assert_eq!(e.composition_base, None);
+                assert_eq!(e.composition_base_text, None);
+                // The queued edit replays on the host's pre-composition text.
+                let mut replay = "abcXYZdef".to_string();
+                replay.replace_range(3..6, "仮名");
+                assert_eq!(replay, e.content);
+            })
+            .unwrap();
+    }
+
+    /// D313 follow-up (residuals H2): an external edit BEFORE the composition shifts both
+    /// the marked range and the composition base by the edit's delta, so the commit after
+    /// it still queues over the (shifted) base in the host's coordinates — host text here
+    /// includes the external edit but never held the preedit.
+    #[gpui::test]
+    fn ime_external_edit_before_the_composition_remaps_the_base(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                e.apply_external_edit(0..0, ">> ", cx);
+                assert_eq!(e.content, ">> abcかなdef");
+                assert_eq!(
+                    e.marked_range,
+                    Some(6..12),
+                    "the marked range shifts with it"
+                );
+                assert_eq!(
+                    e.composition_base,
+                    Some(6..9),
+                    "the base remaps in the same coordinates"
+                );
+                assert_eq!(e.composition_base_text.as_deref(), Some("XYZ"));
+                assert!(
+                    e.pending_edits.is_empty(),
+                    "an external edit queues nothing"
+                );
+                e.replace_text_in_range(None, "仮名", window, cx);
+                assert_eq!(e.content, ">> abc仮名def");
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(6..9, "仮名".to_string())],
+                    "the commit queues over the remapped base"
+                );
+                let mut replay = ">> abcXYZdef".to_string();
+                replay.replace_range(6..9, "仮名");
+                assert_eq!(replay, e.content);
+            })
+            .unwrap();
+    }
+
+    /// D313 follow-up (residuals H3): an external edit OVERLAPPING the marked range drops
+    /// the composition base outright (the base text may no longer exist), so a later commit
+    /// queues only its own range — never a stale base range.
+    #[gpui::test]
+    fn ime_external_edit_overlapping_the_marked_range_drops_the_base(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                // 4..7 in the composed text snaps to the marked range itself (3..9).
+                e.apply_external_edit(4..7, "Q", cx);
+                assert_eq!(e.content, "abcQdef");
+                assert_eq!(e.marked_range, None, "the touched marked range is dropped");
+                assert_eq!(e.composition_base, None, "and the base with it");
+                assert_eq!(e.composition_base_text, None);
+                assert_eq!(e.selected_range, 4..4, "the caret maps to the edit's end");
+                e.replace_text_in_range(None, "仮名", window, cx);
+                assert_eq!(e.content, "abcQ仮名def");
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(4..4, "仮名".to_string())],
+                    "with no base left, the commit queues its own range only"
+                );
+                let mut replay = "abcQdef".to_string();
+                replay.replace_range(4..4, "仮名");
+                assert_eq!(replay, e.content);
+            })
+            .unwrap();
+    }
+
+    /// D313 follow-up (residuals H4): an empty preedit ends the composition via the
+    /// mark path — the preedit text leaves the view, the base capture is dropped, and
+    /// nothing is queued (the host keeps the composed-over text, exactly as a cancel,
+    /// but the view does not restore it as a selection).
+    #[gpui::test]
+    fn ime_empty_preedit_ends_the_composition_and_queues_nothing(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.content, "abcかなdef");
+                e.replace_and_mark_text_in_range(None, "", None, window, cx);
+                assert_eq!(
+                    e.content, "abcdef",
+                    "the empty preedit replaces the marked text with nothing"
+                );
+                assert_eq!(e.marked_range, None);
+                assert_eq!(e.composition_base, None);
+                assert_eq!(e.composition_base_text, None);
+                assert!(e.composition_reveal.is_none(), "the reveal freeze ends");
+                assert_eq!(e.selected_range, 3..3, "the caret lands at the range start");
+                assert!(
+                    e.pending_edits.is_empty(),
+                    "no mark-path edit is ever queued"
+                );
+            })
+            .unwrap();
+    }
+
+    /// D313 follow-up (residuals H5): the cancel shape is SPECIFIC — an explicit-range
+    /// empty delete whose range is not the marked range is an ordinary delete of that
+    /// range (queued as itself), not a cancel: the base text is not restored and the
+    /// composition base is not consulted.
+    #[gpui::test]
+    fn ime_explicit_delete_outside_the_marked_range_is_not_a_cancel(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("abcXYZdef"))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.selected_range = 3..6; // "XYZ", composed over
+                e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
+                assert_eq!(e.marked_range, Some(3..9));
+                // Delete "def" (9..12) by explicit range while composing over 3..9.
+                let outside_utf16 = e.range_to_utf16(&(9..12));
+                e.replace_text_in_range(Some(outside_utf16), "", window, cx);
+                assert_eq!(
+                    e.content, "abcかな",
+                    "only the named range is deleted; the base text is not restored"
+                );
+                assert_eq!(
+                    e.pending_edits,
+                    vec![(9..12, String::new())],
+                    "the delete queues as itself, not as a cancel (which queues nothing)"
+                );
+                assert_eq!(e.marked_range, None);
+                assert_eq!(e.composition_base, None);
+                assert_eq!(e.composition_base_text, None);
+            })
+            .unwrap();
+    }
+
     /// D6: with queueing off, edits still apply and the built-in undo still works,
     /// but nothing is queued for a host that never drains the queue.
     #[gpui::test]
