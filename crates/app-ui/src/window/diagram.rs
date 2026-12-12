@@ -2382,6 +2382,8 @@ impl RootView {
         // exactly as in a note. Read-only there as everywhere (C5a); the raw line returns
         // on caret by the engine's own rule.
         self.install_canvas_embed_provider(&editor, super::embed::EmbedHost::CardEditor, 1, cx);
+        // D353 (slice 8): inline images in a card editor draw exactly as in a note.
+        self.install_editor_image_provider(&editor, super::embed::EmbedHost::CardEditor, cx);
         editor.update(cx, |ed, cx| {
             // Load the card's raw Markdown as it stands in the document: there is no session
             // document behind a card, so no `sync::editor_text` conversion applies, and untouched
@@ -3496,6 +3498,12 @@ impl RootView {
                         &editor,
                         super::embed::EmbedHost::Face(id.clone()),
                         1,
+                        cx,
+                    );
+                    // D353 (slice 8): inline images in a card face draw as in a note.
+                    self.install_editor_image_provider(
+                        &editor,
+                        super::embed::EmbedHost::Face(id.clone()),
                         cx,
                     );
                     editor.update(cx, |ed, cx| {

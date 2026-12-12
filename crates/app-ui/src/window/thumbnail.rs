@@ -64,7 +64,7 @@ fn thumbnail_eligible(path: &str) -> bool {
 }
 
 /// The fingerprint of the file at `disk`, for the request key: its length and modification time.
-fn fingerprint_of(disk: &Path) -> Option<crate::thumbnail::ThumbFingerprint> {
+pub(super) fn fingerprint_of(disk: &Path) -> Option<crate::thumbnail::ThumbFingerprint> {
     let meta = std::fs::metadata(disk).ok()?;
     let modified_ns = meta
         .modified()

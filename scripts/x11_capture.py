@@ -3207,6 +3207,13 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+v=paste",
         "wait:1=settle-paste",
     ],
+    # Slice 8 (D353): a standalone image line and a mid-text image in Images.md both draw;
+    # the harness waits for the app's own `image ready` line (the Rust test asserts it too).
+    "images": [
+        "wait:2=images-note",
+        "waitlog:image    ready attachments/hello.png|90=image-ready",
+        "wait:1=done",
+    ],
 }
 
 
@@ -3668,6 +3675,24 @@ def run_capture_locked(args) -> dict:
                 layout.write_text(
                     '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "images":
+                # Slice 8 (D353): Images.md holds one standalone image line and one mid-text
+                # image, both naming the fixture vault's attachments/hello.png. The caret
+                # sits on line 1, so neither image line is on the caret (raw-on-caret is the
+                # engine's own rule) and both draw once the decode lands.
+                (work_vault / "Images.md").write_text(
+                    "# Images proof\n\n![proof](attachments/hello.png)\n\n"
+                    "Before ![](attachments/hello.png) after.\n",
+                    encoding="utf-8",
+                )
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[tab]]\npath = "Images.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )

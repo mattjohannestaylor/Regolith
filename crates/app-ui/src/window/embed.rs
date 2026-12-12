@@ -1211,7 +1211,7 @@ impl RootView {
     /// The editors a host kind resolves to right now, for waking: every tab editor for
     /// `Tab` (a tab editor serves whichever note its tab shows), the open card editor for
     /// `CardEditor`, the named face for `Face`.
-    fn embed_host_editors(&self, host: &EmbedHost) -> Vec<Entity<EditorState>> {
+    pub(super) fn embed_host_editors(&self, host: &EmbedHost) -> Vec<Entity<EditorState>> {
         match host {
             EmbedHost::Tab => self.all_tabs().map(|tab| tab.editor.clone()).collect(),
             EmbedHost::CardEditor => self
@@ -1233,7 +1233,7 @@ impl RootView {
 
     /// Wake each editor that asked for `keys`, once per editor: a built embed relayouts its
     /// hosts (the block tick's `notify_block_hosts` discipline).
-    fn notify_embed_hosts(&self, hosts: &[EmbedHost], cx: &mut Context<Self>) {
+    pub(super) fn notify_embed_hosts(&self, hosts: &[EmbedHost], cx: &mut Context<Self>) {
         let mut editors: Vec<Entity<EditorState>> = Vec::new();
         for host in hosts {
             for editor in self.embed_host_editors(host) {

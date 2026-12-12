@@ -69,6 +69,7 @@ const SCENARIOS: &[&str] = &[
     "history-ask-decline",
     "history-refused",
     "image-editor",
+    "images",
     "keys-more",
     "loose-file",
     "loose-file-picker",
@@ -877,6 +878,21 @@ fn ocr_reads_a_text_fixture_into_a_visible_tab() {
         "missing OCR result: {logs:?}"
     );
     assert!(out.join("ocr-result.png").is_file());
+}
+
+/// Slice 8 (D353): a note's `![](src)` pictures draw in the editor — the seeded
+/// Images.md holds one standalone line and one mid-text image naming
+/// attachments/hello.png, and the app logs the decode once it lands. The
+/// `done.png` capture is the rendered note with both pictures drawn.
+#[test]
+fn note_images_draw_in_the_editor() {
+    // One compositor and one X seat: parallel captures click into each other's windows.
+    let _turn = take_turn();
+    run_scenario(
+        "images",
+        &["image    ready attachments/hello.png"],
+        &["done.png"],
+    );
 }
 
 /// The image editor applies the real `media` pixel operations from a visible tab (item 18): rotate, flip, resize,

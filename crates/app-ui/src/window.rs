@@ -918,6 +918,27 @@ struct RootView {
     /// addresses from link cards, performed in `render` through `follow_link_url`
     /// beside the file opens (`perform_embed_url_open_requests`).
     embed_url_requests: Rc<RefCell<Vec<String>>>,
+    /// The inline-image requests the editors' providers recorded (`window/editor_image.rs`,
+    /// D353), drained by `tick_editor_images` into decoded pictures.
+    editor_image_pending: Rc<RefCell<Vec<editor_image::EditorImageRequest>>>,
+    /// Decoded editor pictures, by provider key (read by the editors' image providers).
+    editor_image_cache:
+        Rc<RefCell<HashMap<editor_image::EditorImageProviderKey, Arc<RenderImage>>>>,
+    /// The image keys a provider has already asked for at the current stamps, so a layout
+    /// that asks twice queues once. Cleared with the caches when a stamp moves.
+    editor_image_requested: Rc<RefCell<HashSet<editor_image::EditorImageProviderKey>>>,
+    /// Decoded editor pictures by resolved canonical key (vault path + fingerprint), so
+    /// two editors asking for one file share one decode.
+    editor_image_ready: HashMap<editor_image::EditorImageCanonicalKey, Arc<RenderImage>>,
+    /// Canonical keys with a background decode running; later asks join the waiter list.
+    editor_image_inflight: HashSet<editor_image::EditorImageCanonicalKey>,
+    /// Provider keys waiting on each running decode, filed when the job lands.
+    editor_image_waiting: HashMap<
+        editor_image::EditorImageCanonicalKey,
+        Vec<(editor_image::EditorImageProviderKey, embed::EmbedHost)>,
+    >,
+    /// The `(files_version, index version)` stamp the editor-image caches were built at.
+    editor_image_stamp: Option<(u64, u64)>,
     /// The graph view, when it is open (REQ-GRPH-1 to 8). It replaces the note in the middle of the window.
     graph: Option<GraphView>,
     /// The command registry; the local-graph command is registered in it (REQ-GRPH-2, REQ-CMD-1).
@@ -1740,6 +1761,9 @@ impl RootView {
         // so this one install covers them all; card editors and faces install their own
         // at depth 1 (`window/diagram.rs`, `window/embed.rs`).
         self.install_canvas_embed_provider(&editor, embed::EmbedHost::Tab, 0, cx);
+        // D353 (slice 8): the inline-image provider, so a note's `![](src)` pictures draw
+        // in the editor (standalone lines and mid-text alike) instead of showing raw source.
+        self.install_editor_image_provider(&editor, embed::EmbedHost::Tab, cx);
         cx.subscribe(
             &editor,
             |this: &mut RootView, source, event: &EditorEvent, cx| {
@@ -2800,6 +2824,13 @@ impl RootView {
             embed_relayout: Vec::new(),
             embed_open_requests: Rc::new(RefCell::new(Vec::new())),
             embed_url_requests: Rc::new(RefCell::new(Vec::new())),
+            editor_image_pending: Rc::new(RefCell::new(Vec::new())),
+            editor_image_cache: Rc::new(RefCell::new(HashMap::new())),
+            editor_image_requested: Rc::new(RefCell::new(HashSet::new())),
+            editor_image_ready: HashMap::new(),
+            editor_image_inflight: HashSet::new(),
+            editor_image_waiting: HashMap::new(),
+            editor_image_stamp: None,
         };
         view.load_prose_font(cx);
         view.add_tab(window, cx);
@@ -3601,6 +3632,8 @@ impl RootView {
         self.sync_query_data();
         // C5a: build the canvas embed views the editors asked for (50 ms loop, as above).
         self.tick_canvas_embeds(cx);
+        // D353 (slice 8): decode the inline images the editors asked for, beside the embeds.
+        self.tick_editor_images(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let new_ids: Vec<String> = new.iter().map(|req| req.id.clone()).collect();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
@@ -8701,6 +8734,7 @@ mod capture;
 mod components;
 use components::*;
 mod diagram;
+mod editor_image;
 mod embed;
 mod graph;
 mod group_background;
