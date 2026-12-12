@@ -119,6 +119,11 @@ Run it:
 executable. If it is moved or deleted the app opens PDFs with a clear "PDF engine missing" message
 instead of half-working.
 
+Logs: every run writes its own `regolith-*.log` (actions, opens, saves, errors) to
+`~/.local/state/regolith/logs/` on Linux. The path is printed to stderr at start-up, and
+Settings shows the log folder with a Reveal button. Pass `--log-dir DIR` to log elsewhere;
+`REGOLITH_LOG_DIR` does the same by environment.
+
 Optional desktop integration: copy share/applications/regolith.desktop to
 ~/.local/share/applications/ and share/icons/hicolor to ~/.local/share/icons/, then edit Exec= in
 the desktop file to the absolute path of this directory's regolith binary.
