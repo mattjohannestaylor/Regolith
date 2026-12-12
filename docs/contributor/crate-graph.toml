@@ -98,7 +98,7 @@ depends_on = ["vault-core", "workspace", "app-ui"]
 
 [crate.cli]
 license = "GPL-3.0-or-later"
-depends_on = ["editor-core", "vault-core", "index"]
+depends_on = ["editor-core", "vault-core", "index", "workspace"]
 
 [crate.testkit]
 license = "GPL-3.0-or-later"

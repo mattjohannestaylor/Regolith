@@ -5988,8 +5988,10 @@ version = "0.4.2"
 dependencies = [
  "regolith-markdown-editor-core",
  "regolith-markdown-index",
+ "regolith-markdown-pdf-core",
  "regolith-markdown-testkit",
  "regolith-markdown-vault-core",
+ "regolith-markdown-workspace",
 ]
 
 [[package]]

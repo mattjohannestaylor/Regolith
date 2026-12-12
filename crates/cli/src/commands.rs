@@ -1,12 +1,17 @@
 //! The command line: parsing and the four commands. Uses the cores only; never writes a note.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use regolith_markdown_editor_core::open_editor;
 use regolith_markdown_index::{
-    IndexError, IndexOptions, IndexSource, SearchOptions, SourceFile, open_index, parse_query,
+    Index, IndexError, IndexOptions, SearchOptions, open_index, parse_query,
 };
 use regolith_markdown_vault_core::{path_is_ignored, validate_vault_root};
+use regolith_markdown_workspace::{
+    ExtractFinished, ExtractSettings, Extractor, FsSource, build_extractor,
+};
 
 use crate::contract::{Command, Invocation, Output, UsageError};
 
@@ -95,24 +100,115 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, UsageError> {
     Ok(Invocation { command, json })
 }
 
-struct FsSource {
-    root: PathBuf,
+/// An opened CLI index with its extract worker's finished list and queue (when the
+/// command asked for extraction), for [`settle_extraction`]. The extractor is
+/// optional: `lint` never asks for one, and `search` only builds one for a local
+/// vault root, so a non-local search cannot write or prune the vault's extract
+/// cache (D352 review m2/m4). `build_extractor` may also answer `None`; that
+/// degrades to the same extractorless index instead of panicking.
+type CliIndex = (
+    Box<dyn Index>,
+    Arc<Mutex<Vec<ExtractFinished>>>,
+    Option<Arc<Mutex<Box<dyn Extractor>>>>,
+);
+
+/// Open the CLI index over the workspace `FsSource` (D352), so the vault's ignore
+/// rules apply exactly as in the app — `.regolithignore` included, where the CLI's
+/// old local walk honoured neither. With `with_extractor`, the source carries the
+/// production extractor at default settings (OCR off: PDF text layers index, images
+/// are skipped) feeding `<root>/.regolith/cache/extract`; without it, extraction is
+/// off entirely.
+fn open_cli_index(
+    root: &Path,
+    cache_dir: Option<PathBuf>,
+    with_extractor: bool,
+) -> Result<CliIndex, IndexError> {
+    let extractor = if with_extractor {
+        build_extractor(
+            root,
+            &root.join(".regolith/cache/extract"),
+            &ExtractSettings::default(),
+        )
+    } else {
+        None
+    };
+    let source = FsSource::new(root.to_path_buf(), Vec::new(), extractor);
+    let finished = source.finished.clone();
+    let extractor = source.extractor.clone();
+    let index = open_index(Box::new(source), &IndexOptions { cache_dir })?;
+    Ok((index, finished, extractor))
 }
 
-impl IndexSource for FsSource {
-    fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
-        Ok(walk(&self.root)
-            .into_iter()
-            .map(|(path, size, mtime_ns)| SourceFile {
-                path,
-                size,
-                mtime_ns,
-            })
-            .collect())
+/// Wait (bounded) for the extract worker to catch up, reconciling on each batch of
+/// finished jobs so their text lands in the index — the CLI has no pump tick, so a
+/// command settles explicitly before it answers (D352). Returns whether it settled:
+/// past the 10 s deadline it reports `false` (and the caller notes it on stderr)
+/// rather than failing the command or silently answering from a partial index
+/// (D352 review m3). With no extractor there is nothing to settle.
+fn settle_extraction(
+    index: &mut dyn Index,
+    finished: &Arc<Mutex<Vec<ExtractFinished>>>,
+    extractor: &Option<Arc<Mutex<Box<dyn Extractor>>>>,
+) -> Result<bool, IndexError> {
+    let Some(extractor) = extractor else {
+        return Ok(true);
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut last_count: Option<usize> = None;
+    loop {
+        let drained: Vec<ExtractFinished> = finished
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect();
+        if drained
+            .iter()
+            .any(|f| matches!(f, ExtractFinished::Done(_)))
+        {
+            index.reconcile()?;
+            last_count = None;
+            continue;
+        }
+        // Try-lock for the same reason as the session bridge (review M1): the worker
+        // holds the queue lock across a job, and a blocking read here could overrun
+        // the deadline below behind one long job. Contention reads as "still queued".
+        let progress = match extractor.try_lock() {
+            Ok(extractor) => Some(extractor.progress()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                Some(poisoned.into_inner().progress())
+            }
+        };
+        let (queued, count) = match progress {
+            Some(progress) => (
+                progress.queued,
+                progress.done
+                    + progress.from_cache
+                    + progress.skipped
+                    + progress.failed
+                    + progress.cancelled,
+            ),
+            None => (1, last_count.unwrap_or(0)),
+        };
+        if queued == 0 && last_count == Some(count) {
+            return Ok(true);
+        }
+        last_count = Some(count);
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
+}
 
-    fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
-        std::fs::read(self.root.join(path)).map_err(|e| IndexError::Source(e.to_string()))
+/// The stderr note for an unsettled extraction (D352 review m3): the command still
+/// succeeded, but its answer may miss text the worker had not finished.
+fn settle_note(settled: bool) -> String {
+    if settled {
+        String::new()
+    } else {
+        "regolith-cli: extraction did not settle within 10s; results may be incomplete\n"
+            .to_string()
     }
 }
 
@@ -208,10 +304,11 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             exit: 0,
         },
         Command::Reindex { vault } => {
-            // The one CLI command that writes into the vault gates locality like the app
-            // (Shell D4, owner option B): a non-local root is refused before any cache
-            // write, REQ-OFF-1. The read-only commands below keep accepting any path the
-            // terminal user names.
+            // Reindex gates locality like the app (Shell D4, owner option B): a
+            // non-local root is refused before any cache write, REQ-OFF-1. A local
+            // `search` may populate the extract cache (below), so it gates its
+            // extractor the same way instead of refusing to run; `lint` never
+            // extracts.
             let root = match validate_vault_root(vault) {
                 Ok(root) => root,
                 Err(e) => return fail(format!("{}: {e}", vault.display()), 3),
@@ -219,19 +316,20 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             if let Err(o) = check_vault(&root) {
                 return o;
             }
-            let options = IndexOptions {
-                cache_dir: Some(root.join(".regolith").join("cache")),
-            };
-            let result = open_index(Box::new(FsSource { root }), &options)
-                .and_then(|mut index| index.rebuild().map(|_| index.file_count()));
+            let result = open_cli_index(&root, Some(root.join(".regolith").join("cache")), true)
+                .and_then(|(mut index, finished, extractor)| {
+                    index.rebuild()?;
+                    let settled = settle_extraction(&mut *index, &finished, &extractor)?;
+                    Ok((index.file_count(), settled))
+                });
             match result {
-                Ok(n) => Output {
+                Ok((n, settled)) => Output {
                     stdout: if json {
                         format!("{{\"indexed\":{n}}}\n")
                     } else {
                         format!("indexed {n} files\n")
                     },
-                    stderr: String::new(),
+                    stderr: settle_note(settled),
                     exit: 0,
                 },
                 Err(e) => fail(format!("{e:?}"), 3),
@@ -245,24 +343,26 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             if let Err(o) = check_vault(vault) {
                 return o;
             }
-            let result = open_index(
-                Box::new(FsSource {
-                    root: vault.clone(),
-                }),
-                &IndexOptions { cache_dir: None },
-            )
-            .and_then(|mut index| {
-                index.reconcile()?;
-                index.search(
-                    &parse_query(query),
-                    &SearchOptions {
-                        limit: *limit,
-                        ..SearchOptions::default()
-                    },
-                )
-            });
+            // Extraction writes (and prunes) the vault's extract cache, so search
+            // builds an extractor only for a local root; a non-local vault is still
+            // searched, just without extracted text (D352 review m2).
+            let with_extractor = validate_vault_root(vault).is_ok();
+            let result = open_cli_index(vault, None, with_extractor).and_then(
+                |(mut index, finished, extractor)| {
+                    index.reconcile()?;
+                    let settled = settle_extraction(&mut *index, &finished, &extractor)?;
+                    let hits = index.search(
+                        &parse_query(query),
+                        &SearchOptions {
+                            limit: *limit,
+                            ..SearchOptions::default()
+                        },
+                    )?;
+                    Ok((hits, settled))
+                },
+            );
             match result {
-                Ok(hits) => {
+                Ok((hits, settled)) => {
                     let mut stdout = String::new();
                     for h in hits.iter().take(*limit) {
                         if json {
@@ -275,7 +375,7 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                     Output {
                         exit: i32::from(hits.is_empty()),
                         stdout,
-                        stderr: String::new(),
+                        stderr: settle_note(settled),
                     }
                 }
                 Err(e) => fail(format!("{e:?}"), 3),
@@ -285,13 +385,9 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             if let Err(o) = check_vault(vault) {
                 return o;
             }
-            let result = open_index(
-                Box::new(FsSource {
-                    root: vault.clone(),
-                }),
-                &IndexOptions { cache_dir: None },
-            )
-            .and_then(|mut index| {
+            // Lint answers from note links only, so it opens extractorless: no
+            // worker, no cache writes, nothing to settle at exit.
+            let result = open_cli_index(vault, None, false).and_then(|(mut index, _f, _e)| {
                 index.reconcile()?;
                 Ok(index.unresolved_links())
             });

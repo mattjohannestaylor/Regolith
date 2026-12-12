@@ -172,6 +172,9 @@ pub enum TextSource {
 pub enum SkipReason {
     /// The file needs OCR and OCR is off or has no language (REQ-OCR-3).
     OcrDisabled,
+    /// The backend this kind needs is not available at all (e.g. the PDF library is
+    /// missing on this install): a supported configuration, not a per-file failure.
+    BackendUnavailable,
 }
 
 /// How a job ended.

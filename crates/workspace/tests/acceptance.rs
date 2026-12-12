@@ -4494,10 +4494,10 @@ fn req_git_1_repository_choice_none_never_uses_or_creates_a_repository() {
 // ---- REQ-OCR (Media-8): extracted text through the production FsSource --------------------------
 
 use regolith_markdown_extract::{
-    Backends, ExtractError, ExtractOptions, FileSource, ImageDecoder, OcrEngine, OcrImage,
-    PdfReader, new_extractor,
+    Backends, ExtractError, ExtractOptions, Extractor, FileSource, ImageDecoder, OcrEngine,
+    OcrImage, PdfReader, new_extractor,
 };
-use regolith_markdown_workspace::{ExtractSettings, FsSource};
+use regolith_markdown_workspace::{ExtractFinished, ExtractSettings, FsSource};
 
 /// A fake OCR engine: the image's bytes are the text it "recognizes", and it counts its calls.
 struct FakeOcr {
@@ -4601,18 +4601,65 @@ fn fake_source(root: PathBuf, options: ExtractOptions) -> (FsSource, Arc<AtomicU
         files: Arc::new(DiskFiles { root: root.clone() }),
     };
     let extractor = new_extractor(options, backends).expect("extractor");
-    (
-        FsSource {
-            root,
-            globs: Vec::new(),
-            extractor: Some(Mutex::new(extractor)),
-        },
-        calls,
-    )
+    (FsSource::new(root, Vec::new(), Some(extractor)), calls)
 }
 
 fn fake_index(source: FsSource) -> Box<dyn regolith_markdown_index::Index> {
     open_index(Box::new(source), &IndexOptions { cache_dir: None }).expect("open the index")
+}
+
+/// The worker handles a test's `FsSource` produced: its finished list and its queue.
+struct FakeExtract {
+    finished: Arc<Mutex<Vec<ExtractFinished>>>,
+    extractor: Arc<Mutex<Box<dyn Extractor>>>,
+}
+
+impl FakeExtract {
+    fn of(source: &FsSource) -> FakeExtract {
+        FakeExtract {
+            finished: source.finished.clone(),
+            extractor: source.extractor.clone().expect("the fake extractor"),
+        }
+    }
+}
+
+/// Drive the extract worker to idle over `index` (D352): extraction is enqueue-only now,
+/// so after a reconcile the test drains finished jobs and reconciles again on each batch
+/// of `Done` (the session pump's job, done by hand here), stopping when the queue is
+/// empty and its finished count is stable across a check — the worker records a finish
+/// just after the queue counts it, so stability across a drain is the idle signal.
+fn settle_extract(index: &mut dyn regolith_markdown_index::Index, extract: &FakeExtract) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut last_count: Option<usize> = None;
+    loop {
+        let drained: Vec<ExtractFinished> = extract.finished.lock().unwrap().drain(..).collect();
+        if drained
+            .iter()
+            .any(|f| matches!(f, ExtractFinished::Done(_)))
+        {
+            index.reconcile().expect("settle reconcile");
+            last_count = None;
+            continue;
+        }
+        let (queued, count) = {
+            let extractor = extract.extractor.lock().unwrap();
+            let progress = extractor.progress();
+            (
+                progress.queued,
+                progress.done
+                    + progress.from_cache
+                    + progress.skipped
+                    + progress.failed
+                    + progress.cancelled,
+            )
+        };
+        if queued == 0 && last_count == Some(count) {
+            break;
+        }
+        last_count = Some(count);
+        assert!(Instant::now() < deadline, "the extract worker settled");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The paths a search for `term` hits in the extracted field.
@@ -4630,8 +4677,10 @@ fn extracted_hits(index: &dyn regolith_markdown_index::Index, term: &str) -> Vec
 fn req_ocr_1_extracted_text_from_a_pdf_is_found_by_search() {
     let dir = vault_with(&[("paper.pdf", "PDF:a quixotic entanglement study")]);
     let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
 }
 
@@ -4642,8 +4691,10 @@ fn req_ocr_3_ocr_off_by_default_indexes_pdf_text_layer_but_not_images() {
         ("scan.png", "the zeppelin words"),
     ]);
     let (source, calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
     assert!(
         extracted_hits(&*index, "zeppelin").is_empty(),
@@ -4661,8 +4712,10 @@ fn req_ocr_3_ocr_enabled_indexes_image_text() {
     };
     let dir = vault_with(&[("scan.png", "the zeppelin words")]);
     let (source, calls) = fake_source(dir.path().to_path_buf(), options);
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
@@ -4676,10 +4729,12 @@ fn req_ocr_4_damaged_pdf_does_not_fail_reconcile_or_open() {
     ]);
     // Through the production source: reconcile carries on past the damaged PDF.
     let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index
         .reconcile()
         .expect("a damaged PDF does not fail reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "quixotic"), ["good.pdf"]);
     // Through a whole session: vault open carries on too. The real adapters fail the same
     // per-file way, and `extracted_text` never errors, whether or not PDFium is present.
@@ -4697,8 +4752,10 @@ fn req_ocr_4_damaged_pdf_does_not_fail_reconcile_or_open() {
 fn req_ocr_1_changed_pdf_is_reindexed_with_new_extracted_text() {
     let dir = vault_with(&[("paper.pdf", "PDF:the old quixotic draft")]);
     let (source, _calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("first reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
     dir.write(
         "paper.pdf",
@@ -4706,6 +4763,7 @@ fn req_ocr_1_changed_pdf_is_reindexed_with_new_extracted_text() {
     )
     .expect("rewrite the pdf");
     index.reconcile().expect("second reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "zeppelin"), ["paper.pdf"]);
     assert!(
         extracted_hits(&*index, "quixotic").is_empty(),
@@ -4724,8 +4782,10 @@ fn req_ocr_1_extracted_text_is_served_from_cache_without_engine_calls_on_reopen(
         ..ExtractOptions::default()
     };
     let (source, calls) = fake_source(dir.path().to_path_buf(), options.clone());
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("first reconcile");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -4735,8 +4795,10 @@ fn req_ocr_1_extracted_text_is_served_from_cache_without_engine_calls_on_reopen(
     // A fresh source and queue over the same cache directory (a reopen): the cached text
     // is served and the new engine is never called.
     let (source, calls) = fake_source(dir.path().to_path_buf(), options);
+    let extract = FakeExtract::of(&source);
     let mut index = fake_index(source);
     index.reconcile().expect("reconcile after reopen");
+    settle_extract(&mut *index, &extract);
     assert_eq!(extracted_hits(&*index, "zeppelin"), ["scan.png"]);
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -4778,6 +4840,138 @@ fn req_ocr_3_session_opens_with_ocr_settings_but_no_models() {
 }
 
 #[test]
+fn req_ocr_5_worker_extraction_is_picked_up_by_a_later_reconcile() {
+    // D352: the bridge is enqueue-only — the worker records the finish, and only a
+    // later reconcile sees the text. The finish must be recorded without any further
+    // reconcile, and once recorded it must not re-trigger: a settled source stays
+    // settled (the per-path fingerprint guard), however often the index asks again.
+    let dir = vault_with(&[("paper.pdf", "PDF:a quixotic entanglement study")]);
+    let (source, calls) = fake_source(dir.path().to_path_buf(), ExtractOptions::default());
+    let extract = FakeExtract::of(&source);
+    let mut index = fake_index(source);
+    index.reconcile().expect("reconcile");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let recorded = extract
+            .finished
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|f| matches!(f, ExtractFinished::Done(p) if p == "paper.pdf"));
+        if recorded {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the worker recorded the finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    settle_extract(&mut *index, &extract);
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
+    // Settled stays settled: another reconcile enqueues nothing new. Assert on the
+    // queue's own counters, not on the finished list — `settle_extract` drains that
+    // list itself, so an emptiness check there would pass even if the fingerprint
+    // guard broke and the job quietly re-ran.
+    let progress_done = {
+        let extractor = extract.extractor.lock().unwrap();
+        let progress = extractor.progress();
+        (
+            progress.done,
+            progress.from_cache,
+            progress.skipped,
+            progress.failed,
+        )
+    };
+    let calls_done = calls.load(Ordering::SeqCst);
+    index.reconcile().expect("reconcile again");
+    std::thread::sleep(Duration::from_millis(200));
+    let progress_after = {
+        let extractor = extract.extractor.lock().unwrap();
+        let progress = extractor.progress();
+        (
+            progress.done,
+            progress.from_cache,
+            progress.skipped,
+            progress.failed,
+        )
+    };
+    assert_eq!(
+        progress_after, progress_done,
+        "no extraction job re-ran after settling"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        calls_done,
+        "the engine was not called again after settling"
+    );
+    assert_eq!(extracted_hits(&*index, "quixotic"), ["paper.pdf"]);
+}
+
+#[test]
+fn req_ocr_5_a_failed_extraction_surfaces_as_one_operation_failed_event() {
+    // D352: a damaged PDF fails per-file in the worker; the session pump drains that
+    // failure as exactly one `OperationFailed{operation: "extract"}` event (the
+    // synchronous path discarded it), and the fingerprint guard keeps it at one —
+    // the job is not retried until the file itself changes.
+    let dir = vault_with(&[
+        ("bad.pdf", "this is not a pdf at all"),
+        ("note.md", "# Note\n\nordinary searchable prose\n"),
+    ]);
+    let mut e = env();
+    let opened = open(&mut e, &dir);
+    let failures = |s: &dyn Session| -> usize {
+        events(s)
+            .iter()
+            .filter(|ev| {
+                matches!(ev, SessionEvent::OperationFailed { operation: "extract", message } if message.starts_with("bad.pdf"))
+            })
+            .count()
+    };
+    let session = sess(&mut *e.ws, opened.session);
+    pump_until(session, "the extract failure surfaces", |s| {
+        failures(s) == 1
+    });
+    let session = sess(&mut *e.ws, opened.session);
+    for _ in 0..10 {
+        session.pump();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        failures(sess(&mut *e.ws, opened.session)),
+        1,
+        "the failure is reported once, not per pump"
+    );
+    // Phase 2 (D352 review m5/m6): a real change retries — exactly once more. The
+    // rewrite is the same size with the mtime restored, so the (size, mtime)
+    // fingerprint alone would call it unchanged; the watcher's `pump_paths`
+    // invalidation is what forces the re-read and the second failure event. (The
+    // session's index handle cannot reconcile directly — `Session::index` returns
+    // `&dyn Index` — so the retry is driven through `pump_paths`, as the app does.)
+    let bad = dir.path().join("bad.pdf");
+    let modified = std::fs::metadata(&bad)
+        .expect("the bad pdf exists")
+        .modified()
+        .expect("its mtime");
+    dir.write("bad.pdf", b"this is not a pdx at all")
+        .expect("rewrite the bad pdf at the same size");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&bad)
+        .expect("open the bad pdf to restore its mtime");
+    file.set_times(std::fs::FileTimes::new().set_modified(modified))
+        .expect("restore the original mtime");
+    drop(file);
+    sess(&mut *e.ws, opened.session).pump_paths(&[("bad.pdf".to_string(), false)]);
+    let session = sess(&mut *e.ws, opened.session);
+    pump_until(session, "the changed file is retried once", |s| {
+        failures(s) == 2
+    });
+    assert_eq!(
+        failures(sess(&mut *e.ws, opened.session)),
+        2,
+        "a changed file is retried and reported a second time"
+    );
+}
+
+#[test]
 fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
     // The one test that exercises the real PDF reader adapter: it needs the PDFium library,
     // and without it the adapter reports per-file failures, so this reports NOT RUN.
@@ -4793,6 +4987,13 @@ fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
         .expect("copy the fixture into the vault");
     let mut e = env();
     let opened = open(&mut e, &dir);
+    // D352: extraction is asynchronous now — the worker finishes after vault open and
+    // the session pump's reconcile indexes the text. Poll the pump until it lands
+    // (the accepted first-search-miss window, bounded).
+    let session = sess(&mut *e.ws, opened.session);
+    pump_until(session, "the fixture's text layer is indexed", |s| {
+        extracted_hits(s.index(), "goodbye") == ["hello_world.pdf"]
+    });
     let hits = extracted_hits(sess(&mut *e.ws, opened.session).index(), "goodbye");
     assert_eq!(
         hits,

@@ -31,14 +31,137 @@ fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// One finished extraction job, as the worker recorded it: `Done` carries the vault path
+/// (its text is in the queue, ready for the next reconcile to pick up); `Failed` carries
+/// the path and the failure as text, for the session's `OperationFailed` drain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExtractFinished {
+    Done(String),
+    Failed(String, String),
+}
+
+/// The per-path (size, mtime) fingerprints `extracted_text` has enqueued, shared
+/// between the `FsSource` and the session that invalidates entries on watcher
+/// changes (D352).
+type ExtractFingerprints = Arc<Mutex<BTreeMap<String, (u64, i128)>>>;
+
 /// What the index reads: the folder itself, with the vault's ignore rules.
 pub struct FsSource {
     pub root: PathBuf,
     pub globs: Vec<String>,
-    /// The extraction queue for PDFs and images, run synchronously on the index thread
-    /// (Media-8). `None` extracts nothing. Behind a mutex because `IndexSource` methods
-    /// take `&self` while the queue takes `&mut self`.
-    pub extractor: Option<Mutex<Box<dyn Extractor>>>,
+    /// The extraction queue for PDFs and images (Media-8), driven by the worker thread
+    /// `new` spawns: `extracted_text` only enqueues (plus the cache-first `text` read)
+    /// and asks with `try_lock`, so while the worker is running a job an ask returns
+    /// `Ok(None)` without recording a fingerprint instead of freezing indexing behind
+    /// OCR or a first-pass PDF sweep (D352). `None` extracts nothing. Behind a mutex
+    /// because `IndexSource` methods take `&self` while the queue takes `&mut self`.
+    pub extractor: Option<Arc<Mutex<Box<dyn Extractor>>>>,
+    /// Jobs the worker has finished since the last drain, in completion order. The
+    /// session's pump paths (and the CLI's settle loop) drain this: a `Done` means
+    /// "reconcile so the index picks the text up", a `Failed` becomes one
+    /// `OperationFailed` event.
+    pub finished: Arc<Mutex<Vec<ExtractFinished>>>,
+    /// The (size, mtime) fingerprint `extracted_text` last enqueued per path. The index
+    /// asks on every reconcile stale-check, so without this guard a finished job would
+    /// re-enqueue itself into a forever loop of reconciles; with it, a path is queued
+    /// once per file version — and a failed job is retried only when the watcher
+    /// reports the file changed (the session invalidates this entry then, so a
+    /// same-size edit with a preserved mtime is re-read too). Shared with the session
+    /// so `pump_paths` can invalidate entries for changed and removed paths.
+    enqueued: ExtractFingerprints,
+    worker_stop: Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FsSource {
+    /// A source over `root`, with the worker thread driving `extractor` when one is
+    /// given. The thread polls at 50 ms when the queue is empty (the `Extractor`
+    /// contract has no wakeup API, and `std::thread::spawn` offers no OS-priority
+    /// knob here) and is signalled to stop when the source is dropped; the handle is
+    /// detached rather than joined, so teardown never waits behind an in-flight job.
+    pub fn new(
+        root: PathBuf,
+        globs: Vec<String>,
+        extractor: Option<Box<dyn Extractor>>,
+    ) -> FsSource {
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let worker_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (extractor, worker) = match extractor {
+            Some(extractor) => {
+                let extractor = Arc::new(Mutex::new(extractor));
+                let worker =
+                    spawn_extract_worker(extractor.clone(), finished.clone(), worker_stop.clone());
+                (Some(extractor), Some(worker))
+            }
+            None => (None, None),
+        };
+        FsSource {
+            root,
+            globs,
+            extractor,
+            finished,
+            enqueued: Arc::new(Mutex::new(BTreeMap::new())),
+            worker_stop,
+            worker,
+        }
+    }
+}
+
+impl Drop for FsSource {
+    fn drop(&mut self) {
+        self.worker_stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        // Deliberately detach the worker (its `JoinHandle` drops with this struct)
+        // instead of joining: a hung or very long PDFium/ocrs call must not hang
+        // vault close or process exit — the same failure class D349 removed from
+        // primary teardown. The worker owns `Arc`s for the extractor, the finished
+        // list and the stop flag, and checks the flag between jobs, so finishing the
+        // current cache write detached is harmless.
+        let _detached = self.worker.take();
+    }
+}
+
+/// The extraction worker (D352): lock, run one job, record its outcome, repeat; sleep
+/// when the queue is empty. `run_next` already catch-unwinds panicking backends into
+/// `Failed` outcomes, so a bad file never takes this thread down silently — the failure
+/// is recorded for the drain instead.
+fn spawn_extract_worker(
+    extractor: Arc<Mutex<Box<dyn Extractor>>>,
+    finished: Arc<Mutex<Vec<ExtractFinished>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        loop {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let event = {
+                let mut extractor = extractor.lock().unwrap_or_else(|p| p.into_inner());
+                extractor.run_next()
+            };
+            match event {
+                Some(event) => {
+                    let record = match &event.outcome {
+                        JobOutcome::Done(_) => {
+                            Some(ExtractFinished::Done(event.path.as_str().to_string()))
+                        }
+                        JobOutcome::Failed(error) => Some(ExtractFinished::Failed(
+                            event.path.as_str().to_string(),
+                            format!("{error:?}"),
+                        )),
+                        JobOutcome::Skipped(_) | JobOutcome::Cancelled => None,
+                    };
+                    if let Some(record) = record {
+                        finished
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .push(record);
+                    }
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+    })
 }
 
 impl IndexSource for FsSource {
@@ -130,13 +253,15 @@ impl IndexSource for FsSource {
         std::fs::read(self.root.join(path)).map_err(|e| IndexError::Source(e.to_string()))
     }
 
-    /// Extracted text for the index, from the queue: enqueue this file and run its job
-    /// now, on the calling thread, cache first (Media-8). The extractor lock is held
-    /// while the job runs, so no backend may call back into the session or this source
-    /// (see `extract_wire`). Every outcome other than a finished job — unsupported file,
-    /// damaged PDF, missing models or library, a skipped job — is `Ok(None)`, never
-    /// `Err`: the index propagates errors out of `reconcile`, and one bad attachment
-    /// must not brick vault open (REQ-OCR-4).
+    /// Extracted text for the index, from the queue: enqueue this file at background
+    /// priority and return whatever text the queue has already produced for it —
+    /// cache-first, never a wait (Media-8, D352). The worker thread runs the job; when
+    /// it finishes, the session's pump drains `finished` and reconciles, and this
+    /// method then returns the text, so the index's stale check reindexes the file.
+    /// Until then `Ok(None)` — the accepted first-search-miss window, same shape as a
+    /// thumbnail placeholder. Never `Err`: the index propagates errors out of
+    /// `reconcile`, and one bad attachment must not brick vault open (REQ-OCR-4);
+    /// failures surface through the drain as `OperationFailed` events instead.
     fn extracted_text(&self, path: &str) -> Result<Option<String>, IndexError> {
         let Some(extractor) = &self.extractor else {
             return Ok(None);
@@ -147,27 +272,48 @@ impl IndexSource for FsSource {
         let Ok(vault_path) = VaultPath::new(path) else {
             return Ok(None);
         };
-        // A poisoned lock means a job panicked outside the queue's own catch; recover
-        // the queue rather than disabling extraction for the rest of the session.
-        let mut extractor = match extractor.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
+        // The file's current fingerprint, so a path is enqueued once per version (see
+        // the `enqueued` field): unchanged + already produced → serve the text with no
+        // new job; unchanged + pending or failed → nothing new to do; changed → queue
+        // the new version and serve nothing until it lands (the old text is stale).
+        let Ok(meta) = std::fs::metadata(self.root.join(path)) else {
+            return Ok(None);
         };
-        extractor.enqueue(&vault_path, kind, Priority::Background);
-        // By construction the queue held nothing else, so this is one iteration; the
-        // loop guards that invariant rather than assuming it.
-        loop {
-            let Some(event) = extractor.run_next() else {
-                return Ok(None);
-            };
-            if event.path != vault_path {
-                continue;
-            }
-            return Ok(match event.outcome {
-                JobOutcome::Done(_) => extractor.text(&vault_path),
-                JobOutcome::Skipped(_) | JobOutcome::Failed(_) | JobOutcome::Cancelled => None,
-            });
+        let fingerprint = (
+            meta.len(),
+            meta.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos() as i128),
+        );
+        // Try-lock: the worker holds this mutex across `run_next`, so a blocking lock
+        // here would freeze the reconcile behind the whole job. On contention answer
+        // `Ok(None)` WITHOUT recording the fingerprint — the next reconcile (the pump
+        // drain after the job finishes) retries the enqueue. A poisoned lock means a
+        // job panicked outside the queue's own catch; recover the queue rather than
+        // disabling extraction for the rest of the session.
+        let mut extractor = match extractor.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        };
+        let already = self
+            .enqueued
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(path)
+            .copied();
+        if already == Some(fingerprint) {
+            return Ok(extractor.text(&vault_path));
         }
+        self.enqueued
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(path.to_string(), fingerprint);
+        extractor.enqueue(&vault_path, kind, Priority::Background);
+        // A changed file's old text must not be served as current; an unchanged file
+        // reaching here has no text yet (the branch above returned it).
+        Ok(None)
     }
 }
 
@@ -253,6 +399,15 @@ pub(crate) struct SessionImpl {
     history_asked: bool,
     /// Whether the user said **Not now** for this vault.
     history_declined: bool,
+    /// The extract worker's finished list (D352), shared with the `FsSource` inside the
+    /// index: the pump paths drain it — a `Done` triggers one reconcile, a `Failed`
+    /// becomes one `OperationFailed` event. Empty forever when the vault has no extractor.
+    extract_finished: Option<Arc<Mutex<Vec<ExtractFinished>>>>,
+    /// The same per-path fingerprint guard the `FsSource` enqueues through (D352), so
+    /// `pump_paths` can invalidate a changed or removed non-note path and force its
+    /// next index ask to re-read and re-enqueue — a same-size edit with a preserved
+    /// mtime included.
+    extract_enqueued: Option<ExtractFingerprints>,
 }
 
 fn io_err(e: std::io::Error) -> WorkspaceError {
@@ -364,14 +519,12 @@ impl SessionImpl {
             &root,
             &root.join(".regolith/cache/extract"),
             &options.extract,
-        )
-        .map(Mutex::new);
+        );
+        let source = FsSource::new(root.clone(), options.vault.ignore_globs.clone(), extractor);
+        let extract_finished = Some(source.finished.clone());
+        let extract_enqueued = Some(source.enqueued.clone());
         let mut index = open_index(
-            Box::new(FsSource {
-                root: root.clone(),
-                globs: options.vault.ignore_globs.clone(),
-                extractor,
-            }),
+            Box::new(source),
             &IndexOptions {
                 cache_dir: Some(state_dir.join("index").join(key)),
             },
@@ -422,11 +575,48 @@ impl SessionImpl {
             vcs_options: vcs_options.clone(),
             history_asked,
             history_declined,
+            extract_finished,
+            extract_enqueued,
         };
         if let Some(error) = detection_error {
             let _ = session.vcs_error(error);
         }
         Ok(session)
+    }
+
+    /// Drain the extract worker's finished list (D352): a `Done` means its text is in
+    /// the queue and the index's stale check will now see it differ — one reconcile
+    /// indexes it. A `Failed` becomes one `OperationFailed` event per job (the failure
+    /// visibility the synchronous path discarded), unless the file is gone by now —
+    /// a stale failure for a removed file is not worth reporting. Called from both
+    /// `pump` and the top of `pump_paths`: the app's 50 ms tick calls `pump_paths`
+    /// (with an empty batch on a quiet tick), while `pump` itself runs only on the
+    /// 30 s safety poll, so draining here too keeps pickup at tick latency rather
+    /// than poll latency. Draining twice in one `pump` is harmless — the second
+    /// drain is empty.
+    fn pump_extract(&mut self) {
+        let Some(finished) = &self.extract_finished else {
+            return;
+        };
+        let drained: Vec<ExtractFinished> =
+            std::mem::take(&mut *finished.lock().unwrap_or_else(|p| p.into_inner()));
+        let mut extracted = false;
+        for record in drained {
+            match record {
+                ExtractFinished::Done(_) => extracted = true,
+                ExtractFinished::Failed(path, message) => {
+                    if std::fs::metadata(self.root.join(&path)).is_ok() {
+                        self.emit(SessionEvent::OperationFailed {
+                            operation: "extract",
+                            message: format!("{path}: {message}"),
+                        });
+                    }
+                }
+            }
+        }
+        if extracted && let Err(error) = self.index.reconcile() {
+            self.note_failure("index reconcile", &error);
+        }
     }
 
     fn emit(&mut self, event: SessionEvent) {
@@ -1614,6 +1804,7 @@ impl Session for SessionImpl {
     }
 
     fn pump(&mut self) -> usize {
+        self.pump_extract();
         let events = self.vault.poll_events();
         let mut paths = Vec::new();
         let mut reconcile = false;
@@ -1633,6 +1824,25 @@ impl Session for SessionImpl {
     }
 
     fn pump_paths(&mut self, paths: &[(String, bool)]) -> usize {
+        // D352/M2: drain finished extraction jobs on this per-tick path too (the app
+        // calls `pump_paths` with an empty batch on a quiet tick), not only in the
+        // 30 s `pump`.
+        self.pump_extract();
+        // D352/M6: the watcher reporting a non-note path changed (or was removed) is
+        // ground truth the fingerprint guard cannot see — a same-size edit with a
+        // preserved mtime keeps its (size, mtime) fingerprint. Forget the guard entry
+        // so the index update below re-reads and re-enqueues the file instead of
+        // serving the queue's stale text for the rest of the session. Removing the
+        // entry for a removed path also keeps the guard map from growing without
+        // bound over the session.
+        if let Some(enqueued) = &self.extract_enqueued {
+            let mut enqueued = enqueued.lock().unwrap_or_else(|p| p.into_inner());
+            for (path_text, _) in paths {
+                if crate::extract_wire::source_kind(path_text).is_some() {
+                    enqueued.remove(path_text);
+                }
+            }
+        }
         let mut changes: Vec<IndexChange> = Vec::new();
         let mut reload: Vec<DocumentId> = Vec::new();
         let mut applied = 0;
@@ -2583,11 +2793,7 @@ mod tests {
         symlink(base.join("sub"), base.join("dirlink")).expect("link to a folder");
         symlink("missing-target.md", base.join("dangling.md")).expect("dangling link");
         symlink(base.join("real.md"), base.join("filelink.md")).expect("link to a file");
-        let source = FsSource {
-            root: base.clone(),
-            globs: Vec::new(),
-            extractor: None,
-        };
+        let source = FsSource::new(base.clone(), Vec::new(), None);
         let files = source.files().expect("walk the fixture vault");
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(

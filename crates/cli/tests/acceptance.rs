@@ -7,7 +7,7 @@
 //! lists the commands but not what they print; they are listed in `docs/contributor/interfaces/cli.md`.
 //! There is no `export` command (D50); `export` on the command line is a usage error.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use regolith_markdown_cli::{Command, Invocation, parse_args, run_args, usage_text};
 use regolith_markdown_testkit::tempdir::TempDir;
@@ -321,5 +321,27 @@ fn req_cli_11_reindex_refuses_a_nonlocal_vault_but_a_readonly_command_does_not()
         lint.stderr.contains("is not a folder") && !lint.stderr.contains("local"),
         "lint sees no such folder here, but it is not locality-gated: {}",
         lint.stderr
+    );
+}
+
+#[test]
+fn req_cli_12_search_finds_pdf_text_layer() {
+    // D352: the CLI indexes through the workspace FsSource with its extractor, so a
+    // PDF's text layer is searchable headlessly (OCR stays off by default). Needs the
+    // PDFium library, like the workspace's own adapter test; without it, NOT RUN.
+    if let Err(reason) = regolith_markdown_pdf_core::PdfiumBackend::new() {
+        println!("REQ-CLI-12 skipped: {reason}");
+        return;
+    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pdf-corpus/hello_world.pdf");
+    let bytes = std::fs::read(&fixture).expect("read the hello_world fixture");
+    let dir = vault_with(&[("hello_world.pdf", &bytes)]);
+    let out = run_args(&args(&["search", &p(&dir), "goodbye"]));
+    assert_eq!(out.exit, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("hello_world.pdf"),
+        "the PDF text layer is found: {}",
+        out.stdout
     );
 }

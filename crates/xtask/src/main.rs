@@ -720,14 +720,11 @@ mod tests {
     /// to exit 2, not a panic; from inside this crate it finds this repository's root.
     #[test]
     fn repo_root_from_errors_without_a_workspace_above_the_start() {
-        let outside = scratch_root().join(format!(
-            "regolith-xtask-noroot-{}-{}",
-            std::process::id(),
-            unix_now()
-        ));
-        fs::create_dir_all(&outside).unwrap();
-        let refused = repo_root_from(&outside);
-        let _ = fs::remove_dir_all(&outside);
+        // The filesystem root, deterministically: its only ancestor is itself, and
+        // no checkout has a workspace manifest there. (A scratch folder was used
+        // before, but `$REGOLITH_TMP` can point inside this very repository, which
+        // made the "outside" path find the workspace and the test fail.)
+        let refused = repo_root_from(Path::new("/"));
         let message = refused.expect_err("no workspace above a scratch folder");
         assert!(
             message.contains("no workspace root found above"),

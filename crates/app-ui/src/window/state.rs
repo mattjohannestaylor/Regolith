@@ -4,6 +4,8 @@
 //! holds what that behaviour operates on. `window.rs` re-exports the two names that other modules
 //! import (`LaunchOptions`, `accessible_role`).
 
+use std::sync::Mutex;
+
 use super::*;
 
 use regolith_markdown_diagram_view::canvas::{
@@ -1169,8 +1171,26 @@ impl TextAnchor {
     }
 }
 
-/// The state of the OCR tab (item 19). `ocrs` loads its two models from files the user supplies; the engine is
-/// kept after the first run so a second extraction does not reload them.
+/// What a cached UI OCR extractor was built for (D352 review M4): the vault it reads
+/// files and writes its cache under, the two model files, and the cache cap. A cached
+/// extractor is reused only while the key matches — a vault switch or a settings
+/// change rebuilds instead of silently reading the old vault's files.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct OcrExtractorKey {
+    pub(super) vault_root: PathBuf,
+    pub(super) detection: PathBuf,
+    pub(super) recognition: PathBuf,
+    pub(super) cache_max_bytes: u64,
+}
+
+/// The shared extractor the OCR runs go through, behind the mutex its `&mut self`
+/// queue methods need.
+pub(super) type SharedExtractor = Arc<Mutex<Box<dyn regolith_markdown_workspace::Extractor>>>;
+
+/// The state of the OCR tab (item 19). `ocrs` loads its two models from files the user supplies; the extractor
+/// is kept after the first run so a second extraction does not reload them (D352: the run
+/// goes through the shared extract queue instead of a per-click engine), keyed by
+/// [`OcrExtractorKey`] and cleared when a run reports the models did not load.
 pub(super) struct OcrState {
     /// The text read from the last image, empty before the first run.
     pub(super) text: String,
@@ -1178,6 +1198,9 @@ pub(super) struct OcrState {
     pub(super) status: String,
     /// The image the text came from.
     pub(super) path: Option<VaultPath>,
+    /// The lazily built shared extractor for single-image OCR runs, with the key it
+    /// was built under; `None` until a background build succeeds.
+    pub(super) extractor: Option<(OcrExtractorKey, SharedExtractor)>,
 }
 
 /// A note read through an ordinary link to a Markdown file on disk (D172). It is shown read-only: the window

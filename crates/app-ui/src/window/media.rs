@@ -3,6 +3,8 @@
 //! All three show a file that is not a vault note and own their own editing tools; keeping them
 //! together keeps the image tool state and its renderer in one place.
 
+use std::sync::Mutex;
+
 use super::*;
 
 /// What the background OCR work came back with, in the order it can fail. The failure messages are
@@ -107,12 +109,12 @@ impl RootView {
         }
     }
 
-    /// Run OCR on a vault image with the real `ocrs` engine (item 19). The two model files are supplied by the
-    /// user (settings or `REGOLITH_OCR_DET`/`REGOLITH_OCR_REC`); without them the tab says where to put them.
-    /// The queue in `extract` handles batch jobs; this is the single opened file. The OCR tab is opened and
-    /// the `ocr run ...` line is logged here, before anything can fail; loading the models, decoding the
-    /// image and recognizing the text run on the background executor, and the result is applied (the same
-    /// status, log lines and tab contents as before) when that finishes, so the window stays responsive.
+    /// Run OCR on a vault image through the shared extract queue (item 19, D352). The two model files are
+    /// supplied by the user (settings or `REGOLITH_OCR_DET`/`REGOLITH_OCR_REC`); without them the tab says
+    /// where to put them. The OCR tab is opened and the `ocr run ...` line is logged here, before anything
+    /// can fail; the lazily built extractor (models loaded once, PNG/JPEG/JXL decoded by the queue) runs
+    /// the job on the background executor, and the result is applied (the same status, log lines and tab
+    /// contents as before) when that finishes, so the window stays responsive.
     pub(super) fn run_ocr(
         &mut self,
         path: &VaultPath,
@@ -151,42 +153,106 @@ impl RootView {
             cx.notify();
             return;
         };
-        let disk = self.vault_root.join(path.as_str());
+        // D352: one shared extractor instead of a per-click engine load + PNG-only
+        // decode. The click is the enable, as the per-click path behaved
+        // (`ocr_enabled` true with the shipped models' language); the queue decodes
+        // PNG/JPEG/JXL and shares the session's disk cache. The extractor is built
+        // once per key (vault + model files + cache cap; D352 review M4/M5) — and
+        // built on the background executor below, never synchronously here: model
+        // load and the PDFium dlopen stay off the UI thread. A model load failure
+        // forces OCR off inside the build, so the job comes back Skipped and maps to
+        // LoadFailed below, and the completion handler then forgets the cached
+        // extractor so a later click retries the load instead of failing forever.
+        let cache_max_bytes = crate::themepref::extract_cache_max_bytes();
+        let key = OcrExtractorKey {
+            vault_root: self.vault_root.clone(),
+            detection: det,
+            recognition: rec,
+            cache_max_bytes,
+        };
+        let cached = match &self.ocr.extractor {
+            Some((cached_key, extractor)) if *cached_key == key => Some(extractor.clone()),
+            _ => None,
+        };
+        let build_settings = ExtractSettings {
+            ocr_enabled: true,
+            languages: vec!["en".to_string()],
+            detection_model: Some(key.detection.clone()),
+            recognition_model: Some(key.recognition.clone()),
+            cache_max_bytes,
+        };
+        let vault_root = self.vault_root.clone();
+        let cache_dir = self.vault_root.join(".regolith/cache/extract");
         let path = path.clone();
+        let job_path = path.clone();
+        let completion_key = key.clone();
         cx.notify();
         let task = cx.background_executor().spawn(async move {
-            let engine = match regolith_markdown_extract::OcrsEngine::load(&det, &rec) {
-                Ok(e) => e,
-                Err(e) => return OcrOutcome::LoadFailed(format!("{e:?}")),
-            };
-            let bytes = std::fs::read(&disk);
-            let gray = bytes.ok().and_then(|b| decode_png(&b).ok()).map(|r| {
-                let mut values = Vec::with_capacity(r.width as usize * r.height as usize);
-                for chunk in r.rgba.as_chunks::<4>().0 {
-                    // Rec. 601 luma, the same weights the PNG decoder uses for grayscale conversion.
-                    values.push(
-                        ((chunk[0] as u32 * 77 + chunk[1] as u32 * 150 + chunk[2] as u32 * 29)
-                            / 256) as u8,
-                    );
+            use regolith_markdown_workspace::{JobOutcome, Priority, SourceKind};
+            // M5: the one-time build (model load + PDFium dlopen) happens here, off
+            // the UI thread. `built` carries a freshly built extractor back to the
+            // completion handler, which stores it under `key` — unless the run comes
+            // back LoadFailed, in which case nothing is cached (M4).
+            let (extractor, built) = match cached {
+                Some(extractor) => (extractor, None),
+                None => {
+                    match regolith_markdown_workspace::build_extractor(
+                        &vault_root,
+                        &cache_dir,
+                        &build_settings,
+                    ) {
+                        Some(extractor) => {
+                            let extractor = Arc::new(Mutex::new(extractor));
+                            (extractor.clone(), Some((key.clone(), extractor)))
+                        }
+                        None => {
+                            return (
+                                OcrOutcome::LoadFailed("OCR models are not loaded".to_string()),
+                                None,
+                            );
+                        }
+                    }
                 }
-                regolith_markdown_extract::OcrImage {
-                    width: r.width,
-                    height: r.height,
-                    gray: values,
-                }
-            });
-            let Some(image) = gray else {
-                return OcrOutcome::DecodeFailed;
             };
-            use regolith_markdown_extract::OcrEngine;
-            match engine.recognize(&image, &["en".to_string()]) {
-                Ok(text) => OcrOutcome::Done(text),
-                Err(e) => OcrOutcome::RecognizeFailed(format!("{e:?}")),
+            let mut extractor = extractor.lock().unwrap_or_else(|p| p.into_inner());
+            extractor.enqueue(&job_path, SourceKind::Image, Priority::Opened);
+            loop {
+                let Some(event) = extractor.run_next() else {
+                    return (OcrOutcome::DecodeFailed, built);
+                };
+                if event.path != job_path {
+                    continue;
+                }
+                return (
+                    match event.outcome {
+                        JobOutcome::Done(_) => match extractor.text(&job_path) {
+                            Some(text) => OcrOutcome::Done(text),
+                            None => OcrOutcome::RecognizeFailed(
+                                "the extraction produced no text".to_string(),
+                            ),
+                        },
+                        JobOutcome::Skipped(_) => {
+                            OcrOutcome::LoadFailed("OCR models are not loaded".to_string())
+                        }
+                        JobOutcome::Failed(error) => match error {
+                            // The decoder's unsupported/damaged verdict and an unreadable
+                            // file were the old DecodeFailed cases.
+                            regolith_markdown_extract::ExtractError::Unsupported(_)
+                            | regolith_markdown_extract::ExtractError::Io(_) => {
+                                OcrOutcome::DecodeFailed
+                            }
+                            other => OcrOutcome::RecognizeFailed(format!("{other:?}")),
+                        },
+                        JobOutcome::Cancelled => OcrOutcome::DecodeFailed,
+                    },
+                    built,
+                );
             }
         });
         cx.spawn(async move |this, cx| {
-            let outcome = task.await;
+            let (outcome, built) = task.await;
             this.update(cx, |this, cx| {
+                let load_failed = matches!(outcome, OcrOutcome::LoadFailed(_));
                 match outcome {
                     OcrOutcome::LoadFailed(reason) => {
                         this.log.event("ocr", &format!("load failed: {reason}"));
@@ -211,6 +277,18 @@ impl RootView {
                         this.ocr.status = this.msg("ocr.done");
                         this.ocr.path = Some(path);
                     }
+                }
+                // M4: a failed model load must not cache its forced-off extractor
+                // forever — forget the entry built for this key so the next click
+                // retries the load. A successful background build is stored under
+                // its key for reuse.
+                if load_failed {
+                    if matches!(&this.ocr.extractor, Some((cached_key, _)) if *cached_key == completion_key)
+                    {
+                        this.ocr.extractor = None;
+                    }
+                } else if let Some(built) = built {
+                    this.ocr.extractor = Some(built);
                 }
                 cx.notify();
             })

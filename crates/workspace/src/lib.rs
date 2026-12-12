@@ -19,4 +19,6 @@ mod session;
 mod workspace_impl;
 
 pub use contract::*;
-pub use session::FsSource;
+pub use extract_wire::build_extractor;
+pub use regolith_markdown_extract::{Extractor, JobOutcome, Priority, SourceKind};
+pub use session::{ExtractFinished, FsSource};

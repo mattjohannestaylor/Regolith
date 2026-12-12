@@ -1472,6 +1472,13 @@ impl RootView {
                     ),
                 );
             }
+        } else {
+            // Quiet tick: still drain the extract worker's finished jobs (D352/M2).
+            // `pump_paths` with an empty batch does that and nothing else, so pickup
+            // latency is this tick's, not the 30 s safety poll's below.
+            self.with_session(|s| {
+                s.pump_paths(&[]);
+            });
         }
         let poll_due = now.duration_since(self.last_vault_poll) >= Duration::from_secs(30);
         if poll_due {
@@ -2698,6 +2705,7 @@ impl RootView {
                 text: String::new(),
                 status: String::new(),
                 path: None,
+                extractor: None,
             },
             templates_panel: None,
             template_target_view: None,

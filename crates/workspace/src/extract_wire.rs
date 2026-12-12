@@ -3,7 +3,7 @@
 //! when its models load.
 //!
 //! Every backend here is a leaf function over bytes. None of them may call back into the
-//! session, the index or the `FsSource`: `FsSource::extracted_text` holds the extractor
+//! session, the index or the `FsSource`: the extract worker thread holds the extractor
 //! lock while a job runs, and a callback would deadlock on that non-reentrant mutex.
 
 use std::path::{Path, PathBuf};
@@ -191,7 +191,7 @@ pub(crate) fn source_kind(path: &str) -> Option<SourceKind> {
 /// paths are present; a failed load substitutes [`UnavailableOcr`] and forces OCR off,
 /// so PDF text layers keep working on a model-less install. `None` only if the queue
 /// itself refuses construction, which it does not today.
-pub(crate) fn build_extractor(
+pub fn build_extractor(
     root: &Path,
     cache_dir: &Path,
     settings: &ExtractSettings,

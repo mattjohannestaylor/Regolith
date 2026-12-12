@@ -207,6 +207,11 @@ fn process(shared: &Shared, job: &Job) -> Finished {
     if job.kind == SourceKind::Image && !ocr_active(options) {
         return fail(JobOutcome::Skipped(SkipReason::OcrDisabled));
     }
+    // A missing PDF library is a supported configuration, not a per-file failure:
+    // skip quietly instead of failing every PDF at every vault open (D352 review m1).
+    if job.kind == SourceKind::Pdf && backends.pdf.name() == "pdfium-unavailable" {
+        return fail(JobOutcome::Skipped(SkipReason::BackendUnavailable));
+    }
     let bytes = match backends.files.read(&job.path) {
         Ok(b) => b,
         Err(e) => return fail(JobOutcome::Failed(e)),
@@ -354,7 +359,7 @@ impl Extractor for Queue {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process(&shared, &job)))
                     .unwrap_or_else(|_| Finished {
                         outcome: JobOutcome::Failed(ExtractError::Engine(
-                            "the OCR worker stopped unexpectedly".to_string(),
+                            "extraction failed unexpectedly".to_string(),
                         )),
                         text: None,
                         memory_entry: None,
@@ -405,7 +410,7 @@ impl Extractor for Queue {
                 .map(|h| {
                     h.join().unwrap_or_else(|_| Finished {
                         outcome: JobOutcome::Failed(ExtractError::Engine(
-                            "the OCR worker stopped unexpectedly".to_string(),
+                            "extraction failed unexpectedly".to_string(),
                         )),
                         text: None,
                         memory_entry: None,
