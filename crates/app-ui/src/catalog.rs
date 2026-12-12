@@ -144,6 +144,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.canvas_node_colour", "Set node colour\u{2026}"),
     ("menu.canvas_bring_to_front", "Bring to front"),
     ("menu.canvas_send_to_back", "Send to back"),
+    // C6 export (D339): writes a PNG of the visible board beside the board file.
+    ("menu.canvas_export_png", "Export PNG"),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),

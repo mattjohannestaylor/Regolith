@@ -178,6 +178,9 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_send_to_back", |t, _, c| {
         t.canvas_send_to_back(c)
     }),
+    // C6 export (D339): Export PNG appended after Send to back, at the very end for the
+    // same no-anchor-shift reason. It writes beside the board file; no picker.
+    ("menu.canvas_export_png", |t, _, c| t.canvas_export_png(c)),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -558,6 +561,7 @@ impl RootView {
             | "menu.canvas_node_colour"
             | "menu.canvas_bring_to_front"
             | "menu.canvas_send_to_back"
+            | "menu.canvas_export_png"
             | "menu.canvas_link"
             | "menu.canvas_delete"
             | "menu.canvas_zoom_in"

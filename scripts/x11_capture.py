@@ -1053,6 +1053,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.canvas_node_colour": (440, 516),  # after Add link card (490), +26 (D338)
     "menurow.view.canvas_bring_to_front": (440, 542),  # +26 (D338)
     "menurow.view.canvas_send_to_back": (440, 568),  # +26 (D338)
+    "menurow.view.canvas_export_png": (440, 594),  # after Send to back (568), +26 (D339)
     # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
     # (surface origin (262,129), pan (58,77.5), scale 1), proven by the direct canvas-colours
     # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
@@ -2482,6 +2483,20 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=colours-saved",
         "waitlog:canvas   saved Board.canvas|20=colours-saved-on-disk",
     ],
+    # Canvas C6 export (D339): View > Canvas > Export PNG writes the visible board beside
+    # the board file; the harness copies Board.png out for the Rust suite, and the saved
+    # board must stay byte-identical to the seed (export is not a document change).
+    "canvas-export": [
+        "wait:2=export-board-open",
+        "click:@canvas.board.empty=export-empty-warmup",
+        "wait:1=export-board-settled",
+        "click:@menu.view=export-menu-open",
+        "click:@menurow.view.canvas=export-canvas-parent",
+        "wait:1=export-add-menu-open",
+        "click:@menurow.view.canvas_export_png=export-png",
+        "waitlog:canvas   exported|20=export-exported",
+        "wait:1=export-done",
+    ],
     "canvas-link": [
         "wait:3=link-board-open",
         "click:@menu.view=link-menu-open",
@@ -3566,7 +3581,7 @@ def run_capture_locked(args) -> dict:
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario in ("canvas-link", "canvas-colours"):
+            if args.scenario in ("canvas-link", "canvas-colours", "canvas-export"):
                 # Canvas C6 link cards (D337) / colours (D338): the canvas-file board seed (same bbox, so the
                 # fitted view and centre derivations match canvas-groups). The created card
                 # (200x90 at the visible centre) is asserted in the Rust suite from the saved copy.
@@ -4236,7 +4251,7 @@ def run_capture_locked(args) -> dict:
                             for board in ("Canvas.canvas", "Created board.canvas"):
                                 saved = (work_vault / board).read_text(encoding="utf-8")
                                 (out / f"saved-{board}").write_text(saved, encoding="utf-8")
-                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link", "canvas-colours"):
+                        if args.scenario in ("canvas-file", "canvas-face", "canvas-wheel", "canvas-viewport", "canvas-edges", "canvas-groups", "canvas-group-bg", "canvas-link", "canvas-colours", "canvas-export"):
                             # Canvas C2 (D292 pattern): keep the board the app actually
                             # wrote, like formatting/properties above; the Rust suite asserts
                             # node a's text is "Rewritten card" (canvas-file) / the checkbox
@@ -4250,10 +4265,16 @@ def run_capture_locked(args) -> dict:
                                           "canvas-groups": "Board.canvas",
                                           "canvas-group-bg": "Board.canvas",
                                           "canvas-link": "Board.canvas",
-                                          "canvas-colours": "Board.canvas"}.get(
+                                          "canvas-colours": "Board.canvas",
+                                          "canvas-export": "Board.canvas"}.get(
                                               args.scenario, "FaceProof.canvas")
                             saved = (work_vault / board_name).read_text(encoding="utf-8")
                             (out / f"saved-{board_name}").write_text(saved, encoding="utf-8")
+                            if args.scenario == "canvas-export":
+                                # D339: the exported PNG beside the board, byte-copied for
+                                # the Rust suite's magic/IHDR asserts.
+                                png = work_vault / "Board.png"
+                                (out / "saved-Board.png").write_bytes(png.read_bytes())
                     finally:
                         teardown_started = time.perf_counter()
                         if process.poll() is None:

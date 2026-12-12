@@ -2173,6 +2173,276 @@ pub(super) fn canvas_unknown_label(node: &CanvasNode) -> String {
     }
 }
 
+/// The palette tokens [`canvas_export_raster`] paints with (D339): the pane's own tokens
+/// passed in as arguments so the rasteriser stays headless-testable with sentinels (the
+/// `canvas_colour_rgb` discipline). `presets` are 1 error, 2 warning, 3 success, 4 info,
+/// 5 link, 6 accent — the same array the paint sites build.
+pub(super) struct CanvasExportPalette {
+    /// The board background (the raster's base fill and the dot grid's field).
+    pub(super) background: u32,
+    /// Card fills.
+    pub(super) surface: u32,
+    /// The plain card border.
+    pub(super) border: u32,
+    /// Group/unknown borders, group labels, unknown labels, and the dot grid.
+    pub(super) border_subtle: u32,
+    /// Card label ink.
+    pub(super) text: u32,
+    /// Muted label ink (groups and unknown placeholders).
+    pub(super) muted: u32,
+    /// The edge fallback stroke (a spec-less edge).
+    pub(super) accent: u32,
+    /// Preset colour tokens 1–6.
+    pub(super) presets: [u32; 6],
+}
+
+fn export_pixel(colour: u32) -> [u8; 4] {
+    [(colour >> 16) as u8, (colour >> 8) as u8, colour as u8, 255]
+}
+
+/// Fill the float rectangle `(x, y, w, h)` in raster pixels, clipped to the raster (D339):
+/// the export rasteriser's own fill, because media's `Rect` is unsigned and a card can sit
+/// partly off-screen.
+fn export_fill(
+    raster: &mut regolith_markdown_media::Raster,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    colour: u32,
+) {
+    let x0 = x.floor().max(0.0) as i64;
+    let y0 = y.floor().max(0.0) as i64;
+    let x1 = (x + w).ceil().min(raster.width as f32) as i64;
+    let y1 = (y + h).ceil().min(raster.height as f32) as i64;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let px = export_pixel(colour);
+    for row in y0..y1 {
+        let base = ((row as usize) * raster.width as usize) * 4;
+        for col in x0..x1 {
+            let i = base + (col as usize) * 4;
+            raster.rgba[i..i + 4].copy_from_slice(&px);
+        }
+    }
+}
+
+/// Rasterise the *visible* board (D339, ticket §11) at the current view into a PNG-ready
+/// raster: the pane's drawing rules at the measured client size — dot grid, group fills
+/// behind, edges, then cards; D338 tints (node colour border, group fill-mix, an unknown
+/// node's raw colour); labels from `canvas_node_label`/`canvas_unknown_label`, first line
+/// only. Recorded fidelity gaps against the pane: text cards export their first line (the
+/// pane face is a full Markdown editor), group background *pictures* are omitted (plain
+/// fill — the embed miniature's precedented gap), and no selection/hover/editor chrome is
+/// drawn. `None` when the client is unmeasured (≤1 px either way), mirroring the refuse
+/// path in `drop_point`. Pure: no files, no window.
+pub(super) fn canvas_export_raster(
+    doc: &CanvasDoc,
+    view: &CanvasViewport,
+    client_w: f32,
+    client_h: f32,
+    palette: &CanvasExportPalette,
+    text_px: f32,
+) -> Option<regolith_markdown_media::Raster> {
+    if !client_w.is_finite() || !client_h.is_finite() || client_w <= 1.0 || client_h <= 1.0 {
+        return None;
+    }
+    let width = client_w.round().max(1.0) as u32;
+    let height = client_h.round().max(1.0) as u32;
+    let mut raster = regolith_markdown_media::Raster::from_fn(width, height, |_, _| {
+        export_pixel(palette.background)
+    });
+    let scale = view.scale_or_one();
+    // The dot grid (the pane's rule): dots on board points 12 px past each 24 px multiple,
+    // 2 px squares in the subtle border token.
+    let spacing = 24.0 * scale;
+    if spacing > 0.0 {
+        let dot_px = export_pixel(palette.border_subtle);
+        let first_x = (12.0 * scale + view.pan_x).rem_euclid(spacing);
+        let first_y = (12.0 * scale + view.pan_y).rem_euclid(spacing);
+        let mut y = first_y;
+        while y < height as f32 {
+            let mut x = first_x;
+            while x < width as f32 {
+                let xi = x.floor() as i64;
+                let yi = y.floor() as i64;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let (px, py) = (xi + dx, yi + dy);
+                        if px >= 0 && py >= 0 && (px as u32) < width && (py as u32) < height {
+                            let i = ((py as usize) * width as usize + px as usize) * 4;
+                            raster.rgba[i..i + 4].copy_from_slice(&dot_px);
+                        }
+                    }
+                }
+                x += spacing;
+            }
+            y += spacing;
+        }
+    }
+    let stroke = (2.0 * scale).max(1.0);
+    let line = |raster: &mut regolith_markdown_media::Raster,
+                from: (f32, f32),
+                to: (f32, f32),
+                colour: u32| {
+        regolith_markdown_media::draw(
+            raster,
+            &regolith_markdown_media::Annotation::Line {
+                from,
+                to,
+                width: stroke,
+                color: export_pixel(colour),
+            },
+        );
+    };
+    let stroke_rect = |raster: &mut regolith_markdown_media::Raster,
+                       x: f32,
+                       y: f32,
+                       w: f32,
+                       h: f32,
+                       colour: u32| {
+        let (x2, y2) = (x + w, y + h);
+        line(raster, (x, y), (x2, y), colour);
+        line(raster, (x2, y), (x2, y2), colour);
+        line(raster, (x2, y2), (x, y2), colour);
+        line(raster, (x, y2), (x, y), colour);
+    };
+    let label_size = (text_px * scale).max(1.0);
+    let draw_label =
+        |raster: &mut regolith_markdown_media::Raster, x: f32, y: f32, label: &str, colour: u32| {
+            let text = crate::oneline::one_line(label);
+            if text.is_empty() {
+                return;
+            }
+            regolith_markdown_media::draw(
+                raster,
+                &regolith_markdown_media::Annotation::Text {
+                    at: (x + 8.0 * scale, y + 8.0 * scale + label_size),
+                    text,
+                    size: label_size,
+                    color: export_pixel(colour),
+                },
+            );
+        };
+    // Groups first (the pane's passes: groups → edges → cards).
+    for node in &doc.nodes {
+        let CanvasNode::Group(_) = node else {
+            continue;
+        };
+        let Some(rect) = canvas_node_frame(node) else {
+            continue;
+        };
+        let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
+        let (w, h) = view.size(rect.width.max(24) as f32, rect.height.max(18) as f32);
+        let tint = node
+            .color()
+            .map(|spec| canvas_colour_rgb(Some(spec), palette.border_subtle, palette.presets));
+        let fill = match tint {
+            Some(t) => mix(t, mix(palette.background, palette.surface, 0.5), 0.5),
+            None => mix(palette.background, palette.surface, 0.5),
+        };
+        export_fill(&mut raster, left, top, w, h, fill);
+        stroke_rect(
+            &mut raster,
+            left,
+            top,
+            w,
+            h,
+            tint.unwrap_or(palette.border_subtle),
+        );
+        let (label, _) = canvas_node_label(node);
+        draw_label(&mut raster, left, top, &label, palette.muted);
+    }
+    // Edges: endpoints by the one rule; a dangling endpoint skips the edge (the pane's rule).
+    for edge in &doc.edges {
+        let (Some((bx1, by1)), Some((bx2, by2))) = (
+            canvas_edge_endpoint(doc, &edge.from_node, edge.from_side.as_ref()),
+            canvas_edge_endpoint(doc, &edge.to_node, edge.to_side.as_ref()),
+        ) else {
+            continue;
+        };
+        let (from, to) = (view.to_screen(bx1, by1), view.to_screen(bx2, by2));
+        let colour = canvas_colour_rgb(edge.color.as_deref(), palette.accent, palette.presets);
+        line(&mut raster, from, to, colour);
+        let head = (8.0 * scale).max(4.0);
+        if edge.to_shape() == &EdgeEnd::Arrow
+            && let Some(tri) = crate::diagramtab::arrowhead(from, to, head)
+        {
+            for i in 0..3 {
+                line(&mut raster, tri[i], tri[(i + 1) % 3], colour);
+            }
+        }
+        if edge.from_shape() == &EdgeEnd::Arrow
+            && let Some(tri) = crate::diagramtab::arrowhead(to, from, head)
+        {
+            for i in 0..3 {
+                line(&mut raster, tri[i], tri[(i + 1) % 3], colour);
+            }
+        }
+        let label = edge.label.as_deref().unwrap_or("");
+        if !label.trim().is_empty() {
+            let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+            let text = crate::oneline::one_line(label);
+            if let Some((bx, _by, bw, _)) =
+                regolith_markdown_media::text_box(&text, (0.0, 0.0), label_size)
+            {
+                draw_label(
+                    &mut raster,
+                    mid.0 - bw / 2.0 - bx - 8.0 * scale,
+                    mid.1 - label_size,
+                    label,
+                    palette.muted,
+                );
+            }
+        }
+    }
+    // Cards (and unknown placeholders) last, over every edge end — the pane's rule.
+    for node in &doc.nodes {
+        if matches!(node, CanvasNode::Group(_)) {
+            continue;
+        }
+        let Some(rect) = canvas_node_frame(node) else {
+            continue;
+        };
+        let is_unknown = matches!(node, CanvasNode::Unknown(_));
+        let (label, _) = if is_unknown {
+            (canvas_unknown_label(node), false)
+        } else {
+            canvas_node_label(node)
+        };
+        let kind_border = if is_unknown {
+            palette.border_subtle
+        } else {
+            palette.border
+        };
+        let spec: Option<&str> = match node {
+            CanvasNode::Unknown(value) => value.get("color").and_then(|c| c.as_str()),
+            _ => node.color(),
+        };
+        let tint = spec.map(|s| canvas_colour_rgb(Some(s), kind_border, palette.presets));
+        let (left, top) = view.to_screen(rect.x as f32, rect.y as f32);
+        let (w, h) = view.size(
+            rect.width.max(if is_unknown { 60 } else { 24 }) as f32,
+            rect.height.max(if is_unknown { 30 } else { 18 }) as f32,
+        );
+        export_fill(&mut raster, left, top, w, h, palette.surface);
+        stroke_rect(&mut raster, left, top, w, h, tint.unwrap_or(kind_border));
+        draw_label(
+            &mut raster,
+            left,
+            top,
+            &label,
+            if is_unknown {
+                palette.muted
+            } else {
+                palette.text
+            },
+        );
+    }
+    Some(raster)
+}
+
 /// How a decoded group background picture is fitted into its group (C6 groups, slice 1b): the
 /// drawing decision `backgroundStyle` resolves to, kept apart from the document's spelling so
 /// the pane's three fits have one pure mapping to test.
@@ -7290,6 +7560,186 @@ mod tests {
         assert!(tab.send_to_back("g"));
         let ids: Vec<&str> = tab.doc.nodes.iter().map(|n| n.id()).collect();
         assert_eq!(ids, ["g", "a"]);
+    }
+
+    /// Export palette sentinels (req_canvas_13, D339): every token far from every other,
+    /// so a pixel assertion names exactly one paint rule.
+    fn export_palette() -> CanvasExportPalette {
+        CanvasExportPalette {
+            background: 0x101010,
+            surface: 0xe0e0e0,
+            border: 0x303030,
+            border_subtle: 0x404040,
+            text: 0x050505,
+            muted: 0x606060,
+            accent: 0x707070,
+            presets: [0x111111, 0x222222, 0x333333, 0x444444, 0x555555, 0x666666],
+        }
+    }
+
+    fn export_pixel_of(colour: u32) -> [u8; 4] {
+        [(colour >> 16) as u8, (colour >> 8) as u8, colour as u8, 255]
+    }
+
+    /// Export PNG (req_canvas_13, D339): a two-node + one-edge board rasterises with the
+    /// pane's rules — background field, group fill, card surface, the node's preset border,
+    /// the edge stroke — and encodes to a PNG with the raster's dimensions.
+    #[test]
+    fn req_canvas_13_1_the_visible_board_rasterises_with_the_pane_rules() {
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"G","x":10,"y":10,"width":90,"height":60},
+                {"id":"a","type":"text","text":"First","color":"2","x":120,"y":10,"width":70,"height":40}
+              ],
+              "edges":[{"id":"e1","fromNode":"g","toNode":"a","color":"3"}]}"#,
+        )
+        .expect("the board parses");
+        let palette = export_palette();
+        // Pan (5,5) keeps the dot grid (first dot at 17,17) off the sampled corners.
+        let view = CanvasViewport {
+            pan_x: 5.0,
+            pan_y: 5.0,
+            scale: 1.0,
+        };
+        let raster = canvas_export_raster(&doc, &view, 200.0, 120.0, &palette, 14.0)
+            .expect("a measured client rasterises");
+        assert_eq!((raster.width, raster.height), (200, 120));
+        let at = |x: u32, y: u32| raster.pixel(x, y);
+        assert_eq!(
+            at(1, 1),
+            export_pixel_of(palette.background),
+            "the field is the background token"
+        );
+        // Group g at screen (15,15,90,60): its interior away from the label is the plain
+        // group fill mix.
+        let group_fill = mix(palette.background, palette.surface, 0.5);
+        assert_eq!(
+            at(60, 60),
+            export_pixel_of(group_fill),
+            "the group interior is the group fill"
+        );
+        // Card a at screen (125,15,70,40): interior surface, top border the preset-2 token.
+        assert_eq!(
+            at(160, 45),
+            export_pixel_of(palette.surface),
+            "the card interior is the surface token"
+        );
+        assert_eq!(
+            at(160, 15),
+            export_pixel_of(palette.presets[1]),
+            "the card's top border is its preset colour"
+        );
+        // The edge runs centre-to-centre: g centre board (55,40) -> screen (60,45);
+        // a centre board (155,30) -> screen (160,35). Its midpoint is the preset-3 stroke.
+        assert_eq!(
+            at(110, 40),
+            export_pixel_of(palette.presets[2]),
+            "a pixel on the edge segment is the edge colour"
+        );
+        // The PNG carries the raster's size in its IHDR.
+        let png = regolith_markdown_media::encode_png(&raster);
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n", "PNG magic");
+        let ihdr_w = u32::from_be_bytes(png[16..20].try_into().expect("IHDR width bytes"));
+        let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
+        assert_eq!((ihdr_w, ihdr_h), (200, 120), "IHDR dimensions");
+        let decoded = regolith_markdown_media::decode_png(&png).expect("the PNG decodes");
+        assert_eq!(decoded, raster, "the PNG round-trips pixel-exact");
+    }
+
+    /// Export PNG (req_canvas_13, D339): culling/clipping — a partly off-screen card clips
+    /// at the raster edge without panicking, and a wholly off-screen tinted group
+    /// contributes no pixel anywhere.
+    #[test]
+    fn req_canvas_13_2_offscreen_geometry_clips_and_culls() {
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"Half","x":-30,"y":10,"width":70,"height":40},
+                {"id":"g","type":"group","label":"gone","color":"4","x":-400,"y":-300,"width":100,"height":80}
+              ]}"#,
+        )
+        .expect("the board parses");
+        let palette = export_palette();
+        let view = CanvasViewport::default();
+        let raster = canvas_export_raster(&doc, &view, 120.0, 90.0, &palette, 14.0)
+            .expect("a measured client rasterises");
+        // Card a spans screen x -30..40: its surface reaches the left edge (sampled clear
+        // of its clipped label at the top-left).
+        assert_eq!(
+            raster.pixel(2, 45),
+            export_pixel_of(palette.surface),
+            "the clipped card paints to the raster edge"
+        );
+        // The off-screen group's tinted fill mix appears nowhere.
+        let gone_fill = mix(
+            palette.presets[3],
+            mix(palette.background, palette.surface, 0.5),
+            0.5,
+        );
+        let gone = export_pixel_of(gone_fill);
+        assert!(
+            !raster.rgba.as_chunks::<4>().0.iter().any(|px| px == &gone),
+            "a culled group contributes no pixel"
+        );
+    }
+
+    /// Export PNG (req_canvas_13, D339): an unknown node draws its placeholder (border
+    /// tinted by its raw colour, read-only), and an edge to a missing node is skipped —
+    /// no panic either way.
+    #[test]
+    fn req_canvas_13_3_unknown_placeholder_and_dangling_edge() {
+        let doc = CanvasDoc::parse(
+            r#"{"nodes":[
+                {"id":"a","type":"text","text":"Here","x":10,"y":10,"width":70,"height":40},
+                {"id":"u","type":"future-thing","color":"2","x":100,"y":10,"width":70,"height":40}
+              ],
+              "edges":[
+                {"id":"e1","fromNode":"a","toNode":"missing"},
+                {"id":"e2","fromNode":"a","toNode":"u"}
+              ]}"#,
+        )
+        .expect("the board parses");
+        let palette = export_palette();
+        let raster = canvas_export_raster(
+            &doc,
+            &CanvasViewport::default(),
+            200.0,
+            90.0,
+            &palette,
+            14.0,
+        )
+        .expect("a measured client rasterises");
+        // The unknown placeholder's top border carries its raw colour's preset token.
+        assert_eq!(
+            raster.pixel(135, 10),
+            export_pixel_of(palette.presets[1]),
+            "the raw colour tints the placeholder border"
+        );
+        assert_eq!(
+            raster.pixel(135, 30),
+            export_pixel_of(palette.surface),
+            "the placeholder interior is surface"
+        );
+    }
+
+    /// Export PNG (req_canvas_13, D339): an unmeasured client (zero or ≤1 px) refuses —
+    /// the handler's `None` path, no raster.
+    #[test]
+    fn req_canvas_13_4_an_unmeasured_client_refuses() {
+        let doc = CanvasDoc::parse(r#"{"nodes":[]}"#).expect("the board parses");
+        let palette = export_palette();
+        let view = CanvasViewport::default();
+        assert!(
+            canvas_export_raster(&doc, &view, 0.0, 0.0, &palette, 14.0).is_none(),
+            "zero client refuses"
+        );
+        assert!(
+            canvas_export_raster(&doc, &view, 1.0, 90.0, &palette, 14.0).is_none(),
+            "a 1px client refuses"
+        );
+        assert!(
+            canvas_export_raster(&doc, &view, 120.0, 90.0, &palette, 14.0).is_some(),
+            "a measured client rasterises even an empty board"
+        );
     }
 
     /// C6 link cards (req_canvas_11, D337): a link card is created centred at the link

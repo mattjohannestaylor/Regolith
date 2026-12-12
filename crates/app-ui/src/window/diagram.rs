@@ -2787,6 +2787,101 @@ impl RootView {
         }
     }
 
+    /// Export the visible board as a PNG beside the board file (C6 export, D339; ticket
+    /// §11): the Canvas submenu row `menu.canvas_export_png`. Guarded and commit-first
+    /// like the other Canvas rows, so open editor/popover content is in the document
+    /// before the raster is built. The rasteriser is the pure `canvas_export_raster`
+    /// (state.rs) at the measured client size; the file lands beside the `.canvas` with
+    /// the diagram exports' `-2…` dedup and is never overwritten. Export is not a
+    /// document change: no undo step, no dirty. Success logs `canvas   exported {path}`
+    /// (the diagram wording); every refusal logs `canvas   export failed: {reason}` and
+    /// leaves the board untouched.
+    pub(super) fn canvas_export_png(&mut self, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Canvas, "export PNG") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let Some((board_path, doc, view, client_w, client_h)) = self.canvas.as_ref().map(|state| {
+            (
+                state.path.clone(),
+                state.doc.clone(),
+                state.view,
+                state.client.get().2,
+                state.client.get().3,
+            )
+        }) else {
+            return;
+        };
+        let Some(board_path) = board_path else {
+            self.log.event(
+                "canvas",
+                "export failed: the board has no file to export beside",
+            );
+            cx.notify();
+            return;
+        };
+        let p = self.palette;
+        let palette = CanvasExportPalette {
+            background: p.background,
+            surface: p.surface,
+            border: p.border,
+            border_subtle: p.border_subtle,
+            text: p.text,
+            muted: p.muted,
+            accent: p.accent,
+            presets: [p.error, p.warning, p.success, p.info, p.link, p.accent],
+        };
+        let Some(raster) = canvas_export_raster(
+            &doc,
+            &view,
+            client_w,
+            client_h,
+            &palette,
+            f32::from(self.metrics.text(1)),
+        ) else {
+            self.log.event(
+                "canvas",
+                "export failed: the board surface has not been measured",
+            );
+            cx.notify();
+            return;
+        };
+        let png = regolith_markdown_media::encode_png(&raster);
+        let board_abs = self.vault_root.join(board_path.as_str());
+        let dir = board_abs.parent().map(|p| p.to_path_buf());
+        let stem = board_abs
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Board".to_string());
+        let Some(dir) = dir else {
+            self.log
+                .event("canvas", "export failed: the board has no folder");
+            cx.notify();
+            return;
+        };
+        let mut dest = dir.join(format!("{stem}.png"));
+        if dest.exists() {
+            for n in 2..1000 {
+                let candidate = dir.join(format!("{stem}-{n}.png"));
+                if !candidate.exists() {
+                    dest = candidate;
+                    break;
+                }
+            }
+        }
+        match std::fs::write(&dest, png) {
+            Ok(()) => {
+                self.log
+                    .event("canvas", &format!("exported {}", dest.display()));
+            }
+            Err(error) => {
+                self.log.event("canvas", &format!("export failed: {error}"));
+            }
+        }
+        cx.notify();
+    }
+
     /// Whether a space keydown landed within the auto-repeat grace (300 ms — several
     /// repeat periods; measured flicker at integration, D305). The press consults this
     /// beside the held record so a repeat pair escaping GPUI's filter cannot flicker

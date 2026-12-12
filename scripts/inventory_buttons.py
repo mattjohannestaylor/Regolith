@@ -100,6 +100,8 @@ MENU_CLICKS = {
     "menu.canvas_node_colour": ("canvas-colours", "colours-open-popover-a"),
     "menu.canvas_bring_to_front": ("canvas-colours", "colours-bring-a-front"),
     "menu.canvas_send_to_back": ("canvas-colours", "colours-send-c-back"),
+    # Canvas C6 export (D339): Export PNG, clicked by canvas-export.
+    "menu.canvas_export_png": ("canvas-export", "export-png"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),

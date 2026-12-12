@@ -41,6 +41,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-group-bg",
     "canvas-link",
     "canvas-colours",
+    "canvas-export",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -3521,6 +3522,42 @@ fn canvas_node_colours_and_order_reach_disk() {
     assert!(
         saved.contains("\"color\": \"#12ab34\""),
         "card c's hex colour reached disk: {saved:?}"
+    );
+}
+
+/// Canvas C6 export (D339): Export PNG writes the visible board beside the board file as a
+/// real PNG (magic + IHDR > 1 KB), and the board itself stays the untouched seed — compact
+/// spelling preserved, export is not a document change. Pixel exactness lives in the
+/// `req_canvas_13_*` unit tests against the rasteriser, not here.
+#[test]
+fn canvas_export_png_writes_a_real_png() {
+    let _turn = take_turn();
+    let out = out_dir().with_file_name("x11-screenshots-canvas-export");
+    run_scenario(
+        "canvas-export",
+        &["menu item menu.canvas_export_png", "canvas   exported "],
+        &["export-done.png"],
+    );
+    let png = std::fs::read(out.join("saved-Board.png"))
+        .expect("the harness must copy out the exported Board.png (D339)");
+    assert!(
+        png.len() > 1024,
+        "the exported PNG is a real image, not a stub: {} bytes",
+        png.len()
+    );
+    assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n", "PNG magic");
+    let ihdr_w = u32::from_be_bytes(png[16..20].try_into().expect("IHDR width bytes"));
+    let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
+    assert_eq!(
+        (ihdr_w, ihdr_h),
+        (756, 565),
+        "the PNG is the measured board surface (measured in the D339 direct run)"
+    );
+    let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
+        .expect("the harness must copy out the saved Board.canvas (D339)");
+    assert!(
+        saved.contains("\"id\":\"a\"") && saved.contains("\"x\":80"),
+        "the board file is the untouched compact seed (export did not dirty it): {saved:?}"
     );
 }
 

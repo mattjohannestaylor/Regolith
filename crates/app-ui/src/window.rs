@@ -8571,6 +8571,8 @@ mod command_registry_tests {
             "menu.canvas_node_colour",
             "menu.canvas_bring_to_front",
             "menu.canvas_send_to_back",
+            // C6 export (D339): Export PNG guards the canvas surface like the order rows.
+            "menu.canvas_export_png",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",
