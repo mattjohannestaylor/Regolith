@@ -422,6 +422,8 @@ impl RootView {
                             .border_1()
                             .border_color(rgb(p.border_strong))
                             .bg(rgb(p.surface))
+                            .track_focus(&input.read(cx).focus_handle(cx))
+                            .focus(|s| s.border_color(rgb(p.focus)))
                             .child(input),
                     )
                     .child(self.button(

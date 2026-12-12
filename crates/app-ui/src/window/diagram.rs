@@ -266,7 +266,7 @@ impl RootView {
     /// The creation prompt bar (C4): the rename bar's mount and error slot, at the top of the
     /// centre column — the name label and box, then the hint, or the last refusal in the error
     /// colour while the prompt stays open. Mounted beside `rename_bar` in `view.rs`.
-    pub(super) fn canvas_create_bar(&self) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn canvas_create_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let state = self.canvas_create.as_ref()?;
         let p = self.palette;
         let (hint, error) = match &state.error {
@@ -302,6 +302,8 @@ impl RootView {
                                 .border_1()
                                 .border_color(rgb(p.border_subtle))
                                 .bg(rgb(p.background))
+                                .track_focus(&state.input.read(cx).focus_handle(cx))
+                                .focus(|s| s.border_color(rgb(p.focus)))
                                 .child(state.input.clone()),
                         ),
                 )
@@ -428,7 +430,10 @@ impl RootView {
     /// The link prompt bar (D337): the creation prompt bar's mount and error slot, at the
     /// top of the centre column — the address label and box, then the hint, or the last
     /// refusal in the error colour while the prompt stays open.
-    pub(super) fn canvas_link_create_bar(&self) -> Option<gpui::Stateful<Div>> {
+    pub(super) fn canvas_link_create_bar(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
         let state = self.canvas_link_create.as_ref()?;
         let p = self.palette;
         let (hint, error) = match &state.error {
@@ -464,6 +469,8 @@ impl RootView {
                                 .border_1()
                                 .border_color(rgb(p.border_subtle))
                                 .bg(rgb(p.background))
+                                .track_focus(&state.input.read(cx).focus_handle(cx))
+                                .focus(|s| s.border_color(rgb(p.focus)))
                                 .child(state.input.clone()),
                         ),
                 )
@@ -4637,6 +4644,8 @@ impl RootView {
                                 .border_1()
                                 .border_color(rgb(p.border_subtle))
                                 .bg(rgb(p.background))
+                                .track_focus(&edit.label_input.read(cx).focus_handle(cx))
+                                .focus(|s| s.border_color(rgb(p.focus)))
                                 .child(edit.label_input.clone()),
                         )
                         .child(
@@ -4673,6 +4682,8 @@ impl RootView {
                                         .border_1()
                                         .border_color(rgb(p.border_subtle))
                                         .bg(rgb(p.background))
+                                        .track_focus(&edit.hex_input.read(cx).focus_handle(cx))
+                                        .focus(|s| s.border_color(rgb(p.focus)))
                                         .child(edit.hex_input.clone()),
                                 )
                                 .child(self.button(
@@ -4845,6 +4856,8 @@ impl RootView {
                                         .border_1()
                                         .border_color(rgb(p.border_subtle))
                                         .bg(rgb(p.background))
+                                        .track_focus(&edit.hex_input.read(cx).focus_handle(cx))
+                                        .focus(|s| s.border_color(rgb(p.focus)))
                                         .child(edit.hex_input.clone()),
                                 )
                                 .child(self.button(

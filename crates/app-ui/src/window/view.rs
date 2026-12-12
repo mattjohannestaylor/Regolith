@@ -593,9 +593,9 @@ impl Render for RootView {
                 .children(self.conflict_bar(cx))
                 .children(self.rename_bar())
                 // C4: the creation prompt bar, the rename bar's mount and error-slot shape.
-                .children(self.canvas_create_bar())
+                .children(self.canvas_create_bar(cx))
                 // C6 link cards (D337): the address prompt bar, same mount and shape.
-                .children(self.canvas_link_create_bar())
+                .children(self.canvas_link_create_bar(cx))
                 .child(page);
             // D254 (VIS-5): long unbreakable content (a graph list row, a wide image, a long path)
             // must not widen the centre column; without a zero minimum it grew and pushed the right

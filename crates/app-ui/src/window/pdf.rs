@@ -1289,6 +1289,8 @@ impl RootView {
                     .px(px(6. * self.metrics.ui_scale))
                     .border_1()
                     .border_color(rgb(p.border_strong))
+                    .track_focus(&input.read(cx).focus_handle(cx))
+                    .focus(|s| s.border_color(rgb(p.focus)))
                     .child(input)
                     .into_any_element()
             })
@@ -1468,6 +1470,8 @@ impl RootView {
                             .px(px(6. * self.metrics.ui_scale))
                             .border_1()
                             .border_color(rgb(p.border_strong))
+                            .track_focus(&input.read(cx).focus_handle(cx))
+                            .focus(|s| s.border_color(rgb(p.focus)))
                             .child(input.clone()),
                     )
                     .child(self.button(
@@ -1542,6 +1546,8 @@ impl RootView {
                             .px(px(6. * self.metrics.ui_scale))
                             .border_1()
                             .border_color(rgb(p.border_strong))
+                            .track_focus(&find.read(cx).focus_handle(cx))
+                            .focus(|s| s.border_color(rgb(p.focus)))
                             .child(find),
                     )
                     .child(div().flex_1().child(summary))

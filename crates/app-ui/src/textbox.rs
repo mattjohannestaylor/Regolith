@@ -13,8 +13,8 @@
 //! border and the background.
 
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 use regolith_markdown_editor_engine::{Dismiss, Down, EditorEvent, EditorState, Newline, Up};
 
@@ -93,6 +93,13 @@ impl TextBox {
     /// does not overwrite what is being typed (the PDF page-number box, SURF-6).
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// The inner editor's focus handle, for a bordered wrapper's `track_focus` + `focus`
+    /// ring (D351): GPUI repaints on focus change, so the ring needs no notify plumbing
+    /// (the `is_focused` poll would go stale on blur — the parent is not notified).
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.read(cx).focus_handle(cx)
     }
 }
 

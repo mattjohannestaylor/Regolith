@@ -819,6 +819,8 @@ impl RootView {
                         .px(px(6. * self.metrics.ui_scale))
                         .border_1()
                         .border_color(rgb(p.border))
+                        .track_focus(&text.read(cx).focus_handle(cx))
+                        .focus(|s| s.border_color(rgb(p.focus)))
                         .child(text.clone()),
                 );
             }
@@ -830,6 +832,8 @@ impl RootView {
                         .px(px(6. * self.metrics.ui_scale))
                         .border_1()
                         .border_color(rgb(p.border))
+                        .track_focus(&tags.read(cx).focus_handle(cx))
+                        .focus(|s| s.border_color(rgb(p.focus)))
                         .child(tags.clone()),
                 );
             }
