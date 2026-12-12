@@ -42,6 +42,8 @@ use super::*;
 
 use regolith_markdown_diagram_view::canvas::{CanvasDoc, CanvasNode, CanvasRect};
 
+use super::diagram::group_background_elements;
+
 /// The deepest host depth whose embeds still draw a miniature (C5 sitting, 2026-12-11): a
 /// provider at depth 3 or more answers with the placeholder, never a nested board.
 pub(super) const MAX_EMBED_DEPTH: u32 = 3;
@@ -566,6 +568,12 @@ pub(super) struct CanvasEmbedView {
     pub(super) root: WeakEntity<RootView>,
     /// Logs the gestures, so a capture can show a pan, a zoom or an opened card was reached.
     pub(super) log: Arc<AppLog>,
+    /// Ready background pictures for this board's groups (D343), keyed by group node id —
+    /// the pane's exact map shape. Prefetched at build by the tick (the provider cannot ask:
+    /// it runs in editor layout with no `cx`), then refreshed by the tick-pull sweep, which
+    /// re-derives the map each tick so ready, failed, and watcher-invalidated pictures all
+    /// land without a completion push. Absent id = plain group fill, the pane's rule.
+    pub(super) group_pictures: HashMap<String, Arc<Vec<u8>>>,
 }
 
 impl CanvasEmbedView {
@@ -916,7 +924,29 @@ impl Render for CanvasEmbedView {
                             [p.error, p.warning, p.success, p.info, p.link, p.accent],
                         )
                     });
-                    let card = div()
+                    // D343: this group's ready background picture elements, fitted per its
+                    // style exactly as the pane draws them (`group_background_elements`),
+                    // inserted ahead of the label below. Handler-free and clipped by the
+                    // card's `overflow_hidden`, so C5b gestures are untouched; no ready
+                    // picture means no elements and exactly today's plain fill.
+                    let background_elements: Vec<AnyElement> = if is_group {
+                        let fit = match node {
+                            CanvasNode::Group(group) => {
+                                group_background_fit(group.background_style.as_ref())
+                            }
+                            _ => GroupBackgroundFit::Cover,
+                        };
+                        self.group_pictures
+                            .get(node.id())
+                            .map(|bytes| {
+                                group_background_elements(bytes, fit, width, height, scale)
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let has_picture = !background_elements.is_empty();
+                    let mut card = div()
                         .absolute()
                         .left(px(left))
                         .top(px(top))
@@ -945,9 +975,25 @@ impl Render for CanvasEmbedView {
                         } else {
                             p.text
                         }))
-                        .overflow_hidden()
-                        .child(label)
-                        .into_any_element();
+                        .overflow_hidden();
+                    for element in background_elements {
+                        card = card.child(element);
+                    }
+                    // D343 label wash, mirroring the pane: a group that drew a picture gets
+                    // its label on a translucent theme chip; pictureless groups keep the
+                    // plain label exactly.
+                    card = if is_group && has_picture {
+                        card.child(
+                            div()
+                                .bg(with_alpha(p.background, 0.7))
+                                .px(px(4.))
+                                .py(px(2.))
+                                .child(label),
+                        )
+                    } else {
+                        card.child(label)
+                    };
+                    let card = card.into_any_element();
                     if is_group {
                         group_cards.push(card);
                     } else {
@@ -1354,6 +1400,40 @@ impl RootView {
             }
             self.embed_stamp = Some(stamp);
         }
+        // D343 tick-pull sweep: re-derive every built miniature's group pictures from the
+        // manager (ready hit = map lookup; a miss re-asks, exactly as the pane re-asks per
+        // frame). Covers decodes landing, failures, and watcher invalidations uniformly —
+        // an invalidated picture drops OUT of the map. The picture changes pixels inside a
+        // fixed-height box, so hosts are not re-notified: no relayout depends on it.
+        {
+            let views: Vec<Entity<CanvasEmbedView>> = self.embed_views.values().cloned().collect();
+            for entity in views {
+                let (sources, current) = {
+                    let view = entity.read(cx);
+                    let sources = match &view.content {
+                        EmbedContent::Miniature { doc, .. } => group_background_sources(doc),
+                        EmbedContent::Placeholder { .. } => Vec::new(),
+                    };
+                    (sources, view.group_pictures.clone())
+                };
+                let mut next: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
+                for (id, path) in &sources {
+                    if let Some(bytes) = self.group_background_picture(path, cx) {
+                        next.insert(id.clone(), bytes);
+                    }
+                }
+                let changed = next.len() != current.len()
+                    || next.iter().any(|(id, bytes)| {
+                        current.get(id).is_none_or(|old| !Arc::ptr_eq(old, bytes))
+                    });
+                if changed {
+                    entity.update(cx, |view, cx| {
+                        view.group_pictures = next;
+                        cx.notify();
+                    });
+                }
+            }
+        }
         // Second wake for last tick's builds: overlay placement reads the previous
         // paint's line tops, so the build frame alone leaves a stale overlap (see the
         // `embed_relayout` field). One extra wake on the next tick runs the frame that
@@ -1390,6 +1470,22 @@ impl RootView {
                 continue;
             };
             let height = embed_content_height(&content);
+            // D343 prefetch: the tick owns `&mut self` + `cx`, so it asks the group
+            // manager for this board's ready pictures before the entity exists (misses
+            // start the deduped decode; the sweep above lands them). Placeholders ask
+            // nothing.
+            let initial_pictures: HashMap<String, Arc<Vec<u8>>> = match &content {
+                EmbedContent::Miniature { doc, .. } => {
+                    let mut pictures = HashMap::new();
+                    for (id, path) in group_background_sources(doc) {
+                        if let Some(bytes) = self.group_background_picture(&path, cx) {
+                            pictures.insert(id, bytes);
+                        }
+                    }
+                    pictures
+                }
+                EmbedContent::Placeholder { .. } => HashMap::new(),
+            };
             let open_requests = Rc::clone(&self.embed_open_requests);
             let url_requests = Rc::clone(&self.embed_url_requests);
             let root = cx.weak_entity();
@@ -1408,6 +1504,7 @@ impl RootView {
                 url_requests,
                 root,
                 log,
+                group_pictures: initial_pictures,
             });
             self.embed_cache
                 .borrow_mut()

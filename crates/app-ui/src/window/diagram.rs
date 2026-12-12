@@ -38,7 +38,7 @@ struct CanvasEdgeLine {
 /// elements, and the group keeps its plain fill. Every element is absolute inside the group
 /// card (whose `overflow_hidden` clips a tile crossing its edge) and handler-free, so a press
 /// over the picture still reaches the card's own press.
-fn group_background_elements(
+pub(super) fn group_background_elements(
     bytes: &Arc<Vec<u8>>,
     fit: GroupBackgroundFit,
     box_w: f32,
@@ -3519,20 +3519,7 @@ impl RootView {
             let sources: Vec<(String, String)> = self
                 .canvas
                 .as_ref()
-                .map(|state| {
-                    state
-                        .doc
-                        .nodes
-                        .iter()
-                        .filter_map(|node| {
-                            let CanvasNode::Group(group) = node else {
-                                return None;
-                            };
-                            let path = group_background_source(group)?;
-                            Some((group.frame.id.clone(), path))
-                        })
-                        .collect()
-                })
+                .map(|state| group_background_sources(&state.doc))
                 .unwrap_or_default();
             for (id, path) in sources {
                 if let Some(bytes) = self.group_background_picture(&path, cx) {
@@ -4160,6 +4147,11 @@ impl RootView {
                 );
             // The background (slice 1b) ahead of the label/face below: absolute elements,
             // out of the group's flex flow, so the label keeps its top-left place over them.
+            // D343 label wash (§3): a group that actually drew a picture gets its label on
+            // a translucent theme chip, so muted caption text stays legible over bright
+            // photos. Conditional on a ready picture — pictureless groups draw exactly
+            // as before (no golden impact).
+            let has_picture = !background_elements.is_empty();
             for element in background_elements {
                 card = card.child(element);
             }
@@ -4230,6 +4222,14 @@ impl RootView {
                             .text_size(TypeRole::Caption.size(&self.metrics) * view.scale_or_one())
                             .child(self.msg("canvas.file_missing")),
                     ),
+                )
+            } else if is_group && has_picture {
+                card.child(
+                    div()
+                        .bg(with_alpha(p.background, 0.7))
+                        .px(px(4.))
+                        .py(px(2.))
+                        .child(label),
                 )
             } else {
                 card.child(label)

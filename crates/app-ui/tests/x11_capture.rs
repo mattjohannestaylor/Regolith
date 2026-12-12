@@ -3608,6 +3608,7 @@ fn canvas_embed_draws_a_miniature_in_the_note() {
     run_scenario(
         "canvas-embed",
         &[
+            "group-background ready attachments/bg-photo.png",
             "canvas-embed double-click opens Welcome.md",
             "click    file Welcome.md",
             "canvas-embed double-click opens link example.com",

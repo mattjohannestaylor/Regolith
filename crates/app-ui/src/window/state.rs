@@ -2512,6 +2512,24 @@ pub(super) fn group_background_fit(style: Option<&BackgroundStyle>) -> GroupBack
 /// (no leading `/`, no `..`/`.`/empty component, no backslash). Anything else (absent, blank,
 /// absolute or escaping the vault) answers `None`: the group draws its plain fill and no picture
 /// is ever requested for a path outside the vault.
+/// Every group's usable background source on a board (D343): `(group id, vault path)`
+/// pairs in document order, through [`group_background_source`]'s filter (blank/absent/
+/// absolute/escaping stored paths skipped, never requested). The one collection the pane
+/// pre-pass and the embed miniature's prefetch/sweep both ask through, so the two surfaces
+/// can never disagree about which groups carry a picture.
+pub(super) fn group_background_sources(doc: &CanvasDoc) -> Vec<(String, String)> {
+    doc.nodes
+        .iter()
+        .filter_map(|node| {
+            let CanvasNode::Group(group) = node else {
+                return None;
+            };
+            let path = group_background_source(group)?;
+            Some((group.frame.id.clone(), path))
+        })
+        .collect()
+}
+
 pub(super) fn group_background_source(group: &GroupNode) -> Option<String> {
     let path = group.background.as_ref()?;
     if path.trim().is_empty() {
@@ -8075,6 +8093,34 @@ mod tests {
         assert_eq!(
             card.file, "assets/paper.png",
             "the prepared doc is the ORIGINAL (the caller's temp tab rewrites it)"
+        );
+    }
+
+    /// C6 embed backgrounds (req_canvas_16, D343): the shared source collection — groups
+    /// with usable paths only, in document order; blank, absolute, escaping, text-card and
+    /// pictureless-group entries never appear (the pane and the embed tick ask through this
+    /// one helper, so both surfaces request the same pictures).
+    #[test]
+    fn req_canvas_16_1_group_background_sources_are_the_usable_groups_in_order() {
+        let doc = CanvasDoc::parse(
+            r##"{"nodes":[
+                {"id":"t","type":"text","text":"note","x":0,"y":0,"width":10,"height":10},
+                {"id":"g1","type":"group","background":"img/paper.png","x":0,"y":20,"width":10,"height":10},
+                {"id":"g2","type":"group","background":"","x":0,"y":40,"width":10,"height":10},
+                {"id":"g3","type":"group","background":"/abs.png","x":0,"y":60,"width":10,"height":10},
+                {"id":"g4","type":"group","background":"../up.png","x":0,"y":80,"width":10,"height":10},
+                {"id":"g5","type":"group","x":0,"y":100,"width":10,"height":10},
+                {"id":"g6","type":"group","background":"img/tile.jpg","x":0,"y":120,"width":10,"height":10}
+              ]}"##,
+        )
+        .expect("the board parses");
+        assert_eq!(
+            group_background_sources(&doc),
+            [
+                ("g1".to_string(), "img/paper.png".to_string()),
+                ("g6".to_string(), "img/tile.jpg".to_string()),
+            ],
+            "only the usable group backgrounds, in document order"
         );
     }
 

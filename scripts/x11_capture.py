@@ -2589,7 +2589,8 @@ SCENARIOS: dict[str, list[str]] = {
     # caret on the embed line restores the raw text (engine rule), and a missing board shows its
     # placeholder under it. The seeded Embed.md carries both lines; no clicks, keys only.
     "canvas-embed": [
-        "wait:2=embed-open",
+        "waitlog:group-background ready attachments/bg-photo.png|20=embed-group-bg-ready",
+        "wait:1=embed-open",
         "key:Down=embed-caret-down-1",
         "key:Down=embed-caret-on-embed",
         "wait:1=embed-raw-on-caret",
@@ -3645,9 +3646,20 @@ def run_capture_locked(args) -> dict:
             if args.scenario == "canvas-embed":
                 # Canvas C5a (D332): the canvas-file board seed, plus Embed.md whose third line
                 # embeds it at |480 and whose fifth line embeds a board that does not exist.
+                # D343: a pictured group sits in the seed's empty bottom-left corner (inside the
+                # existing 80..560 x 80..330 bounds, off every gesture anchor) so the miniature
+                # draws its background and label chip without moving the fitted geometry.
+                # The picture lives in the existing attachments/ folder so the tree's
+                # top-level rows (and the embed_tree_row anchor below them) do not shift.
+                (work_vault / "attachments").mkdir(exist_ok=True)
+                shutil.copyfile(
+                    ROOT / "fixtures/ocr-corpus/phototest.png",
+                    work_vault / "attachments" / "bg-photo.png",
+                )
                 (work_vault / "Board.canvas").write_text(
                     '{\n'
                     '  "nodes": [\n'
+                    '    {"id":"g-bg","type":"group","label":"Photo group","background":"attachments/bg-photo.png","backgroundStyle":"cover","x":80,"y":180,"width":120,"height":140},\n'
                     '    {"id":"a","type":"text","text":"First card","x":80,"y":80,"width":200,"height":90},\n'
                     '    {"id":"b","type":"file","file":"Welcome.md","x":360,"y":80,"width":200,"height":120},\n'
                     '    {"id":"c","type":"text","text":"Second card","x":220,"y":240,"width":220,"height":90},\n'
