@@ -3308,19 +3308,13 @@ def run_capture_locked(args) -> dict:
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
             settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
-            if args.scenario == "canvas-colours":
-                # Autosave off for this scenario only (the canvas-edges reason beside it):
-                # popover steps cannot reliably beat the 2 s re-arm window, and the explicit
-                # ctrl+s still saves and asserts.
-                with settings.open("a", encoding="utf-8") as fh:
-                    fh.write("[editor]\nautosave = false\n")
-            if args.scenario == "canvas-edges":
-                # Autosave off for this scenario only: its commit-first save closes the
-                # open edge popover, and popover steps (screenshot + settle between
-                # clicks) cannot reliably beat the 2 s re-arm window (measured
-                # 2026-12-11). The scenario's explicit ctrl+s still saves and asserts.
-                with settings.open("a", encoding="utf-8") as fh:
-                    fh.write("[editor]\nautosave = false\n")
+            # No autosave-off seeds (D350): canvas-edges/canvas-colours used to disable
+            # autosave because a commit-first save closed their open popovers and the
+            # steps could not beat the 2 s re-arm. D313's save_is_automatic discriminator
+            # fixes that in the app (an automatic save writes the board as-is and leaves
+            # editor/popover open), so both scenarios now run with default autosave —
+            # the mid-popover autosave is the tested path. Their explicit ctrl+s still
+            # saves and asserts on disk.
             recent = recent_lines(args.scenario, scratch_dir, work_vault)
             if recent is not None:
                 (settings.parent / "recent.txt").write_text(

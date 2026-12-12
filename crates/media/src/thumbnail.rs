@@ -4,7 +4,6 @@
 //! source format: PNG, JPEG, JPEG XL and WebP decode into a raster, and anything else fails with
 //! nothing written.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -179,7 +178,7 @@ impl ThumbnailCache {
                 };
                 let path = entry.path();
                 // `file_type` does not follow symlinks: a link planted in the cache must not
-                // lead the walk outside it, deleting somebody else's files (as in `prune`).
+                // lead the walk outside it, deleting somebody else's files.
                 if file_type.is_dir() {
                     collect(&path, out);
                 } else if file_type.is_file()
@@ -208,33 +207,5 @@ impl ThumbnailCache {
                 remaining = remaining.saturating_sub(size);
             }
         }
-    }
-
-    /// Delete thumbnails whose source hash is not in `live`. Returns how many files went. The cache is
-    /// derived data, so this never touches anything outside it.
-    pub fn prune(&self, live: &BTreeSet<String>) -> io::Result<usize> {
-        let base = self.root.join(THUMBNAIL_DIR);
-        let mut removed = 0usize;
-        fn walk(dir: &Path, live: &BTreeSet<String>, removed: &mut usize) -> io::Result<()> {
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let path = entry.path();
-                // `file_type` does not follow symlinks: a link planted in the cache must not
-                // lead the walk outside it, deleting somebody else's files.
-                if entry.file_type()?.is_dir() {
-                    walk(&path, live, removed)?;
-                } else if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                    && !live.contains(stem)
-                {
-                    fs::remove_file(&path)?;
-                    *removed += 1;
-                }
-            }
-            Ok(())
-        }
-        if base.is_dir() {
-            walk(&base, live, &mut removed)?;
-        }
-        Ok(removed)
     }
 }

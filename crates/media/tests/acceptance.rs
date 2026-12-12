@@ -838,9 +838,9 @@ fn req_img_5_thumbnails_are_made_once_cached_by_content_and_never_enlarged() {
     let t = cache.get_or_create(&tiny, 50).expect("tiny");
     let t = regolith_markdown_media::decode_png(&std::fs::read(t).expect("file")).expect("png");
     assert_eq!((t.width, t.height), (10, 10));
-    // Pruning removes thumbnails whose source is gone and keeps the live ones.
-    let live: std::collections::BTreeSet<String> = [content_hash(&source)].into_iter().collect();
-    assert_eq!(cache.prune(&live).expect("prune"), 1);
+    // Eviction is prune_to_cap's job (oldest-first within the cap), covered by
+    // req_img_5_cache_is_pruned_to_the_cap_oldest_first below; the live-set prune API
+    // it replaced had no production caller and was deleted (D350).
     assert!(path.is_file());
     // Anything that is not an image is refused, and nothing is written for it.
     assert!(cache.get_or_create(b"not an image", 50).is_err());
