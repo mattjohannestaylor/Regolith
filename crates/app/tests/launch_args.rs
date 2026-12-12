@@ -50,6 +50,7 @@ fn req_launch_3_known_legacy_flags_and_positionals_still_parse() {
             dark: true,
             new_window: true,
             log_dir: Some(PathBuf::from("logs")),
+            test_vault: false,
         }
     );
     assert_eq!(parse(&[]), Ok(LaunchArgs::default()));
@@ -58,4 +59,24 @@ fn req_launch_3_known_legacy_flags_and_positionals_still_parse() {
         parse(&["-"]).expect("a lone dash is a path").positionals,
         vec![PathBuf::from("-")]
     );
+}
+
+#[test]
+fn req_launch_4_the_hidden_test_vault_flag_parses_and_refuses_a_positional() {
+    // D357: `--test-vault` is the hidden developer option for the fixture vault — accepted by
+    // the parser, absent from the usage line `main` prints, and never combined with a path.
+    let parsed = parse(&["--test-vault"]).expect("the hidden flag parses");
+    assert!(parsed.test_vault);
+    assert!(parsed.positionals.is_empty());
+    assert!(!parse(&[]).expect("bare launch").test_vault);
+
+    for args in [
+        &["--test-vault", "vault"][..],
+        &["vault", "--test-vault"][..],
+    ] {
+        assert_eq!(
+            parse(args).expect_err("flag plus positional"),
+            "--test-vault cannot be combined with a folder or file argument"
+        );
+    }
 }

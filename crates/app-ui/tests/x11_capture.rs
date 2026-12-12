@@ -81,9 +81,11 @@ const SCENARIOS: &[&str] = &[
     "view-function-menus",
     "menu-note-rest",
     "menu-views-rest",
+    "menu-hover",
     "mermaid-controls",
     "mermaid-export-rename",
     "monthly",
+    "note-find",
     "ocr",
     "overlay-click",
     "overlays",
@@ -2323,6 +2325,19 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "click    autosave toggle on",
             ],
         ),
+        // D357: the in-note Find bar's buttons, each leaving its own click line.
+        (
+            "note-find",
+            &[
+                "click    note find previous",
+                "click    note find next",
+                "click    note find note-find-case",
+                "click    note find note-find-whole-word",
+                "click    note find note-find-regex",
+                "click    note find note-find-wrap",
+                "click    note find close",
+            ],
+        ),
         (
             "settings-controls",
             &[
@@ -2381,11 +2396,18 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "settings opened the settings page",
             "menu Edit",
             "menu item menu.formatting",
+            "menu item menu.open_test_vault",
+            "test vault opens",
+            "this window shows another vault",
+            "test vault closes",
+            "vault picker shown",
         ],
         &[
             "file-new-tab.png",
             "settings-page.png",
             "formatting-toggled.png",
+            "file-test-vault.png",
+            "file-close-test-vault.png",
         ],
     );
 }
@@ -3259,6 +3281,54 @@ fn save_button_writes_the_open_note() {
             "click    autosave toggle on",
         ],
         &["saved.png"],
+    );
+}
+
+/// D357: the Find menu right of Edit opens the in-note Find bar; typing searches, keys and
+/// menu rows step, the option rows toggle, Escape closes and ctrl-f reopens, and the bar's
+/// own buttons do the same work.
+#[test]
+fn note_find_searches_the_open_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "note-find",
+        &[
+            "click    menu item menu.find_note",
+            "find     opened",
+            "find     2 matches for \"Welcome\"",
+            "find     match 2 of 2",
+            "find     match 1 of 2",
+            "click    menu item menu.find_next",
+            "click    menu item menu.find_previous",
+            "click    menu item menu.find_case",
+            "click    menu item menu.find_whole_word",
+            "click    menu item menu.find_regex",
+            "click    menu item menu.find_wrap",
+            "find     closed",
+            "click    note find previous",
+            "click    note find next",
+            "click    note find note-find-case",
+            "click    note find note-find-whole-word",
+            "click    note find note-find-regex",
+            "click    note find note-find-wrap",
+            "click    note find close",
+        ],
+        &["find-matches.png", "find-closed-final.png"],
+    );
+}
+
+/// D357: mouseover menus — a submenu opened under Insert closes two seconds after the pointer
+/// leaves it, and the menu itself closes two seconds after the pointer leaves everything.
+#[test]
+fn menus_close_after_the_pointer_leaves_them() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-hover",
+        &[
+            "menu     submenu closed after the pointer left it",
+            "menu     closed after the pointer left it",
+        ],
+        &["submenu-shown.png", "submenu-gone.png", "menu-gone.png"],
     );
 }
 

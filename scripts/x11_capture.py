@@ -603,26 +603,42 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Measure from a capture of the named state. Comment = what is under the point.
 ANCHORS: dict[str, tuple[int, int]] = {
-    "menu.note": (325, 37),  # menu title in the 32 px top row (D257)
-    "menurow.note.history": (370, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.pin_version": (370, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.settings": (436, 37),  # menu title in the 32 px top row (D257)
-    "menurow.settings.page": (481, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.note": (382, 37),  # menu title in the 32 px top row (D257); D357: measured, Find inserted left of Insert
+    "menurow.note.history": (427, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.pin_version": (427, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.settings": (508, 37),  # menu title in the 32 px top row (D257)
+    "menurow.settings.page": (553, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menu.edit": (101, 37),  # menu title in the 32 px top row (D257)
-    "menu.insert": (152, 37),  # MENU-3: the Insert title, between Edit and View
-    "menurow.insert.block": (197, 70),  # Insert's own row, above the group parents
-    "menurow.insert.history": (197, 105),  # first group parent, after the separator
-    "menurow.insert.text": (197, 131),  # 26 px rows, 9 px per separator
-    "menurow.insert.headings": (197, 157),  # 26 px rows
-    "menurow.insert.lists": (197, 183),  # 26 px rows
-    "menurow.insert.blocks": (197, 209),  # 26 px rows
-    "menurow.insert.table": (197, 235),  # 26 px rows
-    "menurow.insert.history.undo": (440, 109),  # a submenu hangs beside its parent row
-    "menurow.insert.text.bold": (440, 135),  # a submenu hangs beside its parent row
-    "menurow.insert.headings.paragraph": (440, 161),  # a submenu hangs beside its parent row
-    "menurow.insert.lists.bullet": (440, 187),  # a submenu hangs beside its parent row
-    "menurow.insert.blocks.fence": (440, 213),  # a submenu hangs beside its parent row
-    "menurow.insert.table.row_above": (440, 239),  # a submenu hangs beside its parent row
+    "menu.find": (154, 37),  # D357: the Find title, between Edit and Insert (measured from reference-main)
+    "menurow.find.note": (199, 70),  # Find's own row, 26 px rows; +45 from the title like every menu (D357)
+    "menurow.find.next": (199, 96),  # 26 px rows
+    "menurow.find.previous": (199, 122),  # 26 px rows, separator below (+9)
+    "menurow.find.case": (199, 157),  # first option row, after the separator (+35 from previous)
+    "menurow.find.whole_word": (199, 183),  # 26 px rows
+    "menurow.find.regex": (199, 209),  # 26 px rows
+    "menurow.find.wrap": (199, 235),  # 26 px rows
+    # D357: the find bar's buttons, measured from find-matches.png (bar centre y 160).
+    "findbox.previous": (628, 160),
+    "findbox.next": (695, 160),
+    "findbox.case": (747, 160),
+    "findbox.whole_word": (821, 160),
+    "findbox.regex": (898, 160),
+    "findbox.wrap": (957, 160),
+    "findbox.close": (1002, 160),
+    "menu.insert": (212, 37),  # MENU-3: the Insert title, between Find and View
+    "menurow.insert.block": (257, 70),  # Insert's own row, above the group parents
+    "menurow.insert.history": (257, 105),  # first group parent, after the separator
+    "menurow.insert.text": (257, 131),  # 26 px rows, 9 px per separator
+    "menurow.insert.headings": (257, 157),  # 26 px rows
+    "menurow.insert.lists": (257, 183),  # 26 px rows
+    "menurow.insert.blocks": (257, 209),  # 26 px rows
+    "menurow.insert.table": (257, 235),  # 26 px rows
+    "menurow.insert.history.undo": (500, 109),  # a submenu hangs beside its parent row; D357: +60, the Insert dropdown moved right with Find inserted
+    "menurow.insert.text.bold": (500, 135),  # a submenu hangs beside its parent row
+    "menurow.insert.headings.paragraph": (500, 161),  # a submenu hangs beside its parent row
+    "menurow.insert.lists.bullet": (500, 187),  # a submenu hangs beside its parent row
+    "menurow.insert.blocks.fence": (500, 213),  # a submenu hangs beside its parent row
+    "menurow.insert.table.row_above": (500, 239),  # a submenu hangs beside its parent row
     "menurow.edit.formatting": (146, 122),  # menu row under its title (offset 24), 26 px rows; D273 left three rows
     "tb.undo": (21, 84),  # D256 toolbar under the 32 px top row
     "tb.redo": (49, 84),  # D256 toolbar under the 32 px top row
@@ -685,19 +701,20 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # 2026-12-10: the two save toggles sit left of Save in the same right-hand group, which is
     # anchored on the window's right edge, so Save and the vault name keep their points above.
     # Both points were confirmed by the `save-button` run: each click logged its toggle.
-    "row.autosave": (914, 37),  # Autosave toggle, left of Instant save
-    "row.instant_save": (1005, 37),  # Instant save toggle, between Autosave and Save
+    "row.autosave": (929, 37),  # Autosave toggle, left of Instant save; D357: in both layouts' overlap (batch box 828-943, direct 915-1030, from the ON borders in 00-before.png)
+    "row.instant_save": (1045, 37),  # Instant save toggle, between Autosave and Save; D357: batch/direct overlap (952-1053 / 1038-1141)
     "row.vault_name": (1192, 37),  # the vault-name button in the top row (D257)
-    "menurow.settings.appearance": (481, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.settings.appearance": (553, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.scrim": (640, 650),  # D258: the dimming scrim below the overlay panel
     "menu.file": (49, 37),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (94, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.view": (219, 37),  # menu title in the 32 px top row (D257)
-    "menurow.view.bases": (264, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.properties": (370, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.monthly": (370, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.view": (271, 37),  # menu title in the 32 px top row (D257)
+    "menurow.view.bases": (316, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.properties": (427, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.monthly": (427, 235),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.save": (94, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.file.close_tab": (94, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.file.test_vault": (94, 174),  # File's last row (Open/Close test vault toggle), same 26 px step
     "side.outline.row": (1096, 195),  # under the 28 px sidebar tab row (D260)
     "menurow.context.copy_link": (960, 316),  # under the 28 px sidebar tab row (D260)
     "menurow.context.reveal": (960, 368),  # under the 28 px sidebar tab row (D260)
@@ -714,11 +731,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.trash": (960, 531),  # under the 28 px sidebar tab row (D260)
     "menurow.edit.search": (146, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "ovl.refocus": (600, 230),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
-    "menurow.view.split_down": (264, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.templates": (370, 148),
-    "menurow.note.today": (370, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menu.vault": (378, 37),  # menu title in the 32 px top row (D257)
-    "menurow.vault.close": (423, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.split_down": (316, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.templates": (427, 148),
+    "menurow.note.today": (427, 183),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menu.vault": (437, 37),  # menu title in the 32 px top row (D257)
+    "menurow.vault.close": (482, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
     # picker-choose and vault-recent-menu captures.
     "picker.open": (458, 215),  # Open folder as vault...
@@ -734,58 +751,58 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "settings.vault.reveal": (649, 205),
     "settings.vault.remove_recent": (836, 205),
     "settings.vault.reveal_log": (1020, 238),
-    "menurow.vault.recent0": (423, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.vault.switch": (423, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.recent0": (482, 173),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.switch": (482, 208),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.edit.rename": (146, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.backlinks": (264, 261),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tags": (264, 287),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.tasks": (264, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.canvas": (264, 174),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.mermaid": (264, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.excalidraw": (264, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.view.drawio": (264, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash_move": (370, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash": (370, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.weekly": (370, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.backlinks": (316, 261),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tags": (316, 287),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.tasks": (316, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas": (316, 174),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.mermaid": (316, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.excalidraw": (316, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.drawio": (316, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash_move": (427, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (427, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.weekly": (427, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
-    "menurow.view.pdf": (264, 70),  # the PDF parent row opens its submenu beside itself
+    "menurow.view.pdf": (316, 70),  # the PDF parent row opens its submenu beside itself
     # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
     # moved down by one 26 px row.
-    "menurow.view.pdf.open": (440, 74),  # the filtered in-vault picker
-    "menurow.view.pdf.find": (440, 100),  # 26 px rows
-    "menurow.view.pdf.page_next": (440, 152),  # 26 px rows
-    "menurow.view.pdf.zoom_in": (440, 178),  # 26 px rows
-    "menurow.view.pdf.close": (440, 386),  # 26 px rows
-    "menurow.view.mermaid_open": (440, 100),  # the Mermaid submenu's first leaf
+    "menurow.view.pdf.open": (495, 74),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
+    "menurow.view.pdf.find": (495, 100),  # 26 px rows
+    "menurow.view.pdf.page_next": (495, 152),  # 26 px rows
+    "menurow.view.pdf.zoom_in": (495, 178),  # 26 px rows
+    "menurow.view.pdf.close": (495, 386),  # 26 px rows
+    "menurow.view.mermaid_open": (495, 100),  # the Mermaid submenu's first leaf
     # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row moved down one row.
-    "menurow.view.excalidraw_pick": (440, 126),  # "Open Excalidraw drawing…"
-    "menurow.view.excalidraw_editor": (440, 152),  # the "new drawing" row
-    "menurow.view.drawio_pick": (440, 152),  # "Open Draw.io drawing…"
-    "menurow.view.drawio_editor": (440, 178),  # the "new drawing" row
+    "menurow.view.excalidraw_pick": (495, 126),  # "Open Excalidraw drawing…"
+    "menurow.view.excalidraw_editor": (495, 152),  # the "new drawing" row
+    "menurow.view.drawio_pick": (495, 152),  # "Open Draw.io drawing…"
+    "menurow.view.drawio_editor": (495, 178),  # the "new drawing" row
     # MENU-2 item 7: the Graph menu has its own title and its rows hang under it, not beside View.
     # Its title is the old Note title's slot (+55 px for the "Graph" title); the rows are title + 45,
     # the first at y 70, one 26 px row each, with a separator after the filter toggles.
-    "menu.graph": (270, 37),  # menu title between View and Note
-    "menurow.graph": (315, 70),  # menu.graph, the first row: opens or closes the graph tab
-    "menurow.graph_local": (315, 96),  # 26 px rows
-    "menurow.graph_whole_vault": (315, 122),  # 26 px rows
-    "menurow.graph_filters": (315, 148),  # 26 px rows
-    "menurow.graph_filter_name": (315, 174),  # 26 px rows
-    "menurow.graph_filter_tag": (315, 200),  # 26 px rows
-    "menurow.view.canvas_open": (440, 178),  # the Canvas submenu's first leaf
-    "menurow.view.canvas_add": (440, 204),  # 26 px rows
+    "menu.graph": (326, 37),  # menu title between View and Note
+    "menurow.graph": (371, 70),  # menu.graph, the first row: opens or closes the graph tab
+    "menurow.graph_local": (371, 96),  # 26 px rows
+    "menurow.graph_whole_vault": (371, 122),  # 26 px rows
+    "menurow.graph_filters": (371, 148),  # 26 px rows
+    "menurow.graph_filter_name": (371, 174),  # 26 px rows
+    "menurow.graph_filter_tag": (371, 200),  # 26 px rows
+    "menurow.view.canvas_open": (495, 178),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_add": (495, 204),  # 26 px rows
     # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
     # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. TODO-MEASURE: derived
     # from the proven 26 px pitch above; measure from fn-canvas-add-file.png before trusting.
-    "menurow.view.canvas_add_file": (440, 230),  # 26 px rows
-    "menurow.view.canvas_link": (440, 256),  # 26 px rows (was 230 before C4)
-    "menurow.view.canvas_delete": (440, 282),  # 26 px rows (was 256 before C4)
-    "menurow.view.canvas_zoom_in": (440, 308),  # 26 px rows
-    "menurow.view.canvas_zoom_out": (440, 334),  # 26 px rows
-    "menurow.view.canvas_zoom_fit": (440, 360),  # 26 px rows
-    "menurow.view.split_right": (264, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.canvas_add_file": (495, 230),  # 26 px rows
+    "menurow.view.canvas_link": (495, 256),  # 26 px rows (was 230 before C4)
+    "menurow.view.canvas_delete": (495, 282),  # 26 px rows (was 256 before C4)
+    "menurow.view.canvas_zoom_in": (495, 308),  # 26 px rows
+    "menurow.view.canvas_zoom_out": (495, 334),  # 26 px rows
+    "menurow.view.canvas_zoom_fit": (495, 360),  # 26 px rows
+    "menurow.view.split_right": (316, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
@@ -881,10 +898,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.find.next": (979, 236),  # PDF find Next
     "pdf.highlight.remove": (878, 392),  # Remove highlight in the PDF side column
     "pdf.close": (980, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
-    "menurow.vault.open": (423, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.open": (482, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
-    "menurow.vault.new": (423, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.vault.new": (482, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (466, 220),  # the Appearance page (SET-6)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
@@ -1008,7 +1025,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.drawio.export.png": (550, 105),  # draw.io Export PNG
     "editor.query.row": (325, 519),  # editor, note view (content starts 42 px higher, D257)
     "editor.query.task": (301, 300),  # editor, note view (content starts 42 px higher, D257)
-    "menurow.view.close_split": (264, 374),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.view.close_split": (316, 374),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "graph.filter.name": (373, 157),  # Filter by name box under the header
     "tab.split_divider.from": (643, 400),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (743, 400),  # 100 px to the right
@@ -1045,18 +1062,18 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
     # in the trailing comments; the tuples stay unchanged until measured.
     "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
-    "menurow.view.canvas_add_group": (440, 412),  # Canvas submenu last leaf (C6 groups, D334)
+    "menurow.view.canvas_add_group": (495, 412),  # Canvas submenu last leaf (C6 groups, D334)
     "canvas.group_centre": (640, 411),  # centre of the created group at the fitted view (D334)
-    "menurow.view.canvas_group_background": (440, 438),  # after Add group (412), +26 (D335)
-    "menurow.view.canvas_group_background_clear": (440, 464),  # last leaf, +26 (D335)
-    "menurow.view.canvas_link_card": (440, 490),  # after Clear group background (464), +26 (D337)
-    "menurow.view.canvas_node_colour": (440, 516),  # after Add link card (490), +26 (D338)
-    "menurow.view.canvas_bring_to_front": (440, 542),  # +26 (D338)
-    "menurow.view.canvas_send_to_back": (440, 568),  # +26 (D338)
-    "menurow.view.canvas_export_png": (440, 594),  # after Send to back (568), +26 (D339)
-    "menurow.view.canvas_group_background_cover": (440, 620),  # after Export PNG (594), +26 (D344)
-    "menurow.view.canvas_group_background_ratio": (440, 646),  # +26 (D344)
-    "menurow.view.canvas_group_background_repeat": (440, 672),  # last leaf, +26 (D344)
+    "menurow.view.canvas_group_background": (495, 438),  # after Add group (412), +26 (D335)
+    "menurow.view.canvas_group_background_clear": (495, 464),  # last leaf, +26 (D335)
+    "menurow.view.canvas_link_card": (495, 490),  # after Clear group background (464), +26 (D337)
+    "menurow.view.canvas_node_colour": (495, 516),  # after Add link card (490), +26 (D338)
+    "menurow.view.canvas_bring_to_front": (495, 542),  # +26 (D338)
+    "menurow.view.canvas_send_to_back": (495, 568),  # +26 (D338)
+    "menurow.view.canvas_export_png": (495, 594),  # after Send to back (568), +26 (D339)
+    "menurow.view.canvas_group_background_cover": (495, 620),  # after Export PNG (594), +26 (D344)
+    "menurow.view.canvas_group_background_ratio": (495, 646),  # +26 (D344)
+    "menurow.view.canvas_group_background_repeat": (495, 672),  # last leaf, +26 (D344)
     # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
     # (surface origin (262,129), pan (58,77.5), scale 1), proven by the direct canvas-colours
     # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
@@ -1176,7 +1193,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.drag_welcome": (70, 455),  # Welcome.md tree row after two creations, measured
     "canvas.drop_create": (600, 400),  # TODO-MEASURE: board drop, picker-card overlap allowed
     "canvas.file_card_centre": (675, 435),  # TODO-MEASURE: dragged card's centre (double-click)
-    "menurow.vault.switch.after_two": (413, 237),  # Switch vault… below two recent rows (D262)
+    "menurow.vault.switch.after_two": (520, 237),  # Switch vault… below two recent rows (D262); x re-measured (D357): Find's title moved Vault's dropdown to x 411-789, so the old 413 landed in its padding and never clicked
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.tags": (1088, 116),  # sidebar tab row, note view (D260)
@@ -1304,6 +1321,15 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.file=menu-file",
         "click:@menurow.file.new_tab=file-new-tab",
         "wait:1=new-tab",
+        # D357: File's test-vault row opens the fixture copy, then reads Close test vault
+        # and closes back to the picker — both directions in one run, at the row's end so
+        # switching vaults cannot disturb the rows above.
+        "click:@menu.file=menu-file-test-vault",
+        "click:@menurow.file.test_vault=file-test-vault",
+        "wait:1=test-vault-opened",
+        "click:@menu.file=menu-file-test-vault-again",
+        "click:@menurow.file.test_vault=file-close-test-vault",
+        "wait:1=test-vault-closed",
     ],
     # GUI audit: more File/View/Note dropdown rows. The Vault rows (vault-portal) and Rename
     # (menu-edit-rest) have their own scenarios.
@@ -1918,6 +1944,71 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=autosave-set",
         "click:@row.save=save-clicked",
         "wait:1=saved",
+    ],
+    # D357: in-note Find — the Find menu right of Edit opens the bar, typing searches, keys and
+    # menu rows step, the option rows toggle (case, whole word, regex, wrap), Escape closes,
+    # and ctrl-f reopens. The bar's own buttons are clicked at the end of the same run.
+    "note-find": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@menu.find=find-menu-open",
+        "click:@menurow.find.note=find-note-row",
+        "wait:1=find-bar",
+        "type:Welcome=find-typed",
+        "wait:1=find-matches",
+        "key:ctrl+g=find-next-key",
+        "wait:1=find-stepped",
+        "key:ctrl+shift+g=find-previous-key",
+        "wait:1=find-back",
+        # Escape reaches the box while it still holds focus (the menu clicks below move focus).
+        "key:Escape=find-escape-close",
+        "wait:1=find-gone",
+        "key:ctrl+f=find-reopen-key",
+        "wait:1=find-reopened",
+        "click:@menu.find=find-menu-next-title",
+        "click:@menurow.find.next=find-next-row",
+        "wait:1=find-next-row-done",
+        "click:@menu.find=find-menu-prev-title",
+        "click:@menurow.find.previous=find-previous-row",
+        "wait:1=find-prev-row-done",
+        "click:@menu.find=find-menu-case-title",
+        "click:@menurow.find.case=find-case-row",
+        "wait:1=find-case-set",
+        "click:@menu.find=find-menu-word-title",
+        "click:@menurow.find.whole_word=find-whole-word-row",
+        "wait:1=find-word-set",
+        "click:@menu.find=find-menu-regex-title",
+        "click:@menurow.find.regex=find-regex-row",
+        "wait:1=find-regex-set",
+        "click:@menu.find=find-menu-wrap-title",
+        "click:@menurow.find.wrap=find-wrap-row",
+        "wait:1=find-wrap-set",
+        "click:@findbox.next=find-next-button",
+        "wait:1=find-next-button-done",
+        "click:@findbox.previous=find-previous-button",
+        "wait:1=find-previous-button-done",
+        "click:@findbox.case=find-case-chip",
+        "wait:1=find-case-chip-done",
+        "click:@findbox.whole_word=find-whole-word-chip",
+        "wait:1=find-whole-word-chip-done",
+        "click:@findbox.regex=find-regex-chip",
+        "wait:1=find-regex-chip-done",
+        "click:@findbox.wrap=find-wrap-chip",
+        "wait:1=find-wrap-chip-done",
+        "click:@findbox.close=find-close-button",
+        "wait:1=find-closed-final",
+    ],
+    # D357: mouseover menus — a submenu opened by hover/click closes on its own two seconds
+    # after the pointer leaves it (the menu itself stays while the pointer is on the bar), and
+    # the whole menu closes two seconds after the pointer leaves everything.
+    "menu-hover": [
+        "click:@menu.insert=insert-menu-open",
+        "click:@menurow.insert.history=history-parent",
+        "wait:1=submenu-shown",
+        "move:@row.autosave=pointer-to-bar",
+        "wait:3=submenu-gone",
+        "move:@editor.body=pointer-to-editor",
+        "wait:3=menu-gone",
     ],
     # D266: the one scenario the harness hands the repository's own `test-vault`, not a copy of it.
     # The app must open a copy and the save must land there; the Rust test asserts the committed

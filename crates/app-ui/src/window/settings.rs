@@ -136,8 +136,7 @@ impl RootView {
         self.settings_page = page;
         // Modal: no menu, overlay or context menu may paint above the card.
         self.overlay = None;
-        self.open_menu = None;
-        self.open_submenu = None;
+        self.close_menu();
         self.context_menu = None;
         self.pdf_tool_menu = None;
         self.focus.focus(window, cx);

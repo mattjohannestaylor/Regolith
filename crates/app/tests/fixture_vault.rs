@@ -168,3 +168,37 @@ fn req_vault_10_a_note_argument_follows_the_copy() {
         "a note outside the vault is left for the caller's own check"
     );
 }
+
+#[test]
+fn req_vault_12_the_fixture_vault_and_its_copy_are_recognised_for_the_default_exclusion() {
+    // D357: a no-argument launch must never reopen the fixture vault by default, so the default
+    // selection recognises both the committed vault and its copies — and nothing else.
+    let (repo, root) = source_tree("fixture-default");
+    let base = TempDir::new("fixture-default-base").expect("temp dir");
+    let copy = fixture::open_path(&root, base.path()).expect("a copy");
+
+    assert!(fixture::is_fixture_vault(&root), "the committed vault");
+    assert!(
+        fixture::is_fixture_copy_at(&copy, base.path()),
+        "its copy under the copies base"
+    );
+    assert!(
+        !fixture::is_fixture_copy_at(&copy, repo.path()),
+        "the same folder under any other parent is not a copy"
+    );
+
+    // An ordinary vault is never the fixture vault, even when it shares the name and marker.
+    let other = TempDir::new("fixture-default-other").expect("temp dir");
+    other
+        .write("test-vault/README.md", b"# Regolith test vault\n")
+        .expect("marker");
+    let other_root = other.path().join("test-vault");
+    assert!(
+        !fixture::is_fixture_vault(&other_root),
+        "a user's own test-vault folder stays an ordinary vault"
+    );
+    assert!(
+        !fixture::is_fixture_copy_at(&other_root, base.path()),
+        "and it is not a copy either"
+    );
+}

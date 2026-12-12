@@ -479,6 +479,19 @@ pub fn autosave_ms() -> u64 {
     }
 }
 
+/// The autosave interval as the top-row toggle shows it, in the largest whole unit (D357):
+/// `500 ms` below a second, `2 s`/`15 s` in whole seconds, `1 min` at a whole minute. A value
+/// that is not whole in any larger unit keeps milliseconds rather than rounding.
+pub fn autosave_interval_label(ms: u64) -> String {
+    if ms != 0 && ms.is_multiple_of(60_000) {
+        format!("{} min", ms / 60_000)
+    } else if ms >= 1000 && ms.is_multiple_of(1000) {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
 /// Writes the autosave delay, preserving every other setting (item 28).
 pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     let ms = ms.clamp(250, 60_000);
@@ -1094,6 +1107,20 @@ mod tests {
         // A hand-edited file with both on reads as instant save only: the two are exclusive.
         let both = save_mode_in("[editor]\nautosave = true\ninstant_save = true\n");
         assert!(!both.autosave && both.instant, "{both:?}");
+    }
+
+    #[test]
+    fn the_autosave_interval_label_uses_the_largest_whole_unit() {
+        // D357: the toggle shows its interval in brackets, whole units only.
+        assert_eq!(autosave_interval_label(250), "250 ms");
+        assert_eq!(autosave_interval_label(500), "500 ms");
+        assert_eq!(autosave_interval_label(2000), "2 s");
+        assert_eq!(autosave_interval_label(5000), "5 s");
+        assert_eq!(autosave_interval_label(15_000), "15 s");
+        assert_eq!(autosave_interval_label(60_000), "1 min");
+        assert_eq!(autosave_interval_label(120_000), "2 min");
+        // Not whole in any larger unit: milliseconds, never rounded.
+        assert_eq!(autosave_interval_label(2500), "2500 ms");
     }
 
     #[test]

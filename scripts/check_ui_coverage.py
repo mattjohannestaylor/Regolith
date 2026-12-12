@@ -9,7 +9,7 @@ Checks, from the sources only:
 3. Every scenario name is referenced outside the Rust scenario list, i.e. some test asserts its
    screenshots or app-log markers. The Rust test file is the only assertion side; a scenario that no
    test reads would run without anyone checking it.
-4. Every row of the eight top-level menus (including the diagram and graph rows) is mouse-clicked
+4. Every row of the nine top-level menus (including the diagram and graph rows) is mouse-clicked
    by a named scenario, or listed with a reason in `inventory_buttons.MENU_NOT_RUN` (currently
    empty). The 55 formatting buttons are fully clicked too (delegated to `inventory_buttons.py`).
 5. Every clickable control in `window.rs` (buttons, tabs, rows, toolbar entries) is mouse-clicked by

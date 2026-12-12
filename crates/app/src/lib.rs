@@ -57,6 +57,11 @@ pub struct LaunchArgs {
     pub new_window: bool,
     /// `--log-dir DIR`: where this run's log goes when the binary asks.
     pub log_dir: Option<PathBuf>,
+    /// `--test-vault` (D357): the hidden developer option. It names the repository's fixture
+    /// vault beside the current folder, exactly as passing that folder positionally does, but it
+    /// is deliberately absent from the usage line. A no-argument launch never opens the fixture
+    /// vault by default; this flag (or the positional) is the explicit ask.
+    pub test_vault: bool,
 }
 
 /// Parse the launcher's arguments, rejecting what it does not know (audit D4):
@@ -72,6 +77,7 @@ pub fn parse_launch_args(args: &[String]) -> Result<LaunchArgs, String> {
         match arg.as_str() {
             "--dark" => parsed.dark = true,
             "--new-window" => parsed.new_window = true,
+            "--test-vault" => parsed.test_vault = true,
             "--log-dir" => {
                 let value = rest.next().ok_or("--log-dir needs a path")?;
                 parsed.log_dir = Some(PathBuf::from(value));
@@ -79,6 +85,11 @@ pub fn parse_launch_args(args: &[String]) -> Result<LaunchArgs, String> {
             other if !other.starts_with("--") => parsed.positionals.push(PathBuf::from(other)),
             other => return Err(format!("unknown option {other}")),
         }
+    }
+    // The hidden flag names its own folder; combining it with a positional would ask for two
+    // vaults at once, so it is an error rather than a silent choice (D357).
+    if parsed.test_vault && !parsed.positionals.is_empty() {
+        return Err("--test-vault cannot be combined with a folder or file argument".to_string());
     }
     Ok(parsed)
 }

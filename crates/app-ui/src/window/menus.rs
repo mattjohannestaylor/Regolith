@@ -7,6 +7,17 @@ use super::*;
 
 use regolith_markdown_diagram_view::canvas::BackgroundStyle;
 
+/// How long the pointer may be off a menu (or its submenu) before the tick closes it (D357).
+const MENU_HOVER_CLOSE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One part of the menu area whose hover state the D357 deadlines read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuHoverZone {
+    Bar,
+    Dropdown,
+    Submenu,
+}
+
 /// One generated Insert row (MENU-3): the toolbar button's own id and a handler that runs it through
 /// the window's one format path, so a menu row and its button cannot drift (D244).
 macro_rules! insert_row {
@@ -266,7 +277,7 @@ static INSERT_TABLE: &[MenuRow] = insert_rows!(
 impl RootView {
     /// The single definition of every top-level menu. Both the bar and its dropdown use this, so they cannot
     /// drift apart (A2). Every entry calls the same window method as the key binding and palette command.
-    pub(super) fn menu_definitions() -> [MenuDef; 8] {
+    pub(super) fn menu_definitions() -> [MenuDef; 9] {
         [
             (
                 MenuId::File,
@@ -276,6 +287,10 @@ impl RootView {
                     ("menu.save", |t, _, c| t.save(c)),
                     ("menu.print", |t, w, c| t.print_note(w, c)),
                     ("menu.close_tab", |t, w, c| t.close_active_tab(w, c)),
+                    // The visible developer button for the fixture vault (owner, D357): its
+                    // label switches to Close test vault while this window shows the fixture
+                    // or its copy (see the dropdown's label choice and `open_test_vault`).
+                    ("menu.open_test_vault", |t, w, c| t.open_test_vault(w, c)),
                 ],
             ),
             (
@@ -289,6 +304,31 @@ impl RootView {
                     ("menu.formatting", |t, _, c| {
                         t.formatting_open = !t.formatting_open;
                         c.notify();
+                    }),
+                ],
+            ),
+            // D357: Find sits directly right of Edit (owner order). The four option rows are
+            // toggles, checked from the same RootView fields the find bar's chips write.
+            (
+                MenuId::Find,
+                "menu.find",
+                &[
+                    ("menu.find_note", |t, w, c| t.toggle_note_find(w, c)),
+                    ("menu.find_next", |t, w, c| t.step_note_find(true, w, c)),
+                    ("menu.find_previous", |t, w, c| {
+                        t.step_note_find(false, w, c)
+                    }),
+                    ("menu.find_case", |t, _, c| {
+                        t.toggle_note_find_option(NoteFindOption::Case, c)
+                    }),
+                    ("menu.find_whole_word", |t, _, c| {
+                        t.toggle_note_find_option(NoteFindOption::WholeWord, c)
+                    }),
+                    ("menu.find_regex", |t, _, c| {
+                        t.toggle_note_find_option(NoteFindOption::Regex, c)
+                    }),
+                    ("menu.find_wrap", |t, _, c| {
+                        t.toggle_note_find_option(NoteFindOption::Wrap, c)
                     }),
                 ],
             ),
@@ -490,10 +530,156 @@ impl RootView {
     }
 
     /// Open or close a submenu under its parent row. Opening one closes the other; choosing a leaf
-    /// closes the whole menu.
+    /// closes the whole menu. D357: the hover opens a parent before its press lands (the pointer
+    /// crosses the row first), so a first click on a hover-opened parent confirms it instead of
+    /// toggling it shut; a plain second click still closes it. The pointer is over the row either
+    /// way, which the hover flags record.
     pub(super) fn toggle_submenu(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        self.open_submenu = (self.open_submenu != Some(id)).then_some(id);
+        // The confirmation only counts while that submenu is the open one (D357 review): a flag
+        // left over from an earlier open must not eat this press.
+        if self.open_submenu == Some(id) && self.submenu_parent_hover_open == Some(id) {
+            self.submenu_parent_hover_open = None;
+            self.submenu_close_deadline = None;
+            cx.notify();
+            return;
+        }
+        if self.open_submenu == Some(id) {
+            self.open_submenu = None;
+            self.hovered_submenu_parent = None;
+        } else {
+            self.open_submenu = Some(id);
+            self.hovered_submenu_parent = Some(id);
+            self.submenu_parent_hover_open = None;
+        }
+        self.refresh_menu_hover_deadlines();
         cx.notify();
+    }
+
+    /// Forget the hover-out deadlines and one-press confirmations (D357), e.g. when a leaf choice
+    /// closes the menu by another path. The hovered flags stay: they describe the pointer, not
+    /// the menu.
+    fn clear_menu_hover_deadlines(&mut self) {
+        self.menu_close_deadline = None;
+        self.submenu_close_deadline = None;
+        self.menu_title_hover_switch = None;
+        self.submenu_parent_hover_open = None;
+    }
+
+    /// Close the menu and its submenu, forgetting every hover deadline and one-press
+    /// confirmation (D357): every path that dismisses the menu goes through here, so a stale
+    /// confirmation flag can never eat the next real click on a title or a parent row.
+    pub(super) fn close_menu(&mut self) {
+        self.open_menu = None;
+        self.open_submenu = None;
+        self.hovered_submenu_parent = None;
+        self.clear_menu_hover_deadlines();
+    }
+
+    /// Record the pointer entering or leaving one part of the menu area, and re-arm the
+    /// deadlines (D357): any part occupied clears its deadline; none occupied arms it.
+    fn menu_hover(&mut self, zone: MenuHoverZone, inside: bool) {
+        match zone {
+            MenuHoverZone::Bar => self.menu_bar_hovered = inside,
+            MenuHoverZone::Dropdown => self.menu_dropdown_hovered = inside,
+            MenuHoverZone::Submenu => self.menu_submenu_hovered = inside,
+        }
+        self.refresh_menu_hover_deadlines();
+    }
+
+    /// Record the pointer over a menu title (D357): with a menu already open, hovering another
+    /// title switches to it, as everywhere; the press that follows confirms (see the title click
+    /// handler in `menu_bar`). A title never opens a menu on hover alone.
+    fn menu_title_hovered(&mut self, id: MenuId, inside: bool, cx: &mut Context<Self>) {
+        if inside && self.open_menu.is_some() && self.open_menu != Some(id) {
+            self.open_menu = Some(id);
+            self.open_submenu = None;
+            self.hovered_submenu_parent = None;
+            self.menu_title_hover_switch = Some(id);
+            // The old menu's parent confirmation belongs to the old menu (D357 review).
+            self.submenu_parent_hover_open = None;
+            self.submenu_close_deadline = None;
+            cx.notify();
+        }
+        if inside {
+            self.menu_bar_hovered = true;
+            self.menu_close_deadline = None;
+        } else if self.menu_title_hover_switch == Some(id) {
+            // Leaving the title the hover switched to spends its confirmation (D357 review):
+            // coming back and clicking the title then closes the menu, as a click should.
+            self.menu_title_hover_switch = None;
+        }
+    }
+
+    /// Record the pointer over a submenu parent row (D357). Entering opens that submenu — the
+    /// mouseover behaviour every application has — and the click that follows confirms it (see
+    /// `toggle_submenu`).
+    fn submenu_parent_hovered(&mut self, id: &'static str, inside: bool, cx: &mut Context<Self>) {
+        if inside {
+            self.hovered_submenu_parent = Some(id);
+            if self.open_menu.is_some() && self.open_submenu != Some(id) {
+                self.open_submenu = Some(id);
+                self.submenu_parent_hover_open = Some(id);
+                cx.notify();
+            }
+        } else {
+            if self.hovered_submenu_parent == Some(id) {
+                self.hovered_submenu_parent = None;
+            }
+            // Leaving the row spends its one-press confirmation (D357 review).
+            if self.submenu_parent_hover_open == Some(id) {
+                self.submenu_parent_hover_open = None;
+            }
+        }
+        self.refresh_menu_hover_deadlines();
+    }
+
+    fn refresh_menu_hover_deadlines(&mut self) {
+        let now = Instant::now();
+        if self.menu_bar_hovered || self.menu_dropdown_hovered || self.menu_submenu_hovered {
+            self.menu_close_deadline = None;
+        } else if self.open_menu.is_some() && self.menu_close_deadline.is_none() {
+            self.menu_close_deadline = Some(now + MENU_HOVER_CLOSE_AFTER);
+        }
+        if self.menu_submenu_hovered || self.hovered_submenu_parent.is_some() {
+            self.submenu_close_deadline = None;
+        } else if self.open_submenu.is_some() && self.submenu_close_deadline.is_none() {
+            self.submenu_close_deadline = Some(now + MENU_HOVER_CLOSE_AFTER);
+        }
+    }
+
+    /// Expire the hover-out deadlines (D357); called from the 50 ms tick. A submenu whose
+    /// pointer has been gone two seconds closes alone; the whole menu goes with it when the
+    /// pointer is outside the bar, the dropdown and the submenu alike.
+    pub(super) fn tick_menu_hover_deadlines(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let mut changed = false;
+        if self.open_submenu.is_some()
+            && !self.menu_submenu_hovered
+            && self.hovered_submenu_parent.is_none()
+            && let Some(deadline) = self.submenu_close_deadline
+            && now >= deadline
+        {
+            self.open_submenu = None;
+            self.submenu_close_deadline = None;
+            self.submenu_parent_hover_open = None;
+            self.log
+                .event("menu", "submenu closed after the pointer left it");
+            changed = true;
+        }
+        let any_inside =
+            self.menu_bar_hovered || self.menu_dropdown_hovered || self.menu_submenu_hovered;
+        if self.open_menu.is_some()
+            && !any_inside
+            && let Some(deadline) = self.menu_close_deadline
+            && now >= deadline
+        {
+            self.close_menu();
+            self.log.event("menu", "closed after the pointer left it");
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     /// The rows a separator follows (MENU-1, plan §4.6). Separators are not rows: they have no id,
@@ -502,6 +688,7 @@ impl RootView {
         matches!(
             row,
             "menu.insert_block"
+                | "menu.find_previous"
                 | "menu.canvas_menu"
                 | "menu.graph_filter_tag"
                 | "menu.bases"
@@ -510,6 +697,19 @@ impl RootView {
                 | "menu.templates"
                 | "menu.monthly_note"
         )
+    }
+
+    /// Whether a menu row is a toggle with a check slot (D357), and its current state: `None` for
+    /// ordinary rows. The Find menu's four options read the same RootView fields the find bar's
+    /// chips write, so menu and bar cannot disagree.
+    fn menu_row_check(&self, id: &str) -> Option<bool> {
+        match id {
+            "menu.find_case" => Some(self.note_find_case),
+            "menu.find_whole_word" => Some(self.note_find_whole_word),
+            "menu.find_regex" => Some(self.note_find_regex),
+            "menu.find_wrap" => Some(self.note_find_wrap),
+            _ => None,
+        }
     }
 
     /// The action behind a menu row id, from the one table the menu bar and the command registry
@@ -555,6 +755,15 @@ impl RootView {
             }
             // MENU-2 items 4 and 7 (D287): every graph row except the two that open or focus the
             // graph tab needs that tab open. `menu.graph` and `menu.graph_local` stay unguarded.
+            // D357: in-note find acts on a note surface (vault note or loose file; the reason
+            // below admits both, as Print admits two surfaces).
+            "menu.find_note"
+            | "menu.find_next"
+            | "menu.find_previous"
+            | "menu.find_case"
+            | "menu.find_whole_word"
+            | "menu.find_regex"
+            | "menu.find_wrap" => Some(TabView::Note),
             "menu.graph_whole_vault"
             | "menu.graph_filters"
             | "menu.graph_filter_name"
@@ -596,11 +805,18 @@ impl RootView {
             return (!matches!(view, TabView::Note | TabView::Pdf))
                 .then_some("menu.reason.no_printable");
         }
+        // D357: in-note find belongs to the two note surfaces (a vault note and a loose file).
+        if Self::menu_leaf_surface(id) == Some(TabView::Note)
+            && matches!(view, TabView::Note | TabView::Loose)
+        {
+            return None;
+        }
         let kind = Self::menu_leaf_surface(id)?;
         if view == kind {
             return None;
         }
         Some(match kind {
+            TabView::Note => "menu.reason.no_note",
             TabView::Pdf => "menu.reason.no_pdf",
             TabView::MermaidEditor => "menu.reason.no_mermaid",
             TabView::Excalidraw => "menu.reason.no_excalidraw",
@@ -643,16 +859,39 @@ impl RootView {
                     ("menu", i),
                     act(move |this, _window, cx| {
                         this.log.event("click", &format!("menu {menu_id:?}"));
-                        this.open_menu = if this.open_menu == Some(menu_id) {
-                            None
+                        // D357: a title the hover just switched to is confirmed by this press,
+                        // not toggled shut; the pointer is on the bar either way. The guard on
+                        // `open_menu` keeps a leftover flag from an earlier open from eating a
+                        // press that should open the menu (D357 review).
+                        if this.open_menu == Some(menu_id)
+                            && this.menu_title_hover_switch == Some(menu_id)
+                        {
+                            this.menu_title_hover_switch = None;
+                            this.menu_bar_hovered = true;
+                            this.menu_close_deadline = None;
+                            cx.notify();
+                            return;
+                        }
+                        if this.open_menu == Some(menu_id) {
+                            this.close_menu();
                         } else {
-                            Some(menu_id)
-                        };
-                        this.open_submenu = None;
+                            this.open_menu = Some(menu_id);
+                            this.open_submenu = None;
+                            this.hovered_submenu_parent = None;
+                            this.clear_menu_hover_deadlines();
+                        }
+                        this.menu_bar_hovered = true;
+                        this.refresh_menu_hover_deadlines();
                         cx.notify();
                     }),
                     cx,
                 )
+                .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                    this.menu_title_hovered(menu_id, *inside, cx);
+                }))
+                // D357 review: keyboard input must not suppress hover here, or parking the
+                // pointer on an open menu and pressing a key would arm the close deadlines.
+                .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                 .role(Role::MenuItem)
                 .aria_label(label.clone())
                 .aria_expanded(open)
@@ -711,6 +950,10 @@ impl RootView {
             .bg(rgb(p.background))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
+            .on_hover(cx.listener(|this, inside: &bool, _, _| {
+                this.menu_hover(MenuHoverZone::Bar, *inside);
+            }))
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .child(
                 div()
                     .text_size(TypeRole::Row.size(&self.metrics))
@@ -726,7 +969,11 @@ impl RootView {
                 // shared by every tab, so each shows its state through the Toggle variant's fill.
                 .child(self.button(
                     "autosave-toggle",
-                    Content::Label(self.msg("action.autosave")),
+                    Content::Label(format!(
+                        "{} [{}]",
+                        self.msg("action.autosave"),
+                        crate::themepref::autosave_interval_label(self.autosave_ms)
+                    )),
                     Variant::Toggle,
                     Size::Sm,
                     ButtonState::on(self.autosave).tip(self.msg("action.autosave_tip")),
@@ -943,7 +1190,11 @@ impl RootView {
             .flex_col()
             .border_1()
             .border_color(rgb(p.border_strong))
-            .bg(rgb(p.surface));
+            .bg(rgb(p.surface))
+            .on_hover(cx.listener(|this, inside: &bool, _, _| {
+                this.menu_hover(MenuHoverZone::Dropdown, *inside);
+            }))
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
         // D251: while the picker shows, only the rows that choose a vault do anything.
         let picker = self.picker_active();
         for (key, (label_id, action)) in items.iter().enumerate() {
@@ -954,7 +1205,11 @@ impl RootView {
             let a = *action;
             // MENU-2 item 6: a row whose surface is not open is greyed and says why.
             let reason = self.menu_leaf_reason(label_id);
-            let disabled = (picker && !matches!(label_id, "menu.open_vault" | "menu.new_vault"))
+            let disabled = (picker
+                && !matches!(
+                    label_id,
+                    "menu.open_vault" | "menu.new_vault" | "menu.open_test_vault"
+                ))
                 || reason.is_some();
             let hint = reason.map(|r| self.msg(r)).or_else(|| {
                 crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key)
@@ -964,9 +1219,16 @@ impl RootView {
             let has_children = Self::submenu_definitions()
                 .iter()
                 .any(|(parent, _)| *parent == label_id);
+            // File's test-vault row is a toggle (D357): while this window shows the fixture
+            // vault or its copy it reads Close test vault, and its handler closes instead.
+            let label = if label_id == "menu.open_test_vault" && self.test_vault_is_open() {
+                self.msg("menu.close_test_vault")
+            } else {
+                self.msg(label_id)
+            };
             let mut row = self.menu_row(
                 format!("menu-item-{index}-{key}"),
-                self.msg(label_id),
+                label,
                 hint,
                 // Destructive rows are the error colour, so a menu is readable at a glance.
                 label_id == "menu.move_to_trash",
@@ -979,15 +1241,45 @@ impl RootView {
                         a(this, window, cx);
                         return;
                     }
-                    this.open_menu = None;
-                    this.open_submenu = None;
+                    this.close_menu();
                     a(this, window, cx);
                 }),
                 cx,
             );
             if has_children {
                 row = row.child(icon_element("chevron-right", p.muted, 12.0));
+                // D357: hovering a parent opens its submenu; the press confirms
+                // (toggle_submenu). A disabled parent (the picker, a missing surface) does not
+                // hover-open a submenu of disabled leaves (D357 review).
+                if !disabled {
+                    row = row
+                        .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                            this.submenu_parent_hovered(label_id, *inside, cx);
+                        }))
+                        .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
+                }
             }
+            // D357: a toggle row carries a check slot, present whether on or off so the option
+            // group's labels stay aligned; the check only when the option is on.
+            let row: AnyElement = match self.menu_row_check(label_id) {
+                Some(checked) => div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(18. * self.metrics.ui_scale))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .when(checked, |slot| {
+                                slot.child(icon_element("check", p.accent, 12.0))
+                            }),
+                    )
+                    .child(row)
+                    .into_any_element(),
+                None => row.into_any_element(),
+            };
             let mut cell = div().relative().child(row);
             if has_children && self.open_submenu == Some(label_id) {
                 cell = cell.child(self.submenu_column(label_id, cx));
@@ -1033,7 +1325,11 @@ impl RootView {
             )
             .border_1()
             .border_color(rgb(p.border_strong))
-            .bg(rgb(p.surface));
+            .bg(rgb(p.surface))
+            .on_hover(cx.listener(|this, inside: &bool, _, _| {
+                this.menu_hover(MenuHoverZone::Submenu, *inside);
+            }))
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
         for (key, (label_id, action)) in rows.iter().enumerate() {
             let label_id = *label_id;
             let a = *action;
@@ -1049,8 +1345,7 @@ impl RootView {
                 picker || reason.is_some(),
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("menu item {label_id}"));
-                    this.open_menu = None;
-                    this.open_submenu = None;
+                    this.close_menu();
                     a(this, window, cx);
                 }),
                 cx,
@@ -1085,7 +1380,7 @@ impl RootView {
                     act(move |this, window, cx| {
                         this.log
                             .event("click", &format!("menu item vault.recent {k}"));
-                        this.open_menu = None;
+                        this.close_menu();
                         this.open_vault_at(root.clone(), true, window, cx);
                     }),
                     cx,

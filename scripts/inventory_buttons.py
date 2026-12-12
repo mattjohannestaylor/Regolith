@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """REQ-QC-1: the formatting row and every top-menu row have a real XTEST click.
 
-This covers the 55-button formatting row built for D192 and the rows of the eight top-level
+This covers the 55-button formatting row built for D192 and the rows of the nine top-level
 menus (including the Mermaid, Excalidraw, draw.io and Graph rows). The lists are read from the
 sources: the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids
 from `menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in
@@ -47,9 +47,18 @@ MENU_CLICKS = {
     "menu.save": ("menu-rows-more", "file-save"),
     "menu.print": ("print", "file-print"),
     "menu.close_tab": ("menu-rows-more", "file-close-tab"),
+    "menu.open_test_vault": ("menu-rows", "file-test-vault"),
     "menu.rename": ("menu-edit-rest", "rename-row"),
     "menu.search": ("menu-rows-final", "edit-search"),
     "menu.find_pdf": ("pdf-outline-click", "find-pdf-row"),
+    # D357: the Find menu (right of Edit) — every row is clicked by note-find.
+    "menu.find_note": ("note-find", "find-note-row"),
+    "menu.find_next": ("note-find", "find-next-row"),
+    "menu.find_previous": ("note-find", "find-previous-row"),
+    "menu.find_case": ("note-find", "find-case-row"),
+    "menu.find_whole_word": ("note-find", "find-whole-word-row"),
+    "menu.find_regex": ("note-find", "find-regex-row"),
+    "menu.find_wrap": ("note-find", "find-wrap-row"),
     "menu.formatting": ("menu-rows", "edit-formatting"),
     "menu.insert_block": ("menu-edit-rest", "insert-block-row"),
     "menu.insert_history": ("insert-menu", "insert-history-menu"),

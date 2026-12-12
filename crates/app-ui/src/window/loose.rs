@@ -231,6 +231,13 @@ impl RootView {
         if edits.is_empty() {
             return true;
         }
+        // A loose tab has no document version for the find tick to watch (D357 review): bump
+        // the find state's own counter so its highlights refresh on the next tick.
+        if let Some(state) = &mut self.note_find
+            && state.editor.entity_id().as_u64() == source.entity_id().as_u64()
+        {
+            state.loose_version += 1;
+        }
         let Some(map) = self.loose_of_editor(source).map(|loose| loose.map.clone()) else {
             return false;
         };

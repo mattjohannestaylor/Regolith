@@ -120,7 +120,32 @@ fn main() -> ExitCode {
         dark,
         new_window,
         log_dir,
+        test_vault,
     } = parsed;
+    let mut positionals = positionals;
+    // D357: `--test-vault` is the hidden developer option for the repository's fixture vault. It
+    // is absent from the usage line above on purpose; it names `./test-vault` exactly as passing
+    // that folder positionally would (the window then opens the usual copy, never the committed
+    // files). A bare launch never defaults to the fixture vault any more.
+    if test_vault {
+        match std::env::current_dir() {
+            Ok(cwd) => {
+                let fixture = cwd.join("test-vault");
+                if !fixture.is_dir() {
+                    eprintln!(
+                        "regolith: --test-vault: {} is not a folder",
+                        fixture.display()
+                    );
+                    return ExitCode::FAILURE;
+                }
+                positionals.push(fixture);
+            }
+            Err(error) => {
+                eprintln!("regolith: --test-vault needs the current folder ({error})");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then (debug builds) `Logs` in the
     // repository root, then the platform's state folder. Resolving it is pure path computation; the
     // log itself opens only after validation and the handoff below (D356 review).

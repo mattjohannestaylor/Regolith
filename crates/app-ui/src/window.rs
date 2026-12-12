@@ -112,6 +112,8 @@ actions!(
         ShowLocalGraph,
         CycleEditorMode,
         FindInPdf,
+        FindNext,
+        FindPrevious,
         CopyPdfSelection,
         CalloutCollapsed,
         CalloutOpen,
@@ -680,6 +682,31 @@ struct RootView {
     open_menu: Option<MenuId>,
     /// The open submenu's parent row id, if any (MENU-3).
     open_submenu: Option<&'static str>,
+    /// D357 hover tracking for the top menus: which parts of the menu area the pointer is over
+    /// (the bar, the dropdown, the submenu column, a submenu parent row) and the two-second
+    /// deadlines armed when it leaves them, expired by the 50 ms tick — a menu the mouse has
+    /// left closes itself, as in every other application.
+    menu_bar_hovered: bool,
+    menu_dropdown_hovered: bool,
+    menu_submenu_hovered: bool,
+    hovered_submenu_parent: Option<&'static str>,
+    menu_close_deadline: Option<Instant>,
+    submenu_close_deadline: Option<Instant>,
+    /// A title the hover just switched to: the press that follows confirms it instead of toggling.
+    menu_title_hover_switch: Option<MenuId>,
+    /// A parent row the hover just opened: the press that follows confirms it instead of toggling.
+    submenu_parent_hover_open: Option<&'static str>,
+    /// The in-note Find bar's state (D357), belonging to one tab's editor; the four options are
+    /// view-wide, read by the Find menu's checkmarks and the bar's chips alike.
+    note_find: Option<NoteFind>,
+    note_find_case: bool,
+    note_find_whole_word: bool,
+    note_find_regex: bool,
+    note_find_wrap: bool,
+    /// The find bar closed since the last frame: hand keyboard focus back to the note editor in
+    /// `render` (the `canvas_refocus_root` shape), or the box's unmounted focus handle strands
+    /// the keyboard — `ctrl-f` included (D357 review).
+    note_find_refocus: bool,
     /// The right-click menu on an Outline row, if any (A3).
     context_menu: Option<ContextMenuState>,
     /// The small dropdown open on a PDF toolbar cluster (D171).
@@ -2738,6 +2765,20 @@ impl RootView {
             toolbar_logged: RefCell::new((Vec::new(), false)),
             open_menu: None,
             open_submenu: None,
+            menu_bar_hovered: false,
+            menu_dropdown_hovered: false,
+            menu_submenu_hovered: false,
+            hovered_submenu_parent: None,
+            menu_close_deadline: None,
+            submenu_close_deadline: None,
+            menu_title_hover_switch: None,
+            submenu_parent_hover_open: None,
+            note_find: None,
+            note_find_case: false,
+            note_find_whole_word: false,
+            note_find_regex: false,
+            note_find_wrap: true,
+            note_find_refocus: false,
             context_menu: None,
             pdf_tool_menu: None,
             autosave_ms: crate::themepref::autosave_ms(),
@@ -3796,6 +3837,10 @@ impl RootView {
         if let Some(summary) = self.perf.summary_if_due(Instant::now()) {
             self.log.event("perf", &summary);
         }
+        // D357: menus the pointer has left for two seconds close themselves here; an open find
+        // bar's highlights follow the text as it changes.
+        self.tick_menu_hover_deadlines(cx);
+        self.tick_note_find(cx);
     }
 
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
@@ -6228,6 +6273,51 @@ impl RootView {
 
     // ---- opening a vault (REQ-WIN-5) ----
 
+    /// Whether this window currently shows the fixture vault or its copy (D357): File's
+    /// test-vault row reads Close test vault then, and its press closes instead of opening.
+    fn test_vault_is_open(&self) -> bool {
+        self.window_id.is_some() && crate::fixture::is_fixture_vault(&self.vault_root)
+    }
+
+    /// File → Open test vault, switching to Close test vault while the fixture vault is open
+    /// in this window (owner, D357): the button is the visible GUI ask beside the hidden
+    /// `--test-vault` launch flag, naming the same `./test-vault` beside the folder Regolith
+    /// was launched from. [`Self::open_vault_at`] turns the committed folder into its usual
+    /// copy; closing goes through [`Self::close_vault`] back to the picker. A launch folder
+    /// with no `test-vault` beside it — the tarball case — only says so.
+    fn open_test_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.test_vault_is_open() {
+            self.log.event("vault", "test vault closes");
+            self.close_vault(window, cx);
+            return;
+        }
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(error) => {
+                self.log.event(
+                    "error",
+                    &format!("the test vault was not looked for: {error}"),
+                );
+                self.status = self.msg("vault.test_vault_missing");
+                cx.notify();
+                return;
+            }
+        };
+        match crate::fixture::test_vault_beside(&cwd) {
+            Some(root) => {
+                self.log
+                    .event("vault", &format!("test vault opens {}", root.display()));
+                self.open_vault_at(root, true, window, cx);
+            }
+            None => {
+                self.log
+                    .event("error", "test vault not beside the launch folder");
+                self.status = self.msg("vault.test_vault_missing");
+                cx.notify();
+            }
+        }
+    }
+
     /// Ask for a folder, then open it as a vault in this window or in a new one.
     fn choose_vault(&mut self, here: bool, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -8144,9 +8234,21 @@ impl RootView {
 }
 
 /// The newest recent vault that is still a directory and passes the locality check (D250).
+/// The repository's fixture vault and its copies are skipped (D357): they are a developer tool,
+/// opened only on an explicit ask, never as the default vault of a no-argument launch — otherwise
+/// one dev session with `test-vault` would make every later launch open it.
 fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
+    first_existing_recent_from(recent, &crate::fixture::fixture_copy_bases())
+}
+
+/// [`first_existing_recent`] at named fixture-copy bases, so its test builds the copy under a
+/// testkit temp root instead of the process's real temp folder (D357 review; rule 12).
+fn first_existing_recent_from(recent: &[PathBuf], bases: &[PathBuf]) -> Option<PathBuf> {
     recent.iter().find_map(|root| {
         let anchored = regolith_markdown_vault_core::validate_vault_root(root).ok()?;
+        if crate::fixture::is_fixture_vault_with_bases(&anchored, bases) {
+            return None;
+        }
         anchored.is_dir().then_some(anchored)
     })
 }
@@ -8573,9 +8675,13 @@ pub fn run_window(
             ]);
             // The Find bar and copy of an open PDF (D120). These bindings have no context predicate, so GPUI gives
             // them the same depth as a binding scoped to the editor's context and settles ties by registration
-            // order: the editor's keys are registered *after* these below (D139).
+            // order: the editor's keys are registered *after* these below (D139). D357: ctrl-f is Find on a
+            // note too (the handler branches on the surface), and find-next/previous are ctrl-g /
+            // ctrl-shift-g, free chords no other command owns.
             cx.bind_keys([
                 KeyBinding::new("ctrl-f", FindInPdf, None),
+                KeyBinding::new("ctrl-g", FindNext, None),
+                KeyBinding::new("ctrl-shift-g", FindPrevious, None),
                 KeyBinding::new("ctrl-c", CopyPdfSelection, None),
             ]);
             // The screens that share the one-line text box (D121): search, quick switcher, palette,
@@ -8836,6 +8942,7 @@ use components::*;
 mod diagram;
 mod editor_image;
 mod embed;
+mod find;
 mod graph;
 mod group_background;
 mod history;
@@ -8986,6 +9093,50 @@ mod vault_management_tests {
         assert!(!dir.path().join(".regolith").exists());
         assert!(!dir.path().join("Welcome.md").exists());
         assert_eq!(tree_digest(dir.path()).expect("digest"), before);
+    }
+
+    #[test]
+    fn req_vault_13_the_default_recent_skips_the_fixture_vault_and_its_copies() {
+        use regolith_markdown_testkit::tempdir::TempDir;
+
+        // D357: the fixture vault is opened only on an explicit ask, never as the no-argument
+        // default — neither the committed vault nor its copy, however-newest in the recent list.
+        let repo = TempDir::new("default-recent-fixture").expect("temp dir");
+        repo.write("Cargo.toml", b"[workspace]\n")
+            .expect("manifest");
+        repo.write("crates/app/x", b"").expect("crates");
+        repo.write("test-vault/README.md", b"# Regolith test vault\n")
+            .expect("marker");
+        let fixture_root = repo.path().join("test-vault");
+
+        // The copy sits under a testkit temp root named as a base (rule 12; D357 review):
+        // `first_existing_recent_from` takes the bases, so the test does not depend on the
+        // process's real temp or state folders.
+        let copies = TempDir::new("default-recent-copies").expect("copies dir");
+        let copy_base = copies.path().join("vault-copies");
+        let copy_root = copy_base.join("test-vault-0123456789abcdef");
+        std::fs::create_dir_all(&copy_root).expect("copy dir");
+        let bases = vec![copy_base];
+
+        let real = TempDir::new("default-recent-real").expect("temp dir");
+        let real_root = real.path().to_path_buf();
+        let real_anchored = std::fs::canonicalize(&real_root).expect("real vault canonicalizes");
+
+        assert_eq!(
+            first_existing_recent_from(std::slice::from_ref(&copy_root), &bases),
+            None,
+            "a lone fixture copy is never the default vault"
+        );
+        assert_eq!(
+            first_existing_recent_from(std::slice::from_ref(&fixture_root), &bases),
+            None,
+            "the committed fixture vault is never the default vault"
+        );
+        assert_eq!(
+            first_existing_recent_from(&[copy_root, fixture_root, real_root], &bases),
+            Some(real_anchored),
+            "the newest real recent wins behind the fixture entries"
+        );
     }
 }
 

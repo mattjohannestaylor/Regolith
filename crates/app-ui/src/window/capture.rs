@@ -410,8 +410,7 @@ fn capture_inner(
             headless
                 .update(|cx| {
                     root_window.update(cx, |root, _window, cx| {
-                        root.open_menu = None;
-                        root.open_submenu = None;
+                        root.close_menu();
                         root.pdf_tool_menu = None;
                         root.context_menu = None;
                         root.close_overlay(cx);

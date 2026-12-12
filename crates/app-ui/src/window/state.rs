@@ -1065,6 +1065,29 @@ pub(super) struct OpenNote {
     pub(super) version: Version,
 }
 
+/// One tab's in-note Find bar (D357): its text box (made on first open), the matches in view
+/// offsets and which one is current. It belongs to the tab whose editor it searches (`editor`);
+/// the bar only shows while that tab is the focused pane's active tab.
+pub(super) struct NoteFind {
+    pub(super) editor: Entity<EditorState>,
+    pub(super) open: bool,
+    pub(super) query: Option<Entity<TextBox>>,
+    pub(super) matches: Vec<std::ops::Range<usize>>,
+    pub(super) current: Option<usize>,
+    /// The document version the matches were computed at (vault notes); the tick recomputes the
+    /// highlights when the text moves on. `None` for loose tabs, which track
+    /// [`Self::loose_version`] instead (D357 review).
+    pub(super) version: Option<Version>,
+    /// Whether the query is a bad regular expression: the bar says so instead of "No matches",
+    /// and the log line is written once per distinct bad pattern, not per keystroke or tick.
+    pub(super) bad_query: bool,
+    pub(super) last_bad_log: Option<String>,
+    /// Loose-tab edit counters (D357 review): pushed edits bump `loose_version`; the tick
+    /// refreshes the highlights once `loose_seen` falls behind.
+    pub(super) loose_version: u64,
+    pub(super) loose_seen: u64,
+}
+
 /// What a right-click menu acts on (A3, owner item 7).
 #[derive(Clone, Debug)]
 pub(super) struct ContextTarget {
@@ -4429,6 +4452,8 @@ pub(super) fn history_read_error(action: &str, error: &WorkspaceError) -> String
 pub(super) enum MenuId {
     File,
     Edit,
+    /// D357: in-note Find sits directly right of Edit, with its search options.
+    Find,
     Insert,
     View,
     /// MENU-2 item 7 (D287): the graph has its own heading, one row group, no nested submenu.
@@ -4436,6 +4461,16 @@ pub(super) enum MenuId {
     Note,
     Vault,
     Settings,
+}
+
+/// One in-note Find option (D357), toggled from the Find menu and the find bar alike. The values
+/// live on `RootView` so the menu checkmarks and the bar chips read the same state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoteFindOption {
+    Case,
+    WholeWord,
+    Regex,
+    Wrap,
 }
 
 /// One of the two save toggles in the top row (2026-12-10). They are exclusive: turning one on turns

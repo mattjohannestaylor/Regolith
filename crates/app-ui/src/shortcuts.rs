@@ -36,6 +36,11 @@ pub fn menu_shortcut(row: &str) -> Option<&'static str> {
         "menu.rename" => "f2",
         "menu.search" => "ctrl-shift-f",
         "menu.find_pdf" => "ctrl-f",
+        // D357: ctrl-f is Find on a note and Find in PDF on a PDF; stepping is ctrl-g /
+        // ctrl-shift-g (free chords), like every other editor's find-next.
+        "menu.find_note" => "ctrl-f",
+        "menu.find_next" => "ctrl-g",
+        "menu.find_previous" => "ctrl-shift-g",
         "menu.formatting" => "ctrl-alt-b",
         "menu.insert_block" => "ctrl-alt-i",
         "menu.split_right" => "ctrl-\\",
@@ -103,6 +108,9 @@ mod tests {
             "menu.rename",
             "menu.search",
             "menu.find_pdf",
+            "menu.find_note",
+            "menu.find_next",
+            "menu.find_previous",
             "menu.formatting",
             "menu.insert_block",
             "menu.split_right",
