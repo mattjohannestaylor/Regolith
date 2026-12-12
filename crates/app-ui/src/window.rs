@@ -8974,6 +8974,10 @@ mod command_registry_tests {
             "menu.canvas_send_to_back",
             // C6 export (D339): Export PNG guards the canvas surface like the order rows.
             "menu.canvas_export_png",
+            // C6 group background styles (D344): the three style rows guard it the same way.
+            "menu.canvas_group_background_cover",
+            "menu.canvas_group_background_ratio",
+            "menu.canvas_group_background_repeat",
             "menu.canvas_link",
             "menu.canvas_delete",
             "menu.canvas_zoom_in",

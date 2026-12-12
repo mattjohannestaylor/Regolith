@@ -5,7 +5,9 @@
 
 use super::*;
 
-use regolith_markdown_diagram_view::canvas::{CanvasDoc, CanvasNode, CanvasRect, EdgeEnd};
+use regolith_markdown_diagram_view::canvas::{
+    BackgroundStyle, CanvasDoc, CanvasNode, CanvasRect, EdgeEnd,
+};
 
 /// One edge as the pane paints it (C3): what the projection keeps of the document edge —
 /// resolved colour, label and both ends' shapes, with endpoints already in board-local
@@ -1811,6 +1813,55 @@ impl RootView {
         } else {
             self.log
                 .event("canvas", &format!("group background unchanged {group}"));
+            cx.notify();
+        }
+    }
+
+    /// Set the selected group's background style (C6 groups, D344): the three Canvas-submenu
+    /// rows `menu.canvas_group_background_cover` / `_ratio` / `_repeat` and their palette
+    /// commands, one parameterized handler modelled on `canvas_clear_group_background`.
+    /// Guarded and commit-first; with no group selected it refuses with `group background
+    /// style refused: no group is selected`; a real change logs `group background style set
+    /// {group} {style}` through `canvas_changed`, an already-that-style group logs the
+    /// unchanged line and takes no step.
+    pub(super) fn canvas_set_group_background_style(
+        &mut self,
+        style: BackgroundStyle,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.surface_ready(TabView::Canvas, "set group background style") {
+            return;
+        }
+        self.canvas_close_card_editor(cx);
+        self.canvas_commit_edge_popover(cx);
+        let group = self
+            .canvas
+            .as_ref()
+            .and_then(|state| state.selected_group().map(ToString::to_string));
+        let Some(group) = group else {
+            self.log.event(
+                "canvas",
+                "group background style refused: no group is selected",
+            );
+            cx.notify();
+            return;
+        };
+        let style_name = style.as_str().to_string();
+        let changed = self
+            .canvas
+            .as_mut()
+            .is_some_and(|state| state.set_group_background_style(&group, style));
+        if changed {
+            self.log.event(
+                "canvas",
+                &format!("group background style set {group} {style_name}"),
+            );
+            self.canvas_changed(cx);
+        } else {
+            self.log.event(
+                "canvas",
+                &format!("group background style unchanged {group} {style_name}"),
+            );
             cx.notify();
         }
     }

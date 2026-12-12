@@ -3400,7 +3400,8 @@ fn canvas_group_creation_label_and_connect() {
 /// (cover / ratio / repeat), the cover group is selected and its background cleared from the
 /// Canvas menu, then set again through the image picker. Log markers prove set/clear/picture
 /// decode; the saved copy proves the final state on disk (g1 re-set at cover, g2's ratio
-/// untouched). Backgrounds inside canvas embeds are a recorded gap (builder report).
+/// untouched). D344 adds the style rows at the end: cover again (unchanged, no step), ratio,
+/// repeat, then cover once more so the saved asserts stand; every style log line is asserted.
 #[test]
 fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
     let _turn = take_turn();
@@ -3412,6 +3413,13 @@ fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
             "canvas   group background cleared g1",
             "menu item menu.canvas_group_background",
             "canvas   group background set g1 bg-photo.png",
+            "menu item menu.canvas_group_background_cover",
+            "canvas   group background style unchanged g1 cover",
+            "menu item menu.canvas_group_background_ratio",
+            "canvas   group background style set g1 ratio",
+            "menu item menu.canvas_group_background_repeat",
+            "canvas   group background style set g1 repeat",
+            "canvas   group background style set g1 cover",
             "group-background ready bg-photo.png",
             "canvas   saved Board.canvas",
         ],
@@ -3421,6 +3429,9 @@ fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
             "bg-cleared.png",
             "bg-picker-open.png",
             "bg-set-done.png",
+            "bg-style-ratio-shown.png",
+            "bg-style-repeat-shown.png",
+            "bg-style-cover-again-shown.png",
         ],
     );
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))

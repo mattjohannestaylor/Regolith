@@ -146,6 +146,19 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.canvas_send_to_back", "Send to back"),
     // C6 export (D339): writes a PNG of the visible board beside the board file.
     ("menu.canvas_export_png", "Export PNG"),
+    // C6 group background styles (D344): immediate actions on the selected group, no ellipsis.
+    (
+        "menu.canvas_group_background_cover",
+        "Group background cover",
+    ),
+    (
+        "menu.canvas_group_background_ratio",
+        "Group background ratio",
+    ),
+    (
+        "menu.canvas_group_background_repeat",
+        "Group background repeat",
+    ),
     ("menu.canvas_link", "Connect"),
     ("menu.canvas_delete", "Delete card"),
     ("menu.canvas_close", "Close the canvas"),

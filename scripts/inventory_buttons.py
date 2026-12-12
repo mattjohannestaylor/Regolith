@@ -102,6 +102,10 @@ MENU_CLICKS = {
     "menu.canvas_send_to_back": ("canvas-colours", "colours-send-c-back"),
     # Canvas C6 export (D339): Export PNG, clicked by canvas-export.
     "menu.canvas_export_png": ("canvas-export", "export-png"),
+    # Canvas C6 group background styles (D344): the three style rows, clicked by canvas-group-bg.
+    "menu.canvas_group_background_cover": ("canvas-group-bg", "bg-style-cover-unchanged"),
+    "menu.canvas_group_background_ratio": ("canvas-group-bg", "bg-style-ratio"),
+    "menu.canvas_group_background_repeat": ("canvas-group-bg", "bg-style-repeat"),
     "menu.canvas_link": ("view-function-menus", "fn-canvas-link"),
     "menu.canvas_delete": ("view-function-menus", "fn-canvas-delete"),
     "menu.canvas_zoom_in": ("view-function-menus", "fn-canvas-zoom-in"),

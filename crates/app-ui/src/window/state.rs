@@ -3274,6 +3274,31 @@ impl CanvasTab {
         true
     }
 
+    /// Write a group's background style (C6 groups, D344): only `backgroundStyle`, with
+    /// `set_edge_colour`'s discipline — one board undo step for a real change, none (and
+    /// `false`) when the id is absent, is not a group, or the style is already that value.
+    /// The writer is path-blind like `clear_group_background`: a style on a pictureless
+    /// group is a real, storable change (a file may carry one), and an explicit set over an
+    /// `Other` spelling overwrites it — exactly D335's "preserved until an explicit set";
+    /// label, frame, background path and unknown fields ride through untouched. The menu
+    /// only ever passes `Cover`/`Ratio`/`Repeat`; the app never constructs `Other`.
+    pub(super) fn set_group_background_style(&mut self, id: &str, style: BackgroundStyle) -> bool {
+        let unchanged = match self.doc.nodes.iter().find(|node| node.id() == id) {
+            Some(CanvasNode::Group(node)) => node.background_style.as_ref() == Some(&style),
+            _ => return false,
+        };
+        if unchanged {
+            return false;
+        }
+        self.push_undo();
+        let Some(CanvasNode::Group(node)) = self.doc.nodes.iter_mut().find(|node| node.id() == id)
+        else {
+            return false;
+        };
+        node.background_style = Some(style);
+        true
+    }
+
     /// Write an edge's label (C3): the one writer of edge labels, with `set_card_text`'s
     /// discipline — one board undo step for a real change, none (and `false`) when the edge is
     /// absent or the label is unchanged. The label is flattened to one line on the way in, and
@@ -7406,6 +7431,134 @@ mod tests {
         assert_eq!(tab.selected_group(), None, "an edge is not a group");
         tab.selected = Some(CanvasSelection::Node("g".to_string()));
         assert_eq!(tab.selected_group(), Some("g"), "a group selection answers");
+    }
+
+    /// C6 groups, style editing (req_canvas_17, D344): writing a style touches only
+    /// `backgroundStyle` as one undo step — the picture path, label, frame and unknown
+    /// fields (P2) ride through; an explicit set over a file's unknown `Other` spelling is a
+    /// real change that overwrites it, and undo restores that exact spelling. Same-style,
+    /// non-group and missing writes take no step.
+    #[test]
+    fn req_canvas_17_1_a_group_background_style_write_is_one_undo_step_and_preserves_the_rest() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"g","type":"group","label":"Ideas","background":"img/paper.png","backgroundStyle":"stretch","x-keep":{"pinned":true},"x":0,"y":0,"width":300,"height":200},
+                {"id":"a","type":"text","text":"one","x":10,"y":10,"width":100,"height":80}
+              ]}"#,
+        );
+        assert!(
+            tab.set_group_background_style("g", BackgroundStyle::Ratio),
+            "a real style change writes"
+        );
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.background_style,
+            Some(BackgroundStyle::Ratio),
+            "the style alone moves"
+        );
+        assert_eq!(
+            group.background.as_deref(),
+            Some("img/paper.png"),
+            "the picture path is untouched"
+        );
+        assert_eq!(
+            group.label.as_deref(),
+            Some("Ideas"),
+            "the label is untouched"
+        );
+        assert!(
+            group.frame.extra.contains_key("x-keep"),
+            "an unknown field rides through untouched"
+        );
+        assert_eq!(tab.undo.len(), 1, "exactly one step");
+        assert!(tab.is_dirty(), "a style change dirties the board");
+
+        assert!(
+            !tab.set_group_background_style("g", BackgroundStyle::Ratio),
+            "the same style again writes nothing"
+        );
+        assert!(
+            !tab.set_group_background_style("a", BackgroundStyle::Cover),
+            "a text card has no background style"
+        );
+        assert!(
+            !tab.set_group_background_style("gone", BackgroundStyle::Cover),
+            "a missing node writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 1, "and no refused write takes a step");
+
+        // The written board round-trips with the new style and the unknown field.
+        let written = match tab.save_plan(on_disk(&tab)) {
+            CanvasSavePlan::Write(text) => text,
+            other => panic!("a styled board is written: {other:?}"),
+        };
+        let read_back = CanvasDoc::parse(&written).expect("readable");
+        assert_eq!(read_back, tab.doc, "the round trip keeps the whole board");
+
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.background_style,
+            Some(BackgroundStyle::Other("stretch".to_string())),
+            "undo restores the file's unknown spelling exactly"
+        );
+        assert_eq!(group.background.as_deref(), Some("img/paper.png"));
+    }
+
+    /// C6 groups, style editing (req_canvas_17, D344): the writer is path-blind — a
+    /// pictureless group accepts a style as a real change (a file may carry a style with no
+    /// picture, the case clear already honours), undo removes it back to absent, and a
+    /// group whose file style is absent takes `cover` as a change while a group already at
+    /// the asked style takes no step.
+    #[test]
+    fn req_canvas_17_2_a_pictureless_group_accepts_a_style_and_absent_counts_as_a_change() {
+        use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"bare","type":"group","label":"Bare","x":0,"y":0,"width":300,"height":200},
+                {"id":"pic","type":"group","background":"img/paper.png","x":400,"y":0,"width":300,"height":200},
+                {"id":"styled","type":"group","backgroundStyle":"cover","x":800,"y":0,"width":300,"height":200}
+              ]}"#,
+        );
+        assert!(
+            tab.set_group_background_style("bare", BackgroundStyle::Repeat),
+            "no picture is needed for a style"
+        );
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(group.background_style, Some(BackgroundStyle::Repeat));
+        assert_eq!(group.background, None, "still no picture");
+        assert_eq!(tab.undo.len(), 1);
+
+        assert!(
+            !tab.set_group_background_style("bare", BackgroundStyle::Repeat),
+            "the same style again writes nothing"
+        );
+        assert!(
+            tab.set_group_background_style("pic", BackgroundStyle::Cover),
+            "an absent style takes cover as a real change"
+        );
+        assert!(
+            !tab.set_group_background_style("styled", BackgroundStyle::Cover),
+            "already cover writes nothing"
+        );
+        assert_eq!(tab.undo.len(), 2);
+
+        assert!(tab.undo());
+        assert!(tab.undo());
+        let CanvasNode::Group(group) = &tab.doc.nodes[0] else {
+            panic!("a group node: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(
+            group.background_style, None,
+            "undo restores the absent style"
+        );
     }
 
     /// C6 groups, slice 1b (req_canvas_10): the style-to-fit mapping (absent and unknown both

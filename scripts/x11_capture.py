@@ -1054,6 +1054,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.canvas_bring_to_front": (440, 542),  # +26 (D338)
     "menurow.view.canvas_send_to_back": (440, 568),  # +26 (D338)
     "menurow.view.canvas_export_png": (440, 594),  # after Send to back (568), +26 (D339)
+    "menurow.view.canvas_group_background_cover": (440, 620),  # after Export PNG (594), +26 (D344)
+    "menurow.view.canvas_group_background_ratio": (440, 646),  # +26 (D344)
+    "menurow.view.canvas_group_background_repeat": (440, 672),  # last leaf, +26 (D344)
     # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
     # (surface origin (262,129), pan (58,77.5), scale 1), proven by the direct canvas-colours
     # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
@@ -2557,6 +2560,25 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=bg-picker-filtered",
         "key:Return=bg-picker-chosen",
         "wait:2=bg-set-done",
+        # D344 style editing: the re-set group is still selected at cover. Cover again logs
+        # unchanged, then ratio, repeat, and cover once more so the saved-board asserts
+        # (g1 at cover) stand exactly as D335 left them.
+        "click:@menu.view=bg-style-menu-open",
+        "click:@menurow.view.canvas=bg-style-parent",
+        "click:@menurow.view.canvas_group_background_cover=bg-style-cover-unchanged",
+        "wait:1=bg-style-cover-shown",
+        "click:@menu.view=bg-style-menu-open-2",
+        "click:@menurow.view.canvas=bg-style-parent-2",
+        "click:@menurow.view.canvas_group_background_ratio=bg-style-ratio",
+        "wait:1=bg-style-ratio-shown",
+        "click:@menu.view=bg-style-menu-open-3",
+        "click:@menurow.view.canvas=bg-style-parent-3",
+        "click:@menurow.view.canvas_group_background_repeat=bg-style-repeat",
+        "wait:1=bg-style-repeat-shown",
+        "click:@menu.view=bg-style-menu-open-4",
+        "click:@menurow.view.canvas=bg-style-parent-4",
+        "click:@menurow.view.canvas_group_background_cover=bg-style-cover-again",
+        "wait:1=bg-style-cover-again-shown",
         "key:ctrl+s=bg-saved",
         "waitlog:canvas   saved Board.canvas|20=bg-saved-on-disk",
     ],

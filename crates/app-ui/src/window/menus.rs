@@ -5,6 +5,8 @@
 
 use super::*;
 
+use regolith_markdown_diagram_view::canvas::BackgroundStyle;
+
 /// One generated Insert row (MENU-3): the toolbar button's own id and a handler that runs it through
 /// the window's one format path, so a menu row and its button cannot drift (D244).
 macro_rules! insert_row {
@@ -152,8 +154,8 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_add_group", |t, _, c| t.canvas_add_group(c)),
     // C6 groups, slice 1b: Set/Clear group background appended after Add group, at the very
     // end for the same reason (no existing row may shift its proven anchor). Set opens the
-    // image picker for the selected group; Clear needs no picker. Style editing
-    // (cover/ratio/repeat in-app) is a later slice: the set writes `cover`.
+    // image picker for the selected group; Clear needs no picker. The set writes `cover`;
+    // restyling a picture afterwards is the three rows appended at the very end (D344).
     ("menu.canvas_group_background", |t, w, c| {
         t.canvas_set_group_background(w, c)
     }),
@@ -181,6 +183,18 @@ static VIEW_CANVAS: &[MenuRow] = &[
     // C6 export (D339): Export PNG appended after Send to back, at the very end for the
     // same no-anchor-shift reason. It writes beside the board file; no picker.
     ("menu.canvas_export_png", |t, _, c| t.canvas_export_png(c)),
+    // C6 group background styles (D344): the three style rows appended after Export PNG, at
+    // the very end for the same no-anchor-shift reason. Each acts immediately on the
+    // selected group through the one parameterized handler; no picker.
+    ("menu.canvas_group_background_cover", |t, _, c| {
+        t.canvas_set_group_background_style(BackgroundStyle::Cover, c)
+    }),
+    ("menu.canvas_group_background_ratio", |t, _, c| {
+        t.canvas_set_group_background_style(BackgroundStyle::Ratio, c)
+    }),
+    ("menu.canvas_group_background_repeat", |t, _, c| {
+        t.canvas_set_group_background_style(BackgroundStyle::Repeat, c)
+    }),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -562,6 +576,9 @@ impl RootView {
             | "menu.canvas_bring_to_front"
             | "menu.canvas_send_to_back"
             | "menu.canvas_export_png"
+            | "menu.canvas_group_background_cover"
+            | "menu.canvas_group_background_ratio"
+            | "menu.canvas_group_background_repeat"
             | "menu.canvas_link"
             | "menu.canvas_delete"
             | "menu.canvas_zoom_in"
