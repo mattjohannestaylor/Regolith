@@ -1021,8 +1021,13 @@ fn req_win_4_a_stale_valid_lock_is_still_replaced() {
     ));
 }
 
+/// D349 (F9/F12): cleanup no longer BLOCKS on the acquisition lock. The old pin required
+/// the drop to wait out a held lock; the decided behaviour is fail-closed promptness — a
+/// contended try-lock skips cleanup entirely (files remain, never a live replacement's),
+/// so process exit can never hang behind a wedged starter. Stale files left behind are
+/// startup's to recover, proven at the end by acquiring again over them.
 #[test]
-fn req_win_4_cleanup_is_serialized_with_replacement() {
+fn req_win_4_cleanup_never_blocks_on_the_acquisition_lock() {
     let runtime = TempDir::new("runtime-cleanup").expect("temp dir");
     make_private(runtime.path());
     let options = InstanceOptions {
@@ -1065,23 +1070,37 @@ fn req_win_4_cleanup_is_serialized_with_replacement() {
             .expect("acquisition lock file");
         acquisition.lock().expect("hold acquisition lock");
         drop_tx.send(()).expect("request cleanup");
-        assert!(
-            done_rx.recv_timeout(Duration::from_millis(250)).is_err(),
-            "cleanup must wait for the acquisition lock"
-        );
-        assert!(
-            lock.exists() && socket.exists(),
-            "files remain while locked"
-        );
-        acquisition.unlock().expect("release acquisition lock");
         done_rx
             .recv_timeout(Duration::from_secs(5))
-            .expect("cleanup finishes after unlock");
+            .expect("cleanup finishes promptly despite the held lock (try-lock, D349)");
+        assert!(
+            lock.exists() && socket.exists(),
+            "the contended cleanup skipped itself: files remain, fail-closed"
+        );
+        acquisition.unlock().expect("release acquisition lock");
     });
     assert!(
-        !lock.exists() && !socket.exists(),
-        "owned files are removed"
+        lock.exists() && socket.exists(),
+        "the skipped cleanup does not run later; the files are stale, for startup to recover"
     );
+    // Startup recovers over the stale files: a fresh acquire replaces them as primary.
+    let options = InstanceOptions {
+        runtime_dir: runtime.path().to_path_buf(),
+        user: "alice".to_string(),
+    };
+    assert!(matches!(
+        acquire_instance(
+            &options,
+            &LaunchRequest {
+                vault: None,
+                new_window: false,
+                note: None,
+                loose: false,
+                files: Vec::new(),
+            },
+        ),
+        Ok(Instance::Primary(_))
+    ));
 }
 
 #[test]

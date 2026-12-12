@@ -157,6 +157,23 @@ fn create_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Serialize endpoint replacement across processes. The file stays in place so every opener locks the
 /// same inode; the operating system releases the lock if a launch exits or crashes. It contains no secret.
 fn acquisition_lock(path: &Path) -> std::io::Result<File> {
+    let file = open_acquisition_file(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// The non-blocking twin (F9/F12, D349): `Primary::drop` must never hang process exit
+/// behind a wedged concurrent starter holding the blocking lock, so teardown takes the
+/// try-lock and fails closed (skips cleanup) when it is contended — stale endpoint files
+/// are what startup already recovers from. The blocking lock stays on the startup path,
+/// where mutual exclusion is the point.
+fn acquisition_lock_try(path: &Path) -> std::io::Result<File> {
+    let file = open_acquisition_file(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
+fn open_acquisition_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -164,9 +181,7 @@ fn acquisition_lock(path: &Path) -> std::io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(path)?;
-    file.lock()?;
-    Ok(file)
+    options.open(path)
 }
 
 /// Fill `bytes` from the system's random generator. `false` where there is none to read this way.
@@ -517,7 +532,9 @@ impl Drop for Primary {
         drop(self.listener.take());
         // Replacement uses the same inter-process lock. Without it, a new primary could publish between
         // the token check and the unlinks, and this old primary would delete the replacement's endpoint.
-        let Ok(_acquisition) = acquisition_lock(&self.acquire_file) else {
+        // The try-lock, not the blocking one (F9/F12): a wedged holder must not hang process
+        // exit (any thread, including panic unwinding) behind it.
+        let Ok(_acquisition) = acquisition_lock_try(&self.acquire_file) else {
             // Fail closed: stale files are recoverable, deleting a live replacement is not.
             return;
         };
@@ -771,6 +788,26 @@ pub(crate) fn acquire(
 mod tests {
     use super::*;
     use regolith_markdown_testkit::tempdir::scratch_root;
+
+    /// F9/F12 (D349): the try-lock refuses at once while the blocking acquisition lock is
+    /// held — that refusal is what `Primary::drop` acts on, so process exit cannot hang
+    /// behind a wedged starter — and takes the lock once it is free.
+    #[test]
+    fn try_acquisition_lock_refuses_while_held_and_takes_it_once_free() {
+        let dir = scratch_root().join(format!("regolith-instance-trylock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("acquire.lock");
+        let held = acquisition_lock(&path).expect("the blocking lock takes");
+        let refused = acquisition_lock_try(&path);
+        assert!(
+            refused.is_err(),
+            "a contended try-lock refuses instead of blocking: {refused:?}"
+        );
+        drop(held);
+        let taken = acquisition_lock_try(&path).expect("a free try-lock takes");
+        drop(taken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn requests_survive_the_wire_format() {

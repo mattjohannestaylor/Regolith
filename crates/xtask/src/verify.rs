@@ -482,7 +482,13 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let root = repo_root();
+    let root = match repo_root() {
+        Ok(root) => root,
+        Err(message) => {
+            eprintln!("xtask verify: {message}");
+            return ExitCode::from(2);
+        }
+    };
     let log_base = std::env::var_os("REGOLITH_LOG_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

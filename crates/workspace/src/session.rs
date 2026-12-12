@@ -2462,10 +2462,13 @@ pub(crate) fn write_synced_rename(temp: &Path, target: &Path, bytes: &[u8]) -> s
     // warns instead of reporting a failed write whose bytes are already on disk.
     #[cfg(unix)]
     {
-        if let Some(dir) = target.parent()
-            && !dir.as_os_str().is_empty()
-            && let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all())
-        {
+        // A bare filename's parent is `""`: sync `"."` for it (J, D349) instead of
+        // skipping the folder sync — unreachable from today's callers, correct anyway.
+        let dir = target
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
             eprintln!(
                 "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
                 target.display()

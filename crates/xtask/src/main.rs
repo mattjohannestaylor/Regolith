@@ -169,14 +169,24 @@ fn find_workspace_root(start: &Path) -> Option<PathBuf> {
 /// The repository root: discover it at run time. `env!("CARGO_MANIFEST_DIR")` is baked in when the
 /// task is compiled, so a repository copied out of the container keeps a binary that looks for the
 /// container's path and panics on the owner's machine (2026-11-27).
-fn repo_root() -> PathBuf {
-    let cwd = std::env::current_dir().expect("the current directory exists");
-    find_workspace_root(&cwd)
-        .unwrap_or_else(|| panic!("no workspace root found above {}", cwd.display()))
+fn repo_root_from(cwd: &Path) -> Result<PathBuf, String> {
+    find_workspace_root(cwd)
+        .ok_or_else(|| format!("no workspace root found above {}", cwd.display()))
+}
+
+fn repo_root() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|error| format!("the current directory: {error}"))?;
+    repo_root_from(&cwd)
 }
 
 fn run_logged(cmd: &[String]) -> ExitCode {
-    let root = repo_root();
+    let root = match repo_root() {
+        Ok(root) => root,
+        Err(message) => {
+            eprintln!("xtask: {message}");
+            return ExitCode::from(2);
+        }
+    };
     let base = std::env::var_os("REGOLITH_LOG_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
@@ -704,6 +714,31 @@ mod tests {
             .expect("the repository root exists");
         assert_eq!(find_workspace_root(xtask_dir), Some(root.clone()));
         assert_eq!(find_workspace_root(&xtask_dir.join("src")), Some(root));
+    }
+
+    /// F14 (D349): from outside any checkout the root lookup is an error the callers map
+    /// to exit 2, not a panic; from inside this crate it finds this repository's root.
+    #[test]
+    fn repo_root_from_errors_without_a_workspace_above_the_start() {
+        let outside = scratch_root().join(format!(
+            "regolith-xtask-noroot-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        let refused = repo_root_from(&outside);
+        let _ = fs::remove_dir_all(&outside);
+        let message = refused.expect_err("no workspace above a scratch folder");
+        assert!(
+            message.contains("no workspace root found above"),
+            "{message}"
+        );
+        let xtask_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = xtask_dir
+            .join("../..")
+            .canonicalize()
+            .expect("the repository root exists");
+        assert_eq!(repo_root_from(xtask_dir), Ok(root));
     }
 
     #[test]

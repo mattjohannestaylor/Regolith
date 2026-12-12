@@ -371,7 +371,14 @@ impl VaultImpl {
         bytes: &[u8],
         mode: Option<u32>,
     ) -> Result<(), VaultError> {
-        let dir = target.parent().map(Path::to_path_buf).unwrap_or_default();
+        // A bare filename's parent is `""`: use `"."` (J, D349) so the temp file is
+        // created in — and the folder sync opens — the current directory, not the
+        // empty path (which failed the sync and warned spuriously on every such save).
+        let dir = target
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
         let stem = target
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())

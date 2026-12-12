@@ -66,13 +66,9 @@ impl EditorState {
         // Vertical scrolling is the overwhelmingly common case — bail before
         // the O(lines) row walk when there's no horizontal delta.
         let dx = f32::from(event.delta.pixel_delta(px(20.)).x);
-        if std::env::var_os("ZORITE_WHEEL_DEBUG").is_some() {
-            eprintln!("wheel: delta={:?} dx={dx}", event.delta);
-        }
         if dx == 0. {
             return;
         }
-        let dbg = std::env::var_os("ZORITE_WHEEL_DEBUG").is_some();
         let Some(bounds) = self.last_bounds else {
             return;
         };
@@ -85,9 +81,6 @@ impl EditorState {
             .iter()
             .find(|(z, _)| z.contains(&event.position))
         else {
-            if dbg {
-                eprintln!("wheel: not over a table zone");
-            }
             return;
         };
         // A horizontally-dominant wheel over a table belongs to the table —
@@ -105,9 +98,6 @@ impl EditorState {
         let total: Pixels = t.col_widths.iter().copied().sum();
         let avail = bounds.size.width - px(TABLE_GUTTER);
         if total <= avail {
-            if dbg {
-                eprintln!("wheel: fits total={total:?} avail={avail:?}");
-            }
             return;
         }
         let max = f32::from(total - avail);

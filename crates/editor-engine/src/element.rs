@@ -221,6 +221,8 @@ impl Element for EditorElement {
                 // D222: every frame reshapes the whole note to measure its height. That cost is
                 // outside the app's render timing, so a note whose line count makes it slow must be
                 // able to say so. Off unless the diagnostic is asked for.
+                // Kept (D349): scripts/gui_bench.py consumes these `[shape]` lines as the
+                // per-edit shaping instrument — the app perf log has no equivalent timing.
                 let shape_started = std::time::Instant::now();
                 let shaped = shape_document(
                     window,
@@ -235,7 +237,6 @@ impl Element for EditorElement {
                     editor.block_image.as_ref(),
                     editor.block_chip.as_ref(),
                     editor.embed_view.as_ref(),
-
                     editor.block_view.as_ref(),
                     editor.block_mermaid.as_ref(),
                     editor.block_math.as_ref(),
@@ -294,28 +295,6 @@ impl Element for EditorElement {
                         let j = (0..n)
                             .find(|&k| (new_tops[k] - editor.line_tops[k]).abs() > px(0.5))
                             .unwrap_or(n);
-                        // Debug tap (ZORITE_WINDOW_DEBUG=1): a height change
-                        // with NO edit and NO width change means a cache
-                        // mismatch or an async raster — log which line moved.
-                        if std::env::var_os("ZORITE_WINDOW_DEBUG").is_some() {
-                            let line_txt = editor
-                                .content
-                                .split('\n')
-                                .nth(j)
-                                .unwrap_or("")
-                                .chars()
-                                .take(60)
-                                .collect::<String>();
-                            eprintln!(
-                                "[wdbg] gen={} delta={:?} first_changed_row={} old_top={:?} new_top={:?} line={:?}",
-                                editor.content_gen,
-                                delta,
-                                j,
-                                editor.line_tops.get(j),
-                                new_tops.get(j),
-                                line_txt
-                            );
-                        }
                         let changed_y =
                             editor.line_tops.get(j).copied().unwrap_or(last.size.height);
                         if last.origin.y + changed_y < px(0.) && !editor.compensated.get() {
