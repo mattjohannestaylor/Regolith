@@ -3669,8 +3669,14 @@ fn shape_document(
         // so editing reveals the whole `![](src)` rather than the per-construct
         // view. Image rows are exempt — they keep rendering the picture with the
         // caret parked beside it (Word-style; see the widget gate above).
-        let chip_line =
-            md.is_some() && img_row.is_some() && !matches!(widget, Some(Block::Image(_)));
+        // A standalone embed line shows full raw source on the caret too (D342): the
+        // placeholder/overlay/chip paths all promise "raw on caret", but the shaping
+        // fall-through read `![[Board|480]]` as a wiki link with an alias and hid
+        // everything but `!480`. The caret row's widget is `None` (suppressed there),
+        // so the widget gate below passes exactly as for chip lines.
+        let chip_line = md.is_some()
+            && ((img_row.is_some() && !matches!(widget, Some(Block::Image(_))))
+                || crate::syntax::embed_line(line).is_some());
         let sel_touches = !sel_empty && selection.0 <= line_end && selection.1 >= line_start;
         // A selection no longer reveals raw source (Cditor-style: formatting
         // markers are hidden everywhere) — selected lines keep the hidden view;
