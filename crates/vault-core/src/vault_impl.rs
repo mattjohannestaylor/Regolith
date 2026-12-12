@@ -395,10 +395,10 @@ impl VaultImpl {
             // rename itself durable. A failure there is warned about, not reported as a failed
             // save (F11): every failure before the rename still returns `Err` below as before.
             if let Err(e) = self.fs.sync_dir(&dir) {
-                eprintln!(
-                    "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+                crate::warn::emit(&format!(
+                    "warning: saved {} but syncing its folder failed ({e}); the file is on disk",
                     target.display()
-                );
+                ));
             }
             Ok(())
         })();

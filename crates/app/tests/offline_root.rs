@@ -27,4 +27,13 @@ fn req_off_1_cli_validates_root_before_canonicalization_ipc_or_window() {
         .expect("single-instance acquisition");
     let window = main.find("run_window").expect("window startup");
     assert!(validation < canonical && canonical < ipc && ipc < window);
+    // D356: logging I/O also opens only after validation and the handoff — `early_log` (the
+    // call site in `main`, on the primary path) comes after the single-instance acquisition
+    // and before the window, so a network log folder can never be touched by a launch whose
+    // vault root is refused, and a forwarded launch opens no log at all.
+    let log_open = main.find("early_log(log_dir").expect("log open");
+    assert!(
+        validation < log_open && ipc < log_open && log_open < window,
+        "the log must open after validation and the handoff, before the window"
+    );
 }

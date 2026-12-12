@@ -67,8 +67,6 @@ pub(super) const SPLIT_CHROME_PX: f32 = 120.0;
 /// What the window needs to start.
 #[derive(Clone)]
 pub struct LaunchOptions {
-    /// Where this run's log goes; `None` means [`default_log_dir`].
-    pub log_dir: Option<PathBuf>,
     /// The folder that is the vault, or `None` for the vault picker (D250).
     pub vault_root: Option<PathBuf>,
     /// A note to make the active tab once the vault is open (D250): an absolute path, normally inside

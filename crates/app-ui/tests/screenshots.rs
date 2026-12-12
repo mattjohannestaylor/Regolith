@@ -18,16 +18,21 @@ fn take_turn() -> MutexGuard<'static, ()> {
 }
 
 fn screenshot_folder() -> PathBuf {
-    let logs = std::env::var_os("REGOLITH_LOG_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Logs"));
+    // One meaning for `REGOLITH_LOG_DIR` (audit F5/D356): pinned to the exact run folder by
+    // `cargo xtask logged` and the verify gate (used as-is plus the subfolder); only with no
+    // pin does the run name join the repo `Logs/` folder.
+    if let Some(logs) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(logs).join("screenshots");
+    }
     let run = std::env::var("REGOLITH_RUN")
         .ok()
         .map(|r| r.trim().to_string())
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "unlogged".to_string());
-    logs.join(run).join("screenshots")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Logs")
+        .join(run)
+        .join("screenshots")
 }
 
 #[test]

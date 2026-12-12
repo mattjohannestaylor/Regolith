@@ -437,12 +437,12 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
             // as a failed rename (as in `write_atomic`, F11): nothing here moves the file back.
             for dir in [from_abs.parent(), to_abs.parent()].into_iter().flatten() {
                 if let Err(e) = vault.fs().sync_dir(dir) {
-                    eprintln!(
-                        "regolith: warning: renamed {} to {} but syncing its folder {} failed ({e}); the file is on disk",
+                    crate::warn::emit(&format!(
+                        "warning: renamed {} to {} but syncing its folder {} failed ({e}); the file is on disk",
                         from_abs.display(),
                         to_abs.display(),
                         dir.display()
-                    );
+                    ));
                 }
             }
         }

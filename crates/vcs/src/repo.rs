@@ -662,10 +662,10 @@ fn write_file_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         // warns instead of reporting a failed write whose bytes are already on disk.
         #[cfg(unix)]
         if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-            eprintln!(
-                "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+            regolith_markdown_vault_core::warn::emit(&format!(
+                "warning: saved {} but syncing its folder failed ({e}); the file is on disk",
                 target.display()
-            );
+            ));
         }
         Ok(())
     })();

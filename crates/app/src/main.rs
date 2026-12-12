@@ -7,23 +7,76 @@
 //! `regolith [FOLDER|FILE] [--dark] [--new-window] [--log-dir DIR]` opens that vault (a file opens the vault
 //! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The
 //! current folder is never opened unless it is named, for example as `.`.
-//! Every run writes its own log file (keys, actions, clicks, opens, saves, errors) to the `Logs` folder in
-//! the repository root (see `repo_logs`); the path is printed when the window opens. The
+//! Every run writes its own log file (keys, actions, clicks, opens, saves, errors). A debug build logs to
+//! the `Logs` folder in the repository root (see `repo_logs`); a release build always logs to the platform
+//! state folder, so a shipped binary's log home never depends on the builder's tree (audit F4, D356). The
+//! launch order is deliberate (D356, adversarial review): the vault root is validated first (REQ-OFF-1,
+//! before IPC or logging I/O), then the single-instance handoff decides — a forwarded launch creates no
+//! log file and prunes nothing — and only a primary opens its log, before the window, so every refusal
+//! from there on is recorded in it; startup failures exit non-zero. Its path is printed at start-up. The
 //! window is the default build (D183): `cargo run -p regolith-markdown-app`. An explicitly headless
 //! binary remains available with `--no-default-features` for library/test builds (INV-ARCH-1).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[cfg(feature = "window")]
+#[cfg(all(feature = "window", debug_assertions))]
 use std::path::Path;
+#[cfg(feature = "window")]
+use std::sync::Arc;
+
+#[cfg(feature = "window")]
+use regolith_markdown_app_ui::AppLog;
 
 /// The `Logs` folder at the root of the source tree this binary was built from, if that tree is still
-/// there. A binary that has left its source tree (an installed one) gets `None` and logs to the
-/// platform's state folder instead.
-#[cfg(feature = "window")]
+/// there — debug builds only (audit F4, D356). Gating on `debug_assertions` means a release binary made
+/// on a machine whose builder tree still exists (the owner's own tarball testing) logs to the platform
+/// state folder like any stranger's install, instead of to the builder's `Logs/`.
+#[cfg(all(feature = "window", debug_assertions))]
 fn repo_logs() -> Option<PathBuf> {
     regolith_markdown_app::repo_logs_at(Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// Release builds never use the builder's source tree as the log home (audit F4, D356).
+#[cfg(all(feature = "window", not(debug_assertions)))]
+fn repo_logs() -> Option<PathBuf> {
+    None
+}
+
+/// Open this primary run's log after the vault validation and single-instance handoff have decided
+/// (audit F1 as corrected by the D356 adversarial review), install the panic hook on it, and route the
+/// library crates' durability warnings into it (audit F2). Opening only here means a forwarded launch
+/// creates no log file and prunes nothing (repeated double-clicks cannot evict the primary's still-open
+/// log), and vault validation stays ahead of all logging I/O (REQ-OFF-1). From this call on, a refusal
+/// is written to the log and exits non-zero instead of leaving a desktop user with a stderr line nobody
+/// sees and exit 0. `explicit` is the resolved `--log-dir` chain.
+#[cfg(feature = "window")]
+fn early_log(explicit: Option<PathBuf>) -> Arc<AppLog> {
+    let dir = explicit
+        .or_else(|| {
+            std::env::var_os("REGOLITH_LOG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(repo_logs)
+        .unwrap_or_else(regolith_markdown_app_ui::default_log_dir);
+    let log = Arc::new(AppLog::open_degraded(&dir));
+    regolith_markdown_app_ui::install_panic_hook(Arc::clone(&log));
+    let sink_log = Arc::clone(&log);
+    regolith_markdown_vault_core::warn::install(move |message| {
+        sink_log.event("error", message);
+    });
+    eprintln!("regolith: log {}", log.path().display());
+    log
+}
+
+/// Record a launch refusal in the log (with the run's exit line) and fail. The caller keeps its
+/// stderr line, so terminal and captured launches read exactly as before (audit F1, D356).
+#[cfg(feature = "window")]
+fn refuse(log: &Arc<AppLog>, detail: &str) -> ExitCode {
+    log.event("error", detail);
+    log.event("exit", "code 1");
+    ExitCode::FAILURE
 }
 
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so
@@ -47,6 +100,18 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("regolith: {error}");
             eprintln!("usage: regolith [FOLDER|FILE...] [--dark] [--new-window] [--log-dir DIR]");
+            // Audit F1, narrowed by review: a usage error is recorded only when the user named a
+            // log folder explicitly (the parser keeps the last `--log-dir`, so the scan does too);
+            // a bare typo or `--help` creates and prunes nothing — stderr plus exit 2 already
+            // tells that story to whoever can see stderr.
+            #[cfg(feature = "window")]
+            if let Some(at) = args.iter().rposition(|a| a == "--log-dir")
+                && let Some(dir) = args.get(at + 1)
+            {
+                let log = early_log(Some(PathBuf::from(dir)));
+                log.event("error", &error);
+                log.event("exit", "code 2");
+            }
             return ExitCode::from(2);
         }
     };
@@ -56,6 +121,17 @@ fn main() -> ExitCode {
         new_window,
         log_dir,
     } = parsed;
+    // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then (debug builds) `Logs` in the
+    // repository root, then the platform's state folder. Resolving it is pure path computation; the
+    // log itself opens only after validation and the handoff below (D356 review).
+    #[cfg(feature = "window")]
+    let log_dir = log_dir
+        .or_else(|| {
+            std::env::var_os("REGOLITH_LOG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(repo_logs);
     // D250: no argument means no root here; the window reopens the newest recent vault or shows the
     // picker. A file argument names its vault and the note to focus. A file with no vault marker is a
     // loose file (D279, REQ-WIN-12): open in the running window, not as a new vault.
@@ -75,6 +151,8 @@ fn main() -> ExitCode {
                 match regolith_markdown_app::local_vault_root(&root) {
                     Ok(root) => Some(root),
                     Err(error) => {
+                        // Pre-log by design (REQ-OFF-1: validation before logging I/O); the
+                        // non-zero exit is the F1 fix for this refusal (D356 review).
                         eprintln!("regolith: refusing a non-local vault root ({error:?})");
                         return ExitCode::FAILURE;
                     }
@@ -87,21 +165,13 @@ fn main() -> ExitCode {
                 None
             }
             Err(error) => {
+                // Pre-log by design (REQ-OFF-1: validation before logging I/O); the
+                // non-zero exit is the F1 fix for this refusal (D356 review).
                 eprintln!("regolith: refusing a non-local vault root ({error:?})");
                 return ExitCode::FAILURE;
             }
         },
     };
-    // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` in the repository root,
-    // then the platform's state folder (chosen inside the window crate).
-    #[cfg(feature = "window")]
-    let log_dir = log_dir
-        .or_else(|| {
-            std::env::var_os("REGOLITH_LOG_DIR")
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(repo_logs);
 
     // One instance per user (REQ-WIN-4): a second launch hands its request to the running one and ends here. The
     // endpoint is an OS local socket, so nothing is written into the vault. IPC errors fail closed (D186).
@@ -137,9 +207,14 @@ fn main() -> ExitCode {
         start_instance(&options, &request, |primary| instance = primary)
     };
     #[cfg(feature = "window")]
-    match handoff {
+    let log = match handoff {
+        // A forwarded launch creates no log file and prunes nothing: repeated double-clicks
+        // against the running instance must not evict the primary's still-open log (D356
+        // review finding 1). The primary logs the handled request itself.
         Ok(false) => return ExitCode::SUCCESS,
         Ok(true) => {
+            // Primary from here on: open the log before any further refusal can happen.
+            let log = early_log(log_dir.clone());
             // D279: with no instance running, a loose file keeps today's behaviour — its parent
             // folder becomes the vault and the note opens there. A loose tab needs a running window;
             // making the picker non-exclusive is a follow-up.
@@ -154,41 +229,55 @@ fn main() -> ExitCode {
                     Ok(root) => Some(root),
                     Err(error) => {
                         eprintln!("regolith: refusing a non-local vault root ({error:?})");
-                        return ExitCode::FAILURE;
+                        return refuse(
+                            &log,
+                            &format!("refusing a non-local vault root ({error:?})"),
+                        );
                     }
                 };
             }
+            log
         }
         Err(error) => {
+            // Pre-log (no primary was acquired, so no log may be opened); stderr plus the
+            // non-zero exit carries it (D356 review).
             eprintln!(
                 "regolith: single-instance handoff unavailable ({error:?}); refusing to start a second instance"
             );
             return ExitCode::FAILURE;
         }
-    }
+    };
 
     // D213: the app is dark only, so the saved mode and the system appearance no longer choose the
     // theme. `--dark` is still accepted so old launch commands do not break.
     #[cfg(feature = "window")]
-    regolith_markdown_app_ui::run_window(
-        regolith_markdown_app_ui::LaunchOptions {
-            vault_root: root,
-            open_note: note,
-            open_notes: files,
-            dark,
-            force_dark: dark,
-            theme_override: None,
-            log_dir,
-        },
-        instance,
-    );
+    {
+        let code = regolith_markdown_app_ui::run_window(
+            regolith_markdown_app_ui::LaunchOptions {
+                vault_root: root,
+                open_note: note,
+                open_notes: files,
+                dark,
+                force_dark: dark,
+                theme_override: None,
+            },
+            instance,
+            Arc::clone(&log),
+        );
+        // Audit F7: an exit line, so a clean quit, a kill and a crash no longer share a tail.
+        let number = if code == ExitCode::SUCCESS { 0 } else { 1 };
+        log.event("exit", &format!("code {number}"));
+        code
+    }
 
     #[cfg(not(feature = "window"))]
-    println!(
-        "Regolith {} was built without the window. Run `cargo run -p regolith-markdown-app` to open {}.",
-        env!("CARGO_PKG_VERSION"),
-        root.as_deref()
-            .map_or_else(|| "a vault".to_string(), |r| r.display().to_string())
-    );
-    ExitCode::SUCCESS
+    {
+        println!(
+            "Regolith {} was built without the window. Run `cargo run -p regolith-markdown-app` to open {}.",
+            env!("CARGO_PKG_VERSION"),
+            root.as_deref()
+                .map_or_else(|| "a vault".to_string(), |r| r.display().to_string())
+        );
+        ExitCode::SUCCESS
+    }
 }

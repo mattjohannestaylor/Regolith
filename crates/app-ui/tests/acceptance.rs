@@ -4029,10 +4029,16 @@ fn req_off_1_unc_paths_are_not_followed_as_local_note_links() {
 #[test]
 fn req_off_1_ui_vault_roots_are_validated_before_filesystem_access() {
     let source = window_source();
+    // Audit F1/D356 moved the log open out of `run_window` into the binary's `main`, before any
+    // launch decision, so refusals are recorded there and exit non-zero. The pinned property is
+    // unchanged — validate before the first filesystem access — now anchored on `new_workspace`,
+    // the first thing in `run_window` that touches the filesystem (state folder creation)
+    // after the root is validated. The main-side half (validate before canonicalise/IPC/window)
+    // is pinned by `crates/app/tests/offline_root.rs`.
     for (function, first_io) in [
         ("open_vault_at", "canonical_path"),
         ("create_vault_files", "create_dir_all"),
-        ("run_window", "AppLog::open"),
+        ("run_window", "new_workspace"),
         ("capture_inner", "collect_notes"),
     ] {
         let body = fn_body(&source, function);

@@ -15,8 +15,11 @@
 //!
 //! Each run has its own folder, `Logs/<run>/`, and every command in the run writes its log there. The run's name is
 //! the `REGOLITH_RUN` timestamp the block sets; a command run on its own is a run of its own. Only the newest
-//! `KEEP_RUNS` run folders are kept: when a new run starts, the older ones are deleted whole. The application's own
-//! logs (`regolith-*.log`) are not touched.
+//! `KEEP_RUNS` development run folders are kept, and separately only the newest `KEEP_VERIFICATION_RUNS`
+//! verification runs (so development logging cannot evict gate evidence): when a new run starts, the older
+//! ones are deleted whole. The application's own logs (`regolith-*.log`) are not touched. `logged` pins
+//! the child's `REGOLITH_LOG_DIR` to its run folder — for xtask itself the variable names the base
+//! folder, for the app and the harnesses the exact folder.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
@@ -187,6 +190,11 @@ fn run_logged(cmd: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // For xtask itself `REGOLITH_LOG_DIR` is the base folder run folders are created in. For the
+    // child it is pinned below to this run's exact folder — the one meaning the app and the
+    // harnesses give it — so a plain `cargo xtask logged cargo run` keeps the app's own
+    // `regolith-*.log` inside the run folder instead of loose at the `Logs/` root (audit F5,
+    // D356). `verify` already pins its children the same way.
     let base = std::env::var_os("REGOLITH_LOG_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
@@ -225,7 +233,13 @@ fn run_logged(cmd: &[String]) -> ExitCode {
         ),
     }
 
-    let (mut child, output) = match spawn(cmd) {
+    let (mut child, output) = match spawn_with_env(
+        cmd,
+        &[(
+            "REGOLITH_LOG_DIR".to_string(),
+            log_dir.to_string_lossy().into_owned(),
+        )],
+    ) {
         Ok(started) => started,
         Err(e) => {
             if let Err(error) = writeln!(file, "# spawn failed: {e}")
@@ -261,6 +275,7 @@ fn run_logged(cmd: &[String]) -> ExitCode {
 /// Its stdout and stderr are the same pipe (`std::io::pipe`, stable since Rust 1.87, on Unix and on Windows alike). The
 /// operating system then keeps the order of the writes, which two pipes read by two threads did not: cargo's stderr lines
 /// were spliced into a test binary's output in a different place in every run. Returns the child and the read end.
+#[cfg(test)]
 fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
     spawn_with_env(cmd, &[])
 }
@@ -335,7 +350,10 @@ fn signal_exit_code(_status: &ExitStatus) -> i32 {
 /// A failure to write the log is reported (the first one, after the pipe is drained
 /// so the command is never left blocked on a full one: audit D6); a failure to echo
 /// to the terminal is not, as before. Callers fail the run on the error, as the log
-/// is the evidence the run exists to produce.
+/// is the evidence the run exists to produce. A reader error is recorded in the log
+/// as `# output read failed:` instead of looking like a clean EOF, so a truncated
+/// capture cannot pass for a complete one (audit F10); the child's exit code still
+/// decides the run's verdict.
 fn copy_lines<R: BufRead, L: Write, E: Write>(
     mut reader: R,
     log: &mut L,
@@ -346,7 +364,15 @@ fn copy_lines<R: BufRead, L: Write, E: Write>(
     loop {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(error) => {
+                if failure.is_none()
+                    && let Err(write_error) = writeln!(log, "# output read failed: {error}")
+                {
+                    failure = Some(write_error);
+                }
+                break;
+            }
             Ok(_) => {}
         }
         let text = String::from_utf8_lossy(&buf);
@@ -960,6 +986,48 @@ mod tests {
         let (mut log, mut echo) = (Vec::new(), Vec::new());
         copy_lines(&b"a\xffb\nc\n"[..], &mut log, &mut echo).expect("both writes work");
         assert_eq!(String::from_utf8(log).expect("utf-8"), "a\u{fffd}b\nc\n");
+    }
+
+    /// A reader that yields one line and then fails, standing in for a broken pipe (audit F10).
+    struct FailingReader {
+        served: bool,
+    }
+
+    impl io::Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.served {
+                return Err(io::Error::other("pipe broke"));
+            }
+            self.served = true;
+            let bytes = b"one\n";
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Ok(bytes.len())
+        }
+    }
+
+    impl BufRead for FailingReader {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.served {
+                return Err(io::Error::other("pipe broke"));
+            }
+            self.served = true;
+            Ok(b"one\n")
+        }
+
+        fn consume(&mut self, _amt: usize) {}
+    }
+
+    #[test]
+    fn a_read_failure_is_recorded_in_the_log_instead_of_looking_like_eof() {
+        let (mut log, mut echo) = (Vec::new(), Vec::new());
+        copy_lines(FailingReader { served: false }, &mut log, &mut echo)
+            .expect("the line and the failure note are written");
+        let text = String::from_utf8(log).expect("utf-8");
+        assert!(text.starts_with("one\n"), "the good line is kept: {text}");
+        assert!(
+            text.contains("# output read failed: pipe broke"),
+            "the truncation is marked, not silent: {text}"
+        );
     }
 
     /// A writer that refuses everything, standing in for a full disk (audit D6).

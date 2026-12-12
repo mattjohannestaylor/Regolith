@@ -20,15 +20,17 @@ fn root() -> PathBuf {
 }
 
 fn out_dir() -> PathBuf {
-    let logs = std::env::var_os("REGOLITH_LOG_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("Logs"));
+    // One meaning for `REGOLITH_LOG_DIR` (audit F5/D356): `cargo xtask logged` and the verify
+    // gate pin it to the exact run folder (used as-is plus the subfolder); only with no pin
+    // does the run name join the repo `Logs/` folder.
+    if let Some(logs) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(logs).join("wayland-screenshots");
+    }
     let run = std::env::var("REGOLITH_RUN")
         .ok()
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "unlogged".to_string());
-    logs.join(run).join("wayland-screenshots")
+    root().join("Logs").join(run).join("wayland-screenshots")
 }
 
 #[test]

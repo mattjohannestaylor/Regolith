@@ -39,9 +39,7 @@ use regolith_markdown_syntax::{HeadingRef, headings_of_snapshot, scan};
 use regolith_markdown_vault_core::{FileKind, RenamePlan, Resolution, VaultPath};
 use regolith_markdown_vcs::VcsError;
 
-use crate::applog::{
-    AppLog, default_log_dir, describe_key, install_panic_hook, user_settings_path,
-};
+use crate::applog::{AppLog, describe_key, user_settings_path};
 use crate::blockviews::{
     BlockColors, BlockViews, CardAction, CardState, QueuedBlockAction, TOC_KIND, column_widths,
     drawn_blocks_in, header_cells, join_cells, picture_box, saved_views_from, toggle_task_bytes,
@@ -823,6 +821,9 @@ struct RootView {
     /// Startup and slow-path timings go to the app log, so a lag is visible without a profiler (D190).
     session_started: Instant,
     last_perf_log: Instant,
+    /// The last due-snapshot error already logged (audit F11, D356 review): a persistently failing
+    /// snapshot retries every UI tick, so the same error is logged once per episode, not per tick.
+    last_snapshot_error: Option<String>,
     /// Frame pacing, input latency and the ten-second summary (D220).
     perf: FrameStats,
     /// When the last key, click or pointer press reached the window; the frame it causes reports the
@@ -946,6 +947,15 @@ struct RootView {
     /// Counts dispatches of the local-graph command (see `graph_registry`).
     graph_requests: Arc<AtomicUsize>,
 }
+
+/// One tick's background-maintenance results (audit F11): due snapshots and due versions.
+type MaintenanceResults = Option<(
+    Result<
+        Vec<regolith_markdown_vcs::SnapshotTrigger>,
+        regolith_markdown_workspace::WorkspaceError,
+    >,
+    Result<Vec<VersionTrigger>, regolith_markdown_workspace::WorkspaceError>,
+)>;
 
 impl RootView {
     /// The active tab. The window always has one: `add_tab` runs at start and whenever the last tab closes.
@@ -1452,6 +1462,32 @@ impl RootView {
         }
     }
 
+    /// Log a failed background-maintenance result (audit F11, D356): snapshot and version timers run
+    /// on the UI tick, and their `Err`s were discarded at this layer, leaving no line in the app log
+    /// or anywhere else. `None` (no session) and `Ok` stay silent, as before.
+    fn log_maintenance_results(&mut self, maintenance: MaintenanceResults) {
+        let Some((snapshots, versions)) = maintenance else {
+            return;
+        };
+        match snapshots {
+            // A snapshot failure that never clears retries on every tick (the session only
+            // advances its throttle on success), so the same error logs once per episode —
+            // again only after a success or a different error (D356 review finding 3).
+            Err(error) => {
+                let detail = format!("due snapshots failed: {error:?}");
+                if self.last_snapshot_error.as_deref() != Some(detail.as_str()) {
+                    self.log.event("error", &detail);
+                    self.last_snapshot_error = Some(detail);
+                }
+            }
+            Ok(_) => self.last_snapshot_error = None,
+        }
+        if let Err(error) = versions {
+            self.log
+                .event("error", &format!("due versions failed: {error:?}"));
+        }
+    }
+
     /// Bring the session up to date with the folder and show what changed from outside or in another window: a clean
     /// document reloaded, a dirty one merged or put in conflict (REQ-VLT-5, REQ-WIN-8). Runs on the UI tick.
     fn pump_session(&mut self, cx: &mut Context<Self>) {
@@ -1505,13 +1541,16 @@ impl RootView {
         if poll_due {
             self.last_vault_poll = now;
             let scan_started = Instant::now();
-            self.with_session(|s| {
+            let maintenance = self.with_session(|s| {
                 // Snapshots whose time has come (REQ-WIN-9: per vault, not per window), then the
-                // version timer (D268).
-                let _ = s.run_due_snapshots(now_ms());
-                let _ = s.run_due_versions(now_ms());
+                // version timer (D268). Failures are logged below (audit F11): these results were
+                // discarded, so a snapshot or version failure left no line anywhere.
+                let snapshots = s.run_due_snapshots(now_ms());
+                let versions = s.run_due_versions(now_ms());
                 s.pump();
+                (snapshots, versions)
             });
+            self.log_maintenance_results(maintenance);
             let scan_ms = scan_started.elapsed();
             // D190: a scan that blocked the UI long enough to be felt is recorded, at most once
             // every 10 s so a quiet vault does not fill the log.
@@ -1529,10 +1568,12 @@ impl RootView {
                 );
             }
         } else {
-            self.with_session(|s| {
-                let _ = s.run_due_snapshots(now_ms());
-                let _ = s.run_due_versions(now_ms());
+            let maintenance = self.with_session(|s| {
+                let snapshots = s.run_due_snapshots(now_ms());
+                let versions = s.run_due_versions(now_ms());
+                (snapshots, versions)
             });
+            self.log_maintenance_results(maintenance);
         }
         // D268 §9: thinning once per session, on the first tick rather than at vault open, so the
         // first frame is not delayed. It is itself limited to once a day per vault on disk. The
@@ -1541,9 +1582,10 @@ impl RootView {
         if !self.history_maintained {
             self.history_maintained = true;
             let started = Instant::now();
-            self.with_session(|s| {
-                let _ = s.run_history_maintenance(epoch_ms());
-            });
+            if let Some(Err(error)) = self.with_session(|s| s.run_history_maintenance(epoch_ms())) {
+                self.log
+                    .event("error", &format!("history maintenance failed: {error:?}"));
+            }
             let elapsed = started.elapsed();
             if elapsed >= Duration::from_millis(50) {
                 self.log.event(
@@ -2783,6 +2825,7 @@ impl RootView {
             history_maintained: false,
             session_started: Instant::now(),
             last_perf_log: Instant::now(),
+            last_snapshot_error: None,
             perf: FrameStats::new(Instant::now()),
             input_at: Rc::new(Cell::new(None)),
             hover: Rc::new(RefCell::new(HoverTrace::default())),
@@ -8160,7 +8203,7 @@ fn open_root_window(
     shared: Shared,
     log: Arc<AppLog>,
     windows: &WindowRegistry,
-) {
+) -> bool {
     let id = shared.opened.as_ref().ok().map(|o| o.window);
     let opened_ok = shared.opened.is_ok();
     let saved = shared.restore.as_ref().and_then(|l| l.geometry);
@@ -8176,13 +8219,14 @@ fn open_root_window(
     } else {
         WindowBounds::Windowed(bounds)
     };
+    let log_for_window = Arc::clone(&log);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
             ..Default::default()
         },
         move |window, cx| {
-            let root = cx.new(|cx| RootView::new(options, shared, log, window, cx));
+            let root = cx.new(|cx| RootView::new(options, shared, log_for_window, window, cx));
             if opened_ok {
                 root.update(cx, |view, cx| view.start_trash_purge(cx));
             }
@@ -8194,8 +8238,15 @@ fn open_root_window(
             if let Some(id) = id {
                 windows.borrow_mut().insert(id, handle);
             }
+            true
         }
-        Err(e) => eprintln!("regolith: a window did not open: {e}"),
+        Err(e) => {
+            // Recorded in the log as well as stderr (audit F1): for a desktop launch stderr may
+            // be nowhere, and the caller turns a failed first window into a non-zero exit.
+            log.event("error", &format!("a window did not open: {e}"));
+            eprintln!("regolith: a window did not open: {e}");
+            false
+        }
     }
 }
 
@@ -8235,11 +8286,21 @@ fn handle_launch_request(
             let handle = windows.borrow().values().next().copied();
             match handle {
                 Some(handle) => {
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    if let Err(error) = handle.update(cx, |_, window, _| window.activate_window()) {
+                        log.event(
+                            "error",
+                            &format!("a window could not be brought forward: {error}"),
+                        );
+                    }
                 }
                 None => {
-                    if let Some(any) = cx.windows().first().copied() {
-                        let _ = any.update(cx, |_, window, _| window.activate_window());
+                    if let Some(any) = cx.windows().first().copied()
+                        && let Err(error) = any.update(cx, |_, window, _| window.activate_window())
+                    {
+                        log.event(
+                            "error",
+                            &format!("a window could not be brought forward: {error}"),
+                        );
                     }
                 }
             }
@@ -8293,10 +8354,17 @@ fn handle_vault_launch(
             if let Some(handle) = handle {
                 let note = request.note.clone();
                 let files = request.files.clone();
-                let _ = handle.update(cx, |root, window, cx| {
+                if let Err(error) = handle.update(cx, |root, window, cx| {
                     window.activate_window();
                     root.open_launch_files(note.as_deref(), &files, window, cx);
-                });
+                }) {
+                    log.event(
+                        "error",
+                        &format!(
+                            "the named notes could not be opened in the existing window: {error}"
+                        ),
+                    );
+                }
             }
         }
         Ok(o) => {
@@ -8416,14 +8484,29 @@ fn handle_loose_launch(
         );
         return;
     };
-    let _ = handle.update(cx, |root, window, cx| {
+    if let Err(error) = handle.update(cx, |root, window, cx| {
         window.activate_window();
         root.open_loose_notes(&loose, window, cx);
-    });
+    }) {
+        log.event(
+            "error",
+            &format!("the loose files could not be opened: {error}"),
+        );
+    }
 }
 
-/// Open the window and run until it closes.
-pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstance>>) {
+/// Open the window and run until it closes, returning the process exit code (audit F1, D356):
+/// `SUCCESS` after a clean run, `FAILURE` when startup refused (a non-local vault, no state
+/// folder, a workspace or fixture copy that failed, or the first window not opening). The
+/// caller opens `log` before any launch decision and passes it in, so refusals before the
+/// window exists are recorded in it instead of only on stderr; the panic hook is installed
+/// by the caller at the same early point. Failures inside the GPUI closure are reported back
+/// through `startup_failed`, since the closure itself cannot return a value.
+pub fn run_window(
+    options: LaunchOptions,
+    instance: Option<Box<dyn PrimaryInstance>>,
+    log: Arc<AppLog>,
+) -> std::process::ExitCode {
     let options = match options.vault_root.as_deref() {
         None => options,
         Some(root) => match regolith_markdown_vault_core::validate_vault_root(root) {
@@ -8432,8 +8515,12 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 ..options
             },
             Err(error) => {
+                log.event(
+                    "error",
+                    &format!("refusing a non-local vault root ({error})"),
+                );
                 eprintln!("regolith: refusing a non-local vault root ({error})");
-                return;
+                return std::process::ExitCode::FAILURE;
             }
         },
     };
@@ -8443,19 +8530,12 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         .or_else(|| options.vault_root.as_ref().map(|r| r.join(".regolith")));
     let Some(state_dir) = state_dir else {
+        log.event("error", "no state folder; pass a vault folder");
         eprintln!("regolith: no state folder; pass a vault folder");
-        return;
+        return std::process::ExitCode::FAILURE;
     };
-    let dir = options.log_dir.clone().unwrap_or_else(default_log_dir);
-    let log = match AppLog::open(&dir) {
-        Ok(log) => Arc::new(log),
-        Err(e) => {
-            eprintln!("regolith: cannot write logs in {}: {e}", dir.display());
-            return;
-        }
-    };
-    eprintln!("regolith: log {}", log.path().display());
-    install_panic_hook(log.clone());
+    let startup_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let startup_failed_in_app = Arc::clone(&startup_failed);
     gpui_platform::application()
         .with_assets(crate::bundled::BundledAssets)
         .run(move |cx: &mut App| {
@@ -8610,7 +8690,9 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             let ws: SharedWorkspace = match workspace {
                 Ok(w) => Rc::new(RefCell::new(w)),
                 Err(e) => {
+                    log.event("error", &format!("the workspace did not start: {e:?}"));
                     eprintln!("regolith: the workspace did not start: {e:?}");
+                    startup_failed_in_app.store(true, std::sync::atomic::Ordering::SeqCst);
                     return;
                 }
             };
@@ -8647,6 +8729,7 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                         eprintln!(
                             "regolith: refusing to open the repository's test vault in place ({error})"
                         );
+                        startup_failed_in_app.store(true, std::sync::atomic::Ordering::SeqCst);
                         return;
                     }
                 }
@@ -8674,11 +8757,23 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
                 layouts: layouts.clone(),
                 windows: windows.clone(),
             };
-            open_root_window(cx, options.clone(), first, log.clone(), &windows);
+            if !open_root_window(cx, options.clone(), first, log.clone(), &windows) {
+                // No first window: the run is a startup failure however cleanly GPUI then ends (F1).
+                startup_failed_in_app.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             if let Some(session) = session {
                 for layout in saved {
-                    let Ok(window) = ws.borrow_mut().new_window(session) else {
-                        continue;
+                    let window = match ws.borrow_mut().new_window(session) {
+                        Ok(window) => window,
+                        Err(error) => {
+                            // A restored window that cannot be recreated is recorded, not
+                            // silently skipped (audit F1/F11, D356 review finding 7).
+                            log.event(
+                                "error",
+                                &format!("a saved window could not be restored: {error:?}"),
+                            );
+                            continue;
+                        }
                     };
                     let shared = Shared {
                         ws: ws.clone(),
@@ -8727,6 +8822,11 @@ pub fn run_window(options: LaunchOptions, instance: Option<Box<dyn PrimaryInstan
             }
             cx.activate(true);
         });
+    if startup_failed.load(std::sync::atomic::Ordering::SeqCst) {
+        std::process::ExitCode::FAILURE
+    } else {
+        std::process::ExitCode::SUCCESS
+    }
 }
 
 #[cfg(feature = "screenshots")]

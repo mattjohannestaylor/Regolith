@@ -14,7 +14,9 @@ use regolith_markdown_workspace::{
 /// The `Logs` folder at the root of the source tree `manifest_dir` (a crate's `CARGO_MANIFEST_DIR`, two levels
 /// below the root) if that tree is still there: a `Cargo.toml` and a `crates` folder at the root. A binary that has
 /// left its source tree — an installed one, or one whose tree was removed — gets `None` and logs to the platform's
-/// state folder instead (REL-3).
+/// state folder instead (REL-3). The binary's caller gates this dev convenience behind `debug_assertions`
+/// (audit F4, D356), so a release binary logs to the state folder even on a machine where the builder's
+/// tree still exists; this function itself stays the pure probe its tests pin.
 pub fn repo_logs_at(manifest_dir: &Path) -> Option<PathBuf> {
     let repo =
         regolith_markdown_vault_core::canonical_path(manifest_dir.join("..").join("..")).ok()?;

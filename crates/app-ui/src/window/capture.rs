@@ -190,7 +190,6 @@ fn capture_inner(
     .map_err(|e| format!("cannot write the history answer: {e}"))?;
     let log = Arc::new(AppLog::open(&scratch).map_err(|e| format!("cannot open the log: {e}"))?);
     let options = LaunchOptions {
-        log_dir: Some(scratch.clone()),
         vault_root: Some(vault_root.clone()),
         open_note: None,
         open_notes: Vec::new(),

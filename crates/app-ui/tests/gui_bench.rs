@@ -46,15 +46,19 @@ fn the_real_window_shapes_once_per_edit_and_loads_every_file_type_within_budget(
          looked at {}",
         app.display()
     );
-    let logs = std::env::var_os("REGOLITH_LOG_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("Logs"));
-    let run = std::env::var("REGOLITH_RUN")
-        .ok()
-        .filter(|r| !r.is_empty())
-        .unwrap_or_else(|| "unlogged".to_string());
-    let out = logs.join(run).join("gui-bench");
+    // One meaning for `REGOLITH_LOG_DIR` (audit F5/D356): pinned to the exact run folder by
+    // `cargo xtask logged` and the verify gate (used as-is plus the subfolder); only with no
+    // pin does the run name join the repo `Logs/` folder.
+    let out = match std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {
+        Some(logs) => PathBuf::from(logs).join("gui-bench"),
+        None => {
+            let run = std::env::var("REGOLITH_RUN")
+                .ok()
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| "unlogged".to_string());
+            root.join("Logs").join(run).join("gui-bench")
+        }
+    };
 
     let mut args: Vec<OsString> = vec![
         root.join("scripts/gui_bench.py").into_os_string(),

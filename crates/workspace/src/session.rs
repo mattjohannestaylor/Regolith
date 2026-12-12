@@ -2679,10 +2679,10 @@ pub(crate) fn write_synced_rename(temp: &Path, target: &Path, bytes: &[u8]) -> s
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-            eprintln!(
-                "regolith: warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+            regolith_markdown_vault_core::warn::emit(&format!(
+                "warning: saved {} but syncing its folder failed ({e}); the file is on disk",
                 target.display()
-            );
+            ));
         }
     }
     Ok(())

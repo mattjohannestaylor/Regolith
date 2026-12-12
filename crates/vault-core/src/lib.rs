@@ -21,6 +21,7 @@ mod rename;
 mod resolve;
 mod stdfs;
 mod vault_impl;
+pub mod warn;
 
 pub use canonical::{canonical_path, validate_vault_root};
 pub use contract::*;

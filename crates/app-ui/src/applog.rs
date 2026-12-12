@@ -6,11 +6,13 @@
 //! the log never holds the text of a note. A line is flushed as it is written, so a crash leaves the log
 //! complete up to the last event.
 //!
-//! Where: the binary chooses (`--log-dir`, then `REGOLITH_LOG_DIR`, then the `Logs` folder in the repository
-//! root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`] gives the platform's state
-//! folder: `<state>/regolith/logs` on Linux (`$XDG_STATE_HOME` or `~/.local/state`),
-//! `%LOCALAPPDATA%\Regolith\logs` on Windows, `~/Library/Application Support/Regolith/logs` on macOS. The
-//! newest [`KEEP_RUNS`] files are kept.
+//! Where: the binary chooses (`--log-dir`, then `REGOLITH_LOG_DIR`, then — in debug builds only — the `Logs`
+//! folder in the repository root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`]
+//! gives the platform's state folder: `<state>/regolith/logs` on Linux (`$XDG_STATE_HOME` or
+//! `~/.local/state`), `%LOCALAPPDATA%\Regolith\logs` on Windows, `~/Library/Application Support/Regolith/logs`
+//! on macOS. The newest [`KEEP_RUNS`] files are kept. [`AppLog::open_degraded`] never refuses to run: when the
+//! chosen folder cannot be opened it falls back to the temp folder, and then to a stderr sink, recording what
+//! happened either way (audit F8).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -56,11 +58,16 @@ pub(crate) fn device_name_from(
     found.unwrap_or_else(|| "this device".to_string())
 }
 
-/// One run's log file.
+/// One run's log file. `file` is `None` only for the degraded stderr sink
+/// ([`AppLog::open_degraded`]'s last resort): events then go to stderr, so the run
+/// still leaves a record wherever stderr is captured, but no file exists.
 #[derive(Debug)]
 pub struct AppLog {
     path: PathBuf,
-    file: Mutex<File>,
+    file: Mutex<Option<File>>,
+    /// True only for the stderr sink: `path` then names a file that does not exist, so the
+    /// panic fallback must deliver to stderr instead of appending to it (D356 review).
+    sink: bool,
 }
 
 #[cfg(target_os = "windows")]
@@ -128,8 +135,9 @@ fn civil_now() -> (String, String) {
     (day, time)
 }
 
-/// Delete the oldest `regolith-*.log` files in `dir` until at most `keep` remain.
-fn prune(dir: &Path, keep: usize) -> io::Result<()> {
+/// Delete the oldest `regolith-*.log` files in `dir` until at most `keep` remain; returns how many were
+/// deleted, so the new run's log can say that older evidence was pruned instead of it vanishing quietly (F9).
+fn prune(dir: &Path, keep: usize) -> io::Result<usize> {
     let mut logs: Vec<PathBuf> = fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
@@ -140,11 +148,14 @@ fn prune(dir: &Path, keep: usize) -> io::Result<()> {
         })
         .collect();
     logs.sort();
+    let mut deleted = 0;
     while logs.len() > keep {
         let oldest = logs.remove(0);
-        let _ = fs::remove_file(oldest);
+        if fs::remove_file(&oldest).is_ok() {
+            deleted += 1;
+        }
     }
-    Ok(())
+    Ok(deleted)
 }
 
 impl AppLog {
@@ -152,7 +163,7 @@ impl AppLog {
     /// `regolith-YYYY-MM-DD_HHMMSS.log`, with `-2`, `-3`... if two runs start in the same second.
     pub fn open(dir: &Path) -> io::Result<AppLog> {
         fs::create_dir_all(dir)?;
-        prune(dir, KEEP_RUNS.saturating_sub(1))?;
+        let pruned = prune(dir, KEEP_RUNS.saturating_sub(1))?;
         let (day, time) = civil_now();
         let stem = format!("regolith-{day}_{}", time[..8].replace(':', ""));
         let mut last_error = None;
@@ -167,17 +178,18 @@ impl AppLog {
                 Ok(file) => {
                     let log = AppLog {
                         path,
-                        file: Mutex::new(file),
+                        file: Mutex::new(Some(file)),
+                        sink: false,
                     };
-                    log.event(
-                        "start",
-                        &format!(
-                            "regolith {} pid {} args {:?}",
-                            env!("CARGO_PKG_VERSION"),
-                            std::process::id(),
-                            std::env::args().skip(1).collect::<Vec<_>>()
-                        ),
-                    );
+                    log.event("start", &start_detail());
+                    if pruned > 0 {
+                        log.event(
+                            "log",
+                            &format!(
+                                "pruned {pruned} old run log(s), keeping the newest {KEEP_RUNS}"
+                            ),
+                        );
+                    }
                     return Ok(log);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last_error = Some(e),
@@ -187,7 +199,60 @@ impl AppLog {
         Err(last_error.unwrap_or_else(|| io::Error::other("no free log file name")))
     }
 
-    /// Where this run's log is.
+    /// [`AppLog::open`] that never refuses to run (audit F8): when `dir` cannot be opened, the log falls
+    /// back to the temp folder's `regolith/logs`, and when that fails too it becomes a stderr sink whose
+    /// `path()` still names the intended file (so Settings shows the folder the user meant). Each fallback
+    /// is recorded in the log that survives, and the stderr sink announces itself on stderr.
+    pub fn open_degraded(dir: &Path) -> AppLog {
+        match AppLog::open(dir) {
+            Ok(log) => log,
+            Err(first) => {
+                let fallback = std::env::temp_dir().join("regolith").join("logs");
+                // When the chosen folder already IS the temp fallback (no state dir exists, or
+                // the user passed that very path), retrying it would just prune a second time
+                // and name the same path twice (D356 review): go straight to the sink.
+                let second = if fallback == dir {
+                    Err(first.to_string())
+                } else {
+                    AppLog::open(&fallback).map_err(|e| e.to_string())
+                };
+                match second {
+                    Ok(log) => {
+                        log.event(
+                            "error",
+                            &format!(
+                                "could not open the log in {} ({first}); logging to {} instead",
+                                dir.display(),
+                                fallback.display()
+                            ),
+                        );
+                        log
+                    }
+                    Err(second) => {
+                        if fallback == dir {
+                            eprintln!(
+                                "regolith: could not open the log in {} ({first}); logging to stderr",
+                                dir.display()
+                            );
+                        } else {
+                            eprintln!(
+                                "regolith: could not open the log in {} ({first}) or in {} ({second}); logging to stderr",
+                                dir.display(),
+                                fallback.display()
+                            );
+                        }
+                        AppLog {
+                            path: dir.join("regolith-unavailable.log"),
+                            file: Mutex::new(None),
+                            sink: true,
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where this run's log is (for the stderr sink, where the log was meant to be).
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -197,32 +262,62 @@ impl AppLog {
     pub fn event(&self, kind: &str, detail: &str) {
         let line = event_line(kind, detail);
         match self.file.lock() {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
-                    eprintln!("regolith: could not write the log: {e}");
+            Ok(mut file) => match file.as_mut() {
+                Some(file) => {
+                    if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
+                        eprintln!("regolith: could not write the log: {e}");
+                    }
                 }
-            }
+                // The degraded stderr sink: the line goes where a captured stderr can still keep it.
+                None => eprint!("{line}"),
+            },
             Err(_) => eprintln!("regolith: the log is locked by a failed writer"),
         }
     }
 
     /// Append one line without ever blocking (the panic hook's path, audit D7):
-    /// returns `false` and skips the line when another writer holds the lock, so a
-    /// panic inside the writer that holds it cannot deadlock on itself before the
-    /// previous hook reports the crash. A poisoned lock is reported like `event`.
+    /// when another writer holds the lock, the line goes through a freshly opened
+    /// append handle instead of blocking — a panic inside the writer that holds the
+    /// lock cannot deadlock on itself before the previous hook reports the crash,
+    /// and the line is no longer dropped (audit F6). Returns `false` only when the
+    /// fallback append also fails; the stderr sink always "delivers" to stderr.
     fn try_event(&self, kind: &str, detail: &str) -> bool {
+        let line = event_line(kind, detail);
         match self.file.try_lock() {
-            Ok(mut file) => {
-                let line = event_line(kind, detail);
-                if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
-                    eprintln!("regolith: could not write the log: {e}");
+            Ok(mut file) => match file.as_mut() {
+                Some(file) => {
+                    if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
+                        eprintln!("regolith: could not write the log: {e}");
+                    }
+                    true
                 }
+                None => {
+                    eprint!("{line}");
+                    true
+                }
+            },
+            Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) if self.sink => {
+                // The sink's path names a file that does not exist; appending must never
+                // create it (or land panic lines in an unrelated file). Stderr is the sink.
+                eprint!("{line}");
                 true
             }
-            Err(TryLockError::WouldBlock) => false,
-            Err(TryLockError::Poisoned(_)) => {
-                eprintln!("regolith: the log is locked by a failed writer");
-                false
+            Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) => {
+                match OpenOptions::new().append(true).open(&self.path) {
+                    Ok(mut file) => {
+                        if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush())
+                        {
+                            eprintln!("regolith: could not write the log: {e}");
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("regolith: could not write the log: {e}");
+                        false
+                    }
+                }
             }
         }
     }
@@ -236,16 +331,76 @@ fn event_line(kind: &str, detail: &str) -> String {
     format!("{day} {time} {kind:<8} {detail}\n")
 }
 
-/// Make a panic land in the log (with its place) before the process reports it.
+/// The lines a panic writes: the report first, then one `bt` line per backtrace
+/// frame line (audit F6). The backtrace is force-captured, so a shipped binary
+/// records one in the log even when nobody set `RUST_BACKTRACE` (setting it from
+/// `main` would need `unsafe` env mutation on edition 2024; capturing here is the
+/// same guarantee without it).
+fn panic_lines(info: &str, backtrace: &str) -> Vec<String> {
+    let mut lines = vec![info.to_string()];
+    lines.extend(
+        backtrace
+            .lines()
+            .map(|line| format!("bt {line}"))
+            .collect::<Vec<_>>(),
+    );
+    lines
+}
+
+/// Make a panic land in the log (with its place and a backtrace) before the process reports it.
 /// The log write never blocks (audit D7): a panic in the thread holding the log
 /// lock would deadlock on `event`'s blocking lock and the previous hook — the
-/// actual crash report — would never run, so the PANIC line is skipped instead.
+/// actual crash report — would never run. Under contention the line goes through
+/// a fresh append handle instead (audit F6, see `try_event`).
 pub fn install_panic_hook(log: Arc<AppLog>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log.try_event("PANIC", &info.to_string());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        for line in panic_lines(&info.to_string(), &backtrace.to_string()) {
+            log.try_event("PANIC", &line);
+        }
         previous(info);
     }));
+}
+
+/// The `start` line's detail (audit F7): enough to identify the exact build a log
+/// came from — version, pid, OS/arch, the executable and the working directory it
+/// was launched from, and (on Linux) the kernel release. No git commit is embedded
+/// in the binary (there is no build script), so exe + cwd + version is the
+/// fingerprint a shipped bug report can offer.
+fn start_detail() -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let kernel = kernel_release();
+    format!(
+        "regolith {} pid {} os {} arch {}{} exe {exe} cwd {cwd} args {:?}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        if kernel.is_empty() {
+            String::new()
+        } else {
+            format!(" kernel {kernel}")
+        },
+        std::env::args().skip(1).collect::<Vec<_>>()
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn kernel_release() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kernel_release() -> String {
+    String::new()
 }
 
 /// A keystroke as the log writes it. A plain typed character is not written, only that one was typed;
@@ -311,19 +466,65 @@ mod panic_path_tests {
     use regolith_markdown_testkit::tempdir::TempDir;
 
     #[test]
-    fn the_panic_path_skips_the_line_instead_of_blocking_on_the_log_lock() {
+    fn the_panic_path_never_blocks_on_the_log_lock_and_no_longer_drops_the_line() {
         let dir = TempDir::new("applog-panic-lock").expect("temp dir");
         let log = AppLog::open(dir.path()).expect("opens");
-        // Hold the lock as a writer mid-write would: the panic path must skip
-        // its line at once, never block on the same non-reentrant Mutex (D7).
+        // Hold the lock as a writer mid-write would: the panic path must not
+        // block on the same non-reentrant Mutex (D7), and since audit F6 it must
+        // not drop the line either — it appends through a fresh handle.
         let guard = log.file.lock().expect("the writer's lock");
         assert!(
-            !log.try_event("PANIC", "held"),
-            "a contended lock skips the line"
+            log.try_event("PANIC", "held"),
+            "a contended lock still takes the line, via the fallback append"
         );
         drop(guard);
         assert!(log.try_event("PANIC", "free"), "a free lock takes the line");
         let text = fs::read_to_string(log.path()).expect("readable");
-        assert!(text.contains("free") && !text.contains("held"), "{text}");
+        assert!(text.contains("held") && text.contains("free"), "{text}");
+    }
+
+    #[test]
+    fn panic_lines_put_the_report_first_then_one_bt_line_per_frame() {
+        let lines = panic_lines("boom at src/x.rs:1", "stack:\n   0: f\n   1: g");
+        assert_eq!(lines[0], "boom at src/x.rs:1");
+        assert_eq!(lines[1], "bt stack:");
+        assert_eq!(lines[2], "bt    0: f");
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
+    fn the_stderr_sink_delivers_without_a_file_and_names_the_intended_folder() {
+        // The degraded sink `open_degraded` builds when neither the chosen folder
+        // nor the temp fallback can be opened (audit F8): events go to stderr,
+        // `try_event` still reports delivery, and no file appears.
+        let dir = TempDir::new("applog-degraded").expect("temp dir");
+        let path = dir.path().join("logs").join("regolith-unavailable.log");
+        let sink = AppLog {
+            path: path.clone(),
+            file: Mutex::new(None),
+            sink: true,
+        };
+        sink.event("error", "the app runs without a log file");
+        assert!(sink.try_event("PANIC", "to stderr"), "the sink delivers");
+        // Contended too (D356 review): the fallback must stay on stderr and must not
+        // create the nonexistent file its path names.
+        let guard = sink.file.lock().expect("the writer's lock");
+        assert!(
+            sink.try_event("PANIC", "contended"),
+            "the sink still delivers"
+        );
+        drop(guard);
+        assert!(!path.exists(), "the sink creates no file");
+        assert_eq!(sink.path().parent(), path.parent());
+    }
+
+    #[test]
+    fn the_start_line_carries_the_build_fingerprint() {
+        let dir = TempDir::new("applog-start").expect("temp dir");
+        let log = AppLog::open(dir.path()).expect("opens");
+        let text = fs::read_to_string(log.path()).expect("readable");
+        for needle in ["start", "pid", "os ", "arch ", "exe ", "cwd ", "args"] {
+            assert!(text.contains(needle), "start line lacks {needle:?}: {text}");
+        }
     }
 }
