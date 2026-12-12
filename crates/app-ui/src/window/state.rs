@@ -925,6 +925,12 @@ pub(super) struct RenameState {
     pub(super) text: String,
     pub(super) plan: Option<RenamePlan>,
     pub(super) error: Option<String>,
+    /// Canvas cards the rename will rewrite, counted when the plan is shown (D341): the
+    /// bar's `rename.canvas_boards` line. Window-side only — the vault plan never learns
+    /// about boards (canvas rewriting is window-owned, pinned in vault-core).
+    pub(super) canvas_cards: usize,
+    /// Boards (open and closed) holding those cards, counted with `canvas_cards`.
+    pub(super) canvas_boards: usize,
 }
 
 /// The Canvas command's name prompt (C4, ticket §6): a one-line text box prefilled "Canvas", held
@@ -2535,6 +2541,66 @@ pub(super) fn group_background_eligible(path: &str) -> bool {
 /// [`group_background_eligible`] files whose path contains `query` when that is not empty,
 /// sorted by path. The same query rule `overlays::files_matching` gives the other file pickers
 /// (`files_with_extension`, `all_files`); only the extension predicate differs.
+/// One closed board prepared for rename rewriting (D341): its path, its document as read,
+/// and how many cards the rewrite changes. Preparation reads and rewrites in memory only;
+/// the window writes after every board is prepared (mirrors the vault plan's
+/// prepare-first discipline).
+pub(super) struct PreparedCanvasRewrite {
+    /// The board file to rewrite (never an open board's path).
+    pub(super) path: VaultPath,
+    /// The board as read, before the rewrite — the temp tab's `saved_doc` baseline.
+    pub(super) doc: CanvasDoc,
+    /// Cards the rewrite changes on this board.
+    pub(super) cards: usize,
+}
+
+/// Prepare every closed board a rename touches (D341): each `.canvas` file in `files`
+/// that is not an open board (`open_paths`) is read through `read` (UTF-8 text, `None`
+/// when unreadable); boards that parse and carry a matching path come back prepared.
+/// Unreadable/unparseable boards are counted in `skipped`, never prepared — a board the
+/// app cannot safely rewrite must not block a rename (the vault plan's ambiguous-link
+/// posture). Pure apart from the caller's `read` closure, so the tests drive it with a
+/// map.
+pub(super) fn prepare_canvas_rewrites(
+    files: &[VaultPath],
+    open_paths: &std::collections::BTreeSet<VaultPath>,
+    from: &str,
+    to: &str,
+    read: impl Fn(&VaultPath) -> Option<String>,
+) -> (Vec<PreparedCanvasRewrite>, usize) {
+    let mut prepared = Vec::new();
+    let mut skipped = 0;
+    for path in files {
+        if open_paths.contains(path) || !is_canvas_path(path.as_str()) {
+            continue;
+        }
+        let Some(text) = read(path) else {
+            skipped += 1;
+            continue;
+        };
+        let doc = match CanvasDoc::parse(&text) {
+            Ok(doc) => doc,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        // Probe on a clone: the prepared entry hands back the ORIGINAL document, so the
+        // caller's temp tab starts clean (`saved_doc == doc`) and its own rewrite is the
+        // change its save writes.
+        let mut probe = doc.clone();
+        let cards = probe.rewrite_file_paths(from, to);
+        if cards > 0 {
+            prepared.push(PreparedCanvasRewrite {
+                path: path.clone(),
+                doc,
+                cards,
+            });
+        }
+    }
+    (prepared, skipped)
+}
+
 pub(super) fn group_background_files(files: &[String], query: &str) -> Vec<String> {
     let query = query.trim().to_ascii_lowercase();
     let mut out: Vec<String> = files
@@ -3123,6 +3189,22 @@ impl CanvasTab {
         };
         node.file = path.to_string();
         true
+    }
+
+    /// Rewrite this board's carried paths for a rename (D341): every file card and group
+    /// background pointing at `from` (exact or folder-prefix) moves to `to`, as ONE board
+    /// undo step when anything changes — zero matches take no step and leave the board
+    /// clean. `saved_doc` is deliberately untouched, so a rewritten board reads dirty
+    /// until it is saved (the dot/autosave machinery then does the right thing).
+    /// Returns how many cards changed.
+    pub(super) fn rewrite_file_paths(&mut self, from: &str, to: &str) -> usize {
+        let mut probe = self.doc.clone();
+        let cards = probe.rewrite_file_paths(from, to);
+        if cards == 0 {
+            return 0;
+        }
+        self.push_undo();
+        self.doc.rewrite_file_paths(from, to)
     }
 
     pub(super) fn set_group_background(&mut self, id: &str, path: &str) -> bool {
@@ -7900,6 +7982,100 @@ mod tests {
         );
         assert!(tab.undo.is_empty(), "no refusal took a step");
         assert!(!tab.is_dirty(), "no refusal dirtied the board");
+    }
+
+    /// C6 rename rewriting (req_canvas_15, D341): the tab wrapper rewrites every pointing
+    /// card as one undo step and leaves the board dirty; a zero-match board takes no step
+    /// and stays clean; undo restores the old paths.
+    #[test]
+    fn req_canvas_15_1_a_tab_rewrite_is_one_undo_step_and_zero_match_is_clean() {
+        let mut tab = board(
+            r#"{"nodes":[
+                {"id":"b","type":"file","file":"assets/paper.png","x":10,"y":10,"width":100,"height":60},
+                {"id":"g","type":"group","background":"assets/paper.png","x":10,"y":120,"width":200,"height":100},
+                {"id":"a","type":"text","text":"assets/paper.png","x":250,"y":10,"width":100,"height":60}
+              ]}"#,
+        );
+        assert!(!tab.is_dirty());
+        assert_eq!(tab.rewrite_file_paths("assets", "media"), 2);
+        assert!(tab.is_dirty(), "a rewritten board is dirty vs saved_doc");
+        assert_eq!(tab.undo.len(), 1, "one step for every card");
+        let CanvasNode::File(card) = &tab.doc.nodes[0] else {
+            panic!("node 0 is the file card: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(card.file, "media/paper.png");
+        let CanvasNode::Group(group) = &tab.doc.nodes[1] else {
+            panic!("node 1 is the group: {:?}", tab.doc.nodes[1]);
+        };
+        assert_eq!(group.background.as_deref(), Some("media/paper.png"));
+        assert_eq!(tab.rewrite_file_paths("absent", "gone"), 0);
+        assert_eq!(tab.undo.len(), 1, "a zero-match rewrite takes no step");
+        assert!(tab.undo());
+        let CanvasNode::File(card) = &tab.doc.nodes[0] else {
+            panic!("node 0 is the file card: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(card.file, "assets/paper.png", "undo restores the old paths");
+        assert!(tab.redo());
+        let CanvasNode::File(card) = &tab.doc.nodes[0] else {
+            panic!("node 0 is the file card: {:?}", tab.doc.nodes[0]);
+        };
+        assert_eq!(card.file, "media/paper.png", "redo reapplies the move");
+    }
+
+    /// C6 rename rewriting (req_canvas_15, D341): the closed-board prepare excludes open
+    /// boards and non-boards, counts unparseable boards as skipped (never prepared), and
+    /// hands back the ORIGINAL document — the temp-tab execution's clean baseline.
+    #[test]
+    fn req_canvas_15_2_prepare_excludes_open_and_skips_unparseable_boards() {
+        let files: Vec<VaultPath> = [
+            "open.canvas",
+            "closed.canvas",
+            "broken.canvas",
+            "notes.md",
+            "clean.canvas",
+        ]
+        .iter()
+        .map(|p| VaultPath::new(p).expect("a vault path"))
+        .collect();
+        let open: std::collections::BTreeSet<VaultPath> =
+            [VaultPath::new("open.canvas").expect("a vault path")]
+                .into_iter()
+                .collect();
+        let texts: std::collections::HashMap<&str, &str> = [
+            (
+                "open.canvas",
+                r#"{"nodes":[{"id":"b","type":"file","file":"assets/paper.png","x":0,"y":0,"width":10,"height":10}]}"#,
+            ),
+            (
+                "closed.canvas",
+                r#"{"nodes":[{"id":"b","type":"file","file":"assets/paper.png","x":0,"y":0,"width":10,"height":10}]}"#,
+            ),
+            ("broken.canvas", "this is not a board"),
+            ("clean.canvas", r#"{"nodes":[]}"#),
+        ]
+        .into_iter()
+        .collect();
+        let (prepared, skipped) = prepare_canvas_rewrites(&files, &open, "assets", "media", |p| {
+            texts.get(p.as_str()).map(|s| s.to_string())
+        });
+        assert_eq!(skipped, 1, "the unparseable board is skipped, not prepared");
+        assert_eq!(
+            prepared.len(),
+            1,
+            "only the closed matching board is prepared"
+        );
+        assert_eq!(prepared[0].path.as_str(), "closed.canvas");
+        assert_eq!(prepared[0].cards, 1);
+        let CanvasNode::File(card) = &prepared[0].doc.nodes[0] else {
+            panic!(
+                "the prepared node is the file card: {:?}",
+                prepared[0].doc.nodes[0]
+            );
+        };
+        assert_eq!(
+            card.file, "assets/paper.png",
+            "the prepared doc is the ORIGINAL (the caller's temp tab rewrites it)"
+        );
     }
 
     /// C6 link cards (req_canvas_11, D337): a link card is created centred at the link

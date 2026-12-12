@@ -319,6 +319,23 @@ const MESSAGES: &[(&str, &str)] = &[
     ("rename.invalid", "That is not a valid path."),
     ("rename.failed", "Rename failed: {reason}"),
     ("rename.done", "Renamed to {name}. {notes} notes updated."),
+    // Canvas rename rewriting (D341): the bar's count line and the done status's suffixes.
+    (
+        "rename.canvas_boards",
+        " {cards} canvas cards in {boards} boards will be updated.",
+    ),
+    (
+        "rename.canvas_done",
+        " {cards} canvas cards in {boards} boards updated.",
+    ),
+    (
+        "rename.canvas_failed",
+        " {count} canvas boards could not be updated.",
+    ),
+    (
+        "rename.canvas_flush_failed",
+        "A board with unsaved changes could not be saved, so the rename was not done.",
+    ),
     ("vault.switch_failed", "The vault did not open: {reason}"),
     (
         "conflict.message",

@@ -4668,6 +4668,8 @@ impl RootView {
             from,
             plan: None,
             error: None,
+            canvas_cards: 0,
+            canvas_boards: 0,
         });
         cx.notify();
     }
@@ -4695,7 +4697,16 @@ impl RootView {
             None => {
                 let from = state.from.clone();
                 match self.with_session(|s| s.plan_rename(&from, &to)) {
-                    Some(Ok(plan)) => state.plan = Some(plan),
+                    Some(Ok(plan)) => {
+                        // D341: count the canvas cards this rename will rewrite beside the
+                        // vault plan (open boards probed, closed boards prepared) — the bar
+                        // shows it with the link counts.
+                        let (cards, boards) =
+                            self.canvas_rename_counts(plan.from.as_str(), plan.to.as_str());
+                        state.canvas_cards = cards;
+                        state.canvas_boards = boards;
+                        state.plan = Some(plan);
+                    }
                     other => {
                         let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
                         state.error = Some(self.msgf("rename.failed", &[("reason", &reason)]));
@@ -4707,6 +4718,15 @@ impl RootView {
                 // The session refuses to rewrite a note with unsaved changes, so the open note is saved first.
                 if self.is_dirty() {
                     self.save(cx);
+                }
+                // D341 preflight: a dirty open board the rename touches is saved before the
+                // move too — if it cannot be, the rename aborts here with the bar's error,
+                // keeping notes and boards all-or-nothing up to the move.
+                if !self.flush_rename_canvas_boards(plan.from.as_str(), plan.to.as_str(), cx) {
+                    state.error = Some(self.msg("rename.canvas_flush_failed"));
+                    self.rename = Some(state);
+                    cx.notify();
+                    return;
                 }
                 match self.with_session(|s| s.rename(&plan.from, &plan.to)) {
                     Some(Ok(report)) => {
@@ -4730,11 +4750,38 @@ impl RootView {
                             );
                         }
                         self.refresh_files();
+                        // D341: every canvas card pointing at the moved path follows it —
+                        // open boards in memory, closed boards beside their files. Failures
+                        // here never roll the rename back (it has landed); they are counted
+                        // into the status below and logged per board.
+                        let (cards, boards, failed) = self.rewrite_canvas_paths_after_rename(
+                            plan.from.as_str(),
+                            plan.to.as_str(),
+                            cx,
+                        );
                         let notes = report.edited.len().to_string();
-                        self.status = self.msgf(
+                        let mut status = self.msgf(
                             "rename.done",
                             &[("name", plan.to.as_str()), ("notes", &notes)],
                         );
+                        if boards > 0 {
+                            status.push_str(&self.msgf(
+                                "rename.canvas_done",
+                                &[
+                                    ("cards", &cards.to_string()),
+                                    ("boards", &boards.to_string()),
+                                ],
+                            ));
+                        }
+                        if failed > 0 {
+                            status.push_str(
+                                &self.msgf(
+                                    "rename.canvas_failed",
+                                    &[("count", &failed.to_string())],
+                                ),
+                            );
+                        }
+                        self.status = status;
                     }
                     other => {
                         let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
@@ -4767,29 +4814,340 @@ impl RootView {
 
     /// Point every canvas tab showing `from` at `to` (called by `step_rename` after a
     /// successful session rename, beside the store key migration): active board first,
-    /// then the stashed ones in both panes.
+    /// then the stashed ones in both panes. D341: the mapping is the vault rename's own
+    /// exact-or-folder-prefix rule (a superset of the old exact-match sync), so a board
+    /// under a renamed folder follows too.
     fn sync_canvas_tab_paths(&mut self, from: &VaultPath, to: &VaultPath) {
+        fn mapped(path: &VaultPath, from: &VaultPath, to: &VaultPath) -> Option<VaultPath> {
+            let next = if path == from {
+                to.clone()
+            } else {
+                let rest = path
+                    .as_str()
+                    .strip_prefix(from.as_str())
+                    .and_then(|r| r.strip_prefix('/'))?;
+                VaultPath::new(&format!("{}/{rest}", to.as_str())).ok()?
+            };
+            (next != *path).then_some(next)
+        }
         if let Some(state) = self.canvas.as_mut()
-            && state.path.as_ref() == Some(from)
+            && let Some(path) = state.path.as_ref()
+            && let Some(next) = mapped(path, from, to)
         {
-            state.path = Some(to.clone());
+            state.path = Some(next);
         }
         for tab in self.tabs.tabs_mut() {
             if let Some(state) = tab.payload.canvas.as_mut()
-                && state.path.as_ref() == Some(from)
+                && let Some(path) = state.path.as_ref()
+                && let Some(next) = mapped(path, from, to)
             {
-                state.path = Some(to.clone());
+                state.path = Some(next);
             }
         }
         if let Some(other) = self.other.as_mut() {
             for tab in other.tabs.tabs_mut() {
                 if let Some(state) = tab.payload.canvas.as_mut()
-                    && state.path.as_ref() == Some(from)
+                    && let Some(path) = state.path.as_ref()
+                    && let Some(next) = mapped(path, from, to)
                 {
-                    state.path = Some(to.clone());
+                    state.path = Some(next);
                 }
             }
         }
+    }
+
+    /// The paths of every open board (active and stashed, both panes): rename rewriting's
+    /// open set, so a closed board is never prepared twice and an open one never skipped (D341).
+    fn open_canvas_paths(&self) -> std::collections::BTreeSet<VaultPath> {
+        let mut paths = std::collections::BTreeSet::new();
+        let mut add = |state: &CanvasTab| {
+            if let Some(path) = &state.path {
+                paths.insert(path.clone());
+            }
+        };
+        if let Some(state) = self.canvas.as_ref() {
+            add(state);
+        }
+        for tab in self.tabs.tabs() {
+            if let Some(state) = &tab.payload.canvas {
+                add(state);
+            }
+        }
+        if let Some(other) = self.other.as_ref() {
+            for tab in other.tabs.tabs() {
+                if let Some(state) = &tab.payload.canvas {
+                    add(state);
+                }
+            }
+        }
+        paths
+    }
+
+    /// Prepare the closed boards a rename touches, read through the session (D341): every
+    /// `.canvas` file that is not an open board, parsed and probed. Returns the prepared
+    /// entries and how many boards were skipped unreadable/unparseable.
+    fn prepare_closed_canvas_rewrites(
+        &mut self,
+        open_paths: &std::collections::BTreeSet<VaultPath>,
+        from: &str,
+        to: &str,
+    ) -> (Vec<PreparedCanvasRewrite>, usize) {
+        let files = self.files.clone();
+        self.with_session(|session| {
+            prepare_canvas_rewrites(&files, open_paths, from, to, |path| {
+                session
+                    .read_file(path)
+                    .ok()
+                    .and_then(|file| String::from_utf8(file.bytes).ok())
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    /// What the rename bar shows about canvas (D341): cards and boards the rename will
+    /// rewrite — open boards probed in memory, closed boards prepared. Advisory counts at
+    /// plan time, like the vault plan's own edit count.
+    fn canvas_rename_counts(&mut self, from: &str, to: &str) -> (usize, usize) {
+        let mut cards = 0;
+        let mut boards = 0;
+        let mut probe = |state: &CanvasTab| {
+            let mut doc = state.doc.clone();
+            let n = doc.rewrite_file_paths(from, to);
+            if n > 0 {
+                cards += n;
+                boards += 1;
+            }
+        };
+        if let Some(state) = self.canvas.as_ref() {
+            probe(state);
+        }
+        for tab in self.tabs.tabs() {
+            if let Some(state) = &tab.payload.canvas {
+                probe(state);
+            }
+        }
+        if let Some(other) = self.other.as_ref() {
+            for tab in other.tabs.tabs() {
+                if let Some(state) = &tab.payload.canvas {
+                    probe(state);
+                }
+            }
+        }
+        let open_paths = self.open_canvas_paths();
+        let (prepared, _skipped) = self.prepare_closed_canvas_rewrites(&open_paths, from, to);
+        cards += prepared.iter().map(|p| p.cards).sum::<usize>();
+        boards += prepared.len();
+        (cards, boards)
+    }
+
+    /// Save-or-abort preflight (D341): every dirty open board the rename would rewrite is
+    /// written BEFORE the session move, through the boards' one save path, so notes and
+    /// boards stay all-or-nothing up to the move. `false` (the caller aborts with the bar's
+    /// error) when any such board cannot be written. Clean boards need no flush: in-memory
+    /// equals disk, and the post-move rewrite starts from exactly that.
+    fn flush_rename_canvas_boards(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
+        fn affected(state: &CanvasTab, from: &str, to: &str) -> bool {
+            if !state.is_dirty() {
+                return false;
+            }
+            let mut probe = state.doc.clone();
+            probe.rewrite_file_paths(from, to) > 0
+        }
+        if self.canvas.as_ref().is_some_and(|s| affected(s, from, to)) {
+            self.save_canvas(cx);
+            if self.canvas.as_ref().is_some_and(|s| s.is_dirty()) {
+                return false;
+            }
+        }
+        let mut ids: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| {
+                tab.payload
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|state| affected(state, from, to))
+            })
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids.drain(..) {
+            if !self.save_tab(id, cx) {
+                return false;
+            }
+        }
+        let mut other_ids: Vec<TabId> = Vec::new();
+        if let Some(other) = self.other.as_ref() {
+            other_ids.extend(
+                other
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|tab| {
+                        tab.payload
+                            .canvas
+                            .as_ref()
+                            .is_some_and(|state| affected(state, from, to))
+                    })
+                    .map(|tab| tab.id),
+            );
+        }
+        for id in other_ids {
+            let taken = self
+                .other
+                .as_mut()
+                .and_then(|other| other.tabs.get_mut(id))
+                .and_then(|tab| tab.canvas.take());
+            let Some(mut state) = taken else {
+                continue;
+            };
+            let saved = self.save_canvas_state(&mut state, cx);
+            if let Some(other) = self.other.as_mut()
+                && let Some(tab) = other.tabs.get_mut(id)
+            {
+                tab.canvas = Some(state);
+            }
+            if !saved {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The post-move canvas rewrite (D341): open boards rewrite in memory (one undo step
+    /// each) and save through `save_canvas_state`; closed boards are prepared fresh
+    /// (post-move file list and paths) and rewritten through a temp tab on the same save
+    /// path. Writes run under `save_is_automatic` so history syncs coalesce to one commit.
+    /// Failures after the move never roll back — rewritten boards already point at the new
+    /// path, which is correct — they are counted and logged. Returns (cards, boards,
+    /// failures) with skipped closed boards counting as failures.
+    fn rewrite_canvas_paths_after_rename(
+        &mut self,
+        from: &str,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) -> (usize, usize, usize) {
+        let (mut cards, mut boards, mut failures) = (0, 0, 0);
+        self.save_is_automatic = true;
+        if let Some(mut state) = self.canvas.take() {
+            let n = state.rewrite_file_paths(from, to);
+            if n > 0 {
+                cards += n;
+                boards += 1;
+                if !self.save_canvas_state(&mut state, cx) {
+                    failures += 1;
+                    self.log.event(
+                        "error",
+                        &format!(
+                            "canvas board not rewritten on rename: {}",
+                            state.path.as_ref().map(|p| p.as_str()).unwrap_or("?")
+                        ),
+                    );
+                }
+            }
+            self.canvas = Some(state);
+        }
+        let mut ids: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.payload.view == TabView::Canvas)
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids.drain(..) {
+            let Some(mut state) = self.tabs.get_mut(id).and_then(|tab| tab.canvas.take()) else {
+                continue;
+            };
+            let n = state.rewrite_file_paths(from, to);
+            if n > 0 {
+                cards += n;
+                boards += 1;
+                if !self.save_canvas_state(&mut state, cx) {
+                    failures += 1;
+                    self.log.event(
+                        "error",
+                        &format!(
+                            "canvas board not rewritten on rename: {}",
+                            state.path.as_ref().map(|p| p.as_str()).unwrap_or("?")
+                        ),
+                    );
+                }
+            }
+            if let Some(tab) = self.tabs.get_mut(id) {
+                tab.canvas = Some(state);
+            }
+        }
+        let mut other_ids: Vec<TabId> = Vec::new();
+        if let Some(other) = self.other.as_ref() {
+            other_ids.extend(
+                other
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|tab| tab.payload.view == TabView::Canvas)
+                    .map(|tab| tab.id),
+            );
+        }
+        for id in other_ids {
+            let taken = self
+                .other
+                .as_mut()
+                .and_then(|other| other.tabs.get_mut(id))
+                .and_then(|tab| tab.canvas.take());
+            let Some(mut state) = taken else {
+                continue;
+            };
+            let n = state.rewrite_file_paths(from, to);
+            if n > 0 {
+                cards += n;
+                boards += 1;
+                if !self.save_canvas_state(&mut state, cx) {
+                    failures += 1;
+                    self.log.event(
+                        "error",
+                        &format!(
+                            "canvas board not rewritten on rename: {}",
+                            state.path.as_ref().map(|p| p.as_str()).unwrap_or("?")
+                        ),
+                    );
+                }
+            }
+            if let Some(other) = self.other.as_mut()
+                && let Some(tab) = other.tabs.get_mut(id)
+            {
+                tab.canvas = Some(state);
+            }
+        }
+        let open_paths = self.open_canvas_paths();
+        let (prepared, skipped) = self.prepare_closed_canvas_rewrites(&open_paths, from, to);
+        failures += skipped;
+        if skipped > 0 {
+            self.log.event(
+                "error",
+                &format!("canvas boards skipped on rename: {skipped} unreadable"),
+            );
+        }
+        for entry in prepared {
+            let mut temp = CanvasTab::new(Some(entry.path.clone()), entry.doc);
+            let n = temp.rewrite_file_paths(from, to);
+            if n == 0 {
+                continue;
+            }
+            cards += n;
+            boards += 1;
+            if !self.save_canvas_state(&mut temp, cx) {
+                failures += 1;
+                self.log.event(
+                    "error",
+                    &format!(
+                        "canvas board not rewritten on rename: {}",
+                        entry.path.as_str()
+                    ),
+                );
+            }
+        }
+        self.save_is_automatic = false;
+        (cards, boards, failures)
     }
 
     /// The rename bar: the path being typed and, under it, what will happen or what went wrong.
@@ -4812,6 +5170,15 @@ impl RootView {
                 text.push_str(&self.msgf(
                     "rename.ambiguous",
                     &[("count", &plan.ambiguous.len().to_string())],
+                ));
+            }
+            if state.canvas_boards > 0 {
+                text.push_str(&self.msgf(
+                    "rename.canvas_boards",
+                    &[
+                        ("cards", &state.canvas_cards.to_string()),
+                        ("boards", &state.canvas_boards.to_string()),
+                    ],
                 ));
             }
             text

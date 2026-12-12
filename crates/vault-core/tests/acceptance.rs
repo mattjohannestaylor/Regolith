@@ -523,6 +523,45 @@ fn req_vlt_7_rename_plans_every_link_form_and_skips_code() {
     );
 }
 
+/// Canvas rename rewriting is window-owned (D341): the vault plan only ever scans
+/// Markdown sources, so a `.canvas` board pointing at the renamed file is never in the
+/// plan — the window rewrites boards after the session rename lands. Pins the layering so
+/// a future "fix" does not move board rewriting into this crate.
+#[test]
+fn req_vlt_7_a_rename_plan_never_edits_a_canvas_file() {
+    let (dir, mut vault) = vault_with(&[
+        ("assets/paper.png", "not really a png"),
+        (
+            "Board.canvas",
+            "{\"nodes\":[{\"id\":\"b\",\"type\":\"file\",\"file\":\"assets/paper.png\",\
+             \"x\":0,\"y\":0,\"width\":10,\"height\":10}]}",
+        ),
+        ("Note.md", "![[assets/paper.png]]\n"),
+    ]);
+    let plan = vault
+        .plan_rename(&vp("assets/paper.png"), &vp("media/paper.png"))
+        .expect("plan");
+    assert!(
+        plan.edits.iter().any(|e| e.path.as_str() == "Note.md"),
+        "the note's embed is planned: {plan:?}",
+    );
+    assert!(
+        plan.edits.iter().all(|e| e.path.as_str() != "Board.canvas"),
+        "a board is never a planned edit source: {plan:?}",
+    );
+    let report = vault.apply_rename(&plan).expect("apply");
+    assert!(
+        !report.edited.iter().any(|p| p.as_str() == "Board.canvas"),
+        "applying the plan leaves the board alone: {report:?}",
+    );
+    assert_eq!(
+        String::from_utf8(dir.read("Board.canvas").expect("read")).expect("utf-8"),
+        "{\"nodes\":[{\"id\":\"b\",\"type\":\"file\",\"file\":\"assets/paper.png\",\
+         \"x\":0,\"y\":0,\"width\":10,\"height\":10}]}",
+        "the board's bytes are untouched by the vault rename"
+    );
+}
+
 #[test]
 fn req_vlt_7_a_rename_matches_links_across_case_and_unicode_forms_and_leaves_other_links_alone() {
     // AC-VLT-4: a rename matrix over case-insensitive pairs and Unicode names. A link written in

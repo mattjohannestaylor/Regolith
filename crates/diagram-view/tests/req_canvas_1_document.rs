@@ -206,3 +206,79 @@ fn req_canvas_1_malformed_json_is_refused_and_no_bytes_are_produced() {
         );
     }
 }
+
+/// Rename rewriting (D341): exact and folder-prefix moves rewrite a file card's `file`
+/// and a group's `background`, subpaths survive, and the count names the changed nodes.
+#[test]
+fn req_canvas_1_a_rename_rewrite_moves_card_files_group_backgrounds_and_keeps_subpaths() {
+    let mut doc = CanvasDoc::parse(
+        r##"{"nodes":[
+            {"id":"f1","type":"file","file":"assets/paper.png","x":0,"y":0,"width":10,"height":10},
+            {"id":"f2","type":"file","file":"notes/Plan.md","subpath":"#Head","x":0,"y":20,"width":10,"height":10},
+            {"id":"g","type":"group","background":"assets/paper.png","x":0,"y":40,"width":10,"height":10}
+          ]}"##,
+    )
+    .expect("the board reads");
+    assert_eq!(doc.rewrite_file_paths("assets", "media"), 2);
+    let CanvasNode::File(f1) = &doc.nodes[0] else {
+        panic!("node 0 is the file card");
+    };
+    assert_eq!(f1.file, "media/paper.png", "folder-prefix move");
+    let CanvasNode::File(f2) = &doc.nodes[1] else {
+        panic!("node 1 is the file card");
+    };
+    assert_eq!(f2.file, "notes/Plan.md", "an unrelated path stays");
+    assert_eq!(f2.subpath.as_deref(), Some("#Head"), "the subpath survives");
+    let CanvasNode::Group(g) = &doc.nodes[2] else {
+        panic!("node 2 is the group");
+    };
+    assert_eq!(
+        g.background.as_deref(),
+        Some("media/paper.png"),
+        "the group background moves with the folder"
+    );
+    assert_eq!(
+        doc.rewrite_file_paths("notes/Plan.md", "notes/Roadmap.md"),
+        1
+    );
+    let CanvasNode::File(f2) = &doc.nodes[1] else {
+        panic!("node 1 is the file card");
+    };
+    assert_eq!(f2.file, "notes/Roadmap.md", "exact file move");
+    assert_eq!(
+        f2.subpath.as_deref(),
+        Some("#Head"),
+        "subpath still survives"
+    );
+    assert_eq!(
+        doc.rewrite_file_paths("absent.md", "elsewhere.md"),
+        0,
+        "no match changes nothing"
+    );
+}
+
+/// Rename rewriting (D341): bytes this build does not interpret stay byte-identical — a
+/// text card mentioning the old path and an unknown node carrying it are never rewritten.
+#[test]
+fn req_canvas_1_a_rename_rewrite_never_touches_text_or_unknown_nodes() {
+    let mut doc = CanvasDoc::parse(
+        r##"{"nodes":[
+            {"id":"t","type":"text","text":"see [[assets/paper.png]]","x":0,"y":0,"width":10,"height":10},
+            {"id":"u","type":"future-thing","file":"assets/paper.png","x":0,"y":20,"width":10,"height":10}
+          ]}"##,
+    )
+    .expect("the board reads");
+    assert_eq!(
+        doc.rewrite_file_paths("assets/paper.png", "media/paper.png"),
+        0
+    );
+    let written = doc.to_json_string();
+    assert!(
+        written.contains("[[assets/paper.png]]"),
+        "the text card's mention is untouched (recorded D341 gap): {written}"
+    );
+    assert!(
+        written.contains("\"file\": \"assets/paper.png\""),
+        "the unknown node's raw field is untouched: {written}"
+    );
+}

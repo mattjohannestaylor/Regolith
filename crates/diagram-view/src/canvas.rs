@@ -615,6 +615,41 @@ impl CanvasDoc {
             .expect("a canvas document holds only JSON values")
     }
 
+    /// Point every carried vault path at its moved location (canvas rename rewriting,
+    /// D341): a file card's `file` and a group's `background` — the two path fields the
+    /// model interprets — are rewritten when `from` moved to `to`, by the vault rename's
+    /// own rule (exact match, or `from` as a folder prefix). A card's `subpath` is never
+    /// touched (it qualifies the same file), and text/unknown nodes keep their bytes:
+    /// rewriting inside them would need a second mechanism (text-card inline links) or
+    /// violate the unknown-preservation discipline. Returns how many nodes changed; a
+    /// board with no match is untouched, so callers never re-serialise it.
+    pub fn rewrite_file_paths(&mut self, from: &str, to: &str) -> usize {
+        fn mapped(path: &str, from: &str, to: &str) -> Option<String> {
+            if path == from {
+                Some(to.to_string())
+            } else {
+                path.strip_prefix(from)
+                    .and_then(|r| r.strip_prefix('/'))
+                    .map(|rest| format!("{to}/{rest}"))
+            }
+        }
+        let mut changed = 0;
+        for node in &mut self.nodes {
+            let slot = match node {
+                CanvasNode::File(card) => Some(&mut card.file),
+                CanvasNode::Group(group) => group.background.as_mut(),
+                _ => None,
+            };
+            if let Some(slot) = slot
+                && let Some(next) = mapped(slot, from, to)
+            {
+                *slot = next;
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     /// Whether the board has no nodes and no edges. `{}` reads as an empty board.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.edges.is_empty()
