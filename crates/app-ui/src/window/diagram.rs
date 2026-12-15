@@ -2278,7 +2278,8 @@ impl RootView {
             return;
         }
         let percent = state.view.percent();
-        self.log.event("canvas", &format!("zoom {:.0}%", percent));
+        self.log
+            .event("canvas", &format!("fit zoom {:.0}%", percent));
         cx.notify();
     }
 
@@ -4101,7 +4102,7 @@ impl RootView {
             };
             let broken = broken_path.is_some();
             let label = broken_path.unwrap_or(label);
-            // D338 tint precedence, with D340's broken error inserted: link-source green >
+            // D338 tint precedence, with D340's broken error inserted: link-source link tint >
             // selected accent > broken error > the node's own colour spec (through the
             // palette presets, kind border as fallback) > the kind border. Text/file/link
             // cards tint their border only; a group also mixes its fill toward its colour
@@ -4111,7 +4112,7 @@ impl RootView {
                 .color()
                 .map(|spec| canvas_colour_rgb(Some(spec), kind_border, presets));
             let border = if source {
-                0x00aa00
+                p.link
             } else if chosen {
                 p.accent
             } else if broken {
@@ -4172,7 +4173,7 @@ impl RootView {
                 .w(px(width))
                 .h(px(height))
                 .p_2()
-                .border_2()
+                .border_1()
                 .border_color(rgb(border))
                 .bg(rgb(if is_group {
                     match node_tint {
@@ -4318,7 +4319,7 @@ impl RootView {
                         .bottom_0()
                         .w(px(CANVAS_RESIZE_HANDLE_PX))
                         .h(px(CANVAS_RESIZE_HANDLE_PX))
-                        .border_2()
+                        .border_1()
                         .border_color(rgb(p.accent))
                         .bg(rgb(p.surface))
                         .cursor_pointer()
@@ -4604,7 +4605,7 @@ impl RootView {
                         .w(px(22.))
                         .h(px(22.))
                         .rounded(self.metrics.radius())
-                        .border_2()
+                        .border_1()
                         .border_color(rgb(if is_current {
                             p.accent
                         } else {
@@ -4792,7 +4793,7 @@ impl RootView {
                         .w(px(22.))
                         .h(px(22.))
                         .rounded(self.metrics.radius())
-                        .border_2()
+                        .border_1()
                         .border_color(rgb(if is_current {
                             p.accent
                         } else {

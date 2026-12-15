@@ -125,6 +125,7 @@ struct Harness {
     index: usize,
     steps: Vec<Step>,
     summary_line: Option<String>,
+    pending_line: Option<String>,
     /// Print the step instead of running it (`--list`).
     dry: bool,
 }
@@ -371,6 +372,24 @@ fn find_pdfium(root: &Path, options: &Options) -> Option<PathBuf> {
     candidates.into_iter().flatten().find(|path| path.is_file())
 }
 
+/// Whether the optional OCR models (`scripts/fetch_ocr_models.py`) are installed for the XTEST run.
+fn ocr_models_installed() -> bool {
+    let files = |dir: &Path| {
+        dir.join("text-detection.onnx").is_file() && dir.join("text-recognition.onnx").is_file()
+    };
+    if let (Some(det), Some(rec)) = (
+        std::env::var_os("REGOLITH_OCR_DET"),
+        std::env::var_os("REGOLITH_OCR_REC"),
+    ) {
+        return Path::new(&det).is_file() && Path::new(&rec).is_file();
+    }
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/state")));
+    state.is_some_and(|root| files(&root.join("regolith").join("models")))
+}
+
 fn window_blockers(options: &Options) -> Vec<String> {
     let mut missing = Vec::new();
     for (tool, env_key) in [
@@ -408,6 +427,21 @@ fn git_state(root: &Path) -> (String, usize) {
     )
     .map_or(0, |text| text.lines().count());
     (commit.trim().to_string(), dirty)
+}
+
+/// The acceptance requirement IDs approved to remain pending in the default gate.
+const ALLOWED_PENDING: &[&str] = &["REQ-OCR-2", "REQ-VLT-8", "REQ-WIN-11"];
+
+/// The pending requirement IDs from `scripts/test_summary.py`'s line, e.g.
+/// `pending requirements: REQ-OCR-2 REQ-VLT-8 REQ-WIN-11`.
+fn pending_requirements(line: &str) -> Option<Vec<String>> {
+    let rest = line.trim().strip_prefix("pending requirements:")?;
+    let ids: Vec<String> = rest
+        .split_whitespace()
+        .filter(|id| *id != "(none)")
+        .map(str::to_string)
+        .collect();
+    Some(ids)
 }
 
 /// The pending-stub count from `scripts/test_summary.py`'s summary line, e.g.
@@ -544,6 +578,7 @@ pub fn run(args: &[String]) -> ExitCode {
         index: 0,
         steps: Vec::new(),
         summary_line: None,
+        pending_line: None,
         dry: options.list,
     };
 
@@ -654,6 +689,56 @@ pub fn run(args: &[String]) -> ExitCode {
             .lines()
             .find(|line| line.starts_with("passed:"))
             .map(str::to_string);
+        harness.pending_line = text
+            .lines()
+            .find(|line| line.starts_with("pending requirements:"))
+            .map(str::to_string);
+    }
+    // D358: only the three approved acceptance stubs may remain in the default gate. Any new
+    // `ACCEPTANCE PENDING` stub fails here even though `test_summary.py` classifies it as pending.
+    if options.list {
+        harness.skip(
+            "pending allowlist",
+            "planned verdict: only REQ-OCR-2, REQ-VLT-8 and REQ-WIN-11 may remain pending",
+        );
+    } else {
+        match harness
+            .pending_line
+            .as_deref()
+            .and_then(pending_requirements)
+        {
+            None => harness.verdict(
+                "pending allowlist",
+                false,
+                "test_summary.py printed no pending-requirements line",
+            ),
+            Some(ids) => {
+                let extra: Vec<&String> = ids
+                    .iter()
+                    .filter(|id| !ALLOWED_PENDING.contains(&id.as_str()))
+                    .collect();
+                if extra.is_empty() {
+                    harness.verdict(
+                        "pending allowlist",
+                        true,
+                        "only the approved OCR/VLT/WIN acceptance stubs remain",
+                    );
+                } else {
+                    harness.verdict(
+                        "pending allowlist",
+                        false,
+                        &format!(
+                            "unapproved pending requirement(s): {}",
+                            extra
+                                .iter()
+                                .map(|id| id.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    );
+                }
+            }
+        }
     }
     if options.release {
         if options.list {
@@ -770,6 +855,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 &[],
                 false,
             );
+            // D358: the runtime half of the control inventory: every mapped control's marker must
+            // appear in its scenario's real app log from this run. Without OCR models the `ocr`
+            // scenario is skipped by the suite, so its one control is explicitly NOT RUN here.
+            let mut runtime_check = py("scripts/inventory_controls.py");
+            runtime_check.push("--logs".to_string());
+            runtime_check.push(dir.to_string_lossy().into_owned());
+            if !ocr_models_installed() {
+                runtime_check.push("--not-run".to_string());
+                runtime_check.push("ocr".to_string());
+            }
+            harness.run_step("ui control runtime", runtime_check, &[], false);
             if options.wayland {
                 harness.run_step(
                     "Wayland capture",
@@ -948,6 +1044,27 @@ fn gate_exit(failed: bool, complete: bool, writes_ok: bool) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pending_requirement_line_is_read_and_allowlisted() {
+        assert_eq!(
+            pending_requirements("pending requirements: REQ-OCR-2 REQ-VLT-8 REQ-WIN-11"),
+            Some(vec![
+                "REQ-OCR-2".to_string(),
+                "REQ-VLT-8".to_string(),
+                "REQ-WIN-11".to_string()
+            ])
+        );
+        assert_eq!(
+            pending_requirements("pending requirements: (none)"),
+            Some(Vec::new())
+        );
+        assert_eq!(pending_requirements("passed: 1"), None);
+        assert!(ALLOWED_PENDING.contains(&"REQ-OCR-2"));
+        assert!(ALLOWED_PENDING.contains(&"REQ-VLT-8"));
+        assert!(ALLOWED_PENDING.contains(&"REQ-WIN-11"));
+        assert_eq!(ALLOWED_PENDING.len(), 3);
+    }
 
     #[test]
     fn the_pending_count_is_read_from_the_summary_line() {

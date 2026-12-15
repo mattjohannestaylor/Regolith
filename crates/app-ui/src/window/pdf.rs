@@ -35,6 +35,9 @@ pub(super) struct PdfPane {
     pub(super) annotations: Vec<Annotation>,
     /// Why the sidecar could not be read, if it could not.
     pub(super) annotation_error: Option<String>,
+    /// Why the file could not be read from the vault, if it could not; shown in place of the pages so a
+    /// failed open is never a blank pane.
+    pub(super) read_error: Option<String>,
     /// Whether the outline panel is showing (REQ-PDF-2).
     pub(super) outline_open: bool,
     /// Whether the form-field editor panel is showing (D170).
@@ -73,6 +76,7 @@ impl PdfPane {
             dragging: false,
             annotations: Vec::new(),
             annotation_error: None,
+            read_error: None,
             outline_open: false,
             form_open: false,
             form_inputs: Vec::new(),
@@ -117,14 +121,14 @@ pub(super) fn open_pdf_view(bytes: &[u8], password: Option<&str>) -> PdfView {
 }
 
 /// A coloured rectangle laid over a page. `rect` is in points from the top left of the page and is drawn at `zoom`.
-pub(super) fn page_overlay(rect: &RectF, zoom: f32, colour: u32) -> Div {
+pub(super) fn page_overlay(rect: &RectF, zoom: f32, colour: gpui::Rgba) -> Div {
     div()
         .absolute()
         .left(px(rect.x * zoom))
         .top(px(rect.y * zoom))
         .w(px(rect.width * zoom))
         .h(px(rect.height * zoom))
-        .bg(rgba(colour))
+        .bg(colour)
 }
 
 /// Turns a page bitmap into the picture the window draws. The bitmap is RGBA and gpui draws BGRA, so red and blue
@@ -201,11 +205,21 @@ impl RootView {
                 self.status = self.msgf("status.opened", &[("name", &name)]);
             }
             Err(e) => {
-                self.log.event("error", &format!("reading {name}: {e:?}"));
+                let reason = format!("{e:?}");
+                self.log
+                    .event("error", &format!("reading {name}: {reason}"));
                 self.status = self.msgf(
                     "status.save_failed",
-                    &[("name", &name), ("reason", &format!("{e:?}"))],
+                    &[("name", &name), ("reason", &reason)],
                 );
+                // Keep the tab and a pane that says why: a blank PDF tab with no message was
+                // indistinguishable from a file still loading.
+                let mut pane = PdfPane::new(
+                    path.clone(),
+                    PdfView::broken("the file could not be read from the vault"),
+                );
+                pane.read_error = Some(reason);
+                self.pdf = Some(pane);
             }
         }
         cx.notify();
@@ -221,6 +235,7 @@ impl RootView {
                 pane.find_open = false;
                 pane.view.clear_search();
             }
+            self.note_find_refocus = true;
             self.log.event("pdf", "find toggled");
             cx.notify();
             return;
@@ -273,6 +288,7 @@ impl RootView {
                     pane.find_open = false;
                     pane.view.clear_search();
                 }
+                self.note_find_refocus = true;
             }
         }
         cx.notify();
@@ -647,11 +663,17 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(()) => self.log.event("pdf-edit", what),
+            Ok(()) => {
+                self.log.event("pdf-edit", what);
+                self.status = format!("PDF: {what}");
+            }
             // D160: keep failures unmistakable so a XTEST cannot read them as the success marker.
-            Err(e) => self
-                .log
-                .event("error", &format!("pdf edit {what} failed: {e:?}")),
+            Err(e) => {
+                let reason = format!("{e:?}");
+                self.log
+                    .event("error", &format!("pdf edit {what} failed: {reason}"));
+                self.status = format!("PDF {what} failed: {reason}");
+            }
         }
         cx.notify();
     }
@@ -720,6 +742,7 @@ impl RootView {
             None,
             false,
             false,
+            None,
             act(move |this, window, cx| {
                 this.pdf_tool_menu = None;
                 this.pdf_edit(op, window, cx);
@@ -938,6 +961,7 @@ impl RootView {
 
     /// Attach a real file from disk to the open PDF (D160).
     pub(super) fn pdf_attach(&mut self, cx: &mut Context<Self>) {
+        self.log.event("pdf-edit", "attach dialog opened");
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -976,6 +1000,7 @@ impl RootView {
 
     /// Copy a page from another PDF into this one (D160).
     pub(super) fn pdf_copy_pages(&mut self, cx: &mut Context<Self>) {
+        self.log.event("pdf-edit", "copy page dialog opened");
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1020,8 +1045,13 @@ impl RootView {
                 pane.images.clear();
                 self.log
                     .event("pdf", &format!("rotated page {page} by 90°"));
+                self.status = format!("Rotated page {page}");
             }
-            Err(e) => self.log.event("pdf", &format!("rotation failed: {e:?}")),
+            Err(e) => {
+                let reason = format!("{e:?}");
+                self.log.event("pdf", &format!("rotation failed: {reason}"));
+                self.status = format!("Could not rotate page {page}: {reason}");
+            }
         }
         cx.notify();
     }
@@ -1031,15 +1061,72 @@ impl RootView {
         let Some(pane) = self.pdf.as_ref() else {
             return;
         };
-        let name = format!("{}-edited.pdf", pane.path.stem());
+        let stem = pane.path.stem().to_string();
+        let edited = format!("{stem}-edited.pdf");
+        // Write beside the original, not at the vault root: two folders with the same file
+        // name must not overwrite each other's edited copy. D358: never overwrite an existing
+        // edited copy either; choose `-edited-2.pdf`, `-edited-3.pdf`, … with `create_new`.
+        let parent = match pane.path.parent() {
+            Some(parent) => self.vault_root.join(parent.as_str()),
+            None => self.vault_root.clone(),
+        };
         match pane.view.save_bytes() {
-            Ok(bytes) => match std::fs::write(self.vault_root.join(&name), bytes) {
-                Ok(()) => self.log.event("pdf", &format!("saved edited copy {name}")),
-                Err(e) => self.log.event("pdf", &format!("save failed: {e}")),
-            },
-            Err(e) => self
-                .log
-                .event("pdf", &format!("cannot save edited PDF: {e:?}")),
+            Ok(bytes) => {
+                use std::io::Write;
+                let mut chosen = None;
+                let mut last_error = None;
+                for suffix in 0..1000u32 {
+                    let name = if suffix == 0 {
+                        edited.clone()
+                    } else {
+                        format!("{stem}-edited-{}.pdf", suffix + 1)
+                    };
+                    let target = parent.join(&name);
+                    match std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&target)
+                    {
+                        Ok(mut file) => match file.write_all(&bytes) {
+                            Ok(()) => {
+                                chosen = Some((name, target));
+                                break;
+                            }
+                            Err(e) => {
+                                let _ = std::fs::remove_file(&target);
+                                last_error = Some(format!("{e}"));
+                                break;
+                            }
+                        },
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => {
+                            last_error = Some(format!("{e}"));
+                            break;
+                        }
+                    }
+                }
+                match (chosen, last_error) {
+                    (Some((name, _target)), _) => {
+                        self.log.event("pdf", &format!("saved edited copy {name}"));
+                        self.status = format!("Saved {name}");
+                    }
+                    (None, Some(reason)) => {
+                        self.log.event("pdf", &format!("save failed: {reason}"));
+                        self.status = format!("Could not save {edited}: {reason}");
+                    }
+                    (None, None) => {
+                        let reason = "too many existing edited copies".to_string();
+                        self.log.event("pdf", &format!("save failed: {reason}"));
+                        self.status = format!("Could not save {edited}: {reason}");
+                    }
+                }
+            }
+            Err(e) => {
+                let reason = format!("{e:?}");
+                self.log
+                    .event("pdf", &format!("cannot save edited PDF: {reason}"));
+                self.status = format!("Could not save {edited}: {reason}");
+            }
         }
         cx.notify();
     }
@@ -1540,7 +1627,9 @@ impl RootView {
                     .border_color(rgb(p.border_subtle))
                     .child(
                         div()
-                            .w(px(260. * self.metrics.ui_scale))
+                            .flex_1()
+                            .min_w(px(80. * self.metrics.ui_scale))
+                            .max_w(px(360. * self.metrics.ui_scale))
                             .h(px(26. * self.metrics.ui_scale))
                             .px(px(6. * self.metrics.ui_scale))
                             .border_1()
@@ -1549,7 +1638,7 @@ impl RootView {
                             .focus(|s| s.border_color(rgb(p.focus)))
                             .child(find),
                     )
-                    .child(div().flex_1().child(summary))
+                    .child(div().flex_none().child(summary))
                     .child(find_previous)
                     .child(find_next)
             })
@@ -1582,291 +1671,314 @@ impl RootView {
             None
         };
         let masked = "\u{2022}".repeat(pane.password.chars().count());
-        let body: AnyElement = match pane.view.failure().cloned() {
-            Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword) => {
-                let message = if matches!(pane.view.failure(), Some(PdfFailure::WrongPassword)) {
-                    wrong_label
-                } else {
-                    password_label
-                };
-                div()
-                    .p(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(message)
-                    .child(field_label)
-                    .child(
-                        div()
-                            .px(px(8.))
-                            .py(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .min_w(px(240.))
-                            .child(masked),
-                    )
-                    .child(hint_label)
-                    .into_any_element()
-            }
-            Some(PdfFailure::Failed { reason, .. } | PdfFailure::BackendMissing { reason }) => {
-                // A load error carries a long library path; wrap it instead of letting it run
-                // past the right edge of the pane (found in the 1920x1080 review).
-                div()
-                    .p(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(failed_label)
-                    .child(div().whitespace_normal().child(reason))
-                    .into_any_element()
-            }
-            None => {
-                let visible = pane.view.visible();
-                let scale = pane.view.device_scale();
-                let zoom_percent = (pane.view.zoom() * scale * 100.0).round() as u32;
-                // The visible range carries one overscan page above the viewport, so its first page
-                // starts above the scroll position. Shift the stack up by that distance: without it,
-                // jumping to page 2 drew page 1 from its top while the status bar said "Page 2 of 2"
-                // (the overscan page was laid out at y 0 and filled the viewport).
-                let lead = (pane.view.scroll_top() - pane.view.page_top(visible.start)).max(0.0);
-                let mut column = div()
-                    .id("pdf-pages")
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
-                        let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
-                        if let Some(pane) = this.pdf.as_mut() {
-                            pane.view.scroll_by(-dy);
-                        }
-                        cx.notify();
-                    }));
-                // The shift lives inside the scroll container so the container clips the overscan
-                // page at its own top edge; a margin on the container itself overlapped the PDF
-                // toolbar above it (seen in the targeted outline capture).
-                let mut stack = div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(PAGE_GAP))
-                    .mt(px(-lead));
-                for index in visible {
-                    let current = pane
-                        .images
-                        .get(&index)
-                        .is_some_and(|d| d.zoom_percent == zoom_percent);
-                    if !current
-                        && let Some(bitmap) = pane.view.page_bitmap(index)
-                        && let Some(image) = page_picture(&bitmap, dark)
+        let body: AnyElement = if let Some(reason) = pane.read_error.clone() {
+            div()
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(failed_label)
+                .child(div().whitespace_normal().child(reason))
+                .into_any_element()
+        } else {
+            match pane.view.failure().cloned() {
+                Some(PdfFailure::PasswordRequired | PdfFailure::WrongPassword) => {
+                    let message = if matches!(pane.view.failure(), Some(PdfFailure::WrongPassword))
                     {
-                        pane.images.insert(
-                            index,
-                            PageDrawn {
-                                zoom_percent,
-                                width: bitmap.width,
-                                height: bitmap.height,
-                                image,
-                            },
-                        );
-                    }
-                    // What is laid over this page: the finds of the search (the current one stronger) and the selection.
-                    let zoom = pane.view.zoom();
-                    let current_hit = pane.view.current_hit_index();
-                    let hit_rects: Vec<(RectF, bool)> = pane
-                        .view
-                        .hits()
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, hit)| hit.page == index)
-                        .flat_map(|(i, hit)| {
-                            hit.rects.iter().map(move |rect| (*rect, i == current_hit))
-                        })
-                        .collect();
-                    let selection_rects = pane.view.selection_rects_on(index);
-                    // Highlights kept in the sidecar, drawn under the live selection (REQ-PDF-2, D14).
-                    let saved_rects: Vec<RectF> = pane
-                        .annotations
-                        .iter()
-                        .filter(|a| a.page as usize == index + 1)
-                        .flat_map(pdfannotations::annotation_rects)
-                        .collect();
-                    if let Some(drawn) = pane.images.get(&index) {
-                        // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
-                        let page_width = drawn.width as f32 / scale;
-                        let page_height = drawn.height as f32 / scale;
-                        let bounds_store = pane.page_bounds.clone();
-                        let mut page_box = div()
-                            .relative()
-                            .w(px(page_width))
-                            .h(px(page_height))
-                            // The inverted page is black on a near-black ground; a 1px edge keeps
-                            // one page from bleeding into the next (D213).
-                            .border_1()
-                            .border_color(rgb(p.border))
-                            .child(
-                                img(drawn.image.clone())
-                                    .w(px(page_width))
-                                    .h(px(page_height)),
-                            )
-                            .child(
-                                // Records where the page is on the screen, for the mouse (the canvas is as big as the page).
-                                canvas(
-                                    move |bounds, _window, _cx| {
-                                        bounds_store.borrow_mut().insert(index, bounds);
-                                    },
-                                    |_bounds, _state, _window, _cx| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            );
-                        for rect in &saved_rects {
-                            page_box = page_box.child(page_overlay(rect, zoom, 0x66FF_D54A));
-                        }
-                        for (rect, is_current) in &hit_rects {
-                            let colour = if *is_current {
-                                0xFF98_00AA
-                            } else {
-                                0xFFD5_4F66
-                            };
-                            page_box = page_box.child(page_overlay(rect, zoom, colour));
-                        }
-                        for rect in &selection_rects {
-                            page_box =
-                                page_box.child(page_overlay(rect, zoom, (p.accent << 8) | 0x66));
-                        }
-                        stack = stack.child(
-                            page_box
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                                        this.pdf_mouse_down(index, ev.position, cx);
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(
-                                    move |this, ev: &MouseMoveEvent, _window, cx| {
-                                        this.pdf_mouse_move(
-                                            index,
-                                            ev.position,
-                                            ev.pressed_button == Some(MouseButton::Left),
-                                            cx,
-                                        );
-                                    },
-                                ))
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseUpEvent, _window, cx| {
-                                        this.pdf_mouse_up(index, ev.position, cx);
-                                    }),
-                                ),
-                        );
-                    }
-                }
-                column = column.child(stack);
-                let side = if pane.outline_open {
-                    let items: Vec<OutlineItem> = pane.view.outline_items();
-                    let mut panel = div()
-                        .w(px(220.))
-                        .flex_shrink_0()
-                        .p(px(8.))
-                        .border_l_1()
-                        .border_color(rgb(p.border_subtle))
+                        wrong_label
+                    } else {
+                        password_label
+                    };
+                    div()
+                        .p(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(message)
+                        .child(field_label)
                         .child(
                             div()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child(outline_label.clone()),
-                        );
-                    if items.is_empty() {
-                        panel = panel.child(div().py(px(3.)).child(outline_empty));
-                    }
-                    for (i, item) in items.into_iter().enumerate() {
-                        let page = item.page;
-                        let item_label = format!("{}  p.{}", item.title, page);
-                        panel = panel.child(
-                            click_region(
-                                ("pdf-outline-item", i),
-                                act(move |this, _window, cx| this.pdf_goto_page(page, cx)),
-                                cx,
-                            )
-                            .role(Role::Link)
-                            .aria_label(item_label.clone())
-                            .pl(px(f32::from(item.depth) * 12.0))
-                            .py(px(2.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(p.hover_fill)))
-                            .child(item_label),
-                        );
-                    }
-                    for (i, annotation) in pane.annotations.iter().enumerate() {
-                        let id = annotation.id.clone();
-                        let page = annotation.page;
-                        let quote = annotation.quote.clone().unwrap_or_default();
-                        panel = panel.child(
-                            div()
-                                .mt(px(8.))
-                                .border_t_1()
+                                .px(px(8.))
+                                .py(px(4.))
+                                .border_1()
                                 .border_color(rgb(p.border))
-                                .pt(px(6.))
-                                .child(format!("{} (p.{page})", annotation.id))
-                                .child(div().text_color(rgb(p.muted)).child(quote))
-                                .child(
-                                    click_region(
-                                        ("pdf-annotation-remove", i),
-                                        act(move |this, _window, cx| {
-                                            this.delete_pdf_annotation(id.clone(), cx)
-                                        }),
-                                        cx,
-                                    )
-                                    .role(Role::Link)
-                                    .aria_label(remove_label.clone())
-                                    .cursor_pointer()
-                                    .text_color(rgb(p.error))
-                                    .hover(move |s| s.underline())
-                                    .child(remove_label.clone()),
-                                ),
-                        );
-                    }
-                    Some(panel)
-                } else {
-                    None
-                };
-                // SURF-6: the pages area's size, recorded for the next frame's fit width. A canvas
-                // has no pointer hitbox, so it cannot swallow a click on a page. A measurement
-                // that changes asks for one more frame, so the fit follows the settled layout even
-                // when nothing else would repaint the window.
-                let area_store = pane.area.clone();
-                let pages_area = div()
-                    .relative()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(column.size_full())
-                    .child(
-                        canvas(
-                            move |bounds, window, _cx| {
-                                let was = *area_store.borrow();
-                                let now = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
-                                *area_store.borrow_mut() = now;
-                                if was != now && now.0 > 1.0 {
-                                    window.request_animation_frame();
-                                }
-                            },
-                            |_bounds, _state, _window, _cx| {},
+                                .min_w(px(240.))
+                                .child(masked),
                         )
-                        .absolute()
-                        .size_full(),
-                    );
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    // A zoomed page must scroll inside its column, never push the outline and
-                    // annotation column off the pane (found once the sidebar showed here, D254).
-                    .min_w(px(0.))
-                    .child(pages_area)
-                    .children(side)
-                    .into_any_element()
+                        .child(hint_label)
+                        .into_any_element()
+                }
+                Some(PdfFailure::Failed { reason, .. } | PdfFailure::BackendMissing { reason }) => {
+                    // A load error carries a long library path; wrap it instead of letting it run
+                    // past the right edge of the pane (found in the 1920x1080 review).
+                    div()
+                        .p(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(failed_label)
+                        .child(div().whitespace_normal().child(reason))
+                        .into_any_element()
+                }
+                None => {
+                    let visible = pane.view.visible();
+                    let scale = pane.view.device_scale();
+                    let zoom_percent = (pane.view.zoom() * scale * 100.0).round() as u32;
+                    // The visible range carries one overscan page above the viewport, so its first page
+                    // starts above the scroll position. Shift the stack up by that distance: without it,
+                    // jumping to page 2 drew page 1 from its top while the status bar said "Page 2 of 2"
+                    // (the overscan page was laid out at y 0 and filled the viewport).
+                    let lead =
+                        (pane.view.scroll_top() - pane.view.page_top(visible.start)).max(0.0);
+                    let mut column = div()
+                        .id("pdf-pages")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .overflow_y_scroll()
+                        .on_scroll_wheel(cx.listener(
+                            |this, ev: &ScrollWheelEvent, _window, cx| {
+                                let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
+                                if let Some(pane) = this.pdf.as_mut() {
+                                    pane.view.scroll_by(-dy);
+                                }
+                                cx.notify();
+                            },
+                        ));
+                    // The shift lives inside the scroll container so the container clips the overscan
+                    // page at its own top edge; a margin on the container itself overlapped the PDF
+                    // toolbar above it (seen in the targeted outline capture).
+                    let mut stack = div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(PAGE_GAP))
+                        .mt(px(-lead));
+                    for index in visible {
+                        let current = pane
+                            .images
+                            .get(&index)
+                            .is_some_and(|d| d.zoom_percent == zoom_percent);
+                        if !current
+                            && let Some(bitmap) = pane.view.page_bitmap(index)
+                            && let Some(image) = page_picture(&bitmap, dark)
+                        {
+                            pane.images.insert(
+                                index,
+                                PageDrawn {
+                                    zoom_percent,
+                                    width: bitmap.width,
+                                    height: bitmap.height,
+                                    image,
+                                },
+                            );
+                        }
+                        // What is laid over this page: the finds of the search (the current one stronger) and the selection.
+                        let zoom = pane.view.zoom();
+                        let current_hit = pane.view.current_hit_index();
+                        let hit_rects: Vec<(RectF, bool)> = pane
+                            .view
+                            .hits()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, hit)| hit.page == index)
+                            .flat_map(|(i, hit)| {
+                                hit.rects.iter().map(move |rect| (*rect, i == current_hit))
+                            })
+                            .collect();
+                        let selection_rects = pane.view.selection_rects_on(index);
+                        // Highlights kept in the sidecar, drawn under the live selection (REQ-PDF-2, D14).
+                        let saved_rects: Vec<RectF> = pane
+                            .annotations
+                            .iter()
+                            .filter(|a| a.page as usize == index + 1)
+                            .flat_map(pdfannotations::annotation_rects)
+                            .collect();
+                        if let Some(drawn) = pane.images.get(&index) {
+                            // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
+                            let page_width = drawn.width as f32 / scale;
+                            let page_height = drawn.height as f32 / scale;
+                            let bounds_store = pane.page_bounds.clone();
+                            let mut page_box = div()
+                                .relative()
+                                .w(px(page_width))
+                                .h(px(page_height))
+                                // The inverted page is black on a near-black ground; a 1px edge keeps
+                                // one page from bleeding into the next (D213).
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .child(
+                                    img(drawn.image.clone())
+                                        .w(px(page_width))
+                                        .h(px(page_height)),
+                                )
+                                .child(
+                                    // Records where the page is on the screen, for the mouse (the canvas is as big as the page).
+                                    canvas(
+                                        move |bounds, _window, _cx| {
+                                            bounds_store.borrow_mut().insert(index, bounds);
+                                        },
+                                        |_bounds, _state, _window, _cx| {},
+                                    )
+                                    .absolute()
+                                    .size_full(),
+                                );
+                            for rect in &saved_rects {
+                                page_box = page_box.child(page_overlay(
+                                    rect,
+                                    zoom,
+                                    alpha(p.warning, 0x66),
+                                ));
+                            }
+                            for (rect, is_current) in &hit_rects {
+                                // D358: search hits and saved highlights are palette tokens, not literals.
+                                let colour = if *is_current {
+                                    alpha(p.accent, 0xaa)
+                                } else {
+                                    alpha(p.info, 0x66)
+                                };
+                                page_box = page_box.child(page_overlay(rect, zoom, colour));
+                            }
+                            for rect in &selection_rects {
+                                page_box =
+                                    page_box.child(page_overlay(rect, zoom, alpha(p.accent, 0x66)));
+                            }
+                            stack = stack.child(
+                                page_box
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, ev: &MouseDownEvent, _window, cx| {
+                                                this.pdf_mouse_down(index, ev.position, cx);
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_move(cx.listener(
+                                        move |this, ev: &MouseMoveEvent, _window, cx| {
+                                            this.pdf_mouse_move(
+                                                index,
+                                                ev.position,
+                                                ev.pressed_button == Some(MouseButton::Left),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, ev: &MouseUpEvent, _window, cx| {
+                                            this.pdf_mouse_up(index, ev.position, cx);
+                                        }),
+                                    ),
+                            );
+                        }
+                    }
+                    column = column.child(stack);
+                    let side = if pane.outline_open {
+                        let items: Vec<OutlineItem> = pane.view.outline_items();
+                        let mut panel = div()
+                            .w(px(220.))
+                            .flex_shrink_0()
+                            .p(px(8.))
+                            .border_l_1()
+                            .border_color(rgb(p.border_subtle))
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(outline_label.clone()),
+                            );
+                        if items.is_empty() {
+                            panel = panel.child(div().py(px(3.)).child(outline_empty));
+                        }
+                        for (i, item) in items.into_iter().enumerate() {
+                            let page = item.page;
+                            let item_label = format!("{}  p.{}", item.title, page + 1);
+                            panel = panel.child(
+                                click_region(
+                                    ("pdf-outline-item", i),
+                                    act(move |this, _window, cx| this.pdf_goto_page(page, cx)),
+                                    cx,
+                                )
+                                .role(Role::Link)
+                                .aria_label(item_label.clone())
+                                .pl(px(f32::from(item.depth) * 12.0))
+                                .py(px(2.))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(p.hover_fill)))
+                                .child(item_label),
+                            );
+                        }
+                        for (i, annotation) in pane.annotations.iter().enumerate() {
+                            let id = annotation.id.clone();
+                            let page = annotation.page;
+                            let quote = annotation.quote.clone().unwrap_or_default();
+                            panel = panel.child(
+                                div()
+                                    .mt(px(8.))
+                                    .border_t_1()
+                                    .border_color(rgb(p.border))
+                                    .pt(px(6.))
+                                    .child(format!("{} (p.{page})", annotation.id))
+                                    .child(div().text_color(rgb(p.muted)).child(quote))
+                                    .child(
+                                        click_region(
+                                            ("pdf-annotation-remove", i),
+                                            act(move |this, _window, cx| {
+                                                this.delete_pdf_annotation(id.clone(), cx)
+                                            }),
+                                            cx,
+                                        )
+                                        .role(Role::Link)
+                                        .aria_label(remove_label.clone())
+                                        .cursor_pointer()
+                                        .text_color(rgb(p.error))
+                                        .hover(move |s| s.underline())
+                                        .child(remove_label.clone()),
+                                    ),
+                            );
+                        }
+                        Some(panel)
+                    } else {
+                        None
+                    };
+                    // SURF-6: the pages area's size, recorded for the next frame's fit width. A canvas
+                    // has no pointer hitbox, so it cannot swallow a click on a page. A measurement
+                    // that changes asks for one more frame, so the fit follows the settled layout even
+                    // when nothing else would repaint the window.
+                    let area_store = pane.area.clone();
+                    let pages_area = div()
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(column.size_full())
+                        .child(
+                            canvas(
+                                move |bounds, window, _cx| {
+                                    let was = *area_store.borrow();
+                                    let now =
+                                        (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+                                    *area_store.borrow_mut() = now;
+                                    if was != now && now.0 > 1.0 {
+                                        window.request_animation_frame();
+                                    }
+                                },
+                                |_bounds, _state, _window, _cx| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        );
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_1()
+                        .min_h_0()
+                        // A zoomed page must scroll inside its column, never push the outline and
+                        // annotation column off the pane (found once the sidebar showed here, D254).
+                        .min_w(px(0.))
+                        .child(pages_area)
+                        .children(side)
+                        .into_any_element()
+                }
             }
         };
         div()

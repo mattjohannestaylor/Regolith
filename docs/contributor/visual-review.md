@@ -12,18 +12,23 @@ D213 (owner, 2026-12-03) fixes the visual direction:
 - **Dark only.** There is no light theme, no auto mode and no separate high-contrast switch. The one
   shipped theme is `dark`, kind `HighContrast`.
 - **Crimson is the identity and the interaction colour.** Ground `#070203`, surface `#17070b`, text
-  `#e9edf1`, muted `#c9bdc1`, accent `#ff2b3b`, border `#8a5a62`, selection `#7a0f1f`, link `#ffb3b3`,
-  error `#ff8a8a`, focus ring `#ffe0d6`.
+  `#e9edf1`, muted `#c9bdc1`, accent `#ff2b3b`, border `#8a5a62`, selection `#3d080f`, link `#ffb3b3`,
+  error `#ff8a8a`, focus ring `#ffe0d6` (the selection token was darkened from `#7a0f1f` in D358 so text,
+  muted text, links and errors clear 7:1 on selected rows).
 - **Other colours mean something.** Green `#5ffa68` is success/yes only; amber `#ffd166` warns; blue
   `#8ecbff` informs; charts use a red ramp rather than a green one.
-- **Terminal language.** CommitMono, flat surfaces, square corners, 1px borders, one accent. Menus
+- **Terminal language.** CommitMono, flat surfaces, 2 px corners (D233), 1px borders, one accent. Menus
   and dropdowns have no drop shadow. Filled primary actions use a deep tint of the accent
-  (`#6a1219`) with cream text.
+  (`#6a1219`) with the theme's own text colour (`#e9edf1`).
 - **Contrast is measured, not eyeballed.** `theme.rs` rejects a theme whose text, muted text, link or
-  error is under 7:1 against the ground, or whose accent/border/focus ring is under 3:1.
+  error is under 7:1 against the ground, the surface or an opaque selection, or whose
+  accent/border/focus ring is under 3:1 against the ground or the surface. Translucent selection tokens
+  are skipped for the selection check because they composite over the surface.
 
 Measured on the shipped palette: text 17.52:1, muted 11.32:1, link 12.12:1, error 9.08:1,
-accent 5.55:1, border 3.65:1, focus ring 16.57:1, cream on the accent fill 11.16:1.
+accent 5.55:1, border 3.65:1, focus ring 16.57:1, text on the accent fill 10.42:1. On the `#3d080f`
+selection: text 14.39:1, muted 9.30:1, link 9.96:1, error 7.46:1, accent 4.56:1. On the `#17070b`
+surface: text 16.66:1, muted 10.76:1, link 11.53:1, error 8.64:1.
 
 ## Surfaces and verdicts
 
@@ -38,15 +43,15 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 
 | Surface | Verdict | Closes | Evidence |
 |---|---|---|---|
-| Top row (logo, menus, note path, Save, vault name) | PASS | HDR-1, VAULT-4 | `sidebar/tab-properties.png`: one 32 px row, path `blocks / Rich blocks.md` in caption, Save filled, vault name with folder icon |
-| Formatting toolbar | PASS | TB-1…TB-5 | `toolbar-overflow/overflow-open.png`, reference `toolbar-table.png`: labelled groups, 26 px bordered buttons, Paragraph and H1–H6 as direct buttons, TABLE group with the caret in a cell, overflow `…` with LISTS and BLOCKS |
-| Menus and dropdowns | PASS | MENU-1 | `graph-controls/graph-menu.png`: hangs under its title, 26 px rows, separators, right-aligned shortcuts; presses no longer reach what is under it |
-| Search / switcher / palette / slash overlays | PASS | OVL-1 | reference `search-overlay.png`, `overlay-click/switch-shown.png`: 640 px panel over a dimmed window, Esc keycap, query match in accent |
+| Top row (logo, menus, note path, Save, vault name) | RE-CHECK PENDING (D358) | HDR-1, VAULT-4 | Old capture `sidebar/tab-properties.png` predates D357/D358: the bar now has nine menus with Find inserted, the path is the flexible middle with the file name kept, and the row clips rather than overlapping a narrow window. Fresh gate captures are required before a PASS verdict. |
+| Formatting toolbar | RE-CHECK PENDING (D358) | TB-1…TB-5 | Old evidence `toolbar-overflow/overflow-open.png`, reference `toolbar-table.png`; the bar is unchanged in layout but is now hidden in Reading mode (D358), so fresh captures must cover the new rule and the shifted top row. |
+| Menus and dropdowns | RE-CHECK PENDING (D358) | MENU-1 | Old evidence `graph-controls/graph-menu.png` predates the Find menu, the dynamic Graph menu, the checked toggle slot and hover-close behaviour (D357); the dropdown now has a minimum width and clips its content. Fresh gate captures are required. |
+| Search / switcher / palette / slash overlays | PASS | OVL-1 | reference `search-overlay.png`, `overlay-click/switch-shown.png`: 640 px panel over a dimmed window, Esc keycap, query match in the link colour (D358, was accent) |
 | Note: properties card, links, callouts | PASS | ED-1, ED-2, ED-3, ED-4, ED-7 | `properties-card/card-closed.png`, `card-open.png`, `broken-tooltip.png`, `callouts/settle-collapsed.png`: card closed with summary, alias-only link, muted dashed unresolved link, tinted callout with icon and right chevron, autolink without brackets |
 | Note: chart and HTML card | PASS | ED-5 | `save-button/00-before.png`: CommitMono titles, axes and card text; "A safe HTML block with a link." keeps its spaces |
 | CJK file and note names | ACCEPTED as a deviation (D264) | ED-6 | `sidebar/tab-properties.png`: kana and kanji share the text colour (peak pixel equal to Latin rows); the installed Noto Sans CJK is the variable face and draws visibly thinner than CommitMono. The owner accepted the weight difference on 2026-12-08 (D264); no font is bundled |
 | Note: tables | PASS | — | reference `toolbar-table.png` (regenerated in D267): the Alignment table draws "Centre" on one line in its own column, `Left`/`Centre`/`Right` headers each wider than their word; `notes__Tables.md.dark.png` of the headless capture shows the same |
-| Right sidebar | PASS | SURF-2, SURF-10, SURF-11, SURF-14 | reference `sidebar-backlinks.png`, `sidebar/tab-properties.png`, `tab-history.png`, `sidebar/no-note.png`: five icon tabs, header, plain snippets with the term in accent, key column, "No note selected" off a note |
+| Right sidebar | PASS | SURF-2, SURF-10, SURF-11, SURF-14 | reference `sidebar-backlinks.png`, `sidebar/tab-properties.png`, `tab-history.png`, `sidebar/no-note.png`: five icon tabs, header, plain snippets with the term in the link colour (D358, was accent), key column, "No note selected" off a note |
 | Version history pane and turn-on card | PASS | — | `history/history-page.png`, `history/saves-shown.png`, `history-version.png`, `history-ask/card-shown.png`, `history-ask-decline/history-page.png`: versions listed newest first with `version` rows and a preview panel, Show recent saves and Pin in the pane header, a 440 px centred card with Turn on and Not now over the note, and the pane's own Turn on version history in the no-repository empty state |
 | Status bar | PASS | VIS-7 | `editing/settle-typed.png`: `● Unsaved`, the tab's message, `Ln 1, Col 4 · 77 words`; empty on Trash and Settings |
 | Tasks | PASS | SURF-3 | `panel-controls/task-toggled.png`: checkbox rows, `note · line N`, no template task |
@@ -76,7 +81,7 @@ three width-sensitive pages at 1920. Evidence: `Logs/20261204-204640/screenshots
 |---|---|---|
 | Editor, prose and headings | PASS | `surface-editor.dark.png`; the text measure stays readable and the outline keeps its 245 px column |
 | Settings | PASS after the width fix | `surface-settings.dark.png`; the page is capped at 1020 px and centred, so Help lines are about 110 characters instead of 150; the 1280 layout and every measured Settings click are unchanged |
-| Graph (map) | PASS for chrome; the label collisions are the owner's D155 call | `surface-graph.dark.png`; the 960x640 map stays centred as designed, the toolbar fits, and the empty right band is the fixed map surface |
+| Graph (map) | PASS for chrome; the label collisions are the owner's D155 call | `surface-graph.dark.png`; the 960x640 map stays centred as designed, the toolbar fits, and the empty right band is the fixed map surface. D358's label placement omits a label when it would overlap another label or circle instead of drawing over them; dense-label legibility and a surface backing remain open for the owner's D155 pass |
 | History / Trash / Templates | PASS, empty states | `surface-history.dark.png`, `surface-trash.dark.png`, `surface-templates.dark.png`; each names its state; the vault has no git history, no trash and only the two template files. D268's grouped list and timeline are checked in a real window instead: `x11-screenshots-history/saves-listed.png` shows the day header above the saves, and `timeline-drawn.png` the day bands, ticks and the selected version |
 | Properties / Backlinks / Canvas | PASS | `surface-properties.dark.png`, `surface-backlinks.dark.png`, `surface-canvas.dark.png`; rows and the empty canvas keep their left alignment and do not stretch |
 | Attachment | PASS | `surface-attachment.dark.png`; the SVG is centred on the page and visible on the dark ground |
@@ -213,13 +218,16 @@ text stayed on non-editor surfaces, and a refused history still offered its rest
 ## What is still open for D155
 
 - Owner review of the whole app and sign-off (the only review gate).
-- Graph label legibility at real sizes.
-- The two judgement calls above (duplicated note name, formatting-bar density).
-- The embedded Excalidraw editor keeps its upstream light palette, and an embedded Excalidraw card
-  whose strokes were chosen for a light canvas is faint on the dark page (measured 1.26:1 on the
-  empty `Scene` card). The drawing's colours are content, so forcing the editor's dark palette would
-  hide light-canvas strokes; choose between a light backing page for the drawing and a patched
-  editor whose chrome is dark while the canvas keeps its own theme.
-- The formatting bar stays visible in reading mode, where its buttons cannot change the note; hide
-  it or leave it as a reminder of the available commands.
+- Fresh capture verdicts after the D357/D358 top-row, menu and Formatting-toolbar changes (marked
+  RE-CHECK PENDING above).
+- Graph label legibility at real sizes, including whether labels need a surface backing in dense
+  views; the embedded Excalidraw card now paints a white backing rect (D358), so strokes chosen for
+  a light canvas stay legible, while the upstream editor chrome keeps its light palette.
+- The two judgement calls above (duplicated note name, formatting-bar density) and pointer-first
+  components: focus rings are not yet systematically verified on every control through keyboard tabbing.
 - A capture pass at 1920x1080 and on the owner's Fedora desktop, including fractional scaling.
+
+Fixed in D358 and no longer open: the formatting bar is hidden in Reading mode, the embedded
+Excalidraw card has a white backing for light-canvas strokes, selected rows use the darker
+`#3d080f` selection with 7:1 text, and menu/overlay/context-menu geometry clips and scales instead
+of overflowing.

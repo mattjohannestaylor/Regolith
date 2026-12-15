@@ -363,8 +363,12 @@ def main() -> int:
     for row in rows:
         state = "NOT_RUN" if row in MENU_NOT_RUN else "COVERED"
         print(f"MENU {state} {row}")
-    for problem in menu_problems():
+    problems = menu_problems()
+    for problem in problems:
         print(problem)
+    if missing or problems or not rust_assertion_present() or not menu_assertion_present():
+        print("BUTTON INVENTORY FAILED")
+        return 1
     return 0
 
 

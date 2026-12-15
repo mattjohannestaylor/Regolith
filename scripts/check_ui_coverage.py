@@ -60,13 +60,21 @@ def rust_scenarios(root: pathlib.Path = ROOT) -> list[str]:
 
 
 def assertion_references(root: pathlib.Path = ROOT) -> set[str]:
-    """Scenario names used outside the Rust scenario list, where the assertions live."""
+    """Scenario names referenced from a `#[test]` function body, where the assertions live.
+
+    D358: a name in a comment, in a free helper or in a non-test string is not coverage. Only the
+    text of test functions counts, and comments (line and block) are removed first.
+    """
     text = (root / RUST_SUITE).read_text(encoding="utf-8")
     text = re.sub(r"const SCENARIOS: &\[&str\] = &\[.*?\];", "", text, flags=re.S)
-    # Comments do not assert anything; a name that only appears in prose is not coverage.
+    # Strip block comments before line comments so `/* ... */` prose cannot satisfy a scenario.
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
-    names = set(re.findall(r'"([a-z0-9-]+)"', text))
-    names |= set(re.findall(r"x11-screenshots-([a-z0-9-]+)", text))
+    names: set[str] = set()
+    for segment in text.split("#[test]")[1:]:
+        body = re.split(r"\n#\[test\]", segment, maxsplit=1)[0]
+        names |= set(re.findall(r'"([a-z0-9-]+)"', body))
+        names |= set(re.findall(r"x11-screenshots-([a-z0-9-]+)", body))
     return names
 
 

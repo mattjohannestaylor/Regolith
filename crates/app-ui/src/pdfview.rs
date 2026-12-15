@@ -471,6 +471,10 @@ impl PdfView {
     /// Why the text layer is not available, when the backend says so. `None` when it is available.
     pub fn text_unavailable(&self) -> Option<String> {
         let doc = self.doc.as_ref()?;
+        // A 0-page PDF has no text layer rather than a damaged one (D358).
+        if doc.page_count() == 0 {
+            return None;
+        }
         match doc.text_layer(0) {
             Err(e) => Some(e.reason()),
             Ok(_) => None,

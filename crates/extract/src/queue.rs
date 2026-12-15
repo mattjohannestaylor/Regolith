@@ -23,6 +23,9 @@ struct Job {
     priority: Priority,
     seq: u64,
     cancelled: bool,
+    /// D358: the path's generation when this job was queued or superseded. A job that finishes
+    /// after a newer enqueue for the same path must not publish its older text.
+    generation: u64,
 }
 
 pub(crate) struct Queue {
@@ -35,6 +38,9 @@ pub(crate) struct Queue {
     progress: Progress,
     texts: HashMap<VaultPath, String>,
     memory_cache: HashMap<String, String>,
+    /// Latest enqueue generation per path (D358).
+    generations: HashMap<VaultPath, u64>,
+    next_generation: u64,
 }
 
 /// What a job may read, copied out of the queue so that workers can run without it.
@@ -105,6 +111,8 @@ pub(crate) fn create(
         progress: Progress::default(),
         texts: HashMap::new(),
         memory_cache: HashMap::new(),
+        generations: HashMap::new(),
+        next_generation: 1,
     }))
 }
 
@@ -288,13 +296,15 @@ impl Queue {
     }
 
     /// Record a finished job: its text, its memory cache entry and the progress counts. Returns the outcome.
-    fn apply(&mut self, path: &VaultPath, finished: Finished) -> JobOutcome {
+    /// A result from a superseded generation is not published as the path's text (D358).
+    fn apply(&mut self, job: &Job, finished: Finished) -> JobOutcome {
         if let Some((key, text)) = finished.memory_entry {
             self.memory_cache.insert(key, text);
         }
         let done = matches!(finished.outcome, JobOutcome::Done(_));
-        if let (true, Some(text)) = (done, finished.text) {
-            self.texts.insert(path.clone(), text);
+        let current = self.generations.get(&job.path).copied() == Some(job.generation);
+        if let (true, true, Some(text)) = (done, current, finished.text) {
+            self.texts.insert(job.path.clone(), text);
         }
         match &finished.outcome {
             JobOutcome::Done(TextSource::Cache) => self.progress.from_cache += 1,
@@ -309,12 +319,19 @@ impl Queue {
 
 impl Extractor for Queue {
     fn enqueue(&mut self, path: &VaultPath, kind: SourceKind, priority: Priority) -> JobId {
+        // D358: a new enqueue means the caller saw a new file version. Drop the old text right
+        // away and advance the path's generation so an in-flight older job cannot publish it.
+        let generation = self.next_generation;
+        self.next_generation += 1;
+        self.generations.insert(path.clone(), generation);
+        self.texts.remove(path);
         if let Some(job) = self
             .jobs
             .iter_mut()
             .find(|j| &j.path == path && !j.cancelled)
         {
             job.priority = job.priority.max(priority);
+            job.generation = generation;
             return job.id;
         }
         let id = JobId(self.next_id);
@@ -328,6 +345,7 @@ impl Extractor for Queue {
             priority,
             seq,
             cancelled: false,
+            generation,
         });
         self.progress.queued += 1;
         id
@@ -364,7 +382,7 @@ impl Extractor for Queue {
                         text: None,
                         memory_entry: None,
                     });
-            self.apply(&job.path, finished)
+            self.apply(&job, finished)
         };
         Some(JobEvent {
             id: job.id,
@@ -419,7 +437,7 @@ impl Extractor for Queue {
                 .collect()
         });
         for (job, done) in picked.into_iter().zip(finished) {
-            let outcome = self.apply(&job.path, done);
+            let outcome = self.apply(&job, done);
             events.push(JobEvent {
                 id: job.id,
                 path: job.path,

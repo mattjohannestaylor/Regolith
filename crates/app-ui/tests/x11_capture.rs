@@ -50,6 +50,7 @@ const SCENARIOS: &[&str] = &[
     "context-actions",
     "context-actions-more",
     "context-menu",
+    "context-print",
     "crossvault",
     "diagram",
     "diagram-lower",
@@ -255,8 +256,25 @@ fn ensure_batch() {
             );
             // A named subset lets a failed scenario be re-run alone without weakening any
             // assertion; the full suite still uses every scenario when this is unset.
-            let scenarios = std::env::var("REGOLITH_X11_SCENARIOS")
-                .unwrap_or_else(|_| SCENARIOS.join(","));
+            let mut scenarios: Vec<String> = std::env::var("REGOLITH_X11_SCENARIOS")
+                .unwrap_or_else(|_| SCENARIOS.join(","))
+                .split(',')
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect();
+            // The OCR models are 12 MB of data not in the repository. Without them the OCR test
+            // below reports NOT RUN, so running the `ocr` scenario in the shared batch would make
+            // every XTEST test fail on its missing log marker (D358). Skip it and say so.
+            if ocr_models().is_none() {
+                let before = scenarios.len();
+                scenarios.retain(|name| name != "ocr");
+                if scenarios.len() != before {
+                    println!(
+                        "XTEST batch: skipping `ocr` (the models are not installed; run `python3 scripts/fetch_ocr_models.py`)"
+                    );
+                }
+            }
+            let scenarios = scenarios.join(",");
             let shards = shard_count();
             println!("XTEST batch: {shards} parallel shard(s)");
             let mut children = Vec::new();
@@ -1300,6 +1318,9 @@ fn every_pdf_edit_button_is_reachable_by_mouse() {
         // must be logged as a failure, not mistaken for a successful edit (D160).
         "pdf edit delete attachment failed: Damaged(\"no attachment to delete\")",
         "pdf-edit form fields:",
+        // D358: Attach and Copy pages each log that their file chooser was requested.
+        "pdf-edit attach dialog opened",
+        "pdf-edit copy page dialog opened",
         // The grouped toolbar's chevrons (D171) are controls of their own.
         "pdf toolbar Page",
         "pdf toolbar Markup",
@@ -1902,6 +1923,7 @@ fn outline_right_click_opens_a_menu_of_real_actions() {
         .collect();
     for marker in [
         "outline right-click",
+        "click    context Copy note path",
         "context Copy note path",
         "outline action performed",
     ] {
@@ -2114,7 +2136,7 @@ fn native_excalidraw_view_opens_and_exports() {
     let _turn = take_turn();
     run_diagram_capture(
         "excalidraw",
-        &["opened the Excalidraw editor", "exported "],
+        &["opened the Excalidraw editor", "exported ", "/diagram.svg"],
         "excalidraw-exported.png",
     );
 }
@@ -2130,6 +2152,7 @@ fn excalidraw_editor_draws_saves_and_exports_a_scene() {
             "saved ",
             "opened a saved scene from the vault",
             "exported ",
+            "/diagram.png",
         ],
         "exported.png",
     );
@@ -2141,7 +2164,7 @@ fn native_drawio_view_opens_and_exports() {
     let _turn = take_turn();
     run_diagram_capture(
         "drawio",
-        &["opened the draw.io editor", "exported "],
+        &["opened the draw.io editor", "exported ", "/diagram.png"],
         "drawio-exported.png",
     );
 }
@@ -2346,7 +2369,8 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "settings section link Vault",
                 "history enabled",
                 "history repository",
-                "history flag set",
+                "history flag set versions",
+                "history flag set saves",
                 "history sync saves",
                 "history interval",
                 "history save throttle",
@@ -2368,6 +2392,13 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ),
     ];
     for (scenario, markers) in groups {
+        if *scenario == "ocr" && ocr_models().is_none() {
+            println!(
+                "NOT RUN: the ocr control group — install the ocrs models with \
+                 `python3 scripts/fetch_ocr_models.py`"
+            );
+            continue;
+        }
         let logs = scenario_logs(scenario);
         for marker in *markers {
             assert!(
@@ -2477,6 +2508,11 @@ fn remaining_context_menu_rows_are_clickable() {
     run_scenario(
         "context-actions-more",
         &[
+            "click    context Jump to this heading",
+            "click    context Open note in a split to the right",
+            "click    context Open note in a split below",
+            "click    context Rename this note",
+            "click    context Move this note to the trash",
             "outline action performed: Jump",
             "outline action performed: OpenSplitRight",
             "outline action performed: OpenSplitDown",
@@ -2489,6 +2525,52 @@ fn remaining_context_menu_rows_are_clickable() {
             "context-trash-note.png",
         ],
     );
+}
+
+/// D358: the 14th Outline context action (Print) opens the folder portal and writes a note PDF.
+#[test]
+fn outline_context_print_writes_a_pdf_through_the_portal() {
+    let _turn = take_turn();
+    let root = root();
+    let app = std::env::var_os("REGOLITH_APP_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/debug/regolith"));
+    assert!(
+        app.is_file(),
+        "build the window binary first (see the test above)"
+    );
+    let out = out_dir().with_file_name("x11-screenshots-context-print");
+    let dest = out.join("print-dest");
+    ensure_batch();
+    for name in ["menu-print.png", "context-print.png", "printed-context.png"] {
+        let path = out.join(name);
+        assert!(path.is_file(), "missing capture: {}", path.display());
+    }
+    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
+        .expect("read the app log directory")
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .collect();
+    for marker in [
+        "click    context Print this note",
+        "outline action performed: Print",
+        "print    wrote ",
+    ] {
+        assert!(
+            logs.iter().any(|log| log.contains(marker)),
+            "missing {marker}: {logs:?}"
+        );
+    }
+    let pdfs: Vec<_> = std::fs::read_dir(&dest)
+        .expect("read the print destination")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "pdf"))
+        .collect();
+    assert!(!pdfs.is_empty(), "no PDF written into {}", dest.display());
+    let bytes = std::fs::read(&pdfs[0]).expect("read the written PDF");
+    assert!(bytes.starts_with(b"%PDF-"), "the written file is not a PDF");
+    assert!(bytes.len() > 2000, "the written PDF is suspiciously small");
 }
 
 /// GUI audit: the remaining top-menu rows and the two pane-related keys.
@@ -2773,6 +2855,7 @@ fn tab_and_pane_controls_are_clickable() {
         "tabs-panes",
         &[
             "clicked the other pane",
+            "clicked the other pane tab",
             "clicked the new tab button",
             "clicked close split",
             "split closed",
@@ -3081,13 +3164,13 @@ fn outline_context_actions_beyond_copy_path() {
     run_scenario(
         "context-actions",
         &[
-            "Copy link to this heading",
-            "Reveal in the file tree",
-            "Insert a link at the caret",
-            "Copy heading text",
-            "Open note in a new tab",
-            "Fold or unfold this heading",
-            "Version history of this note",
+            "click    context Copy link to this heading",
+            "click    context Reveal in the file tree",
+            "click    context Insert a link at the caret",
+            "click    context Copy heading text",
+            "click    context Open note in a new tab",
+            "click    context Fold or unfold this heading",
+            "click    context Version history of this note",
             "outline action performed",
         ],
         &["link-inserted.png", "tab-opened.png", "history-open.png"],
@@ -4115,7 +4198,9 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
             "canvas   creation refused Canvas.canvas: already exists",
             "canvas   created Created board.canvas",
             "canvas   opened the board Created board.canvas",
-            "canvas   zoom ",
+            "canvas   zoom 125%",
+            "canvas   zoom 100%",
+            "canvas   fit zoom 100%",
             "canvas   card added card-1 Welcome.md",
             "canvas   card added card-2 Welcome.md",
             "canvas   saved Created board.canvas",

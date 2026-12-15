@@ -20,6 +20,18 @@ impl RootView {
             cx.notify();
             return;
         }
+        if view == TabView::Tags {
+            // Reopening the panel from a command shows every tag again rather than a stale filter.
+            let filter = self.tags.as_ref().and_then(|s| s.tag_filter.clone());
+            if filter.is_some() {
+                let rows = self.tag_rows();
+                if let Some(state) = self.tags.as_mut() {
+                    state.tag_filter = None;
+                    state.rows = rows;
+                    state.selected = None;
+                }
+            }
+        }
         let rows = match view {
             TabView::Tags => self.tag_rows(),
             TabView::Tasks => self.task_rows(),
@@ -106,6 +118,42 @@ impl RootView {
                 .collect()
         })
         .unwrap_or_default()
+    }
+
+    /// The notes that carry one tag, for the Tags panel opened from a sidebar tag row.
+    pub(super) fn tag_note_rows(&self, tag: &str) -> Vec<PanelRow> {
+        self.with_session(|s| {
+            s.index()
+                .notes()
+                .into_iter()
+                .filter(|n| n.tags.iter().any(|t| t == tag))
+                .map(|n| PanelRow {
+                    label: n.title.clone(),
+                    detail: n.path.as_str().to_string(),
+                    path: n.path.as_str().to_string(),
+                    line: 0,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Narrow the Tags panel to one tag, opening or focusing the tab first.
+    pub(super) fn open_tag_panel(
+        &mut self,
+        tag: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_panel_tab(TabView::Tags, window, cx);
+        let rows = self.tag_note_rows(tag);
+        if let Some(state) = self.tags.as_mut() {
+            state.tag_filter = Some(tag.to_string());
+            state.rows = rows;
+            state.selected = None;
+        }
+        self.log.event("panel", &format!("filtered tags to #{tag}"));
+        cx.notify();
     }
 
     /// A Bases-style table over the vault: every note with its typed frontmatter properties (item 13). Reading the
@@ -317,7 +365,13 @@ impl RootView {
     pub(super) fn panel_pane(&mut self, view: TabView, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let (title, state) = match view {
-            TabView::Tags => (self.msg("menu.tags"), self.tags.as_ref()),
+            TabView::Tags => {
+                let title = match self.tags.as_ref().and_then(|s| s.tag_filter.as_deref()) {
+                    Some(tag) => format!("{} · #{tag}", self.msg("menu.tags")),
+                    None => self.msg("menu.tags"),
+                };
+                (title, self.tags.as_ref())
+            }
             TabView::Tasks => (self.msg("menu.tasks"), self.tasks.as_ref()),
             TabView::Bases => (self.msg("menu.bases"), self.bases.as_ref()),
             _ => (String::new(), None),

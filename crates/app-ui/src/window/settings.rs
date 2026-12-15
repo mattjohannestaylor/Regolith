@@ -150,7 +150,7 @@ impl RootView {
         }
         self.settings_open = false;
         self.log.event("settings", "settings closed");
-        if self.tab().view == TabView::Note {
+        if matches!(self.tab().view, TabView::Note | TabView::Loose) {
             self.editor().update(cx, |ed, cx| ed.focus(window, cx));
         } else {
             self.focus.focus(window, cx);
@@ -519,7 +519,10 @@ impl RootView {
         );
         for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
             let chosen = self.autosave_ms == ms;
-            let label = format!("Autosave after {ms} ms");
+            let label = self.msgf(
+                "settings.autosave_after",
+                &[("interval", &crate::themepref::autosave_interval_label(ms))],
+            );
             editor_section = editor_section.child(self.choice_row(
                 ("settings-autosave", i),
                 label.clone(),
@@ -530,7 +533,24 @@ impl RootView {
                     match crate::themepref::set_autosave_ms(ms) {
                         Ok(()) => {
                             this.autosave_ms = ms;
-                            this.status = format!("Autosave set to {ms} ms");
+                            let own = this.window_id;
+                            let others: Vec<_> = this
+                                .windows
+                                .borrow()
+                                .iter()
+                                .filter(|(id, _)| Some(**id) != own)
+                                .map(|(_, handle)| *handle)
+                                .collect();
+                            for handle in others {
+                                let _ = handle.update(cx, |view, _window, cx| {
+                                    view.autosave_ms = ms;
+                                    cx.notify();
+                                });
+                            }
+                            this.status = format!(
+                                "Autosave set to {}",
+                                crate::themepref::autosave_interval_label(ms)
+                            );
                         }
                         Err(reason) => {
                             this.status = format!("Could not save the setting: {reason}")
@@ -658,28 +678,40 @@ impl RootView {
                     .text_size(TypeRole::Body.size(&self.metrics))
                     .child(self.msg("settings.trash_retention")),
             );
-        for (i, (secs, label)) in [
-            (3600i64, "1 hour"),
-            (24 * 3600, "1 day"),
-            (7 * 24 * 3600, "1 week"),
-            (30 * 24 * 3600, "1 month"),
-            (365 * 24 * 3600, "1 year"),
+        for (i, secs) in [
+            3600i64,
+            24 * 3600,
+            7 * 24 * 3600,
+            30 * 24 * 3600,
+            365 * 24 * 3600,
         ]
         .into_iter()
         .enumerate()
         {
+            let label = match secs {
+                3600 => self.msg("settings.duration.hour"),
+                86400 => self.msg("settings.duration.day"),
+                604800 => self.msg("settings.duration.week"),
+                2592000 => self.msg("settings.duration.month"),
+                _ => self.msg("settings.duration.year"),
+            };
             let chosen = crate::themepref::trash_ttl_secs() == secs;
             // SURF-12: the period people read, not its length in seconds.
             vault_section = vault_section.child(self.choice_row(
                 ("settings-trash-ttl", i),
-                label.to_string(),
+                label.clone(),
                 chosen,
                 true,
-                Some(format!("{} {label}", self.msg("settings.trash_retention"))),
+                Some(format!(
+                    "{} {}",
+                    self.msg("settings.trash_retention"),
+                    label
+                )),
                 act(move |this, _window, cx| {
                     match crate::themepref::set_trash_ttl_secs(secs) {
                         Ok(()) => {
-                            this.status = format!("Deleted notes now kept for {label}");
+                            this.status =
+                                this.msgf("settings.trash_updated", &[("interval", &label)]);
                             this.log
                                 .event("settings", &format!("trash retention {label}"));
                             // Purge anything that is now past the new retention period.
@@ -693,6 +725,7 @@ impl RootView {
                                         "trash",
                                         &format!("timer purged {} notes", removed.len()),
                                     );
+                                    this.refresh_trash_state();
                                 }
                                 Ok(_) => {}
                                 Err(e) => {
@@ -792,6 +825,7 @@ impl RootView {
                 Some(self.msg("settings.history_versions")),
                 act(move |this, _window, cx| {
                     this.set_history_version_flags(
+                        "versions",
                         crate::themepref::set_history_versions,
                         !hs.versions,
                         cx,
@@ -807,6 +841,7 @@ impl RootView {
                 Some(self.msg("settings.history_saves")),
                 act(move |this, _window, cx| {
                     this.set_history_version_flags(
+                        "saves",
                         crate::themepref::set_history_saves,
                         !hs.saves,
                         cx,
@@ -827,6 +862,7 @@ impl RootView {
                         &format!("history sync saves {}", !hs.sync_saves),
                     );
                     this.set_history_version_flags(
+                        "sync",
                         crate::themepref::set_history_sync_saves,
                         !hs.sync_saves,
                         cx,
@@ -1053,6 +1089,7 @@ impl RootView {
     /// Write and apply one of the two on/off keys for versions and saves.
     fn set_history_version_flags(
         &mut self,
+        which: &str,
         write: fn(bool) -> Result<(), String>,
         on: bool,
         cx: &mut Context<Self>,
@@ -1060,7 +1097,7 @@ impl RootView {
         match write(on) {
             Ok(()) => {
                 self.log
-                    .event("settings", &format!("history flag set {on}"));
+                    .event("settings", &format!("history flag set {which} {on}"));
                 self.apply_history_settings(cx);
             }
             Err(reason) => {

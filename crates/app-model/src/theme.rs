@@ -70,6 +70,41 @@ pub(crate) fn validate(theme: &Theme) -> Vec<ThemeProblem> {
             }
         }
     }
+    // D358: surfaces that carry text (rows, cards, selected rows) are held to the same
+    // thresholds, so a custom theme cannot load with unreadable selected rows. A translucent
+    // selection token composites over its surface, so only an opaque selection is checked.
+    for (surface_name, min) in [("surface", text_min), ("selection", text_min)] {
+        let Some(surface) = color(theme, surface_name) else {
+            continue;
+        };
+        if surface_name == "selection" && surface.a != 255 {
+            continue;
+        }
+        for name in ["text", "text-muted", "link", "error"] {
+            if let Some(fg) = color(theme, name) {
+                let ratio = contrast(*fg, *surface);
+                if ratio < min {
+                    out.push(ThemeProblem::LowContrast {
+                        pair: format!("{name} on {surface_name}"),
+                        ratio,
+                    });
+                }
+            }
+        }
+    }
+    if let Some(surface) = color(theme, "surface") {
+        for (name, min) in [("accent", 3.0), ("border", 3.0), ("focus-ring", 3.0)] {
+            if let Some(fg) = color(theme, name) {
+                let ratio = contrast(*fg, *surface);
+                if ratio < min {
+                    out.push(ThemeProblem::LowContrast {
+                        pair: format!("{name} on surface"),
+                        ratio,
+                    });
+                }
+            }
+        }
+    }
     let ascending_n = |v: &[f32], steps: usize| {
         v.len() == steps
             && v.iter().all(|x| x.is_finite() && *x > 0.0)
@@ -150,7 +185,7 @@ pub(crate) fn builtin() -> Vec<Theme> {
         "dark",
         ThemeKind::HighContrast,
         [
-            "#070203", "#17070b", "#e9edf1", "#c9bdc1", "#ff2b3b", "#8a5a62", "#7a0f1f", "#ffb3b3",
+            "#070203", "#17070b", "#e9edf1", "#c9bdc1", "#ff2b3b", "#8a5a62", "#3d080f", "#ffb3b3",
             "#ff8a8a", "#ffe0d6",
         ],
     )]

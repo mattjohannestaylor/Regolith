@@ -157,6 +157,50 @@ test result: FAILED. 0 passed; 1 failed
     def test_a_log_without_cargo_output_is_an_error(self):
         with self.assertRaises(ValueError):
             ts.analyze("just some text\n")
+    def test_a_failing_doctest_with_spaces_in_its_name_is_real(self):
+        text = """   Doc-tests regolith_markdown_foo
+
+running 1 test
+test src/lib.rs - foo (line 1) ... FAILED
+
+failures:
+
+---- src/lib.rs - foo (line 1) stdout ----
+thread 'src/lib.rs - foo (line 1)' panicked at src/lib.rs:1:1:
+assertion failed
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+"""
+        result = ts.analyze(text)
+        self.assertEqual(result["pending"], [])
+        self.assertEqual(len(result["real"]), 1, result)
+        self.assertEqual(result["real"][0][0], "src/lib.rs - foo (line 1)")
+
+    def test_a_crashed_test_process_is_real(self):
+        text = f"""     Running {ACCEPTANCE} (target/debug/deps/t-1)
+
+running 1 test
+test req_blk_3_real ... error: test failed, to rerun pass `--test acceptance`
+
+Caused by:
+  process didn't exit successfully: `target/debug/deps/t-1` (signal: 11, SIGSEGV: invalid memory reference)
+"""
+        result = ts.analyze(text)
+        self.assertTrue(result["real"], result)
+        self.assertIn("process didn't exit successfully", result["real"][0][2])
+
+    def test_a_result_summary_with_more_failures_than_failed_lines_is_real(self):
+        text = section(ACCEPTANCE, "req_blk_3_real", ["assertion failed"])
+        text = text.replace("1 failed", "2 failed")
+        result = ts.analyze(text)
+        self.assertEqual(len(result["real"]), 2, result)
+        self.assertTrue(any("unaccounted" in entry[2].lower() or "report 2 failed" in entry[2]
+                            for entry in result["real"]))
+
+    def test_pending_requirements_lists_the_ids_of_pending_stubs(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])
+        result = ts.analyze(text)
+        self.assertEqual(result["pending_ids"], ["REQ-BLK-3"])
 
 
 def without_running_line(text):

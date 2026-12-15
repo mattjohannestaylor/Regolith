@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" width="640" height="240" role="img" font-family="sans-serif">
+<title>Notes per month</title>
+<desc>Notes per month</desc>
+<text x="320" y="20" text-anchor="middle" fill="#c5c8c6" font-size="14" font-weight="600">Notes per month</text>
+<line x1="68" y1="172" x2="624" y2="172" stroke="#3a3a3a" stroke-width="1"/>
+<text x="62" y="176" text-anchor="end" fill="#808080" font-size="11">0</text>
+<line x1="68" y1="138" x2="624" y2="138" stroke="#3a3a3a" stroke-width="1"/>
+<text x="62" y="142" text-anchor="end" fill="#808080" font-size="11">5</text>
+<line x1="68" y1="104" x2="624" y2="104" stroke="#3a3a3a" stroke-width="1"/>
+<text x="62" y="108" text-anchor="end" fill="#808080" font-size="11">10</text>
+<line x1="68" y1="70" x2="624" y2="70" stroke="#3a3a3a" stroke-width="1"/>
+<text x="62" y="74" text-anchor="end" fill="#808080" font-size="11">15</text>
+<line x1="68" y1="36" x2="624" y2="36" stroke="#3a3a3a" stroke-width="1"/>
+<text x="62" y="40" text-anchor="end" fill="#808080" font-size="11">20</text>
+<line x1="68" y1="36" x2="68" y2="172" stroke="#808080" stroke-width="1"/>
+<line x1="68" y1="172" x2="624" y2="172" stroke="#808080" stroke-width="1"/>
+<text x="160.67" y="188" text-anchor="middle" fill="#808080" font-size="11">Jan</text>
+<text x="346" y="188" text-anchor="middle" fill="#808080" font-size="11">Feb</text>
+<text x="531.33" y="188" text-anchor="middle" fill="#808080" font-size="11">Mar</text>
+<rect x="86.53" y="90.4" width="73.13" height="81.6" fill="#ff2b3b"/>
+<rect x="160.67" y="110.8" width="73.13" height="61.2" fill="#ff8a8a"/>
+<rect x="271.87" y="49.6" width="73.13" height="122.4" fill="#ff2b3b"/>
+<rect x="346" y="97.2" width="73.13" height="74.8" fill="#ff8a8a"/>
+<rect x="457.2" y="70" width="73.13" height="102" fill="#ff2b3b"/>
+<rect x="531.33" y="76.8" width="73.13" height="95.2" fill="#ff8a8a"/>
+<text x="346" y="204" text-anchor="middle" fill="#c5c8c6" font-size="11">Month</text>
+<text transform="rotate(-90 12 104)" x="12" y="104" text-anchor="middle" fill="#c5c8c6" font-size="11">Notes</text>
+<rect x="263.2" y="219" width="10" height="10" fill="#ff2b3b"/>
+<text x="278.2" y="228" fill="#c5c8c6" font-size="11">2026</text>
+<rect x="320" y="219" width="10" height="10" fill="#ff8a8a"/>
+<text x="335" y="228" fill="#c5c8c6" font-size="11">2025</text>
+</svg>

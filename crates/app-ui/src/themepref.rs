@@ -320,9 +320,9 @@ pub const OCR_ENABLED_KEY: &str = "ocr.enabled";
 pub struct OcrSettings {
     /// OCR runs only when enabled and both models are present.
     pub enabled: bool,
-    /// Path of `text-detection.rten`.
+    /// Path of `text-detection.onnx`.
     pub detection: Option<std::path::PathBuf>,
-    /// Path of `text-recognition.rten`.
+    /// Path of `text-recognition.onnx`.
     pub recognition: Option<std::path::PathBuf>,
 }
 

@@ -166,7 +166,14 @@ fn excalidraw_svg(scene: &str) -> Result<String, DiagramError> {
     } else {
         (0.0, 0.0, 320.0, 180.0)
     };
-    let mut body = String::new();
+    // Excalidraw draws dark ink on a light canvas. An embedded fence sits on Regolith's dark
+    // page, so give the card the same light backing its own editor uses; otherwise the dark
+    // strokes and text are nearly invisible on the page (recorded D155 residual).
+    let mut body = format!(
+        "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"#ffffff\"/>",
+        width.ceil(),
+        height.ceil()
+    );
     for element in live {
         let kind = string(element.get("type"), "");
         let x = num(element.get("x"), 0.0) - ox;

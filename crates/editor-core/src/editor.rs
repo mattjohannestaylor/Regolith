@@ -129,7 +129,9 @@ impl EditorImpl {
         let text = self.buffer.text();
         let mut found: Vec<Range<usize>> = Vec::new();
         if query.regex {
-            let pattern = if query.case_sensitive {
+            // D358: do not double-prefix (?i) when the user wrote it (default Find is
+            // case-insensitive, and `(?i)foo` is a valid pattern).
+            let pattern = if query.case_sensitive || query.pattern.starts_with("(?i)") {
                 query.pattern.clone()
             } else {
                 format!("(?i){}", query.pattern)
@@ -153,14 +155,22 @@ impl EditorImpl {
                     .map(|(i, m)| i..i + m.len()),
             );
         } else {
-            let lower = lower_preserving(&text);
-            let needle = lower_preserving(&query.pattern);
+            // D358: fold the whole text with a map back to original byte offsets, so a
+            // character whose lowercase changes byte length (İ) does not disable Unicode
+            // folding for the rest of the document.
+            let (folded, starts) = fold_with_offsets(&text);
+            let needle = query.pattern.to_lowercase();
             if !needle.is_empty() {
-                found.extend(
-                    lower
-                        .match_indices(needle.as_str())
-                        .map(|(i, m)| i..i + m.len()),
-                );
+                for (i, m) in folded.match_indices(needle.as_str()) {
+                    let start = folded_offset_to_original(&starts, folded.len(), i, text.len());
+                    let end =
+                        folded_offset_to_original(&starts, folded.len(), i + m.len(), text.len());
+                    if let (Some(start), Some(end)) = (start, end)
+                        && start <= end
+                    {
+                        found.push(start..end);
+                    }
+                }
             }
         }
         found.retain(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end));
@@ -179,13 +189,34 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-fn lower_preserving(s: &str) -> String {
-    let l = s.to_lowercase();
-    if l.len() == s.len() {
-        l
-    } else {
-        s.to_ascii_lowercase()
+/// Lowercase `s` and record each folded character's starting byte in `s`. A character
+/// whose lowercase expands to several chars maps only its first folded char to the
+/// original boundary; offsets inside the expansion map to `None` (D358).
+fn fold_with_offsets(s: &str) -> (String, Vec<(usize, Option<usize>)>) {
+    let mut folded = String::with_capacity(s.len());
+    let mut starts = Vec::new();
+    for (idx, c) in s.char_indices() {
+        for (j, lc) in c.to_lowercase().enumerate() {
+            starts.push((folded.len(), (j == 0).then_some(idx)));
+            folded.push(lc);
+        }
     }
+    (folded, starts)
+}
+
+/// Map a byte offset in the folded text back to a byte offset in the original, or `None`
+/// when it falls inside a multi-character lowercase expansion.
+fn folded_offset_to_original(
+    starts: &[(usize, Option<usize>)],
+    folded_len: usize,
+    pos: usize,
+    original_len: usize,
+) -> Option<usize> {
+    if pos == folded_len {
+        return Some(original_len);
+    }
+    let idx = starts.binary_search_by_key(&pos, |(off, _)| *off).ok()?;
+    starts[idx].1
 }
 
 impl Editor for EditorImpl {

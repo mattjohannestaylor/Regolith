@@ -20,9 +20,10 @@ pub const EXCALIDRAW_KEY: &str = "ctrl-alt-shift-e";
 pub const DRAWIO_KEY: &str = "ctrl-alt-shift-x";
 
 /// Whether the formatting bar is drawn. The flag is written by `ctrl-alt-b`, the View menu and the
-/// `view.formatting` command; the render path asks this so the key has a visible effect.
-pub fn formatting_bar_visible(open: bool, on_a_note: bool) -> bool {
-    open && on_a_note
+/// `view.formatting` command; the render path asks this so the key has a visible effect. Reading
+/// mode is read-only, so the bar is hidden there rather than offering buttons that cannot act.
+pub fn formatting_bar_visible(open: bool, on_a_note: bool, reading: bool) -> bool {
+    open && on_a_note && !reading
 }
 
 /// The key bound to a menu row's command, as GPUI spells it, for the hint on the right of the row

@@ -511,12 +511,16 @@ impl RootView {
         } else if state.matches.is_empty() {
             self.msg("note_find.none")
         } else {
+            // With Wrap off and the caret past the last match there is no current match; show
+            // what the up/down buttons will do rather than a misleading "0 of N".
             self.msgf(
                 "note_find.count",
                 &[
                     (
                         "current",
-                        &state.current.map_or(0, |index| index + 1).to_string(),
+                        &state
+                            .current
+                            .map_or_else(|| "-".to_string(), |index| (index + 1).to_string()),
                     ),
                     ("total", &state.matches.len().to_string()),
                 ],
@@ -536,7 +540,11 @@ impl RootView {
                 .border_color(rgb(p.border_subtle))
                 .child(
                     div()
-                        .w(px(260. * self.metrics.ui_scale))
+                        // The query gives up width first: five option buttons plus the count
+                        // must still fit a 1280 px window at UI scale 110/125 %.
+                        .flex_1()
+                        .min_w(px(80. * self.metrics.ui_scale))
+                        .max_w(px(360. * self.metrics.ui_scale))
                         .h(px(26. * self.metrics.ui_scale))
                         .px(px(6. * self.metrics.ui_scale))
                         .border_1()

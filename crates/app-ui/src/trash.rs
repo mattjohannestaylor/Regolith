@@ -107,6 +107,10 @@ fn read_meta(root: &Path, id: &str) -> Result<(String, i64), TrashError> {
 }
 
 /// Moves a note's bytes into the trash, leaving the original file untouched on failure.
+///
+/// D358: ids include the byte length and a numeric suffix, and the metadata file is created with
+/// `create_new`, so two notes trashed in the same second (even with equal byte length) never
+/// overwrite each other.
 pub fn trash_file(
     root: &Path,
     path: &str,
@@ -115,16 +119,42 @@ pub fn trash_file(
 ) -> Result<TrashEntry, TrashError> {
     let dir = trash_dir(root);
     std::fs::create_dir_all(&dir).map_err(io)?;
-    let id = format!("{}-{:x}", now, bytes.len());
+    let base = format!("{}-{:x}", now, bytes.len());
     let meta = format!("original = \"{}\"\ndeleted_at = {}\n", escape(path), now);
-    std::fs::write(content_path(root, &id), bytes).map_err(io)?;
-    match std::fs::write(meta_path(root, &id), meta) {
-        Ok(()) => {}
-        Err(e) => {
-            let _ = std::fs::remove_file(content_path(root, &id));
+    let mut suffix = 0usize;
+    let id = loop {
+        let id = if suffix == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        let meta_file = meta_path(root, &id);
+        let content_file = content_path(root, &id);
+        if meta_file.exists() || content_file.exists() {
+            suffix += 1;
+            continue;
+        }
+        let mut claimed = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&meta_file)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+                continue;
+            }
+            Err(e) => return Err(io(e)),
+        };
+        use std::io::Write;
+        std::fs::write(&content_file, bytes).map_err(io)?;
+        if let Err(e) = claimed.write_all(meta.as_bytes()) {
+            let _ = std::fs::remove_file(&content_file);
+            let _ = std::fs::remove_file(&meta_file);
             return Err(io(e));
         }
-    }
+        break id;
+    };
     Ok(TrashEntry {
         id,
         original: path.to_string(),
@@ -133,44 +163,102 @@ pub fn trash_file(
     })
 }
 
-/// Lists every trashed note, newest first.
+/// Lists every trashed note, newest first. A malformed metadata file or a missing/unreadable
+/// content file is an error, never an empty note (D358).
 pub fn list(root: &Path) -> Result<Vec<TrashEntry>, TrashError> {
     let dir = trash_dir(root);
     let mut entries = Vec::new();
-    let Ok(read) = std::fs::read_dir(&dir) else {
-        return Ok(entries);
+    let read = match std::fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(e) => return Err(io(e)),
     };
-    for item in read.flatten() {
+    for item in read {
+        let item = item.map_err(io)?;
         let name = item.file_name().to_string_lossy().to_string();
         let Some(id) = name.strip_suffix(".toml") else {
             continue;
         };
-        if let Ok((original, deleted_at)) = read_meta(root, id) {
-            let bytes = std::fs::read(content_path(root, id)).unwrap_or_default();
-            entries.push(TrashEntry {
-                id: id.to_string(),
-                original,
-                deleted_at,
-                bytes,
-            });
-        }
+        let (original, deleted_at) = read_meta(root, id)?;
+        let bytes = std::fs::read(content_path(root, id))
+            .map_err(|e| TrashError::BadEntry(format!("{id}: content is unreadable: {e}")))?;
+        entries.push(TrashEntry {
+            id: id.to_string(),
+            original,
+            deleted_at,
+            bytes,
+        });
     }
     entries.sort_by_key(|a| std::cmp::Reverse(a.deleted_at));
     Ok(entries)
 }
 
-/// Puts a note back at its original path. Refuses to overwrite an existing file.
+/// Refuses a path that escapes the vault through `..`, an absolute path, or an existing symlink
+/// component (D358). A backslash is a legal filename character on Linux, so it is kept literal;
+/// `..` after either separator is still refused for Windows safety.
+fn validated_target(
+    root: &Path,
+    original: &str,
+) -> Result<(String, std::path::PathBuf), TrashError> {
+    let bad = original.is_empty()
+        || original.starts_with('/')
+        || original.starts_with('\\')
+        || original.contains('\0')
+        || original
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        || original.split('\\').any(|part| part == "..");
+    if bad {
+        return Err(TrashError::BadEntry(format!(
+            "unsafe original path {original:?}"
+        )));
+    }
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut prefix = root.to_path_buf();
+    for part in original.split('/') {
+        prefix.push(part);
+        if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
+            if meta.file_type().is_symlink() {
+                return Err(TrashError::BadEntry(format!(
+                    "unsafe original path {original:?}: symlink component"
+                )));
+            }
+            if let Ok(canonical) = std::fs::canonicalize(&prefix)
+                && !canonical.starts_with(&canonical_root)
+            {
+                return Err(TrashError::BadEntry(format!(
+                    "unsafe original path {original:?}: leaves the vault"
+                )));
+            }
+        }
+    }
+    Ok((original.to_string(), root.join(original)))
+}
+
+/// Puts a note back at its original path. Refuses to overwrite an existing file or follow a symlink.
 pub fn restore(root: &Path, id: &str) -> Result<String, TrashError> {
     let (original, _) = read_meta(root, id)?;
+    let (original, target) = validated_target(root, &original)?;
     let bytes = std::fs::read(content_path(root, id)).map_err(io)?;
-    let target = root.join(&original);
-    if target.exists() {
+    if std::fs::symlink_metadata(&target).is_ok() {
         return Err(TrashError::Io(format!("{original} already exists")));
     }
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    std::fs::write(&target, &bytes).map_err(io)?;
+    use std::io::Write;
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(TrashError::Io(format!("{original} already exists")));
+        }
+        Err(e) => return Err(io(e)),
+    };
+    file.write_all(&bytes).map_err(io)?;
     forget(root, id)?;
     Ok(original)
 }
@@ -269,5 +357,44 @@ mod tests {
         assert_eq!(list(&dir).unwrap()[0].original, path);
         assert_eq!(restore(&dir, &entry.id).unwrap(), path);
         assert!(dir.join(path).is_file());
+    }
+
+    #[test]
+    fn two_notes_trashed_in_the_same_second_do_not_overwrite_each_other() {
+        let dir = root("collision");
+        let a = trash_file(&dir, "a.md", b"aaa", 1000).unwrap();
+        let b = trash_file(&dir, "b.md", b"bbb", 1000).unwrap();
+        assert_ne!(a.id, b.id, "same-second ids must differ");
+        let listed = list(&dir).unwrap();
+        assert_eq!(listed.len(), 2, "both notes stay in the trash: {listed:?}");
+        let mut origins: Vec<_> = listed.into_iter().map(|e| e.original).collect();
+        origins.sort();
+        assert_eq!(origins, vec!["a.md", "b.md"]);
+    }
+
+    #[test]
+    fn a_malformed_or_unreadable_entry_is_an_error_not_a_hidden_note() {
+        let dir = root("bad-entry");
+        let entry = trash_file(&dir, "a.md", b"hello", 1000).unwrap();
+        std::fs::remove_file(content_path(&dir, &entry.id)).unwrap();
+        assert!(matches!(list(&dir), Err(TrashError::BadEntry(_))));
+        std::fs::write(meta_path(&dir, "broken"), "not toml\n").unwrap();
+        assert!(matches!(list(&dir), Err(TrashError::BadEntry(_))));
+    }
+
+    #[test]
+    fn restore_refuses_a_path_outside_the_vault() {
+        let dir = root("escape-restore");
+        let entry = trash_file(&dir, "a.md", b"hello", 1000).unwrap();
+        std::fs::write(
+            meta_path(&dir, &entry.id),
+            "original = \"../../outside.md\"\ndeleted_at = 1000\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            restore(&dir, &entry.id),
+            Err(TrashError::BadEntry(_))
+        ));
+        assert!(!dir.join("../../outside.md").exists());
     }
 }

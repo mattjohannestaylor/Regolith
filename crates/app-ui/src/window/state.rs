@@ -276,6 +276,14 @@ pub(super) fn icon_element(name: &str, colour: u32, size: f32) -> AnyElement {
             .text_color(rgb(colour))
             .into_any_element(),
         _ => div()
+            .w(px(size))
+            .h(px(size))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(size))
+            .line_height(px(size))
             .text_color(rgb(colour))
             .child(crate::icons::icon(name).map_or("", |i| i.glyph))
             .into_any_element(),
@@ -349,8 +357,8 @@ pub(super) fn sync_kit_theme(cx: &mut App, theme_of_app: &Theme, p: Palette) {
         theme.border = c(p.border);
         theme.input = c(p.surface);
         theme.accent = c(p.accent);
-        // The bright accent is a background for dark text, not cream (5.55:1 against 3.38:1).
-        theme.accent_foreground = c(0x07_02_03);
+        // The bright accent is a background for the theme's ground, not cream (5.55:1 against 3.38:1).
+        theme.accent_foreground = c(p.background);
         theme.primary = c(p.accent_fill);
         theme.primary_hover = c(mix(p.accent, p.background, 0.5));
         theme.primary_active = c(p.accent_fill);
@@ -4377,6 +4385,8 @@ pub(super) fn property_text(value: &regolith_markdown_syntax::PropertyValue) -> 
 pub(super) struct PanelState {
     pub(super) rows: Vec<PanelRow>,
     pub(super) selected: Option<usize>,
+    /// The tag the Tags panel is narrowed to, when it was opened from a sidebar tag row.
+    pub(super) tag_filter: Option<String>,
     /// D260: the Bases surface as a table, and its sort (`None` column = the Note column; `true` = ascending).
     pub(super) table: Option<crate::surfaces::BasesTable>,
     pub(super) sort: Option<(Option<usize>, bool)>,

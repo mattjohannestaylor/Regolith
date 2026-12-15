@@ -466,6 +466,12 @@ pub trait Index {
     /// Number of files in the file table.
     fn file_count(&self) -> usize;
 
+    /// A notice recorded when the index opened, such as a corrupt cache that was discarded
+    /// and will be rebuilt (D358). Consumed once by the caller so it can be reported.
+    fn take_open_notice(&mut self) -> Option<String> {
+        None
+    }
+
     /// Links written in `path`, resolved.
     fn links_from(&self, path: &str) -> Vec<LinkRow>;
 

@@ -44,7 +44,12 @@ pub fn is_fixture_copy_at(root: &Path, base: &Path) -> bool {
     let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    if !name.starts_with("test-vault-") {
+    // Only the exact `test-vault-<16 hex>` shape `copy_path` writes; a user folder that merely
+    // shares the prefix (or a test directory named `test-vault-notes`) is not a fixture copy.
+    if !name
+        .strip_prefix("test-vault-")
+        .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
         return false;
     }
     let Some(parent) = root.parent() else {

@@ -47,7 +47,7 @@ view: tasks
 - **headings**: `text`, `level`, `path`.
 
 Operators: `is`, `not`, `in`, `not_in`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression),
-`lt`, `lte`, `gt`, `gte`, `between`, `before`, `after`, `exists`, `empty`. Text ignores case and accents. A nested tag
+`lt`, `lte`, `gt`, `gte`, `between`, `before`, `after`, `exists`, `empty`. Text comparisons ignore case and Unicode normalization (NFC/NFD); accents are kept, so `cafe` does not match `café`. A nested tag
 counts under its parent. Priority is a number, 5 for the highest and 1 for the lowest, and the names are accepted.
 
 Dates are `2026-10-29`, `today`, `tomorrow`, `yesterday`, `now`, `start_of_week`, `end_of_month` and so on, with an
@@ -119,7 +119,8 @@ A query block follows the index. About a quarter of a second after the last chan
 changes at midnight, every query block on the open note is drawn again. Until the new rows are ready, the block keeps
 the old ones, marked "Refreshing…". A note without a query block does no such work.
 
-Saved task views are not available inside the window yet: a `from: view:Name` query reports that the view is missing.
+Saved task views in `.regolith/views/` work in the window: `from: view:Name` runs the saved view's filter, and the block's own `where`, `sort` and
+`group` keys refine it. If the name is not saved, the block names the missing view and lists the saved views when there are any.
 
 ## When something is wrong
 

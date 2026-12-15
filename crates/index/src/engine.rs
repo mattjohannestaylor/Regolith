@@ -19,7 +19,7 @@ use crate::persist::{self, Stored, StoredDoc};
 use crate::regex::Regex;
 use crate::text::{
     Doc, F_HEADINGS, F_LINKS, F_TASKS, FIELD_COUNT, Kind, RawPosting, analyze, is_cjk_token,
-    line_range, make_snippet, merge_ranges, tokenize,
+    line_range, make_snippet, merge_ranges, strip_md_extension, tokenize,
 };
 
 const BOOSTS: [f64; FIELD_COUNT] = [1.5, 5.0, 4.0, 3.0, 2.0, 1.0, 1.0, 0.4, 1.0, 0.6, 1.0];
@@ -115,6 +115,8 @@ pub(crate) struct IndexImpl {
     tick: u64,
     unsaved: usize,
     version: u64,
+    /// Set when a persisted cache could not be read and was discarded (D358).
+    open_notice: Option<String>,
 }
 
 pub(crate) fn open(
@@ -136,11 +138,15 @@ pub(crate) fn open(
         tick: 0,
         unsaved: 0,
         version: 0,
+        open_notice: None,
     };
     if let Some(dir) = options.cache_dir.clone() {
-        // A cache that cannot be read is discarded; it never stops the application.
-        if let Ok(Some(stored)) = persist::load(&dir) {
-            index.restore(stored);
+        // A cache that cannot be read is discarded and rebuilt; it never stops the application,
+        // but corruption is reported through `take_open_notice` rather than hidden (D358).
+        match persist::load(&dir) {
+            Ok(Some(stored)) => index.restore(stored),
+            Ok(None) => {}
+            Err(error) => index.open_notice = Some(format!("{error:?}")),
         }
     }
     Ok(Box::new(index))
@@ -160,9 +166,7 @@ fn lower_preserving(s: &str) -> String {
 fn candidate_names(doc: &Doc) -> Vec<String> {
     let file = doc.path.rsplit('/').next().unwrap_or(&doc.path);
     let mut names: Vec<String> = vec![fold_name(file)];
-    if let Some(stem) = file.strip_suffix(".md") {
-        names.push(fold_name(stem));
-    }
+    names.push(fold_name(strip_md_extension(file)));
     for a in &doc.aliases {
         names.push(fold_name(a));
     }
@@ -385,7 +389,7 @@ impl IndexImpl {
             let t = fold_name(l.target.trim());
             let t = t.trim_start_matches('/');
             let last = t.rsplit('/').next().unwrap_or(t).to_string();
-            let stem = last.strip_suffix(".md").unwrap_or(&last).to_string();
+            let stem = strip_md_extension(&last).to_string();
             let mut idxs: Vec<u32> = Vec::new();
             for k in [&last, &stem] {
                 if let Some(v) = self.keys.get(k) {
@@ -1054,7 +1058,7 @@ impl Index for IndexImpl {
         let file_text = |d: &Doc| -> String {
             let name = d.path.rsplit('/').next().unwrap_or(&d.path);
             if d.kind == Kind::Note {
-                name.strip_suffix(".md").unwrap_or(name).to_string()
+                strip_md_extension(name).to_string()
             } else {
                 name.to_string()
             }
@@ -1112,6 +1116,10 @@ impl Index for IndexImpl {
 
     fn file_count(&self) -> usize {
         self.by_path.len()
+    }
+
+    fn take_open_notice(&mut self) -> Option<String> {
+        self.open_notice.take()
     }
 
     fn links_from(&self, path: &str) -> Vec<LinkRow> {
@@ -1195,7 +1203,7 @@ impl Index for IndexImpl {
             return Vec::new();
         };
         let stem = path.rsplit('/').next().unwrap_or(path);
-        let stem = stem.strip_suffix(".md").unwrap_or(stem);
+        let stem = strip_md_extension(stem);
         let mut names: Vec<String> = Vec::new();
         for n in std::iter::once(me.title.as_str())
             .chain(std::iter::once(stem))

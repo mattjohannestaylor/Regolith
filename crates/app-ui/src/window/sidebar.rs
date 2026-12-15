@@ -172,11 +172,19 @@ impl RootView {
         cx.notify();
     }
 
-    /// The note the sidebar follows: the active tab's note, if it shows one.
+    /// The note the sidebar follows: the active tab's note (session note or loose Markdown file), if it shows one.
     fn sidebar_note(&self) -> Option<VaultPath> {
-        (self.tab().view == TabView::Note)
-            .then(|| self.open_ref().map(|o| o.path.clone()))
-            .flatten()
+        match self.tab().view {
+            TabView::Note => self.open_ref().map(|o| o.path.clone()),
+            TabView::Loose => self
+                .tab()
+                .loose
+                .as_ref()
+                .and_then(|l| l.path.strip_prefix(&self.vault_root).ok())
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                .and_then(|relative| VaultPath::new(&relative).ok()),
+            _ => None,
+        }
     }
 
     /// Log when the followed note changes (`sidebar follows <note>` / `sidebar no note`).
@@ -317,11 +325,23 @@ impl RootView {
             }
             SideAction::OpenTag(tag) => {
                 self.log.event("sidebar", &format!("row opens #{tag}"));
-                self.open_panel_tab(TabView::Tags, window, cx);
+                self.open_tag_panel(&tag, window, cx);
             }
             SideAction::OpenHistory(i) => {
                 self.log.event("sidebar", &format!("row opens version {i}"));
                 self.open_history_tab(window, cx);
+                // The sidebar lists versions and saves; the history pane hides saves by default,
+                // so reveal them before selecting a save or the chosen row is invisible.
+                if self
+                    .history
+                    .as_ref()
+                    .and_then(|h| h.entries.get(i))
+                    .is_some_and(|e| e.kind == regolith_markdown_vcs::HistoryKind::Save)
+                    && self.history.as_ref().is_some_and(|h| !h.show_saves)
+                    && let Some(history) = self.history.as_mut()
+                {
+                    history.show_saves = true;
+                }
                 self.select_history_entry(i, cx);
             }
             SideAction::Property(key, range) => self.start_property_edit(key, range, window, cx),
@@ -358,6 +378,7 @@ impl RootView {
                 }
                 crate::textbox::TextBoxEvent::Cancel => {
                     this.sidebar_edit = None;
+                    this.note_find_refocus = true;
                     cx.notify();
                 }
                 _ => {}
@@ -407,6 +428,7 @@ impl RootView {
         self.schedule_autosave(cx);
         self.log.event("property", &format!("edited {}", edit.key));
         self.status = format!("Updated the property {}", edit.key);
+        self.note_find_refocus = true;
         cx.notify();
     }
 
@@ -590,7 +612,7 @@ impl RootView {
                     .child(gpui::StyledText::new(text.clone()).with_highlights(vec![(
                         r,
                         gpui::HighlightStyle {
-                            color: Some(rgb(p.accent).into()),
+                            color: Some(rgb(p.link).into()),
                             ..Default::default()
                         },
                     )]))

@@ -22,7 +22,12 @@ binary's failure block. Logs made since 0.3.34 are in the order the command wrot
 a failure's block by its name, not by where the `Running` lines fall, and drops cargo's stderr lines from a block before it
 reads the panic message, so the logs made before 0.3.34 read correctly too (0.3.33).
 
-Exit status is 0 only when there are no real failures and no build errors.
+A failure that cargo reports in a result summary but that has no `FAILED` line (a doctest name with
+spaces, a test binary that crashed or was killed before printing its result) is reported too, never
+counted as a pass. A `process didn't exit successfully` line, an empty `test failed` report and a log
+with test output but no `test result` summary are treated as real failures for the same reason.
+
+Exit status is 0 only when there are no real failures, no unaccounted failures and no build errors.
 """
 import pathlib
 import re
@@ -33,9 +38,12 @@ LOG_DIR = ROOT / "Logs"
 STUB_BINARY = "tests/acceptance_pending.rs"
 
 RUNNING_RE = re.compile(r"^\s*Running (.+?) \(", re.M)
-FAILED_RE = re.compile(r"^test (\S+) \.\.\. FAILED$", re.M)
-BLOCK_RE = re.compile(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----\n|^failures:\n|^test result:|\Z)", re.M | re.S)
-RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed", re.M)
+# Rust doctest names contain spaces (`src/lib.rs - foo (line 1)`), so a test name is any non-empty
+# run of characters, not one whitespace-delimited token.
+FAILED_RE = re.compile(r"^test (.+?) \.\.\. FAILED$", re.M)
+BLOCK_RE = re.compile(r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----\n|^failures:\n|^test result:|\Z)", re.M | re.S)
+RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
+CRASH_RE = re.compile(r"^.*process didn't exit successfully.*$", re.M)
 # Lines cargo writes to stderr, which the log can splice into a test binary's stdout (see the module docstring).
 CARGO_NOISE_RE = re.compile(
     r"^(?:\s*Running .+ \(.+\)"
@@ -167,12 +175,54 @@ def analyze(text, sources=None):
         else:
             real.append((name, binary, reason, output))
 
-    passed = sum(int(n) for n in RESULT_RE.findall(text))
+    results = RESULT_RE.findall(text)
+    passed = sum(int(n) for n, _ in results)
+    failed_in_results = sum(int(n) for _, n in results)
+    accounted = len(pending) + len(real)
+    if failed_in_results > accounted:
+        missing = failed_in_results - accounted
+        real.append((
+            "<unaccounted failures>",
+            None,
+            "test result summaries report %d failed test(s) but only %d FAILED line(s) were found "
+            "(a crashed binary, a doctest or a test name the summary reader missed)"
+            % (failed_in_results, accounted),
+            None,
+        ))
+    # A test binary that aborts or is killed can print `process didn't exit successfully` or cargo's
+    # `error: test failed` with no `test ... FAILED` line and no result summary at all.
+    for m in CRASH_RE.finditer(text):
+        line = m.group(0).strip()
+        if "(exit status: 0)" not in line:
+            real.append(("<crashed test process>", None, line, None))
+    failed_lines = list(FAILED_RE.finditer(text))
+    if (re.search(r"^error: test failed, to rerun pass", text, re.M)
+            and not failed_lines and failed_in_results == 0):
+        real.append((
+            "<aborted test run>",
+            None,
+            "cargo reported `test failed` with no FAILED test line or result summary",
+            None,
+        ))
     # Compile errors only: rustc's `error[E....]` lines and cargo's `could not compile` lines. Cargo's own summary
     # lines (`error: test failed ...`, `error: 12 targets failed`) report failures already counted above.
     build_errors = [line for line in text.split("\n")
                     if re.match(r"^error\[E\d+\]: ", line) or "could not compile" in line]
-    return {"passed": passed, "pending": pending, "real": real, "build_errors": build_errors}
+    if RUNNING_RE.search(text) and not results and not build_errors and not real:
+        real.append((
+            "<truncated test run>",
+            None,
+            "the log has test output but no `test result` summary; the run crashed or was killed",
+            None,
+        ))
+    pending_ids = sorted({expected_requirement(name) for name in pending} - {None})
+    return {
+        "passed": passed,
+        "pending": pending,
+        "pending_ids": pending_ids,
+        "real": real,
+        "build_errors": build_errors,
+    }
 
 
 def newest_test_log():
@@ -207,6 +257,7 @@ def main(argv):
     print("log: %s" % path)
     print("passed: %d   pending stubs: %d   REAL failures: %d   build errors: %d" % (
         result["passed"], len(result["pending"]), len(result["real"]), len(result["build_errors"])))
+    print("pending requirements: %s" % (" ".join(result["pending_ids"]) or "(none)"))
     if result["build_errors"]:
         print("\nBUILD ERRORS:")
         for line in result["build_errors"]:

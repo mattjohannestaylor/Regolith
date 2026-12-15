@@ -509,6 +509,7 @@ impl RootView {
             .flex()
             .flex_col()
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
+            .font_weight(gpui::FontWeight::BOLD)
             .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
                 root.text_style().font_fallbacks = Some(fallbacks);
                 root

@@ -1,7 +1,7 @@
 //! The `ocrs` OCR engine (REQ-OCR-2, D88, D90). Pure Rust, CPU only.
 //!
 //! Release scope is Latin script (D8). The engine reads whatever language code it is given as Latin script; its
-//! accuracy on accented characters is untested (REQ-OCR-2). The two model files (`.rten`) are not in the repository.
+//! accuracy on accented characters is untested (REQ-OCR-2). The two model files (`.onnx`) are not in the repository.
 //! They are loaded from paths the caller gives, and a missing file is reported by name, before any text is read.
 
 use std::path::Path;
@@ -64,7 +64,7 @@ impl OcrsEngine {
 fn load_model(path: &Path, what: &str) -> Result<rten::Model, ExtractError> {
     if !path.is_file() {
         return Err(ExtractError::Io(format!(
-            "the {what} model is not at {}; ocrs needs its .rten model files (see the OCR settings)",
+            "the {what} model is not at {}; ocrs needs its .onnx model files (see the OCR settings)",
             path.display()
         )));
     }

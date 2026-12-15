@@ -81,12 +81,18 @@ pub(super) struct EditorImageRequest {
 /// `<…>` unwrapped, any `#fragment` or `?query` dropped, and `%XX` escapes
 /// decoded (markdown writes spaced file names percent-encoded). Pure.
 fn clean_editor_image_src(src: &str) -> String {
-    let first = src.split_whitespace().next().unwrap_or_default();
-    let unwrapped = first
-        .strip_prefix('<')
-        .and_then(|rest| rest.strip_suffix('>'))
-        .unwrap_or(first);
-    let path = unwrapped.split(['#', '?']).next().unwrap_or_default();
+    let trimmed = src.trim();
+    // D358: unwrap `<...>` before splitting on whitespace, so a spaced angle-bracket
+    // destination (`<attachments/my photo.png> "title"`) survives whole.
+    let target = if let Some(rest) = trimmed.strip_prefix('<') {
+        match rest.find('>') {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    } else {
+        trimmed.split_whitespace().next().unwrap_or_default()
+    };
+    let path = target.split(['#', '?']).next().unwrap_or_default();
     percent_decode(path)
 }
 
@@ -466,6 +472,14 @@ mod tests {
         assert_eq!(
             clean_editor_image_src("<attachments/hello.png>"),
             "attachments/hello.png"
+        );
+        assert_eq!(
+            clean_editor_image_src("<attachments/my photo.png>"),
+            "attachments/my photo.png"
+        );
+        assert_eq!(
+            clean_editor_image_src("<attachments/my photo.png> \"a title\""),
+            "attachments/my photo.png"
         );
         assert_eq!(
             clean_editor_image_src("attachments/hello.png#page=2"),

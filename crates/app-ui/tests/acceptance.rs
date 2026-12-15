@@ -1592,6 +1592,38 @@ fn req_log_2_keeps_the_newest_runs_and_never_overwrites_a_file() {
 }
 
 #[test]
+fn req_log_2_same_second_suffixes_prune_in_numeric_order() {
+    use regolith_markdown_app_ui::{AppLog, KEEP_RUNS};
+    let dir = TempDir::new("applog-suffix-prune").expect("tempdir");
+    // 25 runs from one second: the unsuffixed file is the oldest and `-25` the newest. A raw
+    // filename sort reads `...-25.log` as older than `....log` and prunes the wrong files (D358).
+    for n in 0..25u32 {
+        let name = if n == 0 {
+            "regolith-2026-12-31_235959.log".to_string()
+        } else {
+            format!("regolith-2026-12-31_235959-{}.log", n + 1)
+        };
+        std::fs::write(dir.path().join(name), "same second\n").expect("write");
+    }
+    let _log = AppLog::open(dir.path()).expect("opens");
+    let names: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("list")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("regolith-") && n.ends_with(".log"))
+        .collect();
+    assert!(names.len() <= KEEP_RUNS, "{} files", names.len());
+    assert!(
+        !names.iter().any(|n| n == "regolith-2026-12-31_235959.log"),
+        "the unsuffixed same-second file is the oldest and goes first: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.ends_with("235959-25.log")),
+        "newest same-second suffix stays: {names:?}"
+    );
+}
+
+#[test]
 fn req_log_3_never_records_what_is_typed() {
     use regolith_markdown_app_ui::describe_key;
     assert_eq!(
@@ -3741,11 +3773,9 @@ fn req_qry_14_query_cards_have_list_table_and_count_roles_with_labels() {
 /// file on disk, and the target is read without writing to either note.
 #[test]
 fn req_vlt_16_a_link_to_a_note_in_another_vault_is_an_ordinary_file_link() {
-    let base = std::path::PathBuf::from("/workspace/tmp")
-        .join(format!("regolith-req-vlt-16-{}", std::process::id()));
-    let other = base.join("other");
-    let current = base.join("current");
-    let _ = std::fs::remove_dir_all(&base);
+    let dir = TempDir::new("req-vlt-16").expect("temp dir");
+    let other = dir.path().join("other");
+    let current = dir.path().join("current");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(&current).unwrap();
     let source = "see [Friend](../other/Friend.md)\n";
@@ -3770,7 +3800,6 @@ fn req_vlt_16_a_link_to_a_note_in_another_vault_is_an_ordinary_file_link() {
         regolith_markdown_app_ui::crossvault::resolve_file_link(&from, "other:Friend"),
         None
     );
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 // ---- individual colours and theme files (D150) -------------------------------------------------------------
@@ -4147,14 +4176,26 @@ fn req_win_5_every_key_has_one_action_and_the_split_has_a_shortcut() {
 #[test]
 fn req_cmd_2_the_formatting_key_toggles_a_bar_the_window_actually_draws() {
     use regolith_markdown_app_ui::shortcuts::formatting_bar_visible;
-    assert!(formatting_bar_visible(true, true));
-    assert!(!formatting_bar_visible(false, true), "off hides the bar");
-    assert!(!formatting_bar_visible(true, false), "no note, no bar");
+    assert!(formatting_bar_visible(true, true, false));
+    assert!(
+        !formatting_bar_visible(false, true, false),
+        "off hides the bar"
+    );
+    assert!(
+        !formatting_bar_visible(true, false, false),
+        "no note, no bar"
+    );
+    assert!(
+        !formatting_bar_visible(true, true, true),
+        "reading mode is read-only, so the bar is hidden"
+    );
     let source = window_source();
     let render = fn_body(&source, "formatting_bar");
     assert!(
-        render.contains("formatting_bar_visible(self.formatting_open"),
-        "render reads the flag the key writes"
+        render.contains("formatting_bar_visible(")
+            && render.contains("self.formatting_open")
+            && render.contains("EditorMode::Reading"),
+        "render reads the flag the key writes and hides the bar in read-only mode"
     );
     assert!(
         source.contains("&ToggleFormatting, _window, cx|"),

@@ -110,6 +110,7 @@ type CliIndex = (
     Box<dyn Index>,
     Arc<Mutex<Vec<ExtractFinished>>>,
     Option<Arc<Mutex<Box<dyn Extractor>>>>,
+    Option<String>,
 );
 
 /// Open the CLI index over the workspace `FsSource` (D352), so the vault's ignore
@@ -135,8 +136,9 @@ fn open_cli_index(
     let source = FsSource::new(root.to_path_buf(), Vec::new(), extractor);
     let finished = source.finished.clone();
     let extractor = source.extractor.clone();
-    let index = open_index(Box::new(source), &IndexOptions { cache_dir })?;
-    Ok((index, finished, extractor))
+    let mut index = open_index(Box::new(source), &IndexOptions { cache_dir })?;
+    let open_notice = index.take_open_notice();
+    Ok((index, finished, extractor, open_notice))
 }
 
 /// Wait (bounded) for the extract worker to catch up, reconciling on each batch of
@@ -149,22 +151,29 @@ fn settle_extraction(
     index: &mut dyn Index,
     finished: &Arc<Mutex<Vec<ExtractFinished>>>,
     extractor: &Option<Arc<Mutex<Box<dyn Extractor>>>>,
-) -> Result<bool, IndexError> {
+) -> Result<(bool, Vec<String>), IndexError> {
     let Some(extractor) = extractor else {
-        return Ok(true);
+        return Ok((true, Vec::new()));
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut last_count: Option<usize> = None;
+    let mut handled = 0usize;
+    let mut failures: Vec<String> = Vec::new();
     loop {
         let drained: Vec<ExtractFinished> = finished
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .drain(..)
             .collect();
-        if drained
-            .iter()
-            .any(|f| matches!(f, ExtractFinished::Done(_)))
-        {
+        if !drained.is_empty() {
+            for record in drained {
+                handled += 1;
+                if let ExtractFinished::Failed(path, message) = record {
+                    failures.push(format!("{path}: {message}"));
+                }
+            }
+            // Reconcile after every record, including Failed and Skipped, so a path whose new
+            // version produced no text clears the old text from the index (D358).
             index.reconcile()?;
             last_count = None;
             continue;
@@ -190,26 +199,51 @@ fn settle_extraction(
             ),
             None => (1, last_count.unwrap_or(0)),
         };
-        if queued == 0 && last_count == Some(count) {
-            return Ok(true);
+        // The worker updates the queue counters just before pushing its record, so a stable
+        // count is not settled until every completed job's record has been drained and
+        // reconciled (D358). Cancelled jobs record nothing and are excluded from `expected`.
+        let expected_done = match progress {
+            Some(progress) => {
+                progress.done + progress.from_cache + progress.skipped + progress.failed
+            }
+            None => 0,
+        };
+        if queued == 0 && last_count == Some(count) && handled >= expected_done {
+            return Ok((true, failures));
         }
         last_count = Some(count);
         if Instant::now() >= deadline {
-            return Ok(false);
+            return Ok((false, failures));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-/// The stderr note for an unsettled extraction (D352 review m3): the command still
-/// succeeded, but its answer may miss text the worker had not finished.
-fn settle_note(settled: bool) -> String {
-    if settled {
-        String::new()
-    } else {
-        "regolith-cli: extraction did not settle within 10s; results may be incomplete\n"
-            .to_string()
+/// The stderr notes for extraction: an unsettled worker (D352 review m3) and any per-file
+/// failures the settle loop saw (D358).
+fn settle_note(settled: bool, failures: &[String]) -> String {
+    let mut out = String::new();
+    if !settled {
+        out.push_str(
+            "regolith-cli: extraction did not settle within 10s; results may be incomplete\n",
+        );
     }
+    for failure in failures {
+        out.push_str(&format!("regolith-cli: extraction failed: {failure}\n"));
+    }
+    out
+}
+
+/// Prepend a corrupt-cache notice to a command's stderr, if the index discarded one (D358).
+fn open_notice_note(notice: Option<&str>, rest: &str) -> String {
+    let mut out = String::new();
+    if let Some(notice) = notice {
+        out.push_str(&format!(
+            "regolith-cli: index cache discarded and will be rebuilt: {notice}\n"
+        ));
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Every file of the vault that the vault itself would list: (path, size, mtime), sorted.
@@ -317,19 +351,20 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                 return o;
             }
             let result = open_cli_index(&root, Some(root.join(".regolith").join("cache")), true)
-                .and_then(|(mut index, finished, extractor)| {
+                .and_then(|(mut index, finished, extractor, notice)| {
                     index.rebuild()?;
-                    let settled = settle_extraction(&mut *index, &finished, &extractor)?;
-                    Ok((index.file_count(), settled))
+                    let (settled, failures) =
+                        settle_extraction(&mut *index, &finished, &extractor)?;
+                    Ok((index.file_count(), settled, failures, notice))
                 });
             match result {
-                Ok((n, settled)) => Output {
+                Ok((n, settled, failures, notice)) => Output {
                     stdout: if json {
                         format!("{{\"indexed\":{n}}}\n")
                     } else {
                         format!("indexed {n} files\n")
                     },
-                    stderr: settle_note(settled),
+                    stderr: open_notice_note(notice.as_deref(), &settle_note(settled, &failures)),
                     exit: 0,
                 },
                 Err(e) => fail(format!("{e:?}"), 3),
@@ -348,9 +383,10 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             // searched, just without extracted text (D352 review m2).
             let with_extractor = validate_vault_root(vault).is_ok();
             let result = open_cli_index(vault, None, with_extractor).and_then(
-                |(mut index, finished, extractor)| {
+                |(mut index, finished, extractor, notice)| {
                     index.reconcile()?;
-                    let settled = settle_extraction(&mut *index, &finished, &extractor)?;
+                    let (settled, failures) =
+                        settle_extraction(&mut *index, &finished, &extractor)?;
                     let hits = index.search(
                         &parse_query(query),
                         &SearchOptions {
@@ -358,11 +394,11 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                             ..SearchOptions::default()
                         },
                     )?;
-                    Ok((hits, settled))
+                    Ok((hits, settled, failures, notice))
                 },
             );
             match result {
-                Ok((hits, settled)) => {
+                Ok((hits, settled, failures, notice)) => {
                     let mut stdout = String::new();
                     for h in hits.iter().take(*limit) {
                         if json {
@@ -375,7 +411,10 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                     Output {
                         exit: i32::from(hits.is_empty()),
                         stdout,
-                        stderr: settle_note(settled),
+                        stderr: open_notice_note(
+                            notice.as_deref(),
+                            &settle_note(settled, &failures),
+                        ),
                     }
                 }
                 Err(e) => fail(format!("{e:?}"), 3),
@@ -387,12 +426,13 @@ pub(crate) fn run(inv: &Invocation) -> Output {
             }
             // Lint answers from note links only, so it opens extractorless: no
             // worker, no cache writes, nothing to settle at exit.
-            let result = open_cli_index(vault, None, false).and_then(|(mut index, _f, _e)| {
-                index.reconcile()?;
-                Ok(index.unresolved_links())
-            });
+            let result =
+                open_cli_index(vault, None, false).and_then(|(mut index, _f, _e, notice)| {
+                    index.reconcile()?;
+                    Ok((index.unresolved_links(), notice))
+                });
             match result {
-                Ok(rows) => {
+                Ok((rows, notice)) => {
                     let mut lines: Vec<(String, String)> = rows
                         .into_iter()
                         .map(|r| (r.source, r.target_text))
@@ -413,7 +453,7 @@ pub(crate) fn run(inv: &Invocation) -> Output {
                     Output {
                         exit: i32::from(!lines.is_empty()),
                         stdout,
-                        stderr: String::new(),
+                        stderr: open_notice_note(notice.as_deref(), ""),
                     }
                 }
                 Err(e) => fail(format!("{e:?}"), 3),

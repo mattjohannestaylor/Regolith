@@ -437,6 +437,7 @@ impl RootView {
         let detail = div()
             .id("history-detail")
             .flex_1()
+            .min_w(px(0.))
             .h_full()
             .overflow_y_scroll()
             .p_6()
@@ -462,9 +463,11 @@ impl RootView {
             .child(
                 div()
                     .p_3()
+                    .min_w(px(0.))
                     .border_1()
                     .border_color(rgb(if preview_failed { p.error } else { p.border }))
                     .text_color(rgb(if preview_failed { p.error } else { p.text }))
+                    .whitespace_normal()
                     .child(preview),
             );
         div()
@@ -726,14 +729,22 @@ impl RootView {
     /// Moves the active note to the recycle bin instead of deleting it (item 8). The bytes are preserved under
     /// `.regolith/trash/` with the original path and the deletion time; the note file is only removed after the
     /// copy is safe.
-    pub(super) fn trash_active_note(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
+    pub(super) fn trash_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, doc)) = self.open_ref().map(|o| (o.path.clone(), o.doc)) else {
             self.status = "Open a note to move it to the trash".to_string();
             cx.notify();
             return;
         };
+        // D358: push the editor's queued edits first and snapshot the session buffer, not the
+        // stale disk file. A dirty note must be trashed with its unsaved edits intact.
+        let source = self.editor();
+        self.push_editor_edits(&source, cx);
         let disk = self.vault_root.join(path.as_str());
-        let Ok(bytes) = std::fs::read(&disk) else {
+        let bytes = self
+            .with_session(|s| s.editor(doc).map(|e| e.to_bytes()))
+            .flatten()
+            .or_else(|| std::fs::read(&disk).ok());
+        let Some(bytes) = bytes else {
             self.status = format!("Could not read {}: it may already be gone", path.as_str());
             cx.notify();
             return;
@@ -749,6 +760,9 @@ impl RootView {
                     self.status = format!("Copied to trash; could not remove the original: {e}");
                 } else {
                     self.status = format!("Moved {} to the trash", path.as_str());
+                    // D358: the file is gone; drop its open views without saving the buffer back
+                    // into existence, and discard any recovery snapshot for the path.
+                    self.close_trashed_tabs(&path, window, cx);
                 }
                 self.log.event(
                     "trash",
@@ -761,6 +775,44 @@ impl RootView {
                 self.status = format!("Could not move the note to the trash: {e}");
                 self.log.event("error", &format!("trash failed: {e:?}"));
             }
+        }
+        cx.notify();
+    }
+
+    /// Drop every tab showing a trashed note and release its view with Discard, so a dirty buffer
+    /// cannot autosave the deleted file back (D358).
+    fn close_trashed_tabs(
+        &mut self,
+        path: &VaultPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|t| t.payload.open.as_ref().is_some_and(|o| &o.path == path))
+            .map(|t| t.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let active = self.tabs.active().map(|t| t.id);
+        for id in ids {
+            let view = self
+                .tabs
+                .get(id)
+                .and_then(|t| t.open.as_ref().map(|o| o.view));
+            if self.tabs.take(id).is_some()
+                && let Some(view) = view
+            {
+                self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Discard)));
+            }
+        }
+        if self.tabs.is_empty() {
+            self.show_start(window, cx);
+        } else if active != self.tabs.active().map(|t| t.id) {
+            self.after_tab_change(window, cx);
         }
         cx.notify();
     }

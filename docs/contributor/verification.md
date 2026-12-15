@@ -31,10 +31,10 @@ screenshots and report of a gate that is still running.
 | L4 real window | mouse and keyboard hit-testing, app-log effects | `tests/x11_capture.rs`, `tests/wayland_capture.rs` |
 | L5 external | PDF render corpus and Poppler comparison (real, in the gate), English OCR (real, when the models are installed), SVG/annotation goldens (real), accented OCR, Windows/macOS filesystems and mixed DPI | three pending stubs; reported NOT RUN |
 
-The three deliberate stubs in `acceptance_pending.rs` are the only allowed failures. Their gate is
-`scripts/test_summary.py`, which separates them from real failures and build errors. Adding a new
-stub does not make the gate green; it changes the pending count and still fails when the stub is a
-real test failure.
+The three deliberate stubs in `acceptance_pending.rs` are the only allowed failures:
+`REQ-OCR-2`, `REQ-VLT-8` and `REQ-WIN-11`. `scripts/test_summary.py` separates them from real
+failures and build errors and prints a `pending requirements:` line; the gate's `pending allowlist`
+step fails if any other requirement ID is pending, so adding a new stub cannot make the gate green.
 
 ## What a scenario must satisfy
 
@@ -49,8 +49,14 @@ real test failure.
   `formatting <id>` log line is asserted (`req_qc_1_every_formatting_button_has_a_click`).
 
 A scenario added without a test fails `cargo xtask verify` at the `ui coverage` step. A formatting
-button added without a click fails it too. This is the structural answer to "exercise every button":
-no control can silently escape the automated run.
+button added without a click fails it too. The static step also runs `scripts/inventory_buttons.py`,
+which exits non-zero on any unmapped or duplicate formatting control. After the XTEST run the gate's
+`ui control runtime` step runs `scripts/inventory_controls.py --logs <run>`, which requires every
+mapped control's marker to appear in its scenario's real app log from that run. The `ocr` scenario
+is skipped when the optional `ocrs` models are not installed; the runtime check marks its one
+control NOT RUN explicitly in that case. The new `context-print` scenario covers the Outline
+context menu's Print row through the portal. This is the structural answer to "exercise every
+button": no control can silently escape the automated run.
 
 The harness retries a left click only when both the app log and the pixels around the pointer show
 no change; a click that opened a menu is never repeated (the 2026-12-03 full run lost a Graph row
@@ -134,10 +140,14 @@ loader is `crates/pdf-core/src/pdfium_backend.rs`.
   missing golden a failure rather than writing one (D205). Window-level visual regression is not yet
   automated.
 - Three external-resource clauses stay NOT RUN in this container: `req_ocr_2` (accented languages),
-  `req_vlt_8` (Windows/macOS path behaviour),
-  `req_win_11`. `req_pdf_1` was retired once generated math, CJK and 400-page fixtures joined the
-  gate (D215). The PDFium corpus sweep and the Poppler comparison, the English OCR fixture, and the
-  SVG and annotation goldens now run for real.
+  `req_vlt_8` (Windows/macOS path behaviour), `req_win_11`. `req_pdf_1` was retired once generated
+  math, CJK and 400-page fixtures joined the gate (D215). The PDFium corpus sweep and the Poppler
+  comparison and the SVG and annotation goldens run for real.
+- The `ocr` XTEST scenario runs only when the two `ocrs` models are installed
+  (`python3 scripts/fetch_ocr_models.py`); without them it is skipped and the runtime control check
+  records its one control as NOT RUN rather than passing it.
+- Missing `blocks` golden files now fail instead of being written silently; regenerate them with
+  `REGOLITH_UPDATE_GOLDEN=1` under `cargo xtask logged` when a deliberate output change lands.
 - The gate runs on this container's Linux/X11 path. Windows 11 and mixed-DPI/IME checks are owner
   work.
 
@@ -146,7 +156,8 @@ loader is `crates/pdf-core/src/pdfium_backend.rs`.
 1. **Runtime control manifest.** Register `(id, rectangle, enabled)` per visible control in a
    test-only map, exposed over the existing private socket. The XTEST harness then reads rectangles
    and clicks centres by id instead of using measured constants. This removes the largest maintenance
-   cost and makes runtime enumeration exact.
+   cost and makes runtime enumeration exact. D358 added the runtime half — every mapped control
+   must appear in the real app log of its scenario — but click coordinates are still measured.
 2. **One command registry.** Own id, label, icon, key binding, enabled predicate and handler once;
    render menus, palette, toolbar and context rows from it. Today the same command exists in several
    tables.

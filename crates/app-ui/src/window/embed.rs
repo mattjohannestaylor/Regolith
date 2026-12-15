@@ -953,7 +953,7 @@ impl Render for CanvasEmbedView {
                         .w(px(width))
                         .h(px(height))
                         .p_2()
-                        .border_2()
+                        .border_1()
                         .border_color(rgb(node_tint.unwrap_or(kind_border)))
                         .bg(rgb(if is_group {
                             match node_tint {

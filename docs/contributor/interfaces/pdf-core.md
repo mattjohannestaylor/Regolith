@@ -8,8 +8,10 @@ Tests: `crates/pdf-core/tests/acceptance.rs`.
 What a PDF viewer needs that is not drawing: the backend trait (`PdfBackend`, `PdfDocument`; hayro
 first, PDFium as the alternative, REQ-PDF-2), the page cache, page virtualization and zoom arithmetic,
 text-layer geometry for selection and search, the annotation sidecar, link syntax, and quotes with
-backlinks. No workspace dependencies. The PDF itself is never modified. Pages are 1-based; geometry is in
-points with the origin at the top left.
+backlinks. No workspace dependencies. The PDF itself is never modified. Reading and rendering
+(`page_size`, `render`, `text_layer`, `links`, outline targets, `PageKey`) use 0-based pages;
+editing (rotate, delete, crop, annotate, flatten, page copy, `Annotation::page`) uses 1-based pages
+as the edit contract (D180, D358). Geometry is in points with the origin at the top left.
 
 ## Decisions `[A]`
 

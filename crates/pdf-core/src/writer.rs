@@ -158,19 +158,41 @@ impl PdfWriter for MinimalPdfWriter {
     }
 }
 
-/// Map a character to its WinAnsi code, or `?` when it has none.
+/// Map a character to its WinAnsi (Windows-1252 / PDF WinAnsiEncoding) code, or `?` when
+/// it has none (D358). C1 control characters U+0080..U+009F are not printable WinAnsi glyphs
+/// and map to `?`, while the printable characters in 0x80..0x9F map to their codes.
 pub fn winansi(c: char) -> u8 {
     match c {
         ' '..='~' => c as u8,
         '\u{a0}'..='\u{ff}' => c as u8,
-        '\u{2022}' => 0x95,
-        '\u{2013}' => 0x96,
-        '\u{2014}' => 0x97,
-        '\u{2018}' => 0x91,
-        '\u{2019}' => 0x92,
-        '\u{201c}' => 0x93,
-        '\u{201d}' => 0x94,
-        '\u{2026}' => 0x85,
+        // 0x80..0x9F printable Windows-1252 / WinAnsi characters.
+        '\u{20ac}' => 0x80, // €
+        '\u{201a}' => 0x82, // ‚
+        '\u{0192}' => 0x83, // ƒ
+        '\u{201e}' => 0x84, // „
+        '\u{2026}' => 0x85, // …
+        '\u{2020}' => 0x86, // †
+        '\u{2021}' => 0x87, // ‡
+        '\u{02c6}' => 0x88, // ˆ
+        '\u{2030}' => 0x89, // ‰
+        '\u{0160}' => 0x8a, // Š
+        '\u{2039}' => 0x8b, // ‹
+        '\u{0152}' => 0x8c, // Œ
+        '\u{017d}' => 0x8e, // Ž
+        '\u{2018}' => 0x91, // ‘
+        '\u{2019}' => 0x92, // ’
+        '\u{201c}' => 0x93, // “
+        '\u{201d}' => 0x94, // ”
+        '\u{2022}' => 0x95, // •
+        '\u{2013}' => 0x96, // –
+        '\u{2014}' => 0x97, // —
+        '\u{02dc}' => 0x98, // ˜
+        '\u{2122}' => 0x99, // ™
+        '\u{0161}' => 0x9a, // š
+        '\u{203a}' => 0x9b, // ›
+        '\u{0153}' => 0x9c, // œ
+        '\u{017e}' => 0x9e, // ž
+        '\u{0178}' => 0x9f, // Ÿ
         _ => b'?',
     }
 }
@@ -377,6 +399,9 @@ mod tests {
         assert_eq!(winansi('A'), b'A');
         assert_eq!(winansi('é'), 0xe9);
         assert_eq!(winansi('\u{2022}'), 0x95);
+        assert_eq!(winansi('€'), 0x80);
+        assert_eq!(winansi('“'), 0x93);
+        assert_eq!(winansi('\u{0080}'), b'?', "C1 controls are not glyphs");
         assert_eq!(winansi('中'), b'?');
         assert_eq!(pdf_string("a(b)\\c"), "(a\\(b\\)\\\\c)");
         assert_eq!(pdf_string("x\u{1}"), "(x?)", "control characters become ?");

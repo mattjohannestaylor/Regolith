@@ -122,7 +122,8 @@ struct Look {
 fn look(p: &Palette, variant: Variant, state: &ButtonState) -> Look {
     let ghost = Look {
         fill: None,
-        border: p.border_subtle,
+        // D358: every control outline is the strong 3:1 border; subtle is for decorative lines.
+        border: p.border_strong,
         text: if state.row_action { p.muted } else { p.text },
         hover: p.hover_fill,
         hover_border: p.border_strong,
@@ -533,6 +534,7 @@ impl RootView {
         hint: Option<String>,
         danger: bool,
         disabled: bool,
+        check: Option<bool>,
         on_click: OnClick,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -562,6 +564,22 @@ impl RootView {
                     return;
                 }
                 on_click(this, window, cx);
+            }))
+            // A toggle row carries its check slot inside the clickable row, so clicking the
+            // gutter left of the label toggles the option too (D357).
+            .children(check.map(|checked| {
+                div()
+                    .w(px(18. * self.metrics.ui_scale))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .when(checked, |slot| {
+                        slot.child(icon_element(
+                            "check",
+                            p.accent,
+                            12.0 * self.metrics.ui_scale,
+                        ))
+                    })
             }))
             // The label takes what is left and elides; the hint keeps its width, so a long label
             // (or a long greyed-reason hint) cannot push the other out of the row.
@@ -807,6 +825,7 @@ impl RootView {
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .bg(rgb(p.background))
+            .overflow_hidden()
             .children(tabs)
     }
 

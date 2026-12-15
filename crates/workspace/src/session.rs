@@ -38,6 +38,9 @@ fn next_id() -> u64 {
 pub enum ExtractFinished {
     Done(String),
     Failed(String, String),
+    /// Nothing was extracted (OCR off, missing backend). A reconcile still runs so any text
+    /// indexed for an earlier version of the file is cleared (D358).
+    Skipped(String),
 }
 
 /// The per-path (size, mtime) fingerprints `extracted_text` has enqueued, shared
@@ -149,7 +152,10 @@ fn spawn_extract_worker(
                             event.path.as_str().to_string(),
                             format!("{error:?}"),
                         )),
-                        JobOutcome::Skipped(_) | JobOutcome::Cancelled => None,
+                        JobOutcome::Skipped(_) => {
+                            Some(ExtractFinished::Skipped(event.path.as_str().to_string()))
+                        }
+                        JobOutcome::Cancelled => None,
                     };
                     if let Some(record) = record {
                         finished
@@ -164,12 +170,19 @@ fn spawn_extract_worker(
     })
 }
 
-impl IndexSource for FsSource {
-    fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
-        // D252: the vault's `.regolithignore` is read on every walk, so an edit to it applies
-        // to the next reconcile without reopening the vault.
+impl FsSource {
+    /// Config globs plus the current `.regolithignore`, read on every call so an edit applies to
+    /// the next walk or stat without reopening the vault (D252, D358).
+    fn effective_globs(&self) -> Vec<String> {
         let mut globs = self.globs.clone();
         globs.extend(regolith_markdown_vault_core::ignore_file_globs(&self.root));
+        globs
+    }
+}
+
+impl IndexSource for FsSource {
+    fn files(&self) -> Result<Vec<SourceFile>, IndexError> {
+        let globs = self.effective_globs();
         let mut out = Vec::new();
         let mut stack: Vec<String> = vec![String::new()];
         while let Some(dir) = stack.pop() {
@@ -227,7 +240,7 @@ impl IndexSource for FsSource {
     }
 
     fn stat(&self, path: &str) -> Result<Option<SourceFile>, IndexError> {
-        if path_is_ignored(path, &self.globs) {
+        if path_is_ignored(path, &self.effective_globs()) {
             return Ok(None);
         }
         let abs = self.root.join(path);
@@ -416,7 +429,12 @@ fn io_err(e: std::io::Error) -> WorkspaceError {
 
 fn stem(path: &VaultPath) -> String {
     let name = path.file_name();
-    name.strip_suffix(".md").unwrap_or(name).to_string()
+    let bytes = name.as_bytes();
+    if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
+        name[..name.len() - 3].to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// Milliseconds since 1970-01-01 00:00 for a civil time. Only a difference between two readings of
@@ -530,6 +548,7 @@ impl SessionImpl {
             },
         )
         .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
+        let index_open_notice = index.take_open_notice();
         index
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
@@ -581,6 +600,12 @@ impl SessionImpl {
         if let Some(error) = detection_error {
             let _ = session.vcs_error(error);
         }
+        if let Some(notice) = index_open_notice {
+            session.emit(SessionEvent::OperationFailed {
+                operation: "index cache",
+                message: notice,
+            });
+        }
         Ok(session)
     }
 
@@ -602,8 +627,9 @@ impl SessionImpl {
             std::mem::take(&mut *finished.lock().unwrap_or_else(|p| p.into_inner()));
         let mut extracted = false;
         for record in drained {
+            extracted = true;
             match record {
-                ExtractFinished::Done(_) => extracted = true,
+                ExtractFinished::Done(_) | ExtractFinished::Skipped(_) => {}
                 ExtractFinished::Failed(path, message) => {
                     if std::fs::metadata(self.root.join(&path)).is_ok() {
                         self.emit(SessionEvent::OperationFailed {
@@ -1101,6 +1127,9 @@ impl SessionImpl {
             d.conflict = None;
             applied
         };
+        // D358: the buffer now matches disk, so an older recovery snapshot for this path must not
+        // be offered again (for example after a conflict Reload).
+        self.discard_recovery_of(&path);
         self.after_apply(id, None, &applied);
         self.emit(SessionEvent::DocumentReloaded(id));
         Ok(())
@@ -1851,7 +1880,9 @@ impl Session for SessionImpl {
                 continue;
             };
             // The OS sees every file, including the ones the vault deliberately excludes.
-            if self.vault.is_ignored(&path) {
+            // A removal is processed even when the path is now ignored (D358): ignoring a file
+            // that was already indexed must remove its stale documents, tags and backlinks.
+            if !*removed && self.vault.is_ignored(&path) {
                 continue;
             }
             changes.push(if *removed {
@@ -2223,10 +2254,17 @@ impl Session for SessionImpl {
                 new.and_then(|n| VaultPath::new(&n).ok()).map(|n| (*id, n))
             })
             .collect();
+        let mut old_paths = Vec::new();
         for (id, new_path) in moved {
             if let Some(d) = self.docs.get_mut(&id) {
+                old_paths.push(d.path.clone());
                 d.path = new_path;
             }
+        }
+        // D358: recovery snapshots are keyed by path; a rename discards the old path's snapshot
+        // so a restart cannot offer the renamed note (or a deleted duplicate) under the old name.
+        for old_path in old_paths {
+            self.discard_recovery_of(&old_path);
         }
         for path in &report.edited {
             // Edited paths are pre-rename paths: an edited note inside a renamed folder now

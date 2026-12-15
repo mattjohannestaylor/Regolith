@@ -387,6 +387,11 @@ impl PdfDocument for PdfiumDocument {
     /// Item 17: rotate a page by a quarter turn. PDFium keeps the change in its document; the page size is read
     /// again so later renders use the new orientation. Call `save_bytes` to write the edited file.
     fn rotate_page(&mut self, page: u32, degrees: i32) -> Result<(), PdfError> {
+        if degrees % 90 != 0 {
+            return Err(PdfError::Unsupported(format!(
+                "rotation of {degrees} degrees is not a multiple of 90"
+            )));
+        }
         let (index, _, _) = self
             .locate_edit(page)
             .ok_or_else(|| PdfError::Damaged(format!("page {page} does not exist")))?;

@@ -469,7 +469,7 @@ impl RootView {
                         t.open_dated_note(w, c, DatedNote::Monthly)
                     }),
                     ("menu.trash", |t, w, c| t.open_trash_tab(w, c)),
-                    ("menu.move_to_trash", |t, _, c| t.trash_active_note(c)),
+                    ("menu.move_to_trash", |t, w, c| t.trash_active_note(w, c)),
                 ],
             ),
             (
@@ -572,6 +572,11 @@ impl RootView {
         self.open_menu = None;
         self.open_submenu = None;
         self.hovered_submenu_parent = None;
+        // The hover zones are unmounted with the menu, so their leave events may never arrive.
+        // Clear them here or a stale "inside" keeps the next menu from auto-closing.
+        self.menu_bar_hovered = false;
+        self.menu_dropdown_hovered = false;
+        self.menu_submenu_hovered = false;
         self.clear_menu_hover_deadlines();
     }
 
@@ -847,7 +852,10 @@ impl RootView {
             .flex()
             .flex_row()
             .items_center()
-            .gap_1();
+            .gap_1()
+            // D358: menus clip before pushing the right-hand controls off a narrow or scaled window.
+            .min_w(px(0.))
+            .overflow_hidden();
         for (i, (id, label_id, _)) in Self::menu_definitions().iter().enumerate() {
             let open = self.open_menu == Some(*id);
             let label = self.msg(label_id);
@@ -960,8 +968,7 @@ impl RootView {
                     .text_color(rgb(p.accent))
                     .child(self.msg("brand.mark")),
             )
-            .child(menus)
-            .child(div().flex_1().min_w(px(0.)));
+            .child(menus);
         if !self.picker_active() {
             row = row
                 .child(self.note_path_label())
@@ -969,11 +976,15 @@ impl RootView {
                 // shared by every tab, so each shows its state through the Toggle variant's fill.
                 .child(self.button(
                     "autosave-toggle",
-                    Content::Label(format!(
-                        "{} [{}]",
-                        self.msg("action.autosave"),
-                        crate::themepref::autosave_interval_label(self.autosave_ms)
-                    )),
+                    Content::Label(if self.autosave {
+                        format!(
+                            "{} [{}]",
+                            self.msg("action.autosave"),
+                            crate::themepref::autosave_interval_label(self.autosave_ms)
+                        )
+                    } else {
+                        self.msg("action.autosave")
+                    }),
                     Variant::Toggle,
                     Size::Sm,
                     ButtonState::on(self.autosave).tip(self.msg("action.autosave_tip")),
@@ -1045,40 +1056,42 @@ impl RootView {
             }
             None => (String::new(), self.surface_label().unwrap_or_default()),
         };
-        // Cut from the left so the file name always shows (at most 40% of the row).
-        const FOLDER_CHARS: usize = 48;
-        let folder = if folder.chars().count() > FOLDER_CHARS {
-            let tail: String = folder
-                .chars()
-                .rev()
-                .take(FOLDER_CHARS)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            format!("\u{2026}{tail}")
-        } else {
-            folder
-        };
+        // D358: the path takes the flexible middle of the row and the file name keeps its
+        // width; the folder elides from the left/end instead of cutting the file name off.
         div()
-            .flex_none()
-            .max_w(gpui::relative(0.4))
+            .flex_1()
+            .min_w(px(0.))
             .overflow_hidden()
             .whitespace_nowrap()
             .flex()
             .flex_row()
             .items_center()
+            .justify_end()
             .child(
                 div()
-                    .text_size(TypeRole::Caption.size(&self.metrics))
-                    .text_color(rgb(p.muted))
-                    .child(folder),
-            )
-            .child(
-                div()
-                    .text_size(TypeRole::Row.size(&self.metrics))
-                    .text_color(rgb(p.text))
-                    .child(file),
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(TypeRole::Caption.size(&self.metrics))
+                            .text_color(rgb(p.muted))
+                            .child(folder),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_size(TypeRole::Row.size(&self.metrics))
+                            .text_color(rgb(p.text))
+                            .child(file),
+                    ),
             )
     }
 
@@ -1223,9 +1236,16 @@ impl RootView {
             // vault or its copy it reads Close test vault, and its handler closes instead.
             let label = if label_id == "menu.open_test_vault" && self.test_vault_is_open() {
                 self.msg("menu.close_test_vault")
+            } else if label_id == "menu.graph" {
+                if self.tab().view == TabView::Graph {
+                    self.msg("menu.graph_close")
+                } else {
+                    self.msg("menu.graph_open")
+                }
             } else {
                 self.msg(label_id)
             };
+            let check = self.menu_row_check(label_id);
             let mut row = self.menu_row(
                 format!("menu-item-{index}-{key}"),
                 label,
@@ -1233,6 +1253,7 @@ impl RootView {
                 // Destructive rows are the error colour, so a menu is readable at a glance.
                 label_id == "menu.move_to_trash",
                 disabled,
+                check,
                 act(move |this, window, cx| {
                     // The catalog id is stable across wording changes; tests assert it.
                     this.log.event("click", &format!("menu item {label_id}"));
@@ -1259,27 +1280,6 @@ impl RootView {
                         .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
                 }
             }
-            // D357: a toggle row carries a check slot, present whether on or off so the option
-            // group's labels stay aligned; the check only when the option is on.
-            let row: AnyElement = match self.menu_row_check(label_id) {
-                Some(checked) => div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(18. * self.metrics.ui_scale))
-                            .flex_none()
-                            .flex()
-                            .justify_center()
-                            .when(checked, |slot| {
-                                slot.child(icon_element("check", p.accent, 12.0))
-                            }),
-                    )
-                    .child(row)
-                    .into_any_element(),
-                None => row.into_any_element(),
-            };
             let mut cell = div().relative().child(row);
             if has_children && self.open_submenu == Some(label_id) {
                 cell = cell.child(self.submenu_column(label_id, cx));
@@ -1343,6 +1343,7 @@ impl RootView {
                 hint,
                 label_id == "menu.move_to_trash",
                 picker || reason.is_some(),
+                None,
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("menu item {label_id}"));
                     this.close_menu();

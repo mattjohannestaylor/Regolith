@@ -298,26 +298,23 @@ pub(crate) fn is_task_line(line: &str) -> bool {
     while let Some(rest) = t.strip_prefix('>') {
         t = rest.trim_start();
     }
-    let rest = if let Some(r) = t
-        .strip_prefix("- ")
-        .or_else(|| t.strip_prefix("* "))
-        .or_else(|| t.strip_prefix("+ "))
-    {
-        r
+    let rest = if matches!(t.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
+        &t[1..]
     } else {
         let digits = t.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 || digits > 9 {
             return false;
         }
-        match t[digits..]
-            .strip_prefix(". ")
-            .or_else(|| t[digits..].strip_prefix(") "))
-        {
-            Some(r) => r,
-            None => return false,
+        match t.as_bytes().get(digits) {
+            Some(b'.' | b')') => &t[digits + 1..],
+            _ => return false,
         }
     };
-    let rest = rest.trim_start();
+    // D358: any run of spaces or tabs after the marker (shared task grammar with the editor/tasks).
+    if !matches!(rest.as_bytes().first(), Some(b' ' | b'\t')) {
+        return false;
+    }
+    let rest = rest.trim_start_matches([' ', '\t']);
     let mut chars = rest.chars();
     chars.next() == Some('[')
         && chars.next().is_some()
@@ -348,6 +345,17 @@ fn add(
 
 /// Analyze one file. For a note, `text` is its content; for any other file it is `None` and
 /// `extracted` carries the OCR or PDF text if there is any.
+/// The path without a Markdown extension, matching `.md` in any ASCII case (D358). The vault
+/// treats `Note.MD` and `Note.Md` as notes, so every stem-based lookup must strip them too.
+pub(crate) fn strip_md_extension(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
+        &path[..path.len() - 3]
+    } else {
+        path
+    }
+}
+
 pub(crate) fn analyze(
     path: &str,
     size: u64,
@@ -362,9 +370,7 @@ pub(crate) fn analyze(
     let mut bases = [0u32; FIELD_COUNT];
 
     let path_text = if kind == Kind::Note {
-        path.strip_suffix(".md")
-            .or_else(|| path.strip_suffix(".MD"))
-            .unwrap_or(path)
+        strip_md_extension(path)
     } else {
         path
     };
@@ -728,6 +734,32 @@ pub(crate) fn make_snippet(
         highlights,
         line: text[..m.start].matches('\n').count(),
         range: m,
+    }
+}
+
+#[cfg(test)]
+mod task_grammar_tests {
+    use super::is_task_line;
+
+    #[test]
+    fn task_lines_accept_tabs_and_both_ordered_delimiters() {
+        for line in [
+            "-\t[ ] buy milk",
+            "- [ ]\ttab after box",
+            "1.\t[ ] file taxes",
+            "1)\t[x] paren tab",
+            "  > 2.\t[ ] quoted",
+        ] {
+            assert!(is_task_line(line), "{line:?} is a task");
+        }
+        for line in [
+            "-[ ] no space",
+            "1.[ ] no space",
+            "- [ ]no space after",
+            "- plain",
+        ] {
+            assert!(!is_task_line(line), "{line:?} is not a task");
+        }
     }
 }
 

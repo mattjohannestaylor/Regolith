@@ -112,6 +112,10 @@ impl RootView {
             .graph
             .as_ref()
             .map(|g| (g.text_box.clone(), g.tag_box.clone()));
+        if !open {
+            // Closing the row unmounts the box that held focus; hand it back on the next frame.
+            self.note_find_refocus = true;
+        }
         if let Some(g) = self.graph.as_mut() {
             g.filters_open = open;
         }
@@ -162,6 +166,7 @@ impl RootView {
                 if let Some(g) = self.graph.as_mut() {
                     g.filters_open = false;
                 }
+                self.note_find_refocus = true;
             }
             TextBoxEvent::Submit | TextBoxEvent::Previous | TextBoxEvent::Next => {}
         }
@@ -170,6 +175,19 @@ impl RootView {
 
     /// Makes `id` the node under the pointer and reads its preview (REQ-GRPH-6). Only note nodes have one. The read
     /// is bounded to four lines and 200 characters, and a note that cannot be read has none.
+    /// Drops the hover target and preview when the pointer leaves the hovered node or the map.
+    pub(super) fn clear_graph_hover(&mut self, cx: &mut Context<Self>) {
+        let had_hover = self.graph.as_mut().is_some_and(|g| {
+            let had = g.hovered.is_some() || g.preview.is_some();
+            g.hovered = None;
+            g.preview = None;
+            had
+        });
+        if had_hover {
+            cx.notify();
+        }
+    }
+
     pub(super) fn set_graph_hover(&mut self, id: String, cx: &mut Context<Self>) {
         let is_note = self.graph.as_ref().is_some_and(|g| {
             g.data
@@ -765,10 +783,9 @@ impl RootView {
             Variant::Ghost,
             Size::Md,
             ButtonState::default(),
-            act(|this, _window, cx| {
+            act(|this, window, cx| {
                 this.log.event("graph", "closed the graph");
-                this.close_graph();
-                cx.notify();
+                this.close_graph_tab(window, cx);
             }),
             cx,
         );
@@ -1157,15 +1174,24 @@ impl RootView {
                         cx.notify();
                     }),
                 )
-                .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
-                    if this
+                .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                    if *inside {
+                        if this
+                            .graph
+                            .as_ref()
+                            .is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str()))
+                        {
+                            this.set_graph_hover(hover_id.clone(), cx);
+                        }
+                    } else if this
                         .graph
                         .as_ref()
-                        .is_some_and(|g| g.hovered.as_deref() != Some(hover_id.as_str()))
+                        .is_some_and(|g| g.hovered.as_deref() == Some(hover_id.as_str()))
                     {
-                        this.set_graph_hover(hover_id.clone(), cx);
+                        this.clear_graph_hover(cx);
                     }
                 }))
+                .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                 .into_any_element(),
             );
             if label_opacity > 0.0
@@ -1186,6 +1212,7 @@ impl RootView {
             }
         }
         div()
+            .id("graph-canvas-area")
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
@@ -1218,6 +1245,12 @@ impl RootView {
                 let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
                 this.graph_zoom((1.0 + dy * 0.002).clamp(0.5, 2.0), cx);
             }))
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if !*inside {
+                    this.clear_graph_hover(cx);
+                }
+            }))
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .child(div().relative().size_full().children(layer))
             .into_any_element()
     }

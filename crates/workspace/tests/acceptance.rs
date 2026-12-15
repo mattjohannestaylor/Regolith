@@ -4633,10 +4633,7 @@ fn settle_extract(index: &mut dyn regolith_markdown_index::Index, extract: &Fake
     let mut last_count: Option<usize> = None;
     loop {
         let drained: Vec<ExtractFinished> = extract.finished.lock().unwrap().drain(..).collect();
-        if drained
-            .iter()
-            .any(|f| matches!(f, ExtractFinished::Done(_)))
-        {
+        if !drained.is_empty() {
             index.reconcile().expect("settle reconcile");
             last_count = None;
             continue;

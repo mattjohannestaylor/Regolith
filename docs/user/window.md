@@ -9,16 +9,18 @@ opens as a popup over the note, so the note keeps its caret and autosave (SET-6)
 A Markdown file with no `.regolith` or `.obsidian` folder above it is a **loose file**. Passing it to a running Regolith, or choosing **Open With → Regolith** in the file manager, opens it as its own editable tab: `Ctrl+S` writes the file in place, and no `.regolith` folder, vault session or recent-vault entry is made for it. Several selected files open one tab each, in the order given, with the first focused. If the file changed on disk while the tab was open, the save is refused instead of overwriting the other edit. With no Regolith instance running, the first launch opens the file's folder as the vault, as before. `README.md` has the desktop-entry steps that make Open With list Regolith.
 
 ## Menus and keyboard
-The menu bar (File, Edit, View, Note, Vault, Settings) is always visible at the top. Every item in
-it calls the same command as the command palette and the keyboard shortcut, so the three never
-drift apart. **Quick Switcher** (`Ctrl+P`) searches open tabs and recent files; the **command
-palette** is `Ctrl+Shift+P`.
+The menu bar has nine menus — File, Edit, Find, Insert, View, Graph, Note, Vault and Settings —
+always visible at the top. Every item in it calls the same command as the command palette and
+the keyboard shortcut, so the three never drift apart. Menus close two seconds after the
+pointer leaves them, including open submenus. **Quick Switcher** (`Ctrl+P`) searches open tabs and
+recent files; the **command palette** is `Ctrl+Shift+P`.
 
 | Action | Key |
 |---|---|
 | Quick Switcher | `Ctrl+P` |
 | Command palette | `Ctrl+Shift+P` |
-| Find in vault | `Ctrl+Shift+F` |
+| Search in vault | `Ctrl+Shift+F` |
+| Find in note / next match / previous match | `Ctrl+F` / `Ctrl+G` / `Ctrl+Shift+G` |
 | New tab / close tab / reopen closed tab | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` |
 | Split right / down | `Ctrl+\` / `Ctrl+Shift+\` |
 | Switch pane / close split | `Ctrl+Alt+\` / `Ctrl+Alt+X` |
@@ -28,7 +30,7 @@ palette** is `Ctrl+Shift+P`.
 | Close vault | `Ctrl+Alt+Q` |
 | Save | `Ctrl+S` |
 | Print | `Ctrl+Alt+P` |
-| Graph | `Ctrl+Alt+G` |
+| Local graph | `Ctrl+Alt+G` |
 | History | `Ctrl+Alt+H` |
 | Backlinks / Tags / Tasks | `Ctrl+Alt+K` / `Ctrl+Alt+L` / `Ctrl+Alt+J` |
 | Templates | `Ctrl+Alt+E` |
@@ -36,13 +38,14 @@ palette** is `Ctrl+Shift+P`.
 | Bases / Canvas | `Ctrl+Alt+Shift+B` / `Ctrl+Alt+Shift+C` |
 | Settings | `Ctrl+Alt+S` |
 | Trash | `Ctrl+Alt+R` |
+| Move note to trash | `Ctrl+Alt+Del` |
 | New / weekly / monthly note | `Ctrl+Alt+D` / `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+M` |
 | Mermaid / Excalidraw / draw.io editor | `Ctrl+Alt+Shift+V` / `Ctrl+Alt+Shift+E` / `Ctrl+Alt+Shift+X` |
 | Formatting bar / slash menu | `Ctrl+Alt+B` / `Ctrl+Alt+I` |
 | Find in PDF / copy PDF selection | `Ctrl+F` / `Ctrl+C` |
 | Cycle editor mode | `Ctrl+Alt+M` |
 | Callout collapsed / open | `Ctrl+Alt+C` / `Ctrl+Alt+O` |
-| Rename note | `F2` |
+| Rename note (Edit menu, Outline right-click, or this key) | `F2` |
 
 Many bindings also have a `Cmd` variant for the (unsupported) macOS build; the table shows the
 Linux/Windows chord. macOS is not an officially supported platform.
@@ -58,7 +61,10 @@ the thin line on the pane's inner edge. Double-click that line to put the pane b
 260 px. A pane is never narrower than 160 px or wider than 480 px, and never takes more than 35 % of
 the window. The arrows in each pane's header collapse it to a narrow rail with its own reopen button;
 the pane comes back at the width it had, and the Outline keeps the tab it was showing. Widths and
-collapsed panes are saved per window, so they survive a restart (D277).
+collapsed panes are saved per window, so they survive a restart (D277). Both side panes can be
+open at once and each may take up to 35 % of the window, so on a narrow window the centre view
+can be quite narrow; collapse a pane with its header arrow to reclaim the width. The top row
+clips its menus and file name on the right rather than overlapping them.
 
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
@@ -68,9 +74,8 @@ three save controls: **Save** writes at once; **Autosave** (on by default) write
 chosen in Settings (default 2 seconds) once the keyboard rests; **Instant save** writes one second
 after the last change whatever Settings says. The two switches are mutually exclusive, and with both
 off nothing is written on a timer — leaving a tab or closing the window still writes a dirty note,
-as it always did. Renaming is available from the Note menu and from
-the Outline's right-click menu, and from `F2` (function keys are not captured reliably on every
-window system). Local file links open normally; web and email links you click open in your
+as it always did. Renaming is available from the Edit menu, the Note menu, the Outline's right-click menu and
+`F2` (function keys are not captured reliably on every window system). Local file links open normally; web and email links you click open in your
 browser or mail app (D336) — Regolith itself still connects to nothing.
 
 Vault locations are local-only. Open/New Vault, command-line launch, recent-vault restore and

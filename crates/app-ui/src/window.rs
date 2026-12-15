@@ -20,7 +20,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
     Pixels, Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds,
-    WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
+    WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2013,8 +2013,12 @@ impl RootView {
         self.collapsed = collapsed;
         // The index may have changed while the tab was away: rebuild its rows before taking the
         // mutable borrow of the panel state.
+        let tag_filter = self.tags.as_ref().and_then(|s| s.tag_filter.clone());
         let panel_rows = match view {
-            TabView::Tags => Some(self.tag_rows()),
+            TabView::Tags => Some(match tag_filter.as_deref() {
+                Some(tag) => self.tag_note_rows(tag),
+                None => self.tag_rows(),
+            }),
             TabView::Tasks => Some(self.task_rows()),
             TabView::Bases => Some(self.bases_rows()),
             _ => None,
@@ -2281,13 +2285,17 @@ impl RootView {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         // Keep the whole menu on screen: flip it to the left or above the click near an edge.
-        let x = if menu.x + 240.0 > width {
-            (menu.x - 240.0).max(0.0)
+        // D358: the bounds scale with the UI factor (14 rows at 26 px plus padding).
+        let unit = self.metrics.ui_scale;
+        let menu_width = 230.0 * unit + 8.0 * unit;
+        let menu_height = (14.0 * 26.0 + 8.0) * unit;
+        let x = if menu.x + menu_width > width {
+            (menu.x - menu_width).max(0.0)
         } else {
             menu.x
         };
-        let y = if menu.y + 380.0 > height {
-            (menu.y - 380.0).max(0.0)
+        let y = if menu.y + menu_height > height {
+            (menu.y - menu_height).max(0.0)
         } else {
             menu.y
         };
@@ -2334,6 +2342,7 @@ impl RootView {
                 None,
                 danger,
                 false,
+                None,
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("context {log_text}"));
                     this.run_context_action(a, window, cx);
@@ -2417,7 +2426,7 @@ impl RootView {
                 self.status = "Copied the heading text".to_string();
             }
             ContextAction::History => self.open_history_tab(window, cx),
-            ContextAction::TrashNote => self.trash_active_note(cx),
+            ContextAction::TrashNote => self.trash_active_note(window, cx),
         }
         self.log
             .event("menu", &format!("outline action performed: {action:?}"));
@@ -3081,6 +3090,7 @@ impl RootView {
                                         &format!("timer purged {} notes", removed.len()),
                                     );
                                     this.status = format!("Purged {} expired notes", removed.len());
+                                    this.refresh_trash_state();
                                     cx.notify();
                                 }
                                 Ok(_) => {}
@@ -3495,9 +3505,11 @@ impl RootView {
             }
         } else {
             view = view.child(
-                div().p_4().border_1().border_color(rgb(p.border)).child(
-                    "This file type has no in-app viewer. Use the system's open-with action to edit it.",
-                ),
+                div()
+                    .p_4()
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(self.msg("attachment.no_viewer")),
             );
         }
         view.into_any_element()
@@ -5355,10 +5367,9 @@ impl RootView {
                 theme.id
             ),
             None => format!(
-                "{} · {} · {}",
+                "{} · {}",
                 self.msg("brand.name"),
-                self.msg("appearance.dark"),
-                self.msg("appearance.high_contrast")
+                self.msg("appearance.dark")
             ),
         }
     }
@@ -5407,6 +5418,9 @@ impl RootView {
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             self.log.event("overlay", "closed");
+            // The overlay's box held keyboard focus; unmounting it strands the keyboard
+            // unless focus is handed back to the editor or the root next frame.
+            self.note_find_refocus = true;
         }
         self.overlay = None;
         cx.notify();
@@ -5878,7 +5892,7 @@ impl RootView {
                 let text = std::mem::take(run);
                 title.child(if marked {
                     div()
-                        .text_color(rgb(p.accent))
+                        .text_color(rgb(p.link))
                         .font_weight(TypeRole::Row.weight())
                         .child(text)
                 } else {
@@ -6028,9 +6042,14 @@ impl RootView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting` toggle it.
-        let visible =
-            formatting_bar_visible(self.formatting_open, self.tab().view == TabView::Note);
+        use regolith_markdown_editor_core::EditorMode;
+        // Visible on a note by default (item 2); `ctrl-alt-b`, the View menu and `view.formatting`
+        // toggle it. Reading mode is read-only, so the row is hidden there (D155 residual).
+        let visible = formatting_bar_visible(
+            self.formatting_open,
+            matches!(self.tab().view, TabView::Note | TabView::Loose),
+            self.editor_mode == EditorMode::Reading,
+        );
         // The room is the window's width, exactly as the overflow decision computed it before the
         // parameterization: the note bar's behaviour is byte-identical.
         let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
@@ -6235,6 +6254,7 @@ impl RootView {
                             None,
                             false,
                             false,
+                            None,
                             act(move |this, _window, cx| {
                                 this.format_overflow_open = false;
                                 this.log.event("click", &format!("formatting {command}"));
@@ -6964,6 +6984,60 @@ impl RootView {
         self.log.event("pane", "split closed");
     }
 
+    /// The display name of a tab from its payload alone, for an unfocused pane's strip and body.
+    fn tab_payload_name(&self, tab: &NoteTab) -> String {
+        let untitled = self.msg("tab.untitled");
+        match tab.view {
+            TabView::Graph => self.msg("graph.title"),
+            TabView::History => {
+                let path = tab
+                    .history
+                    .as_ref()
+                    .map(|h| h.path.file_name().to_string())
+                    .unwrap_or_default();
+                format!("{}: {path}", self.msg("menu.history"))
+            }
+            TabView::Trash => self.msg("menu.trash"),
+            TabView::Tags => self.msg("menu.tags"),
+            TabView::Tasks => self.msg("menu.tasks"),
+            TabView::Bases => self.msg("menu.bases"),
+            TabView::Canvas => tab
+                .canvas
+                .as_ref()
+                .and_then(|c| c.path.as_ref())
+                .map(|path| path.stem().to_string())
+                .unwrap_or_else(|| self.msg("menu.canvas")),
+            TabView::ImageEditor => self.msg("image.editor"),
+            TabView::Ocr => self.msg("ocr.title"),
+            TabView::CrossVault => self.msg("crossvault.title"),
+            TabView::MermaidEditor => self.msg("diagram.menu_mermaid"),
+            TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
+            TabView::Drawio => self.msg("diagram.menu_drawio"),
+            TabView::Templates => self.msg("menu.templates"),
+            TabView::Attachment => tab
+                .attachment
+                .as_ref()
+                .map(|a| a.path.file_name().to_string())
+                .unwrap_or_else(|| untitled.clone()),
+            TabView::Pdf => tab
+                .pdf
+                .as_ref()
+                .map(|d| d.path.file_name().to_string())
+                .unwrap_or_else(|| untitled.clone()),
+            TabView::Loose => tab
+                .loose
+                .as_ref()
+                .map(|loose| crate::oneoff::title(&loose.path))
+                .unwrap_or_else(|| untitled.clone()),
+            TabView::Note => tab
+                .open
+                .as_ref()
+                .map(|o| o.path.file_name().to_string())
+                .unwrap_or_else(|| untitled.clone()),
+            TabView::Start => untitled,
+        }
+    }
+
     /// The unfocused pane: its own tab strip, and under it the active tab's note, or the PDF as last drawn. A click on
     /// the pane gives it the keyboard; a click on one of its tabs also shows that tab (REQ-WIN-5).
     fn unfocused_pane(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -6978,24 +7052,7 @@ impl RootView {
             .enumerate()
             .map(|(i, t)| {
                 let id = t.id;
-                let name = t
-                    .payload
-                    .open
-                    .as_ref()
-                    .map(|o| o.path.file_name().to_string())
-                    .or_else(|| {
-                        t.payload
-                            .pdf
-                            .as_ref()
-                            .map(|d| d.path.file_name().to_string())
-                    })
-                    .or_else(|| {
-                        t.payload
-                            .loose
-                            .as_ref()
-                            .map(|loose| crate::oneoff::title(&loose.path))
-                    })
-                    .unwrap_or_else(|| self.msg("tab.untitled"));
+                let name = self.tab_payload_name(&t.payload);
                 // VIS-4 / SURF-15: the unfocused pane draws the same tab chrome; only the active
                 // tab's bar and text say it is not the focused pane.
                 self.tab_item(
@@ -7007,6 +7064,7 @@ impl RootView {
                     false,
                     self.tab_dirty(&t.payload),
                     act(move |this, window, cx| {
+                        this.log.event("tab", "clicked the other pane tab");
                         this.switch_pane(window, cx);
                         this.switch_tab(id, window, cx);
                     }),
@@ -7014,9 +7072,14 @@ impl RootView {
                     None,
                     cx,
                 )
+                // D358: the pane's own mouse-down listener switches panes on press, which
+                // re-renders the strips before the tab's click can complete. Keep the press on
+                // the tab so its select handler runs on release and the clicked tab is shown.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element()
             })
             .collect();
+        let untitled_name = self.msg("tab.untitled");
         let body: AnyElement = match &tab.pdf {
             // The pages already drawn, at their logical size. Scrolling and zoom need the pane to be focused.
             Some(pdf) => {
@@ -7035,7 +7098,7 @@ impl RootView {
                 }
                 column.into_any_element()
             }
-            None => div()
+            None if matches!(tab.view, TabView::Note | TabView::Loose) => div()
                 .max_w(px(760.))
                 .mx_auto()
                 .px(px(24.))
@@ -7046,6 +7109,70 @@ impl RootView {
                 .text_color(rgb(p.text))
                 .child(tab.editor.clone())
                 .into_any_element(),
+            None if tab.view == TabView::CrossVault => match tab.foreign.as_ref() {
+                Some(foreign) => div()
+                    .max_w(px(760.))
+                    .mx_auto()
+                    .px(px(24.))
+                    .py(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(foreign.path.display().to_string()),
+                    )
+                    .child(div().whitespace_normal().child(foreign.text.clone()))
+                    .into_any_element(),
+                None => div()
+                    .p_6()
+                    .text_color(rgb(p.muted))
+                    .child(self.msg("crossvault.title"))
+                    .into_any_element(),
+            },
+            None if tab.view == TabView::Attachment => {
+                let (label, detail) = match tab.attachment.as_ref() {
+                    Some(att) => (
+                        att.path.file_name().to_string(),
+                        att.error
+                            .clone()
+                            .unwrap_or_else(|| format!("{} bytes", att.bytes.len())),
+                    ),
+                    None => (untitled_name.clone(), self.msg("tab.untitled")),
+                };
+                div()
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(TypeRole::PageTitle.size(&self.metrics))
+                            .child(label),
+                    )
+                    .child(div().text_color(rgb(p.muted)).child(detail))
+                    .into_any_element()
+            }
+            None => {
+                // A non-note surface (graph, canvas, panel, history...) does not have a second
+                // editor to draw. Show an honest placeholder instead of a dormant blank editor.
+                let label = self.tab_payload_name(tab);
+                div()
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(TypeRole::PageTitle.size(&self.metrics))
+                            .child(label.clone()),
+                    )
+                    .child(div().text_color(rgb(p.muted)).child(format!(
+                        "{label} is open in this pane; click here to focus it"
+                    )))
+                    .into_any_element()
+            }
         };
         Some(
             div()
@@ -7804,12 +7931,15 @@ impl RootView {
             Some(Ok(())) => {
                 self.log
                     .event("conflict", &format!("resolved with {choice_text}"));
+                self.status = "Conflict resolved".to_string();
                 self.reload_view(view, cx);
             }
-            other => self.log.event(
-                "error",
-                &format!("conflict not resolved: {:?}", other.map(|r| r.map(|_| ()))),
-            ),
+            other => {
+                let reason = format!("{:?}", other.map(|r| r.map(|_| ())));
+                self.log
+                    .event("error", &format!("conflict not resolved: {reason}"));
+                self.status = format!("Could not resolve the conflict: {reason}");
+            }
         }
         cx.notify();
     }

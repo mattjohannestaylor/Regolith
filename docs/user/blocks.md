@@ -71,7 +71,7 @@ view: tasks
 - `from`: `notes`, `tasks`, `links`, `tags`, `headings`, or `view:Name` for a saved task view.
 - `where`: a field and a value (`status: open`), or a field and one operator (`{ gte: 3 }`). Operators: is, not, in,
   not_in, contains, starts_with, ends_with, matches (a regular expression), lt, lte, gt, gte, between, before, after,
-  exists, empty. Join conditions with `and:`, `or:` and `not:`. Text ignores case and accents.
+  exists, empty. Join conditions with `and:`, `or:` and `not:`. Text comparisons ignore case and Unicode normalization (NFC/NFD); accents are kept, so `cafe` does not match `café`.
 - Dates: `2026-10-29`, `today`, `tomorrow`, `yesterday`, `now`, `start_of_week`, `end_of_month` and so on, with an
   offset such as `today+7d`, `today-2w`, `start_of_month+1m`. Weeks start on the day your region uses.
 - `sort`: field names; a `-` sorts downwards. Missing values go last.

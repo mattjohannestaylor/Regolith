@@ -513,7 +513,6 @@ impl Render for RootView {
         // that can be saved, the tab's context on the right.
         let status_text = self.status_message();
         let save_state = self.status_save_state();
-        let context = self.status_context(line_no, col_no, cx);
         let caption = TypeRole::Caption.size(&self.metrics);
         let save_cell = save_state.map(|state| {
             use crate::statusbar::DotRole;
@@ -547,6 +546,32 @@ impl Render for RootView {
                 )
                 .child(state.word())
         });
+        let view = self.tab().view;
+        // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
+        // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
+        let page: AnyElement = match view {
+            TabView::Pdf => self.pdf_pane(window, cx),
+            TabView::Graph => self.graph_pane(cx),
+            TabView::History => self.history_pane(cx),
+            TabView::Trash => self.trash_pane(cx),
+            TabView::Attachment => self.attachment_pane(cx),
+            TabView::Tags | TabView::Tasks | TabView::Bases => self.panel_pane(view, cx),
+            TabView::Templates => self.templates_pane(cx),
+            TabView::Canvas => self.canvas_pane(window, cx),
+            TabView::ImageEditor => self.image_editor_pane(cx),
+            TabView::Ocr => self.ocr_pane(cx),
+            TabView::CrossVault => self.foreign_note_pane(cx),
+            TabView::Loose => center.into_any_element(),
+            TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
+                self.diagram_pane(window, cx)
+            }
+            TabView::Start => self.start_pane(cx),
+            TabView::Note => center.into_any_element(),
+        };
+        // Build the status bar after the page: the image editor updates its fit zoom while
+        // building its pane, and the status bar must show the same zoom as the pane's own line
+        // on the first frame, not the previous frame's value.
+        let context = self.status_context(line_no, col_no, cx);
         let status_bar = div()
             .h(px(24. * self.metrics.ui_scale))
             .flex_none()
@@ -571,28 +596,6 @@ impl Render for RootView {
                     .child(status_text),
             )
             .child(div().flex_none().child(context));
-        let view = self.tab().view;
-        // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
-        // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
-        let page: AnyElement = match view {
-            TabView::Pdf => self.pdf_pane(window, cx),
-            TabView::Graph => self.graph_pane(cx),
-            TabView::History => self.history_pane(cx),
-            TabView::Trash => self.trash_pane(cx),
-            TabView::Attachment => self.attachment_pane(cx),
-            TabView::Tags | TabView::Tasks | TabView::Bases => self.panel_pane(view, cx),
-            TabView::Templates => self.templates_pane(cx),
-            TabView::Canvas => self.canvas_pane(window, cx),
-            TabView::ImageEditor => self.image_editor_pane(cx),
-            TabView::Ocr => self.ocr_pane(cx),
-            TabView::CrossVault => self.foreign_note_pane(cx),
-            TabView::Loose => center.into_any_element(),
-            TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
-                self.diagram_pane(window, cx)
-            }
-            TabView::Start => self.start_pane(cx),
-            TabView::Note => center.into_any_element(),
-        };
         let focused = {
             let d = div()
                 .flex_1()
@@ -671,11 +674,13 @@ impl Render for RootView {
                 if k.key.as_str() == "escape"
                     && (this.context_menu.is_some()
                         || this.open_menu.is_some()
-                        || this.pdf_tool_menu.is_some())
+                        || this.pdf_tool_menu.is_some()
+                        || this.format_overflow_open)
                 {
                     this.context_menu = None;
                     this.close_menu();
                     this.pdf_tool_menu = None;
+                    this.format_overflow_open = false;
                     cx.notify();
                     return;
                 }
@@ -732,7 +737,11 @@ impl Render for RootView {
                 if this.settings_open {
                     if this.prose_font_input.is_some() {
                         if k.key.as_str() == "escape" {
+                            // Escape leaves the box and the Custom choice together; leaving
+                            // Custom selected with no input made the row look stuck open.
                             this.prose_font_input = None;
+                            this.prose_font_custom = false;
+                            this.focus.focus(window, cx);
                             cx.notify();
                             cx.stop_propagation();
                         }
@@ -967,8 +976,8 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
                 this.open_history_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &TrashNote, _, cx| {
-                this.trash_active_note(cx);
+            .on_action(cx.listener(|this, _: &TrashNote, window, cx| {
+                this.trash_active_note(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenTrash, window, cx| {
                 this.open_trash_tab(window, cx);

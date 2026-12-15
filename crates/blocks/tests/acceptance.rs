@@ -681,13 +681,20 @@ fn req_blk_10_a_chart_is_deterministic_and_takes_its_colors_from_the_theme() {
     assert!(
         b.svg.contains("#111111") && b.svg.contains("#222222") && !b.svg.contains(&t.series[0])
     );
-    // Golden files: compared when present, written when REGOLITH_UPDATE_GOLDEN=1.
+    // Golden files: always compared; written only with REGOLITH_UPDATE_GOLDEN=1. A missing
+    // golden is a failure, never a silent pass (D358).
     let golden =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/chart_bar.svg");
     if std::env::var("REGOLITH_UPDATE_GOLDEN").is_ok() {
         std::fs::create_dir_all(golden.parent().expect("dir")).expect("mkdir");
         std::fs::write(&golden, &a.svg).expect("write golden");
-    } else if let Ok(expected) = std::fs::read_to_string(&golden) {
+    } else {
+        let expected = std::fs::read_to_string(&golden).unwrap_or_else(|error| {
+            panic!(
+                "missing golden {} ({error}); run with REGOLITH_UPDATE_GOLDEN=1",
+                golden.display()
+            )
+        });
         assert_eq!(
             a.svg, expected,
             "the chart changed; if it is meant to, rerun with REGOLITH_UPDATE_GOLDEN=1"
@@ -2507,7 +2514,13 @@ fn req_blk_10b_golden_sanitized_svg_is_compared_when_present_and_is_idempotent()
     if std::env::var("REGOLITH_UPDATE_GOLDEN").is_ok() {
         std::fs::create_dir_all(golden.parent().expect("dir")).expect("mkdir");
         std::fs::write(&golden, &out.svg).expect("write golden");
-    } else if let Ok(expected) = std::fs::read_to_string(&golden) {
+    } else {
+        let expected = std::fs::read_to_string(&golden).unwrap_or_else(|error| {
+            panic!(
+                "missing golden {} ({error}); run with REGOLITH_UPDATE_GOLDEN=1",
+                golden.display()
+            )
+        });
         assert_eq!(
             out.svg, expected,
             "the sanitized SVG changed; if meant, rerun with REGOLITH_UPDATE_GOLDEN=1"
@@ -2537,7 +2550,13 @@ fn req_blk_10c_golden_sanitized_html_tree_and_its_layout_are_compared_when_prese
         if std::env::var("REGOLITH_UPDATE_GOLDEN").is_ok() {
             std::fs::create_dir_all(&dir).expect("mkdir");
             std::fs::write(&golden, &text).expect("write golden");
-        } else if let Ok(expected) = std::fs::read_to_string(&golden) {
+        } else {
+            let expected = std::fs::read_to_string(&golden).unwrap_or_else(|error| {
+                panic!(
+                    "missing golden {} ({error}); run with REGOLITH_UPDATE_GOLDEN=1",
+                    golden.display()
+                )
+            });
             assert_eq!(
                 text, expected,
                 "{name} changed; if meant, rerun with REGOLITH_UPDATE_GOLDEN=1"

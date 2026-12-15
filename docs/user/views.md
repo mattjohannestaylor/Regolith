@@ -1,33 +1,33 @@
 # Views beyond notes
 
 ## Graph (`Ctrl+Alt+G`)
-The graph is a first-class tab, and it has its own **Graph** menu in the top row beside View and
-Edit. It draws one circle per note plus ghost and attachment nodes;
+The graph is a first-class tab opened from the **Graph** menu in the top row beside View (its first row reads **Open graph**, or **Close the graph** while the graph tab is showing); `Ctrl+Alt+G` opens it in the local scope of the open note. It draws one circle per note plus ghost and attachment nodes;
 pan by dragging and zoom with the wheel, and switch between the map and the list with the toolbar.
 The filter row narrows by name, tag, folder, orphans, attachments and unresolved links; **Local**
 shows only the neighbours of the open note at the chosen depth, with buttons for depth, direction
 and pinning, and the menu's **Whole vault** row goes back to the entire vault. The menu also has
 **Filter by name…** and **Filter by tag…**, which open the filter row with the caret already in the
 named box. Hovering a node shows a preview of its note without moving the map; clicking it opens
-the note. Labels are placed so circles and text stay separated even in a dense hub.
+the note. Labels are placed so they do not overlap circles or each other; in a dense hub the crowded labels are omitted rather than drawn over one another.
 
 ## PDF (PDFs open from the file tree; `Ctrl+Alt+P` prints the open note)
 A PDF opens in its own tab with a header and a **grouped toolbar** built like an office toolbar:
 labelled buttons, a small chevron beside each group, and short dropdowns — not a separate Tools
 menu.
 
-- The header has **Zoom out / Zoom in / Fit width** (page scale), **Previous page / Next page**
-  (the header shows *Page N of M*), **Find** (a search box with a live match count and
-  Previous/Next buttons), **Highlight**, **Outline** (bookmarks; a click scrolls to that page),
-  **Rotate page**, **Save edited copy** and **Close**.
+- The header is grouped into **PAGE** (Previous page, a `N / M` page box, Next page), **ZOOM**
+  (Zoom out, the percentage readout, Zoom in, Fit width, Fit page) and **DOCUMENT** (Find — a
+  search box with a live match count and Previous/Next buttons — Highlight, Outline for bookmarks
+  whose click scrolls to that page, Rotate page, and Save edited copy), with **Close** at the far right.
 - The edit bar groups the fourteen commands. **Page** has a direct *Delete page* button and a
   chevron for *Crop page* and *Copy pages*. **Markup** has a direct *Add highlight* button and a
   chevron for *Add text*, *Add ink*, *Add square*, *Add underline* and *Add popup*. **Objects** has
   a direct *Flatten* button and a chevron for *Delete annotation*, *Attach* and *Detach*.
   *Form fields* is a direct button of its own.
 
-Editing changes the document in memory; **Save edited copy** writes it to a new `-edited.pdf`
-file. The original PDF is never overwritten. Selecting text on a page and pressing `Ctrl+C`
+Editing changes the document in memory; **Save edited copy** writes it beside the original as a new
+`-edited.pdf` file, or `-edited-2.pdf`, `-edited-3.pdf` and so on when an edited copy already
+exists. The original PDF is never overwritten. Selecting text on a page and pressing `Ctrl+C`
 copies it.
 
 ### Form fields (D170)
@@ -64,7 +64,8 @@ explicitly ask it to.
 ## Native diagram tabs (D161, D163–D165)
 Mermaid, Excalidraw and draw.io diagrams are drawn and edited **natively** — there is no embedded
 webview, and no bundled draw.io icon, stencil or template assets. Open them with
-`Ctrl+Alt+Shift+V`, `Ctrl+Alt+Shift+E` and `Ctrl+Alt+Shift-X`, or from the Note menu.
+`Ctrl+Alt+Shift+V`, `Ctrl+Alt+Shift+E` and `Ctrl+Alt+Shift+X`, or from the **View** menu's Mermaid,
+Excalidraw and draw.io submenus.
 
 - **Mermaid** supports all 23 diagram kinds. A Mermaid fence in a note is drawn as a vector card;
   the native editor adds visual node and edge editing with click-to-select, property editors and
@@ -85,8 +86,8 @@ Diagrams stay vector: SVG is never rasterized for a photograph output or silentl
 ## Version history (`Ctrl+Alt+H`)
 Every note has a history reachable from the Note menu, the Outline right-click menu and the key
 above. It lists past versions grouped by day, with the time and the version's summary; selecting a
-version previews what changed and **Restore** replaces the note's text in one undoable step.
-**Show recent saves** adds the automatic saves, and **Timeline** draws the same versions on one
+version previews what changed and **Restore this version** replaces the note's text in one undoable step.
+**Show recent saves** adds the automatic saves (and **Pin this version** keeps a selected one), and **Timeline** draws the same versions on one
 vertical axis with a day band and a tick per version; hovering a tick names the notes that version
 changed. The timeline reads the repository and changes nothing.
 
@@ -121,13 +122,13 @@ of a PNG keeps that PNG's lossless pixels.
 
 ## Extracted text (OCR)
 On a PNG attachment choose **Extract text (OCR)**. Regolith reads the image with the `ocrs` engine
-and shows the recognized text in its own tab. The two model files (`text-detection.rten` and
-`text-recognition.rten`) are not bundled: put their paths in `settings.toml` as `ocr.detection_model`
-and `ocr.recognition_model`, or set `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Without them the tab
-explains what to set.
+and shows the recognized text in its own tab. The two model files (`text-detection.onnx` and
+`text-recognition.onnx`) are not bundled: install them with `scripts/fetch_ocr_models.py`, or put
+their paths in `settings.toml` as `ocr.detection_model` and `ocr.recognition_model`, or set
+`REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Without them the tab explains what to set.
 
 ## Canvas (`Ctrl+Alt+Shift+C`)
-A `.canvas` file (JSON Canvas 1.0) clicked in the file tree opens as a canvas tab titled by its file stem, showing the board's text cards, file cards, link cards and groups plus the connections between them; the board is the user's own file, so it saves the way a note does (the Save button, `Ctrl+S`/`Cmd+S`, File → Save, and the Autosave or Instant save setting alike, whichever is switched on in Settings), the tab shows the same unsaved dot and the status bar the same Saved/Unsaved/Save failed state as a note's, a save refuses to overwrite a board another program changed on disk and says so instead, and a board with no file of its own is never written. Undo and redo are the board's own and belong to its tab, so `Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z` and Insert → History → Undo/Redo (the palette's Undo/Redo rows too) undo the add, move, link or delete on the board in front of you and leave the note in the next tab alone. **Canvas** in the View menu (or `Ctrl+Alt+Shift+C`) still opens an unsaved whiteboard tab, whose cards live only while that tab is open: **Add card** places a text card in the next grid slot, dragging a card moves it, **Link** connects the selected card to the next one selected, and **Delete card** removes the selected card and its arrows.
+A `.canvas` file (JSON Canvas 1.0) clicked in the file tree opens as a canvas tab titled by its file stem, showing the board's text cards, file cards, link cards and groups plus the connections between them; the board is the user's own file, so it saves the way a note does (the Save button, `Ctrl+S`/`Cmd+S`, File → Save, and the Autosave or Instant save setting alike, whichever is switched on in Settings), the tab shows the same unsaved dot and the status bar the same Saved/Unsaved/Save failed state as a note's, a save refuses to overwrite a board another program changed on disk and says so instead, and a board with no file of its own is never written. Undo and redo are the board's own and belong to its tab, so `Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z` and Insert → History → Undo/Redo (the palette's Undo/Redo rows too) undo the add, move, link or delete on the board in front of you and leave the note in the next tab alone. **Canvas** in the View menu (or `Ctrl+Alt+Shift+C`) still opens an unsaved whiteboard tab, whose cards live only while that tab is open: **Add text card** places a text card in the next grid slot, dragging a card moves it, **Connect** connects the selected card to the next one selected, and **Delete card** removes the selected card and its arrows. Undo and redo for the board are in the Insert → History and undo submenu.
 
 ## Settings (`Ctrl+Alt+S`)
 A popup over the note, with one page per section: Appearance, Editor, Vault, Version history and

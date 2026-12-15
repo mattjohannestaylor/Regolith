@@ -372,9 +372,9 @@ pub struct Theme {
     pub kind: ThemeKind,
     /// Color tokens by name. [`REQUIRED_COLOR_TOKENS`] must all be present.
     pub colors: Vec<(String, Rgba)>,
-    /// The type scale: font sizes in points, smallest to largest, at least five steps.
+    /// The type scale: font sizes in points, smallest to largest, exactly five steps.
     pub type_scale: Vec<f32>,
-    /// The spacing scale in logical pixels, smallest to largest, at least five steps.
+    /// The spacing scale in logical pixels, smallest to largest, exactly five steps.
     pub spacing_scale: Vec<f32>,
     /// The corner radius in logical pixels for controls and surfaces (0 is square).
     pub radius: f32,

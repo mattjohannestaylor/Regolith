@@ -720,6 +720,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.reveal": (960, 368),  # under the 28 px sidebar tab row (D260)
     "menurow.context.insert_link": (960, 394),  # under the 28 px sidebar tab row (D260)
     "menurow.context.copy_heading": (960, 498),  # under the 28 px sidebar tab row (D260)
+    "menurow.context.print": (960, 472),  # row 10 of 14 under the 28 px sidebar tab row (D260)
     "menurow.context.open_tab": (960, 238),  # under the 28 px sidebar tab row (D260)
     "menurow.context.fold": (960, 420),  # under the 28 px sidebar tab row (D260)
     "menurow.context.history": (960, 524),  # under the 28 px sidebar tab row (D260)
@@ -765,6 +766,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.note.trash": (427, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.weekly": (427, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
+    "tab.other": (330, 122),  # the unfocused pane's tab in a split (two-panes.png)
     "tab.new": (427, 122),  # the + icon button after the first tab (D255)
     "tab.close": (493, 122),  # the new Untitled tab's close icon on a note (D257)
     "menurow.view.pdf": (316, 70),  # the PDF parent row opens its submenu beside itself
@@ -894,8 +896,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "pdf.page.prev": (328, 120),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "ovl.find.toggle": (312, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "ovl.find.box": (404, 236),  # PDF find box under the edit row
-    "ovl.find.prev": (905, 236),  # PDF find Previous
-    "ovl.find.next": (979, 236),  # PDF find Next
+    "ovl.find.prev": (744, 236),  # PDF find Previous after the summary shows (D358 flexing find box)
+    "ovl.find.next": (818, 236),  # PDF find Next after the summary shows (D358 flexing find box)
     "pdf.highlight.remove": (878, 392),  # Remove highlight in the PDF side column
     "pdf.close": (980, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "menurow.vault.open": (482, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -2050,7 +2052,11 @@ SCENARIOS: dict[str, list[str]] = {
         "type:world=find-typed",
         "wait:1=find-results",
         "click:@ovl.find.prev=find-previous",
+        # The action runs on mouse-up after the press receipt; let it finish before the next click,
+        # or the queued state change lands between the next button's press and release.
+        "waitlog:pdf      find previous|15=find-previous-done",
         "click:@ovl.find.next=find-next",
+        "waitlog:pdf      find next|15=find-next-done",
         "click:@ovl.find.toggle=find-close",
         "click:@pdf.outline.toggle=outline-open",
         "wait:1=outline-panel",
@@ -2154,6 +2160,19 @@ SCENARIOS: dict[str, list[str]] = {
         "key:Return=navigate",
         "click:@portal.select=select-folder",
         "waitlog:print    wrote |30=printed",
+    ],
+    # D358: the 14th Outline context action (Print) opens the same folder chooser as File > Print
+    # and writes the note's PDF. It needs a portal just like `print`.
+    "context-print": [
+        "clickright:@side.outline.row=menu-print",
+        "click:@menurow.context.print=context-print",
+        "waitwin:portal-dialog|30",
+        "click:@portal.home=home-context-print",
+        "key:ctrl+l=location-context-print",
+        "type:{dest}/=destination-typed-context-print",
+        "key:Return=navigate-context-print",
+        "click:@portal.select=select-folder-context-print",
+        "waitlog:print    wrote |30=printed-context",
     ],
     # MENU-2 item 2: Print on a PDF tab writes the PDF's own bytes through the same folder flow.
     "print-pdf": [
@@ -3018,6 +3037,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.view=view-menu",
         "click:@menurow.view.split_right=split-right",
         "wait:2=two-panes",
+        # D358: click the unfocused pane's own tab (its strip is the only tab strip that logs this).
+        "click:@tab.other=other-pane-tab",
+        "wait:1=other-pane-tab-focused",
         # Click inside the other pane's editor body: the strip's chart consumes pointer events.
         "click:@editor.other_pane=other-pane",
         "wait:1=switched",
@@ -3346,9 +3368,13 @@ def run_capture_locked(args) -> dict:
                "actions": [], "shots": [], "started": time.monotonic()}
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(args.dest).resolve() if args.dest else TMP_ROOT / "print-dest"
-    if args.scenario in ("print", "print-pdf", "vault-portal", "theme-portal", "picker-portal"):
+    if args.scenario in ("print", "print-pdf", "context-print", "vault-portal", "theme-portal", "picker-portal"):
         # Printing and the file/folder rows open a chooser; only the D-Bus portals can show one headlessly.
+        # Sweep the whole destination first (D358): a stale PDF or vault folder from a previous run
+        # must never satisfy this run's assertions.
         args.portal = True
+        if dest.exists():
+            shutil.rmtree(dest)
         dest.mkdir(parents=True, exist_ok=True)
     if args.scenario == "theme-portal":
         # A valid token file (the same one app-model's acceptance test uses) for the picker to load.
@@ -3440,7 +3466,7 @@ def run_capture_locked(args) -> dict:
                     f'selections = "{selection}"\nscroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
                 )
-            if args.scenario in ("context-menu", "context-actions"):
+            if args.scenario in ("context-menu", "context-actions", "context-print"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
@@ -3932,21 +3958,16 @@ def run_capture_locked(args) -> dict:
             actions = scenario_actions(args.scenario, dest, scratch_dir)
             # Start every capture from a clean slate. A stale log from an earlier run could make a
             # log-marker assertion pass even when this run clicked nothing (found during the D171 pass).
-            for old in out.glob("*.png"):
-                old.unlink()
+            for pattern in ("*.png", "manifest.json", "timings.json", "saved-*"):
+                for old in out.glob(pattern):
+                    if old.is_file():
+                        old.unlink()
             app_log = out / "app-log"
             if app_log.exists():
                 for old in app_log.iterdir():
                     if old.is_file():
                         old.unlink()
             app_log.mkdir(exist_ok=True)
-            if args.scenario == "print":
-                # Start clean here, not in the Rust test: in a batch that test runs after the PDF
-                # has already been written and would delete the file it is about to assert on.
-                dest.mkdir(parents=True, exist_ok=True)
-                for old in dest.iterdir():
-                    if old.is_file():
-                        old.unlink()
             sway_cm = (nullcontext(BATCH["sway"]) if BATCH is not None else
                        wayland.HeadlessSway(sway_bin, scratch_dir / "runtime", out))
             timing("vault_copy", time.perf_counter() - copy_started)
@@ -4215,6 +4236,10 @@ def run_capture_locked(args) -> dict:
                                             probe_after, 15.0,
                                         )
                                     settle_app(app_log)
+                                if (x, y) == ANCHORS.get("portal.select"):
+                                    # The chooser's Select button closes the portal dialog; the
+                                    # next scenario step talks to the app again (D358).
+                                    in_portal = False
                                 # D224: a right-click's popup paints a frame or two later, and at
                                 # the batch pace the next row click used to arrive before it was
                                 # there (one menu click went nowhere). Wait for the popup to
@@ -4413,6 +4438,9 @@ def run_capture_locked(args) -> dict:
                                 # files and runs) must not be raced by a fixed sleep: poll the app
                                 # log for the marker the Rust suite asserts anyway.
                                 _, name, marker, timeout = action
+                                # An app-side marker means the chooser is done and the app owns the
+                                # pointer/keyboard again (D358).
+                                in_portal = False
                                 deadline = time.monotonic() + timeout
                                 while True:
                                     check_deadline()
@@ -4448,9 +4476,10 @@ def run_capture_locked(args) -> dict:
                             (out / "saved-loose.md").write_text(saved, encoding="utf-8")
                         if args.scenario in ("pdf-edit", "pdf-form"):
                             # Item 17 / D170: keep the file the app actually wrote, not just a screenshot.
+                            # D358: copies are written beside the original, so search the tree.
                             name = "pages-edited.pdf" if args.scenario == "pdf-edit" else "form-edited.pdf"
-                            edited = work_vault / name
-                            if not edited.is_file():
+                            edited = next(iter(work_vault.rglob(name)), None)
+                            if edited is None or not edited.is_file():
                                 raise RuntimeError("the app did not write the edited PDF copy")
                             data = edited.read_bytes()
                             if not data.startswith(b"%PDF-"):
@@ -4459,7 +4488,8 @@ def run_capture_locked(args) -> dict:
                             print(f"edited PDF: {len(data)} bytes, header {data[:8]!r}", flush=True)
                         if args.scenario == "image-editor":
                             # D148: keep the actual JPEG XL file the app wrote, not just a screenshot.
-                            jxls = list(work_vault.glob("*-edited.jxl"))
+                            # D358: copies are written beside the original, so search the tree.
+                            jxls = list(work_vault.rglob("*-edited.jxl"))
                             if not jxls:
                                 raise RuntimeError("the app did not write a JPEG XL copy")
                             jxl_data = jxls[0].read_bytes()
@@ -4648,7 +4678,7 @@ def run_all(args) -> int:
                         # assertions find the same paths the full suite reads.
                         one.out = str(out_for(scenario, str(base), True))
                         one.portal = args.portal
-                        if scenario in ("print", "print-pdf"):
+                        if scenario in ("print", "print-pdf", "context-print"):
                             one.dest = str(pathlib.Path(one.out) / "print-dest")
                         elif scenario == "vault-portal":
                             one.dest = str(pathlib.Path(one.out) / "vault-portal-dest")

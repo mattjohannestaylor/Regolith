@@ -135,6 +135,25 @@ fn civil_now() -> (String, String) {
     (day, time)
 }
 
+/// The chronological key for a log filename (D358): the timestamp stem and the numeric same-second
+/// suffix (0 for the unsuffixed file).
+fn log_sort_key(path: &Path) -> (String, u64) {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let stem = name
+        .strip_prefix("regolith-")
+        .and_then(|s| s.strip_suffix(".log"))
+        .unwrap_or(name);
+    if let Some((base, suffix)) = stem.rsplit_once('-')
+        && let Ok(n) = suffix.parse::<u64>()
+    {
+        return (base.to_string(), n);
+    }
+    (stem.to_string(), 0)
+}
+
 /// Delete the oldest `regolith-*.log` files in `dir` until at most `keep` remain; returns how many were
 /// deleted, so the new run's log can say that older evidence was pruned instead of it vanishing quietly (F9).
 fn prune(dir: &Path, keep: usize) -> io::Result<usize> {
@@ -147,7 +166,9 @@ fn prune(dir: &Path, keep: usize) -> io::Result<usize> {
                 .is_some_and(|n| n.starts_with("regolith-") && n.ends_with(".log"))
         })
         .collect();
-    logs.sort();
+    // D358: order by timestamp and then numeric suffix, not raw filename: '-' sorts before '.',
+    // so a lexicographic sort would treat `...-2.log` as older than `....log` and `-10` before `-2`.
+    logs.sort_by_key(|p| log_sort_key(p));
     let mut deleted = 0;
     while logs.len() > keep {
         let oldest = logs.remove(0);

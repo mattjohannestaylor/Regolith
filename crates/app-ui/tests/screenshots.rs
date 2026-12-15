@@ -230,6 +230,7 @@ fn every_surface_is_drawn_at_both_reference_sizes() {
         // whose absence would leave most of the frame one colour.
         for surface in [
             "editor",
+            "start",
             "settings",
             "graph",
             "history",

@@ -1678,13 +1678,116 @@ pub(crate) fn toggle_task_checkbox(line: &str) -> Option<String> {
 /// return `(src, explicit_width)`. The editor renders such a line as the image
 /// (W4) when the caret is elsewhere; a line with any other trailing text stays
 /// plain source.
+/// Parse an image destination starting just after `(` on one line (D358): skips leading
+/// whitespace, accepts `<...>` (spaces allowed inside) or a bare destination with balanced
+/// parentheses, skips an optional title, and requires the closing `)`. Returns
+/// `(src_start, src_end, end_after_close_paren)` as byte offsets in `line`.
+fn parse_image_destination(line: &str, from: usize) -> Option<(usize, usize, usize)> {
+    let b = line.as_bytes();
+    let mut k = from;
+    while k < b.len() && matches!(b[k], b' ' | b'\t') {
+        k += 1;
+    }
+    let (src_start, src_end);
+    if k < b.len() && b[k] == b'<' {
+        let mut e = k + 1;
+        while e < b.len() && b[e] != b'>' && b[e] != b'\n' {
+            e += 1;
+        }
+        if e >= b.len() || b[e] != b'>' {
+            return None;
+        }
+        src_start = k + 1;
+        src_end = e;
+        k = e + 1;
+    } else {
+        let s = k;
+        let mut parens = 0i32;
+        while k < b.len() {
+            let c = b[k];
+            if c == b'\\' {
+                k = (k + 2).min(b.len());
+                continue;
+            }
+            if matches!(c, b' ' | b'\t' | b'\n') {
+                break;
+            }
+            if c == b'(' {
+                parens += 1;
+            } else if c == b')' {
+                if parens == 0 {
+                    break;
+                }
+                parens -= 1;
+            }
+            k += 1;
+        }
+        if k == s {
+            return None;
+        }
+        src_start = s;
+        src_end = k;
+    }
+    while k < b.len() && matches!(b[k], b' ' | b'\t') {
+        k += 1;
+    }
+    if k < b.len() && matches!(b[k], b'"' | b'\'' | b'(') {
+        let quote = if b[k] == b'(' { b')' } else { b[k] };
+        let mut e = k + 1;
+        while e < b.len() && b[e] != quote {
+            if b[e] == b'\\' {
+                e += 1;
+            }
+            e += 1;
+        }
+        if e >= b.len() {
+            return None;
+        }
+        k = e + 1;
+        while k < b.len() && matches!(b[k], b' ' | b'\t') {
+            k += 1;
+        }
+    }
+    if k < b.len() && b[k] == b')' {
+        Some((src_start, src_end, k + 1))
+    } else {
+        None
+    }
+}
+
+/// Markdown backtick code spans: from an opening run at `from`, returns the byte just past
+/// the matching closing run of the same length, or `None` when it is unmatched (a literal run).
+fn code_span_end(line: &str, from: usize) -> Option<usize> {
+    let b = line.as_bytes();
+    let mut ticks = 0;
+    while from + ticks < b.len() && b[from + ticks] == b'`' {
+        ticks += 1;
+    }
+    let mut i = from + ticks;
+    while i < b.len() {
+        if b[i] == b'`' {
+            let start = i;
+            while i < b.len() && b[i] == b'`' {
+                i += 1;
+            }
+            if i - start == ticks {
+                return Some(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
 pub(crate) fn image_line(line: &str) -> Option<(&str, Option<f32>)> {
-    let rest = line.trim().strip_prefix("![")?;
+    let t = line.trim();
+    let rest = t.strip_prefix("![")?;
     let close_alt = rest.find("](")?;
-    let after_alt = &rest[close_alt + 2..];
-    let close_src = after_alt.find(')')?;
-    let src = after_alt[..close_src].trim();
-    let tail = after_alt[close_src + 1..].trim();
+    let open_paren = 2 + close_alt + 1;
+    let (src_start, src_end, end) = parse_image_destination(t, open_paren + 1)?;
+    let src = &t[src_start..src_end];
+    let tail = t[end..].trim();
     let width = if tail.is_empty() {
         None
     } else {
@@ -1911,20 +2014,61 @@ pub(crate) fn inline_image_spans(line: &str) -> Vec<(Range<usize>, Range<usize>)
     let mut out = Vec::new();
     let mut i = 0;
     while i + 1 < b.len() {
+        if b[i] == b'`' && !is_backslash_escaped(b, i) {
+            if let Some(end) = code_span_end(line, i) {
+                i = end;
+                continue;
+            }
+            while i < b.len() && b[i] == b'`' {
+                i += 1;
+            }
+            continue;
+        }
         if b[i] == b'!'
             && b[i + 1] == b'['
-            && let Some(rb) = line[i + 2..].find(']')
-            && line[i + 2 + rb + 1..].starts_with('(')
-            && let Some(rp) = line[i + 2 + rb + 2..].find(')')
+            && !is_backslash_escaped(b, i)
+            && let Some((src_start, src_end, end)) = find_inline_image(line, i)
         {
-            let src = (i + 2 + rb + 2)..(i + 2 + rb + 2 + rp);
-            out.push((i..(src.end + 1), src.clone()));
-            i = src.end + 1;
+            out.push((i..end, src_start..src_end));
+            i = end;
         } else {
             i += 1;
         }
     }
     out
+}
+
+/// Parse an inline image starting at `![` at `i`: finds its unescaped closing `]` and a
+/// balanced/angle-bracket destination. Returns the source bounds and the byte just past `)`.
+fn find_inline_image(line: &str, i: usize) -> Option<(usize, usize, usize)> {
+    let b = line.as_bytes();
+    let mut j = i + 2;
+    let mut nest = 0usize;
+    let mut close = None;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 2,
+            b'[' => {
+                nest += 1;
+                j += 1;
+            }
+            b']' if nest > 0 => {
+                nest -= 1;
+                j += 1;
+            }
+            b']' => {
+                close = Some(j);
+                break;
+            }
+            _ => j += 1,
+        }
+    }
+    let close = close?;
+    if b.get(close + 1) != Some(&b'(') {
+        return None;
+    }
+    let (src_start, src_end, end) = parse_image_destination(line, close + 2)?;
+    Some((src_start, src_end, end))
 }
 
 /// The LaTeX inside an inline-math `span` of `line` — strips one `$` per
@@ -2945,6 +3089,34 @@ mod tests {
         assert_eq!(image_row("1. ![a](b.png)"), Some(("b.png", None, 3)));
         assert_eq!(image_row("![a](b.png)"), Some(("b.png", None, 0)));
         assert_eq!(image_row("- text ![a](b.png)"), None);
+        assert_eq!(
+            image_line("![a](my(1).png)"),
+            Some(("my(1).png", None)),
+            "balanced parentheses stay in the destination"
+        );
+        assert_eq!(
+            image_line("![a](<my photo.png>)"),
+            Some(("my photo.png", None)),
+            "angle-bracket destination allows spaces"
+        );
+        assert_eq!(
+            image_line("![a](<my photo.png> \"title\")"),
+            Some(("my photo.png", None)),
+            "a title after an angle-bracket destination is not part of the path"
+        );
+        assert_eq!(
+            inline_image_spans("Look `![x](img.png)` here"),
+            Vec::new(),
+            "images inside inline code are not matched"
+        );
+        assert_eq!(
+            inline_image_spans("Look \\![x](img.png) here"),
+            Vec::new(),
+            "an escaped bang is not an image"
+        );
+        let spans = inline_image_spans("a ![](my(1).png) b");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(&"a ![](my(1).png) b"[spans[0].1.clone()], "my(1).png");
     }
 
     #[test]

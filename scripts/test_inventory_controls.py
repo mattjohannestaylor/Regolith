@@ -44,13 +44,13 @@ pub fn bar() {
 }
 
 fn buttons() {
-    self.pdf_edit_button(PdfEditOp::AddText, label, SharedString::from(format!(
+    self.pdf_edit_button(PdfEditOp::DeletePage, label, SharedString::from(format!(
         "pdf-edit-{:?}",
-        PdfEditOp::AddText
+        PdfEditOp::DeletePage
     )));
     self.pdf_cluster_chevron(cluster, SharedString::from(format!(
         "pdf-tool-{:?}-more",
-        cluster
+        PdfToolCluster::Page
     )));
 }
 """
@@ -75,7 +75,7 @@ fn clicks() {
         "drag happened",
         "row happened",
         "pair happened",
-        "pdf-edit happened",
+        "pdf-edit DeletePage happened",
     ] {
         assert!(logs.contains(marker));
     }
@@ -107,8 +107,8 @@ class ControlInventoryTests(unittest.TestCase):
             "property-row": ("rows", "row happened"),
             "pair": ("rows", "pair happened"),
             "img-one": ("alpha", "img-one happened"),
-            "pdf-edit": ("alpha", "pdf-edit happened"),
-            "pdf-tool": ("alpha", "pdf toolbar Page"),
+            "pdf-edit-DeletePage": ("alpha", "pdf-edit DeletePage happened"),
+            "pdf-tool-Page-more": ("alpha", "pdf toolbar Page"),
         }
 
     def test_ids_come_from_mouse_handlers_and_helper_call_sites(self):
@@ -120,8 +120,8 @@ class ControlInventoryTests(unittest.TestCase):
                 "img-one",
                 "long",
                 "pair",
-                "pdf-edit",
-                "pdf-tool",
+                "pdf-edit-DeletePage",
+                "pdf-tool-Page-more",
                 "property-row",
             ],
         )

@@ -52,7 +52,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "sidebar-pane-collapse": ("panes-resize", "collapse outline"),
     "sidebar-pane-expand": ("panes-resize", "expand outline"),
     "tab-close": ("tabs-controls", "clicked a tab close button"),
-    "pane-other-tab": ("tabs-panes", "clicked the other pane"),
+    "pane-other-tab": ("tabs-panes", "clicked the other pane tab"),
     # Plan §4.2: Close split is an icon button now (`split-close`); the assertion moved with it.
     "split-close": ("tabs-panes", "clicked close split"),
     # TABS-1: the start surface's only action.
@@ -79,7 +79,21 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "menu": ("menu-rows", "menu Edit"),
     "menu-item": ("menu-rows", "menu item menu.new_tab"),
     "menu-submenu-item": ("insert-menu", "menu item format.bold"),
-    "context-item": ("context-actions", "click    context "),
+    # D358: every Outline context row is mapped and clicked individually (all 14).
+    "context-item-0": ("context-actions-more", "click    context Jump to this heading"),
+    "context-item-1": ("context-actions", "click    context Open note in a new tab"),
+    "context-item-2": ("context-actions-more", "click    context Open note in a split to the right"),
+    "context-item-3": ("context-actions-more", "click    context Open note in a split below"),
+    "context-item-4": ("context-actions", "click    context Copy link to this heading"),
+    "context-item-5": ("context-menu", "click    context Copy note path"),
+    "context-item-6": ("context-actions", "click    context Reveal in the file tree"),
+    "context-item-7": ("context-actions", "click    context Insert a link at the caret"),
+    "context-item-8": ("context-actions", "click    context Fold or unfold this heading"),
+    "context-item-9": ("context-actions-more", "click    context Rename this note"),
+    "context-item-10": ("context-print", "click    context Print this note"),
+    "context-item-11": ("context-actions", "click    context Copy heading text"),
+    "context-item-12": ("context-actions", "click    context Version history of this note"),
+    "context-item-13": ("context-actions-more", "click    context Move this note to the trash"),
     # --- overlay result rows and the formatting row ------------------------------------------
     "overlay-row": ("overlay-click", "clicked notes/Meeting notes.md"),
     "format-button": ("formatting", "formatting "),
@@ -122,8 +136,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # D268: the Version history section.
     "settings-history-enabled": ("settings-controls", "history enabled"),
     "settings-history-repository": ("settings-controls", "history repository"),
-    "settings-history-versions": ("settings-controls", "history flag set"),
-    "settings-history-saves": ("settings-controls", "history flag set"),
+    "settings-history-versions": ("settings-controls", "history flag set versions"),
+    "settings-history-saves": ("settings-controls", "history flag set saves"),
     "settings-history-sync": ("settings-controls", "history sync saves"),
     "settings-history-interval": ("settings-controls", "history interval"),
     "settings-history-throttle": ("settings-controls", "history save throttle"),
@@ -158,8 +172,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "template-insert": ("templates", "templates inserted"),
     "template-new-note": ("templates", "created a note from"),
     # --- diagram editor and canvas ----------------------------------------------------------
-    "diagram-export-svg": ("excalidraw", "exported "),
-    "diagram-export-png": ("drawio", "exported "),
+    "diagram-export-svg": ("excalidraw", "/diagram.svg"),
+    "diagram-export-png": ("drawio", "/diagram.png"),
     "diagram-save-scene": ("excalidraw-draw", "saved "),
     "diagram-add-node": ("mermaid-editor", "add node n2"),
     "diagram-add-edge": ("mermaid-controls", "add edge A -> B"),
@@ -175,25 +189,25 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # add-file marker is the placed card's own line (the button opens the picker; the scenario
     # then chooses Welcome.md there), and each zoom button logs the board's zoom line.
     "canvas-add-file": ("canvas-create", "canvas   card added "),
-    "canvas-zoom-out": ("canvas-create", "canvas   zoom "),
-    "canvas-zoom-in": ("canvas-create", "canvas   zoom "),
-    "canvas-zoom-fit": ("canvas-create", "canvas   zoom "),
+    "canvas-zoom-out": ("canvas-create", "canvas   zoom 100%"),
+    "canvas-zoom-in": ("canvas-create", "canvas   zoom 125%"),
+    "canvas-zoom-fit": ("canvas-create", "canvas   fit zoom 100%"),
     "canvas-card-close": ("canvas-file", "canvas   card text updated "),
     "canvas-link": ("canvas", "canvas   link started"),
     "canvas-delete": ("canvas", "canvas   deleted card "),
     # Canvas C3: the edge popover's controls (scenario `canvas-edges`). The swatch family is
     # `("canvas-edge-colour", index)` — index 0 is Default, 1–6 the presets; the hex Apply
     # shares the colour-set marker.
-    "canvas-edge-colour": ("canvas-edges", "canvas   edge colour set "),
-    "canvas-edge-hex-apply": ("canvas-edges", "canvas   edge colour set "),
-    "canvas-edge-from-end": ("canvas-edges", "canvas   edge end "),
-    "canvas-edge-to-end": ("canvas-edges", "canvas   edge end "),
+    "canvas-edge-colour": ("canvas-edges", "canvas   edge colour set edge-3 2"),
+    "canvas-edge-hex-apply": ("canvas-edges", "canvas   edge colour set edge-3 #12ab34"),
+    "canvas-edge-from-end": ("canvas-edges", "canvas   edge end from arrow edge-3"),
+    "canvas-edge-to-end": ("canvas-edges", "canvas   edge end to none edge-3"),
     "canvas-edge-done": ("canvas-edges", "canvas   edge label "),
     # Canvas C6 colours (D338): the node popover's controls (scenario `canvas-colours`).
     # The swatch family is `("canvas-node-colour", index)` — index 0 is Default, 1–6 the
     # presets; the hex Apply shares the colour-set marker; Done logs the popover close.
-    "canvas-node-colour": ("canvas-colours", "canvas   node colour set "),
-    "canvas-node-hex-apply": ("canvas-colours", "canvas   node colour set "),
+    "canvas-node-colour": ("canvas-colours", "canvas   node colour set a 2"),
+    "canvas-node-hex-apply": ("canvas-colours", "canvas   node colour set c #12ab34"),
     "canvas-node-done": ("canvas-colours", "canvas   node colour popover closed "),
     # --- graph ------------------------------------------------------------------------------
     "graph-less": ("graph-local-controls", "graph    less depth"),
@@ -236,8 +250,25 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "pdf-close": ("pdf-tools", "closed the PDF tab"),
     "pdf-outline-item": ("pdf-outline-click", "pdf      jumped to page"),
     "pdf-annotation-remove": ("pdf-tools", "removed highlight a1"),
-    "pdf-edit": ("pdf-edit-all", "pdf-edit delete page"),
-    "pdf-tool": ("pdf-edit-all", "pdf toolbar Page"),
+    # D358: the 14 PDF edit commands and 3 toolbar chevrons are each mapped individually.
+    "pdf-edit-DeletePage": ("pdf-edit-all", "pdf-edit delete page"),
+    "pdf-edit-AddHighlight": ("pdf-edit-all", "pdf-edit add highlight"),
+    "pdf-edit-Flatten": ("pdf-edit-all", "pdf-edit flatten annotations"),
+    "pdf-edit-FormFields": ("pdf-form", "pdf-edit form fields:"),
+    # The dropdown rows carry `pdf-tool-<cluster>-<n>` ids (window/menus.rs).
+    "pdf-tool-page-0": ("pdf-edit-all", "pdf-edit crop page"),
+    "pdf-tool-page-1": ("pdf-edit-all", "pdf-edit copy page dialog opened"),
+    "pdf-tool-markup-0": ("pdf-edit-all", "pdf-edit add free text"),
+    "pdf-tool-markup-1": ("pdf-edit-all", "pdf-edit add ink"),
+    "pdf-tool-markup-2": ("pdf-edit-all", "pdf-edit add square"),
+    "pdf-tool-markup-3": ("pdf-edit-all", "pdf-edit add underline"),
+    "pdf-tool-markup-4": ("pdf-edit-all", "pdf-edit add popup"),
+    "pdf-tool-objects-0": ("pdf-edit-all", "pdf-edit delete annotation"),
+    "pdf-tool-objects-1": ("pdf-edit-all", "pdf-edit attach dialog opened"),
+    "pdf-tool-objects-2": ("pdf-edit-all", "pdf edit delete attachment failed"),
+    "pdf-tool-Page-more": ("pdf-edit-all", "pdf toolbar Page"),
+    "pdf-tool-Markup-more": ("pdf-edit-all", "pdf toolbar Markup"),
+    "pdf-tool-Objects-more": ("pdf-edit-all", "pdf toolbar Objects"),
     "pdf-form-set": ("pdf-form", "pdf-edit set form field"),
     # --- merge-conflict bar (each choice logs the ConflictChoice it carried out) --------------
     "conflict-mine": ("conflict", "resolved with Overwrite"),
@@ -258,6 +289,17 @@ CONTROL_NOT_RUN: dict[str, str] = {
     "floating edge popover from reaching the board behind it (Canvas C3)",
     "canvas-node-popover": "not a control: its press handler only keeps a click inside the "
     "floating node-colour popover from reaching the board behind it (Canvas C6 colours, D338)",
+    "pane-drag-layer": "not a control: a transparent drag layer that exists only while a side "
+    "pane handle is held (D277); the handle itself is `files-pane-handle`/`sidebar-pane-handle`",
+    "split-drag-layer": "not a control: a transparent drag layer that exists only while the "
+    "split divider is held (D278); the divider itself is `split-divider`",
+    "pane-row": "not a control: the pane row's mouse-up only ends a drag that a handle or the "
+    "split divider started (D277/D278)",
+    "canvas-tree-drag-layer": "not a control: a transparent drag layer that exists only while "
+    "a tree file is dragged onto the canvas; the drop is exercised by `canvas-create`",
+    "graph-canvas-area": "not a control: the graph map surface; its press starts map panning and "
+    "its hover listener clears the node preview when the pointer leaves the map (no scenario "
+    "drags the empty map yet)",
 }
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in
@@ -295,7 +337,6 @@ CONTROL_CLICKS.update(
 def _family(name: str) -> str:
     """Reduce a control id to the part the inventory names: `property-row-3` -> `property-row`."""
     for family in (
-        "context-item",
         "menu-item",
         "history-entry",
         "trash-entry",
@@ -322,10 +363,6 @@ def _family(name: str) -> str:
     ):
         if name.startswith(family):
             return family
-    if name.startswith("pdf-edit-"):
-        return "pdf-edit"
-    if name.startswith("pdf-tool-") and name.endswith("-more"):
-        return "pdf-tool"
     return name
 
 
@@ -336,6 +373,8 @@ def _control_name(ident: str) -> str | None:
         return literal.group(1)
     formatted = re.search(r'format!\("([^"{]+)', ident)
     if formatted:
+        if formatted.group(1) in ("context-item-", "pdf-edit-", "pdf-tool-"):
+            return None  # expanded explicitly in control_ids from the call sites
         return _family(formatted.group(1))
     tuple_id = re.search(r'\(\s*"([^"]+)"', ident)
     if tuple_id:
@@ -362,7 +401,12 @@ def _has_mouse_handler(lines: list[str], start: int, indent: int) -> bool:
         if depth < indent:
             return False
         if depth == indent:
-            if body.startswith(".on_click(") or body.startswith(".on_mouse_down("):
+            if body.startswith((
+                ".on_click(",
+                ".on_mouse_down(",
+                ".on_mouse_up(",
+                ".on_double_click(",
+            )):
                 return True
             if body.startswith(".id("):
                 return False
@@ -418,12 +462,23 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
     # Exclusive rows are built by `kit_radio_row(("settings-...", i), ..)`, same idea.
     for match in re.finditer(r'kit_radio_row\(\s*\n?\s*\("([^"]+)"', text):
         found.add(match.group(1))
-    # The default accent and the PDF edit buttons are built by helpers whose id is a parameter
-    # (`pdf_edit_button`, `pdf_cluster_chevron`); their call sites use these literals.
-    if re.search(r'"pdf-edit-\{:[^"]*\}"', text):
-        found.add("pdf-edit")
-    if re.search(r'"pdf-tool-\{:[^"]*\}-more"', text):
-        found.add("pdf-tool")
+    # The Outline context rows are built as `format!("context-item-{i}", ...)` with 14 rows.
+    if '"context-item-{i}"' in text:
+        found.update(f"context-item-{i}" for i in range(14))
+    # The PDF edit buttons and chevrons are built from the enums at their call sites
+    # (`PdfEditOp::DeletePage`, `PdfToolCluster::Page`); list each id individually (D358).
+    for match in re.finditer(
+        r'SharedString::from\(\s*format!\(\s*"pdf-edit-\{:\?\}",\s*PdfEditOp::(\w+)\s*\)\s*\)',
+        text,
+    ):
+        found.add(f"pdf-edit-{match.group(1)}")
+    for match in re.finditer(r'"pdf-tool-(?:page|markup|objects)-\d+"', text):
+        found.add(match.group(0).strip('"'))
+    for match in re.finditer(
+        r'SharedString::from\(\s*format!\(\s*"pdf-tool-\{:\?\}-more",\s*PdfToolCluster::(\w+)\s*\)\s*\)',
+        text,
+    ):
+        found.add(f"pdf-tool-{match.group(1)}-more")
     return sorted(found)
 
 
@@ -473,10 +528,13 @@ def control_problems(root: pathlib.Path = ROOT) -> list[str]:
     return problems
 
 
-def marker_missing(root: pathlib.Path, run: pathlib.Path) -> list[str]:
+def marker_missing(root: pathlib.Path, run: pathlib.Path, not_run: set[str] | None = None) -> list[str]:
     """Check every mapping against a real run's per-scenario app logs (`--logs <run dir>`)."""
     missing: list[str] = []
+    not_run = not_run or set()
     for control, (scenario, marker) in sorted(CONTROL_CLICKS.items()):
+        if scenario in not_run:
+            continue
         logs = list(run.glob(f"x11-screenshots-{scenario}/app-log/*.log"))
         text = "".join(path.read_text(encoding="utf-8", errors="replace") for path in logs)
         if not logs:
@@ -498,7 +556,12 @@ def main(argv: list[str]) -> int:
     log_problems: list[str] = []
     if "--logs" in argv:
         run = pathlib.Path(argv[argv.index("--logs") + 1])
-        log_problems = marker_missing(root, run)
+        not_run: set[str] = set()
+        if "--not-run" in argv:
+            not_run = {name.strip() for name in argv[argv.index("--not-run") + 1].split(",") if name.strip()}
+            for name in sorted(not_run):
+                print(f"NOT_RUN_SCENARIO {name}")
+        log_problems = marker_missing(root, run, not_run)
         for problem in log_problems:
             print(problem)
     if log_problems or problems:

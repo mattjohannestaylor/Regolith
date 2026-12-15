@@ -36,6 +36,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.insert_blocks", "Blocks"),
     ("menu.insert_table", "Table"),
     ("menu.graph", "Graph"),
+    ("menu.graph_open", "Open graph"),
     ("menu.split_right", "Split right"),
     ("menu.split_down", "Split down"),
     ("menu.close_split", "Close split"),
@@ -538,6 +539,10 @@ const MESSAGES: &[(&str, &str)] = &[
     // here; the i18n scan fails when one is handed straight to a widget.
     ("attachment.title", "Attachment"),
     ("attachment.none_open", "No attachment is open"),
+    (
+        "attachment.no_viewer",
+        "This file type has no in-app viewer. Use the system's open-with action to edit it.",
+    ),
     ("attachment.open_with", "Open with default app"),
     ("attachment.reveal", "Reveal in file manager"),
     ("canvas.add_card", "Add text card"),
@@ -659,6 +664,16 @@ const MESSAGES: &[(&str, &str)] = &[
         "Select a property on the left to edit it.",
     ),
     ("settings.editor_section", "Editor"),
+    ("settings.autosave_after", "Autosave after {interval}"),
+    ("settings.duration.hour", "1 hour"),
+    ("settings.duration.day", "1 day"),
+    ("settings.duration.week", "1 week"),
+    ("settings.duration.month", "1 month"),
+    ("settings.duration.year", "1 year"),
+    (
+        "settings.trash_updated",
+        "Deleted notes now kept for {interval}",
+    ),
     ("settings.history_section", "Version history"),
     (
         "settings.history_intro",
@@ -788,6 +803,7 @@ const MESSAGES: &[(&str, &str)] = &[
         "The image could not be decoded for OCR.",
     ),
     ("ocr.done", "Read the image with OCR."),
+    ("ocr.running", "Reading the image\u{2026}"),
     ("ocr.extract", "Extract text (OCR)"),
     (
         "ocr.no_models",

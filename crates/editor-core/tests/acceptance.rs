@@ -451,6 +451,28 @@ fn req_ed_12_find_honours_case_whole_word_and_regex() {
 }
 
 #[test]
+fn req_ed_12_find_accepts_inline_flag_and_folds_unicode_without_losing_offsets() {
+    // D358: a pattern that already starts with (?i) must not get a second prefix.
+    let e = new_editor("Foo foo");
+    assert_eq!(
+        e.find(&query("(?i)foo", true, false, false)).expect("find"),
+        vec![0..3, 4..7]
+    );
+    // A character whose lowercase expands (İ) must not force ASCII folding for the rest
+    // of the document, and matches map back to the original byte offsets.
+    let e = new_editor("İstanbul and CAFÉ");
+    assert_eq!(
+        e.find(&query("café", false, false, false)).expect("find"),
+        vec![14..19]
+    );
+    assert_eq!(
+        e.find(&query("i\u{307}stanbul", false, false, false))
+            .expect("find"),
+        vec![0..9]
+    );
+}
+
+#[test]
 fn req_ed_12_replace_all_is_one_undo_step() {
     let mut e = new_editor("foo foo foo");
     e.replace_all(&query("foo", false, true, false), "bar")

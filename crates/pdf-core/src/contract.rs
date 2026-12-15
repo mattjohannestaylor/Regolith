@@ -6,8 +6,11 @@
 //! zoom arithmetic (REQ-PDF-1), text-layer geometry for selection and search, the annotation sidecar
 //! (REQ-PDF-4), link syntax (REQ-PDF-3, REQ-PDF-7) and quotes with backlinks (REQ-PDF-5, REQ-PDF-6).
 //! Editing (item 17, D160) is behind the same trait: a backend that cannot change a document answers
-//! `Unsupported`; PDFium can edit and write a copy with `save_bytes`. Pages are 1-based; geometry is
-//! in PDF points with the origin at the top left `[A]`.
+//! `Unsupported`; PDFium can edit and write a copy with `save_bytes`. Page numbering follows each
+//! method's contract: reading and rendering (`page_size`, `render`, `text_layer`, `links`, outline
+//! targets, `PageKey`) are 0-based, while editing (rotate, delete, crop, annotate, flatten, page
+//! copy, and `Annotation::page`) is 1-based. Geometry is in PDF points with the origin at the top
+//! left `[A]`.
 
 use std::ops::Range;
 
@@ -85,7 +88,7 @@ pub struct TextRun {
 pub struct OutlineItem {
     /// The title.
     pub title: String,
-    /// The page it points to.
+    /// The page it points to, 0-based.
     pub page: u32,
     /// Nesting depth, 0 at the top.
     pub depth: u8,
@@ -98,7 +101,7 @@ pub enum PageLink {
     Internal {
         /// Where the link is.
         rect: RectF,
-        /// The target page.
+        /// The target page, 0-based.
         page: u32,
     },
     /// To a web address.
@@ -177,18 +180,19 @@ pub trait PdfDocument: Send {
     fn page_count(&self) -> usize;
 
     /// A page's size in points.
+    /// The size of 0-based `page`, or `None` when it does not exist.
     fn page_size(&self, page: u32) -> Option<(f32, f32)>;
 
-    /// Render a page at `zoom` (1.0 is 72 dpi).
+    /// Render 0-based `page` at `zoom` (1.0 is 72 dpi).
     fn render(&self, page: u32, zoom: f32) -> Result<PageImage, PdfError>;
 
-    /// The text layer of a page, in reading order.
+    /// The text layer of 0-based `page`, in reading order.
     fn text_layer(&self, page: u32) -> Result<Vec<TextRun>, PdfError>;
 
-    /// The outline, flattened in document order.
+    /// The outline, flattened in document order; targets are 0-based.
     fn outline(&self) -> Vec<OutlineItem>;
 
-    /// The links of a page.
+    /// The links of 0-based `page`; internal targets are 0-based.
     fn links(&self, page: u32) -> Vec<PageLink>;
 
     /// Rotate a 1-based page by `degrees` (a multiple of 90) and keep the change in the open document. The default
@@ -346,7 +350,7 @@ pub fn fit_zoom(
 /// Identifies a rendered page in the cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PageKey {
-    /// The page, 1-based.
+    /// The page, 0-based (as `render` and `PageImage` use).
     pub page: u32,
     /// The zoom in percent (zoom 1.5 is 150), so keys compare exactly.
     pub zoom_percent: u32,

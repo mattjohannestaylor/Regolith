@@ -145,6 +145,10 @@ impl RootView {
                 collapsed: BTreeSet::new(),
             });
         }
+        // A new run starts with no stale result from the previous image: if it fails or has no
+        // models, the pane must not keep showing another image's text and path beside the error.
+        self.ocr.text.clear();
+        self.ocr.path = None;
         let settings = crate::themepref::ocr_settings();
         let (Some(det), Some(rec)) = (settings.detection.clone(), settings.recognition.clone())
         else {
@@ -163,6 +167,7 @@ impl RootView {
         // forces OCR off inside the build, so the job comes back Skipped and maps to
         // LoadFailed below, and the completion handler then forgets the cached
         // extractor so a later click retries the load instead of failing forever.
+        self.ocr.status = self.msg("ocr.running");
         let cache_max_bytes = crate::themepref::extract_cache_max_bytes();
         let key = OcrExtractorKey {
             vault_root: self.vault_root.clone(),
@@ -453,11 +458,21 @@ impl RootView {
             }
             "save" => {
                 let out = ed.path.stem().to_string() + "-edited.png";
-                let target = self.vault_root.join(&out);
+                let target = match ed.path.parent() {
+                    Some(parent) => self.vault_root.join(parent.as_str()).join(&out),
+                    None => self.vault_root.join(&out),
+                };
                 let bytes = encode_png(ed.session.current());
                 match std::fs::write(&target, bytes) {
-                    Ok(()) => self.log.event("image", &format!("saved a copy {out}")),
-                    Err(e) => self.log.event("image", &format!("save failed: {e}")),
+                    Ok(()) => {
+                        self.log.event("image", &format!("saved a copy {out}"));
+                        self.status = format!("Saved {out}");
+                    }
+                    Err(e) => {
+                        let reason = format!("{e}");
+                        self.log.event("image", &format!("save failed: {reason}"));
+                        self.status = format!("Could not save {out}: {reason}");
+                    }
                 }
                 cx.notify();
                 return;
@@ -466,19 +481,30 @@ impl RootView {
                 // D148: photographs are written as JPEG XL, never as ordinary JPEG. Quality 90 is
                 // libjxl's visually-lossless setting; a lossless copy is available in `media`.
                 let out = ed.path.stem().to_string() + "-edited.jxl";
-                let target = self.vault_root.join(&out);
+                let target = match ed.path.parent() {
+                    Some(parent) => self.vault_root.join(parent.as_str()).join(&out),
+                    None => self.vault_root.join(&out),
+                };
                 match encode_jpegxl(ed.session.current(), 90) {
                     Ok(bytes) => match std::fs::write(&target, bytes) {
-                        Ok(()) => self
-                            .log
-                            .event("image", &format!("saved a JPEG XL copy {out}")),
-                        Err(e) => self
-                            .log
-                            .event("image", &format!("JPEG XL save failed: {e}")),
+                        Ok(()) => {
+                            self.log
+                                .event("image", &format!("saved a JPEG XL copy {out}"));
+                            self.status = format!("Saved {out}");
+                        }
+                        Err(e) => {
+                            let reason = format!("{e}");
+                            self.log
+                                .event("image", &format!("JPEG XL save failed: {reason}"));
+                            self.status = format!("Could not save {out}: {reason}");
+                        }
                     },
-                    Err(e) => self
-                        .log
-                        .event("image", &format!("JPEG XL encode failed: {e:?}")),
+                    Err(e) => {
+                        let reason = format!("{e:?}");
+                        self.log
+                            .event("image", &format!("JPEG XL encode failed: {reason}"));
+                        self.status = format!("Could not save {out}: {reason}");
+                    }
                 }
                 cx.notify();
                 return;
@@ -492,11 +518,21 @@ impl RootView {
                     .event("image", &format!("replacing {}", path.as_str()));
                 let bytes = encode_png(ed.session.current());
                 match self.with_session(|s| s.replace_image(&path, &bytes)) {
-                    Some(Ok(())) => self
-                        .log
-                        .event("image", &format!("replaced {}", path.as_str())),
-                    Some(Err(e)) => self.log.event("image", &format!("replace refused: {e:?}")),
-                    None => self.log.event("image", "replace refused: no session"),
+                    Some(Ok(())) => {
+                        self.log
+                            .event("image", &format!("replaced {}", path.as_str()));
+                        self.status = format!("Replaced {}", path.as_str());
+                    }
+                    Some(Err(e)) => {
+                        let reason = format!("{e:?}");
+                        self.log
+                            .event("image", &format!("replace refused: {reason}"));
+                        self.status = format!("Could not replace {}: {reason}", path.as_str());
+                    }
+                    None => {
+                        self.log.event("image", "replace refused: no session");
+                        self.status = "Could not replace the image: no vault is open".to_string();
+                    }
                 }
                 cx.notify();
                 return;
