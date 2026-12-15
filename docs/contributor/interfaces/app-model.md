@@ -26,7 +26,7 @@ menus (REQ-CMD-2) are `app-ui`. Platforms: Linux now, Windows 11 later (D48); `M
   only: one `dark` theme of kind `HighContrast` ships, text/muted/link/error must clear 7:1 and
   accent/border/focus 3:1, and the theme carries the terminal palette tokens `cursor` and
   `ansi-0..15` (REQ-VIS-5). A token file may replace the built-in theme; a `light` file is refused
-  with a reason. There is no mode switch and no system appearance request.
+  with a reason, and unknown top-level keys, keys under a wrong table or unknown tables are a parse error rather than silently ignored. There is no mode switch and no system appearance request.
 - **Catalogs**: `{name}` placeholders, `{{` and `}}` literal braces, a pseudo-locale (`en-XA`) with every
   letter accented, and right-to-left detection by primary language.
 

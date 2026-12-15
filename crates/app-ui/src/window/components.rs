@@ -181,12 +181,35 @@ pub(super) fn click_region(
     id: impl Into<ElementId>,
     on_click: OnClick,
     cx: &mut Context<RootView>,
+    focus_style: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .tab_index(0)
+        // Keep the previous focus on a pointer click: only keyboard Tab moves the ring, so a
+        // toolbar button does not steal the editor's focus or its context-scoped keys (D139).
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .focus_visible(focus_style)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             on_click(this, window, cx);
         }))
+}
+
+/// The visible keyboard focus ring (D358): a 2 px cream ring inside the control's bounds plus
+/// the focus colour on its border, so a tabbed control is distinguishable on every surface
+/// without changing layout. Applied through GPUI's `focus_visible`, which only paints while the
+/// last input was the keyboard (a mouse click does not leave a ring behind).
+pub(super) fn focus_ring_style(
+    focus: u32,
+    unit: f32,
+) -> impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement {
+    move |style| {
+        style.border_color(rgb(focus)).shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(0.), rgb(focus).into())
+                .spread_radius(px(2. * unit))
+                .inset(),
+        ])
+    }
 }
 
 /// Wrap a closure as a component click handler.
@@ -197,6 +220,10 @@ pub(super) fn act(
 }
 
 impl RootView {
+    fn focus_ring(&self) -> impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement {
+        focus_ring_style(self.palette.focus, self.metrics.ui_scale)
+    }
+
     /// A button (D255, plan §4.1). Every variant has a 1 px border; the height comes from the
     /// size; a disabled button is drawn at 40% and its click only logs `click ignored disabled`.
     #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
@@ -219,6 +246,9 @@ impl RootView {
         let square = matches!(content, Content::Icon(_));
         let mut el = div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .role(Role::Button)
             .aria_label(content.accessible())
             .h(px(h))
@@ -243,7 +273,7 @@ impl RootView {
             el = el.bg(rgb(fill));
         }
         if state.disabled {
-            el = el.opacity(0.4);
+            el = el.opacity(0.4).tab_stop(false);
         } else {
             let (hover, hover_border, pressed) =
                 (colours.hover, colours.hover_border, colours.pressed);
@@ -327,6 +357,9 @@ impl RootView {
         let id: ElementId = id.into();
         div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .h(px(if two_lines {
                 40. * self.metrics.ui_scale
             } else {
@@ -429,6 +462,9 @@ impl RootView {
         };
         let mut row = div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .role(if radio {
                 Role::RadioButton
             } else {
@@ -543,6 +579,10 @@ impl RootView {
         let name = id.to_string();
         div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
+            .when(disabled, |row| row.tab_stop(false))
             .role(Role::MenuItem)
             .aria_label(label.clone())
             .h(px(26. * self.metrics.ui_scale))
@@ -613,6 +653,9 @@ impl RootView {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 on_click(this, window, cx);
             }))
@@ -637,6 +680,9 @@ impl RootView {
         };
         div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .role(Role::Button)
             .aria_label(label)
             .aria_expanded(expanded)
@@ -839,6 +885,9 @@ impl RootView {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .tab_index(0)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .focus_visible(self.focus_ring())
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 on_click(this, ev, window, cx);
             }))

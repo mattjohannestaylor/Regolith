@@ -858,6 +858,14 @@ impl Render for RootView {
                     }
                 }
             }))
+            .on_action(cx.listener(|_this, _: &FocusNext, window, cx| {
+                window.focus_next(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_this, _: &FocusPrev, window, cx| {
+                window.focus_prev(cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &SaveNote, _window, cx| {
                 this.log.event("action", "SaveNote");
                 // An open card editor commits first (§2.6): its text is not in the board document

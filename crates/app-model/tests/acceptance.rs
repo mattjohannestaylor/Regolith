@@ -751,6 +751,24 @@ fn req_set_2_a_theme_is_read_from_its_token_file() {
 }
 
 #[test]
+fn req_set_2_unknown_theme_keys_and_tables_are_refused() {
+    let with = |keys: &str| PAPER.replace("\n[colors]\n", &format!("\n{keys}\n[colors]\n"));
+    for (label, bad) in [
+        ("unknown top-level key", format!("{PAPER}surprise = true\n")),
+        ("unknown key before colors", with("surprise = true")),
+        (
+            "unknown table",
+            format!("{PAPER}\n[extra]\nvalue = \"x\"\n"),
+        ),
+    ] {
+        assert!(
+            matches!(theme_from_toml(&bad), Err(ThemeError::Parse(_))),
+            "{label}"
+        );
+    }
+}
+
+#[test]
 fn req_set_2_radius_and_motion_are_tokens_and_a_bad_scale_is_refused() {
     // D233: radius and motion live in the same token file as colour, type and spacing, above the
     // `[colors]` table like the scales.

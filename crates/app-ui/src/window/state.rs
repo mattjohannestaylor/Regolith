@@ -31,13 +31,11 @@ pub(super) fn example_excalidraw_scene(p: Palette) -> String {
     let mut scene = Scene::new();
     // The editor paints scene coordinates in window space; keep the starter inside the centre pane.
     scene.add(new_rectangle(330.0, 270.0, 300.0, 170.0, &options));
-    scene.add(new_text(
-        380.0,
-        330.0,
-        "Excalidraw",
-        28.0,
-        &ElementOptions::default(),
-    ));
+    let text_options = ElementOptions {
+        stroke_color: format!("#{:06x}", p.text),
+        ..ElementOptions::default()
+    };
+    scene.add(new_text(380.0, 330.0, "Excalidraw", 28.0, &text_options));
     gpui_excalidraw::export::scene_to_json(&scene, &AppState::default())
         .unwrap_or_else(|_| r##"{"type":"excalidraw","version":2,"elements":[]}"##.to_string())
 }
@@ -82,6 +80,9 @@ pub struct LaunchOptions {
     /// A fixed appearance for a capture: ignore the user's saved theme file so a screenshot is the
     /// same on every machine. `None` for the real window.
     pub theme_override: Option<ThemeMode>,
+    /// A fixed UI scale for a capture (D358 1.25 pass): `None` uses the saved scale (or 100% when
+    /// `theme_override` fixes the appearance).
+    pub ui_scale: Option<f32>,
 }
 
 /// The vault picker (D251): shown while the window has no vault, or over a vault after Switch vault.

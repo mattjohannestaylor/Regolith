@@ -160,7 +160,9 @@ actions!(
         CanvasDelete,
         CanvasZoomIn,
         CanvasZoomOut,
-        CanvasZoomFit
+        CanvasZoomFit,
+        FocusNext,
+        FocusPrev
     ]
 );
 
@@ -2688,12 +2690,15 @@ impl RootView {
             .unwrap_or("")
             .to_string();
         // SET-5: a fixed-appearance capture always draws at 100 %, so a developer's settings.toml
-        // cannot move a reference image.
-        let scale = if options.theme_override.is_some() {
+        // cannot move a reference image. An explicit capture UI scale overrides it (D358).
+        let mut scale = if options.theme_override.is_some() {
             crate::themepref::ScaleSettings::default()
         } else {
             crate::themepref::scales()
         };
+        if let Some(ui) = options.ui_scale {
+            scale.ui = ui.clamp(crate::themepref::MIN_SCALE, crate::themepref::MAX_SCALE);
+        }
         // 2026-12-10: the two save toggles, read beside the delay they govern. A fixed-appearance
         // capture ignores the saved state for the same reason as the scale above.
         let save_mode = if options.theme_override.is_some() {
@@ -3453,7 +3458,7 @@ impl RootView {
             // block SVG (sanitized first: a vault file is untrusted).
             let mut svg_error = None;
             let bytes = if format == ImageFormat::Svg {
-                let ink = format!("#{:06x}", p.text & 0x00ff_ffff);
+                let ink = format!("#{:06x}", p.text);
                 let source = String::from_utf8_lossy(&bytes).to_string();
                 match regolith_markdown_blocks::sanitize::sanitize_svg(&source) {
                     Ok(clean) => with_default_fill(&with_ink(&clean.svg, &ink), &ink).into_bytes(),
@@ -8734,6 +8739,15 @@ fn handle_loose_launch(
 /// window exists are recorded in it instead of only on stderr; the panic hook is installed
 /// by the caller at the same early point. Failures inside the GPUI closure are reported back
 /// through `startup_failed`, since the closure itself cannot return a value.
+/// Bind Tab / Shift-Tab to the root's focus-order actions (D358). Kept separate so the headless
+/// capture rig can install the same bindings as the real window.
+fn bind_focus_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrev, None),
+    ]);
+}
+
 pub fn run_window(
     options: LaunchOptions,
     instance: Option<Box<dyn PrimaryInstance>>,
@@ -8913,6 +8927,10 @@ pub fn run_window(
                 KeyBinding::new("ctrl-0", CanvasZoomFit, None),
                 KeyBinding::new("cmd-0", CanvasZoomFit, None),
             ]);
+            // Keyboard focus order (D358): Tab and Shift-Tab walk the custom controls' tab stops.
+            // Registered before the editor's keys so its own context-scoped Tab (indent) still wins
+            // while a text editor has focus; elsewhere the root's action moves the ring.
+            bind_focus_keys(cx);
             // Register the editor's keys last (D139): GPUI gives contextless bindings the depth of the whole context
             // stack, so a later global `ctrl-c` would otherwise beat the editor's context-scoped Copy in a note.
             // The PDF binding still wins when the editor is not focused.
@@ -9093,7 +9111,8 @@ mod thumbnail;
 mod view;
 #[cfg(feature = "screenshots")]
 pub use capture::{
-    PageShot, capture_surfaces_at, capture_vault_pages, capture_vault_pages_at,
+    FocusAudit, PageShot, capture_focus_audit, capture_surfaces_at, capture_surfaces_at_scale,
+    capture_vault_pages, capture_vault_pages_at, capture_vault_pages_at_scale,
     capture_vault_pages_with,
 };
 

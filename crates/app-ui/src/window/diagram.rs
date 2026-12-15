@@ -641,6 +641,9 @@ impl RootView {
                 self.log
                     .event("diagram", &format!("could not read the scene: {error}"));
             }
+            // D358: Regolith is dark only; the standalone editor follows the app theme instead
+            // of its upstream light default.
+            scene.set_theme(gpui_excalidraw::core::Theme::Dark);
             Some(cx.new(|_| scene))
         } else {
             None

@@ -43,9 +43,9 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 
 | Surface | Verdict | Closes | Evidence |
 |---|---|---|---|
-| Top row (logo, menus, note path, Save, vault name) | RE-CHECK PENDING (D358) | HDR-1, VAULT-4 | Old capture `sidebar/tab-properties.png` predates D357/D358: the bar now has nine menus with Find inserted, the path is the flexible middle with the file name kept, and the row clips rather than overlapping a narrow window. Fresh gate captures are required before a PASS verdict. |
-| Formatting toolbar | RE-CHECK PENDING (D358) | TB-1…TB-5 | Old evidence `toolbar-overflow/overflow-open.png`, reference `toolbar-table.png`; the bar is unchanged in layout but is now hidden in Reading mode (D358), so fresh captures must cover the new rule and the shifted top row. |
-| Menus and dropdowns | RE-CHECK PENDING (D358) | MENU-1 | Old evidence `graph-controls/graph-menu.png` predates the Find menu, the dynamic Graph menu, the checked toggle slot and hover-close behaviour (D357); the dropdown now has a minimum width and clips its content. Fresh gate captures are required. |
+| Top row (logo, menus, note path, Save, vault name) | PASS (D358 re-check) | HDR-1, VAULT-4 | Fresh gate capture `Logs/20261215-214659/x11-screenshots-graph-controls/graph-menu.png`: nine menus with Find between Edit and Insert, the path flexes in the middle with `Rich blocks.md` kept, and Save, Instant save, the autosave bracket and the vault name fit without overlap at 1280x720. |
+| Formatting toolbar | PASS (D358 re-check) | TB-1…TB-5 | Fresh captures `Logs/20261215-214659/x11-screenshots-formatting/format-h1.png` and `x11-screenshots-toolbar-overflow/overflow-open.png`: the grouped 55-button row and its `»` overflow menu draw from the shifted top row; Reading mode hides the bar through `formatting_bar_visible` (`crates/app-ui/src/shortcuts.rs:25`), shown by the fresh `x11-screenshots-reading-mode/reading-shown.png` capture and covered by the `reading-mode` XTEST. |
+| Menus and dropdowns | PASS (D358 re-check) | MENU-1 | Fresh captures `Logs/20261215-214659/x11-screenshots-graph-controls/graph-menu.png` and `x11-screenshots-menu-rows/`: the dynamic Graph menu has its own title, 26 px rows, disabled rows, minimum width and clipped content, with the checked toggle slot in the toggle menus; hover-close is covered by `menus_close_after_the_pointer_leaves_them`. |
 | Search / switcher / palette / slash overlays | PASS | OVL-1 | reference `search-overlay.png`, `overlay-click/switch-shown.png`: 640 px panel over a dimmed window, Esc keycap, query match in the link colour (D358, was accent) |
 | Note: properties card, links, callouts | PASS | ED-1, ED-2, ED-3, ED-4, ED-7 | `properties-card/card-closed.png`, `card-open.png`, `broken-tooltip.png`, `callouts/settle-collapsed.png`: card closed with summary, alias-only link, muted dashed unresolved link, tinted callout with icon and right chevron, autolink without brackets |
 | Note: chart and HTML card | PASS | ED-5 | `save-button/00-before.png`: CommitMono titles, axes and card text; "A safe HTML block with a link." keeps its spaces |
@@ -58,7 +58,7 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 | Bases | PASS | SURF-4 | `bases/sorted.png`: table with Note and one column per key, empty cells, sort arrow |
 | Templates | PASS | SURF-1 | `templates/selected.png`: Daily and Meeting rows, both actions in the title row, disabled until a row is chosen |
 | Trash | PASS | — | `trash/settle.png`: "deleted 7 Dec 2026, 14:55", per-row Restore and Delete forever, Empty trash in the title row |
-| Graph | PASS | SURF-5 | `graph-controls/map-view.png`: VIEW/FILTER/LOCAL groups as toggles, every edge on its nodes, no label over another label or a node |
+| Graph | PASS (D358 follow-up) | SURF-5 | `graph-controls/map-view.png`: VIEW/FILTER/LOCAL groups as toggles, every edge on its nodes, no label over another label or a node. D358 follow-up draws each label on a rounded surface-coloured backing with 4 px reserved padding (`crates/app-ui/src/window/graph.rs`), visible in `Logs/20261215-214659/screenshots/surfaces-125-1280x720/surface-graph.dark.png`; the label-overlap placement still omits crowded labels |
 | PDF | PASS | SURF-6 | `pdf-tools/fit-width.png`, `fit-page.png` of `Logs/20261208-214014/` (D265): PAGE is Previous page · `1 / 2` box · Next page, ZOOM is Zoom out · % · Zoom in · Fit width · Fit page, and the file opens fitted to the pane's width with 16 px margins (`362%` at 1280x720 with both sidebars); the page box takes a typed number and Enter jumps |
 | Image editor | PASS | SURF-7 | `image-editor/double.png` of `Logs/20261208-214014/` (D265): the tool rows match; `swatch.png 98x98 400%`, the fitted zoom capped at 400 % with the same percentage in the status bar (`98 × 98 · 400%`), and a drag lands where the pointer is |
 | Mermaid editor | PASS | SURF-8 | `mermaid-editor/mermaid-source-box.png`: arrowheads at the target ends, the board fills the pane, the sidebar stays |
@@ -72,16 +72,20 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 The live XTEST suite still drives the real window at 1280x720; its coordinates are measured there.
 For the wider pass the headless harness opens each surface through the window's own methods, so no
 coordinate is invented. `every_surface_is_drawn_at_both_reference_sizes`
-(`crates/app-ui/tests/screenshots.rs`) runs the same fourteen surfaces at 1280x720 and 1920x1080 and
+(`crates/app-ui/tests/screenshots.rs`) runs all fifteen surfaces at 1280x720 and 1920x1080 and
 three width-sensitive pages at 1920. Evidence: `Logs/20261204-204640/screenshots/`, contact sheets
 `surfaces-1280x720-contact-sheet.png` and `surfaces-1920x1080-contact-sheet.png` (a `montage` of the
-`surface-*.dark.png` files).
+`surface-*.dark.png` files). The D358 follow-up adds `surfaces_and_pages_render_at_ui_scale_125`
+(`Logs/20261215-214659/screenshots/surfaces-125-1280x720/` and `surfaces-125-1920x1080/`, plus
+`pages-1920x1080-125/`): at 125 % the formatting row overflows through the `»` menu, the Settings
+card scrolls inside its 620 px cap, the graph labels keep their backing and the 1920 pages draw
+without clipping.
 
 | Surface | Verdict | Evidence |
 |---|---|---|
 | Editor, prose and headings | PASS | `surface-editor.dark.png`; the text measure stays readable and the outline keeps its 245 px column |
 | Settings | PASS after the width fix | `surface-settings.dark.png`; the page is capped at 1020 px and centred, so Help lines are about 110 characters instead of 150; the 1280 layout and every measured Settings click are unchanged |
-| Graph (map) | PASS for chrome; the label collisions are the owner's D155 call | `surface-graph.dark.png`; the 960x640 map stays centred as designed, the toolbar fits, and the empty right band is the fixed map surface. D358's label placement omits a label when it would overlap another label or circle instead of drawing over them; dense-label legibility and a surface backing remain open for the owner's D155 pass |
+| Graph (map) | PASS for chrome and label backing; the final label taste call is the owner's D155 sign-off | `surface-graph.dark.png`; the 960x640 map stays centred as designed, the toolbar fits, and the empty right band is the fixed map surface. D358's label placement omits a label when it would overlap another label or circle; the follow-up paints a rounded surface-coloured backing under each label with reserved padding (`surface-graph.dark.png` of `surfaces-125-1280x720/`) |
 | History / Trash / Templates | PASS, empty states | `surface-history.dark.png`, `surface-trash.dark.png`, `surface-templates.dark.png`; each names its state; the vault has no git history, no trash and only the two template files. D268's grouped list and timeline are checked in a real window instead: `x11-screenshots-history/saves-listed.png` shows the day header above the saves, and `timeline-drawn.png` the day bands, ticks and the selected version |
 | Properties / Backlinks / Canvas | PASS | `surface-properties.dark.png`, `surface-backlinks.dark.png`, `surface-canvas.dark.png`; rows and the empty canvas keep their left alignment and do not stretch |
 | Attachment | PASS | `surface-attachment.dark.png`; the SVG is centred on the page and visible on the dark ground |
@@ -104,8 +108,8 @@ What the pass found and changed:
 4. **No new owner judgement calls.** The graph label collisions, the 55-icon formatting row, the
    repeated note name and the embedded Excalidraw palette remain as recorded above.
 
-Still not covered: fractional scaling, Windows, and the owner's real Fedora desktop. They remain part
-of D155.
+The 125 % pass is a headless scale pass; fractional scaling on the owner's real Fedora desktop,
+Windows, and the Orca screen-reader walkthrough remain part of D155.
 
 ## Defects found on 2026-12-03 and their resolution
 
@@ -218,16 +222,17 @@ text stayed on non-editor surfaces, and a refused history still offered its rest
 ## What is still open for D155
 
 - Owner review of the whole app and sign-off (the only review gate).
-- Fresh capture verdicts after the D357/D358 top-row, menu and Formatting-toolbar changes (marked
-  RE-CHECK PENDING above).
-- Graph label legibility at real sizes, including whether labels need a surface backing in dense
-  views; the embedded Excalidraw card now paints a white backing rect (D358), so strokes chosen for
-  a light canvas stay legible, while the upstream editor chrome keeps its light palette.
-- The two judgement calls above (duplicated note name, formatting-bar density) and pointer-first
-  components: focus rings are not yet systematically verified on every control through keyboard tabbing.
-- A capture pass at 1920x1080 and on the owner's Fedora desktop, including fractional scaling.
+- The two judgement calls above: the duplicated note name in the header and active tab, and the
+  55-icon formatting bar density.
+- Desktop-only checks: the Orca screen-reader walkthrough, fractional scaling on the owner's Fedora
+  desktop, and Windows.
 
-Fixed in D358 and no longer open: the formatting bar is hidden in Reading mode, the embedded
-Excalidraw card has a white backing for light-canvas strokes, selected rows use the darker
-`#3d080f` selection with 7:1 text, and menu/overlay/context-menu geometry clips and scales instead
-of overflowing.
+Fixed in D358 and its follow-up and no longer open: the formatting bar hides in Reading mode; the
+top row, formatting-toolbar and menu captures have fresh PASS verdicts; graph labels carry a
+surface-coloured backing (`crates/app-ui/src/window/graph.rs`); the embedded Excalidraw card has a
+white backing with an acceptance regression test (`req_dgm_6_excalidraw_svg_has_a_white_backing`)
+and the standalone editor follows the dark theme (`scene.set_theme(Theme::Dark)`); custom controls
+take keyboard tab stops with a cream focus ring, verified by
+`every_surface_tabs_through_its_controls_with_a_visible_focus_ring`; the 1920x1080 and 125 % scale
+pass is automated; selected rows use the darker `#3d080f` selection with 7:1 text; and
+menu/overlay/context-menu geometry clips and scales instead of overflowing.

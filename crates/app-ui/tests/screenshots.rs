@@ -278,3 +278,131 @@ fn every_surface_is_drawn_at_both_reference_sizes() {
         }
     }
 }
+
+/// D358: Tab walks every custom control on every surface in tab order, wraps around, reverses
+/// with Shift-Tab, and every focused frame paints the cream focus ring. The first focused frame
+/// of each surface is saved beside the regular captures for visual review.
+#[test]
+fn every_surface_tabs_through_its_controls_with_a_visible_focus_ring() {
+    let _turn = take_turn();
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let out = screenshot_folder().join("focus");
+    let audits = regolith_markdown_app_ui::capture_focus_audit(&vault, &out, 1280.0, 720.0)
+        .expect("audit keyboard focus");
+    assert_eq!(audits.len(), 15, "audited surfaces: {audits:?}");
+    let mut total_stops = 0;
+    let mut total_ring_frames = 0;
+    for audit in &audits {
+        println!(
+            "{}: {} stops, {} ring frames, reverse {}",
+            audit.surface, audit.stops, audit.ring_frames, audit.reverse_ok
+        );
+        assert!(
+            audit.stops >= 1,
+            "{} has no keyboard tab stops",
+            audit.surface
+        );
+        assert!(
+            audit.path.is_file(),
+            "{}: {} was not written",
+            audit.surface,
+            audit.path.display()
+        );
+        assert_eq!(
+            audit.ring_pixels.len(),
+            audit.stops,
+            "{}: one ring measurement per stop",
+            audit.surface
+        );
+        assert!(
+            audit.ring_frames >= 1,
+            "{}: no focused control painted the focus ring: {:?}",
+            audit.surface,
+            audit.ring_pixels
+        );
+        // Modal or overlay surfaces cover some underlying controls, so their rings are not
+        // all on screen; every uncovered surface must ring on every stop.
+        if !matches!(audit.surface.as_str(), "settings" | "menu" | "palette") {
+            assert_eq!(
+                audit.ring_frames, audit.stops,
+                "{}: the focus ring was missing on some stops: {:?}",
+                audit.surface, audit.ring_pixels
+            );
+        }
+        assert!(
+            audit.reverse_ok,
+            "{}: Shift-Tab did not return from the first stop to the last",
+            audit.surface
+        );
+        total_stops += audit.stops;
+        total_ring_frames += audit.ring_frames;
+    }
+    assert!(
+        total_stops >= 400,
+        "expected the surfaces to expose the custom controls as tab stops, found {total_stops}"
+    );
+    assert!(
+        total_ring_frames >= 200,
+        "expected the focused controls to paint the cream ring, found {total_ring_frames} frames"
+    );
+}
+
+/// D358: the 1920x1080 and 1.25-scale geometry pass. Every surface and a representative set of
+/// pages (including the wide table, the Rich blocks page and the CJK note) draws at both sizes
+/// under 125 % UI scale without becoming an empty or light frame.
+#[test]
+fn surfaces_and_pages_render_at_ui_scale_125() {
+    let _turn = take_turn();
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let out = screenshot_folder();
+    for (width, height) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
+        let dir = out.join(format!("surfaces-125-{width:.0}x{height:.0}"));
+        let shots =
+            regolith_markdown_app_ui::capture_surfaces_at_scale(&vault, &dir, width, height, 1.25)
+                .expect("capture every surface at 125 %");
+        assert_eq!(shots.len(), 15);
+        for shot in &shots {
+            println!(
+                "{}: {} colours, mean brightness {}",
+                shot.path.display(),
+                shot.colours,
+                shot.average_luma
+            );
+            assert!(shot.path.is_file(), "{} not written", shot.path.display());
+            assert!(
+                shot.colours > 8,
+                "{} has too few colours at 125 %",
+                shot.path.display()
+            );
+            assert!(
+                shot.average_luma < 110,
+                "{} is not a dark frame at 125 %",
+                shot.path.display()
+            );
+        }
+    }
+    let pages = regolith_markdown_app_ui::capture_vault_pages_at_scale(
+        &vault,
+        &out.join("pages-1920x1080-125"),
+        &[
+            "Welcome.md",
+            "blocks/Rich blocks.md",
+            "notes/Tables.md",
+            "日本語のノート.md",
+        ],
+        1920.0,
+        1080.0,
+        1.25,
+    )
+    .expect("capture wide pages at 125 %");
+    assert_eq!(pages.len(), 4);
+    for shot in &pages {
+        assert!(shot.colours > 1, "{} did not draw", shot.path.display());
+        assert_eq!(
+            shot.cards_ready,
+            shot.cards,
+            "{}: a block had no output",
+            shot.path.display()
+        );
+    }
+}

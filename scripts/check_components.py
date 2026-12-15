@@ -27,7 +27,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("on_click(", re.compile(r"\bon_click\(")),
     ("Role::Button", re.compile(r"Role::Button\b")),
     ("text_size(px(", re.compile(r"text_size\(px\(")),
-    ("hex literal", re.compile(r"0x[0-9a-fA-F]{6}\b")),
+    ("hex literal", re.compile(r"0x(?:[0-9a-fA-F]_*){6,}")),
     ("kit_action_button(", re.compile(r"\bkit_action_button\(")),
     ("kit_header_button(", re.compile(r"\bkit_header_button\(")),
 ]
@@ -36,9 +36,6 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ALLOWED: dict[str, dict[str, str]] = {
     "capture.rs": {
         "hex literal": "the headless capture rig's fixed test colours, not window chrome",
-    },
-    "diagram.rs": {
-        "hex literal": "the example Excalidraw/draw.io scene's own element colours (document data)",
     },
 }
 

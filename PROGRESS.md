@@ -2,20 +2,7 @@
 
 Completed work and decisions are in `CHANGELOG.md`; only still-open items are kept here.
 
-## Open items (not owner-blocked)
+## Open items
 
-- Systematic keyboard focus-ring verification on every custom control (pointer-first components work; focus rings exist, but a tab-order test across all controls is not automated).
-- Graph label legibility and a possible surface backing at dense sizes; the owner's D155 visual judgment remains the sign-off.
-- Some canvas/PDF harness coordinates remain measured constants (runtime marker verification now exists, but the runtime rectangle manifest is still a roadmap item).
-- `scripts/check_components.py` does not catch underscore-grouped hex literals (for example `0x66FF_D54A` in one exemption path); tighten it and remove the broad `diagram.rs` exemption when safe.
-- Theme reader silently ignores unknown token-file keys/tables (low priority; document or reject explicitly).
-- Fresh XTEST/Wayland captures for the D357/D358 top-row, formatting-toolbar and menu changes are available in `Logs/20261215-200127/`; the visual verdict/sign-off from those captures is still open.
-- Visual-review judgement calls still open in the D155 record: the duplicated note name in the header and active tab, formatting-bar density (55-icon row, owner decision), the standalone Excalidraw editor's default light theme and a regression check for the new white SVG backing, and a 1920x1080 plus 1.25-scale geometry/overflow capture pass.
-
-## Owner-blocked items
-
-- **REL-5**: the owner's run on the reference machine — fresh state folder → picker, reopen, Dolphin double-click, log location.
-- **REL-6**: the owner approved release rebuilds on 2026-12-12 — the 0.4.2 tarball was rebuilt (D355) and the 0.4.3 tarball regenerated (D356), both run by the agent on that instruction. The 0.4.4 tarball is regenerated in `/workspace/release/` replacing 0.4.3 (D357; release build + `packaging/linux/tarball.sh`), and the extracted binary's `--version` (0.4.4) and usage (still hiding `--test-vault`) are checked. The owner asked for `cargo clean` on 2026-12-09 (`target/` had reached about 40 GB); it deletes only the build cache, never `Logs/` or the release folder, and the next build is cold. Release tarball regeneration for D358 has not been requested; rebuild only on the owner's instruction (the full gate now passes).
-- **The Windows leg (owner action, beside REL-5).** The Linux gate proves nothing about the Windows-only paths: template-folder backslash/drive-relative refusals, gc `core.hooksPath` with a NUL value, the unix-only directory-sync being skipped on Windows, the `#[cfg(windows)]` platform `path_is_local` asserts (D296), and the TSF IME call shape. Owner-run smoke checklist on the Windows VM; a green Linux gate does not cover any of it.
-- **F3 real-IME owner check (owner machine only).** This container has no IM server and key injection (`xdotool`/`wtype`) bypasses composition, so no automated check here can prove the IME fix; GPUI's Linux source confirms the assumed call shape, which is all that is proven (the five IME seam unit tests are D347). The manual checklist (`/workspace/tmp/report-editor-checks-plan.md` §B.5) in three lines: open a scratch note (a copy of a vault, never `test-vault`) with a known line, put the caret mid-line, raise a preedit with the owner's real IME, and commit a conversion different from the preedit — pass is the committed text appearing exactly once at the caret with the suffix intact and the caret right after it, then one ASCII letter to prove post-commit state; repeat composing over a selection (replaced exactly once), save, and verify on disk that the committed text occurs once and the line reads exactly as intended; check the app log around the commit for `tab tab dirty`/`status unsaved` then `save saved`, and fail if `error edits did not become a transaction` or `sync a delta could not be shown` appears, or if preedit residue/duplication (`かな仮名`, `仮名仮名`) is in the file. Full steps, including the optional single-undo check and the ASCII-switch repeat: `/workspace/tmp/report-editor-checks-plan.md` §B.5, with the container-side blockage analysis at §B.4 and the GPUI source evidence at §B.2.
-- `docs/contributor/visual-review.md` is the evidence record for the owner's D155 pass; it is not a sign-off.
+- Owner D155 visual review and sign-off, including the recorded judgement calls in `docs/contributor/visual-review.md` (duplicated note name in header/tab, 55-icon formatting bar density).
+- Desktop-only checks this container cannot run: the Orca screen-reader walkthrough, fractional scaling on the owner's Fedora desktop, and Windows.

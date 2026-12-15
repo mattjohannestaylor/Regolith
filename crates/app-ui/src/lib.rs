@@ -102,10 +102,11 @@ pub use themepref::{
 };
 pub use thumbnail::*;
 
-#[cfg(feature = "window")]
-pub use window::{LaunchOptions, run_window};
 #[cfg(feature = "screenshots")]
 pub use window::{
-    PageShot, capture_surfaces_at, capture_vault_pages, capture_vault_pages_at,
+    FocusAudit, PageShot, capture_focus_audit, capture_surfaces_at, capture_surfaces_at_scale,
+    capture_vault_pages, capture_vault_pages_at, capture_vault_pages_at_scale,
     capture_vault_pages_with,
 };
+#[cfg(feature = "window")]
+pub use window::{LaunchOptions, run_window};

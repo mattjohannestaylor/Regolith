@@ -285,6 +285,7 @@ fn main() -> ExitCode {
                 dark,
                 force_dark: dark,
                 theme_override: None,
+                ui_scale: None,
             },
             instance,
             Arc::clone(&log),

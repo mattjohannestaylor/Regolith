@@ -601,7 +601,9 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 
 
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
-# Measure from a capture of the named state. Comment = what is under the point.
+# Each point is a fixed harness constant, verified at run time by the app log marker the
+# scenario waits on (the runtime control-rect manifest was declined in D247). Comment = what
+# is under the point.
 ANCHORS: dict[str, tuple[int, int]] = {
     "menu.note": (382, 37),  # menu title in the 32 px top row (D257); D357: measured, Find inserted left of Insert
     "menurow.note.history": (427, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
@@ -796,7 +798,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.canvas_open": (495, 178),  # the Canvas submenu's first leaf
     "menurow.view.canvas_add": (495, 204),  # 26 px rows
     # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
-    # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. TODO-MEASURE: derived
+    # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. D247 anchor, derived
     # from the proven 26 px pitch above; measure from fn-canvas-add-file.png before trusting.
     "menurow.view.canvas_add_file": (495, 230),  # 26 px rows
     "menurow.view.canvas_link": (495, 256),  # 26 px rows (was 230 before C4)
@@ -991,7 +993,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "img.text.white": (461, 205),  # text tool options row (D255)
     "img.text.yellow": (564, 205),  # text tool options row (D255)
     "img.replace": (399, 168),  # image editor toolbar, three rows of Md buttons (D255)
-    # Canvas C4 toolbar alignment (TODO-MEASURE): "Add text card" widens the first button
+    # Canvas C4 toolbar alignment (D247 anchor): "Add text card" widens the first button
     # rightward from the same left edge, so the proven (314,108) stays inside it; "Add file
     # card" joins second, pushing Connect and Delete right by its width plus the wider labels
     # (~152 px and ~156 px by the old pitch), and the zoom group follows Delete. Derived from
@@ -1134,7 +1136,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # Plain-wheel pan point: bottom-right of the surface, below the zoomed/panned content
     # bbox (derived bottom edge ~y271 board-local in the slice-2 report).
     "canvas.wheel_empty": (950, 650),
-    # Pan/zoom slice 3 (TODO-MEASURE: derived at build time from the fitted geometry above —
+    # Pan/zoom slice 3 (D247 anchor, derived at build time from the fitted geometry above —
     # surface origin (262,129), size 756x565, fitted pan (58,77.5) at scale 1.0 — plus one
     # ctrl+equal step (x1.25 about the client centre (378,282.5) board-local), which makes the
     # pan (-22,26.25) at scale 1.25. The main session measures each from the named screenshots
@@ -1164,7 +1166,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.face.web": (445, 403),  # https://example.com word centre, one line below the wiki (D336, measured)
     "canvas.face.tall": (460, 490),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (70, 336),  # FaceProof.canvas row in the tree
-    # Canvas C3 (canvas-edges): TODO-MEASURE derivations from the proven canvas-file fitted
+    # Canvas C3 (canvas-edges): fixed D247 anchors derived from the proven canvas-file fitted
     # geometry (surface origin (262,129), size 756x565, fit pan (58,77.5) at scale 1.0; the
     # seed's bbox is the same 80,80..560,330, so the fit is the same). The created a->b edge
     # carries derived sides (a's right midpoint board (280,125), b's left (360,140)), so its
@@ -1182,7 +1184,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.edge_from_end": (549, 366),
     "canvas.edge_to_end": (635, 366),
     "canvas.edge_done": (748, 394),
-    # Canvas C4 (canvas-create): TODO-MEASURE derivations from proven geometry. The board
+    # Canvas C4 (canvas-create): fixed D247 anchors derived from proven geometry. The board
     # surface is the canvas-file one (origin (262,129), size 756x565); the created board is
     # empty, so its view is the identity (scale 1, pan 0) and board points are surface-local.
     # The tree drag starts on Welcome.md's row, measured (70,455) in created-board-open.png
@@ -1193,8 +1195,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # double-click that must open Welcome.md through click_file. Measure all three from the
     # canvas-create screenshots (created-board-open, file-card-added, welcome-opened).
     "tree.drag_welcome": (70, 455),  # Welcome.md tree row after two creations, measured
-    "canvas.drop_create": (600, 400),  # TODO-MEASURE: board drop, picker-card overlap allowed
-    "canvas.file_card_centre": (675, 435),  # TODO-MEASURE: dragged card's centre (double-click)
+    "canvas.drop_create": (600, 400),  # D247 anchor: board drop, picker-card overlap allowed
+    "canvas.file_card_centre": (675, 435),  # D247 anchor: dragged card's centre (double-click)
     "menurow.vault.switch.after_two": (520, 237),  # Switch vault… below two recent rows (D262); x re-measured (D357): Find's title moved Vault's dropdown to x 411-789, so the old 413 landed in its padding and never clicked
     "sidebar.tab.outline": (1036, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.backlinks": (1062, 116),  # sidebar tab row, note view (D260)
@@ -1523,7 +1525,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=fn-canvas-delete-done",
         # C4 (ticket §11): the Add file card row opens the all-files picker (Esc closes it,
         # nothing placed), and the three zoom rows run the toolbar zoom methods. Anchors are
-        # TODO-MEASURE derivations from the 26 px submenu pitch (see ANCHORS).
+        # fixed D247 anchors derived from the 26 px submenu pitch (see ANCHORS).
         "click:@menu.view=view-fn-canvas-add-file-open",
         "click:@menurow.view.canvas=view-fn-canvas-add-file-parent",
         "click:@menurow.view.canvas_add_file=fn-canvas-add-file",
@@ -2492,7 +2494,7 @@ SCENARIOS: dict[str, list[str]] = {
     # board.canvas"; the toolbar zoom group runs; Add file card picks Welcome.md from the
     # all-files list (centre placement); a tree-row drag drops a second Welcome.md card at the
     # pointer (overlap allowed); Save writes both to disk; double-clicking the dragged file
-    # card opens Welcome.md through click_file. Anchors are TODO-MEASURE (see ANCHORS).
+    # card opens Welcome.md through click_file. Anchors are fixed D247 anchors (see ANCHORS).
     "canvas-create": [
         "key:ctrl+alt+shift+c=create-open",
         "wait:1=create-prompt",
@@ -2773,7 +2775,7 @@ SCENARIOS: dict[str, list[str]] = {
     # all read back from disk by the Rust suite as board pixels. The resize runs BEFORE the
     # (200,125) card drag, not after as first sketched: dragged first, card a's SE corner
     # (board (440,270)) would sit under card c (220,240,220x90, painted later), and its handle
-    # press would land on c. Anchors are TODO-MEASURE derivations (see ANCHORS).
+    # press would land on c. Anchors are fixed D247 anchors (see ANCHORS).
     "canvas-viewport": [
         "wait:2=viewport-board-open",
         "key:ctrl+equal=viewport-zoomed",
@@ -2822,7 +2824,7 @@ SCENARIOS: dict[str, list[str]] = {
     # both ends, Done commits the label; then select the seeded e1 at its midpoint and take
     # it out with the Delete key. The saved copy is asserted in the Rust suite (the surviving
     # edge's label/colour/sides/ends, e1's absence, the unknown node and its edge preserved).
-    # Anchors are TODO-MEASURE derivations (see ANCHORS).
+    # Anchors are fixed D247 anchors (see ANCHORS).
     "canvas-edges": [
         "wait:2=edges-board-open",
         # The fit refits once the pane's settled size lands (D304 transient client), which

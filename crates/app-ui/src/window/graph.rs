@@ -972,6 +972,10 @@ impl RootView {
         // SURF-5 (D260): measured with CommitMono's advance at the label size (wide characters one em), placed
         // most-linked first, never over a node's circle, and kept inside the map.
         let label_size = f32::from(TypeRole::Row.size(&self.metrics));
+        let unit = self.metrics.ui_scale;
+        // D358: each label sits on a surface-coloured backing so dense labels stay legible over
+        // edges and the map ground; reserve its 2 px side padding in placement too.
+        let label_pad = 2.0 * unit;
         let label_widths: Vec<f32> = data
             .nodes
             .iter()
@@ -981,6 +985,7 @@ impl RootView {
                     .map(|c| if (c as u32) >= 0x2E80 { 1.0 } else { 0.56 })
                     .sum::<f32>()
                     * label_size
+                    + 2.0 * label_pad
             })
             .collect();
         let label_nodes: Vec<(f32, f32, f32)> = screen
@@ -1202,6 +1207,10 @@ impl RootView {
                         .absolute()
                         .left(px(box_.x))
                         .top(px(box_.y))
+                        .px(px(label_pad))
+                        .py(px(unit))
+                        .rounded(self.metrics.radius())
+                        .bg(rgb(p.background))
                         .text_color(rgb(label_colour))
                         .text_size(TypeRole::Row.size(&self.metrics))
                         .whitespace_nowrap()

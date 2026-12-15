@@ -238,7 +238,12 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
     for line in lines {
         match line {
             Line::Raw(_) => {}
-            Line::Table(name) => table = name,
+            Line::Table(name) => {
+                if name != "colors" {
+                    return Err(ThemeError::Parse(format!("unknown table {name:?}")));
+                }
+                table = name;
+            }
             Line::Entry { key, value, .. } => match (table.as_str(), key.as_str(), &value) {
                 ("", "id", Value::Str(s)) => t.id = s.clone(),
                 ("", "kind", Value::Str(s)) => {
@@ -269,7 +274,14 @@ pub(crate) fn from_toml(text: &str) -> Result<Theme, ThemeError> {
                 ("colors", name, _) => {
                     return Err(ThemeError::Parse(format!("colour {name} needs a string")));
                 }
-                _ => {}
+                ("", key, _) => {
+                    return Err(ThemeError::Parse(format!("unknown key {key:?}")));
+                }
+                (table, key, _) => {
+                    return Err(ThemeError::Parse(format!(
+                        "unknown key {key:?} in table {table:?}"
+                    )));
+                }
             },
         }
     }

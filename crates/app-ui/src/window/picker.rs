@@ -504,6 +504,14 @@ impl RootView {
                 this.choose_vault(false, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NewVault, window, cx| this.create_vault(window, cx)))
+            .on_action(cx.listener(|_this, _: &FocusNext, window, cx| {
+                window.focus_next(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_this, _: &FocusPrev, window, cx| {
+                window.focus_prev(cx);
+                cx.notify();
+            }))
             .size_full()
             .relative()
             .flex()

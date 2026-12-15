@@ -1898,6 +1898,7 @@ impl RootView {
                                     ("pdf-outline-item", i),
                                     act(move |this, _window, cx| this.pdf_goto_page(page, cx)),
                                     cx,
+                                    focus_ring_style(p.focus, self.metrics.ui_scale),
                                 )
                                 .role(Role::Link)
                                 .aria_label(item_label.clone())
@@ -1927,6 +1928,7 @@ impl RootView {
                                                 this.delete_pdf_annotation(id.clone(), cx)
                                             }),
                                             cx,
+                                            focus_ring_style(p.focus, self.metrics.ui_scale),
                                         )
                                         .role(Role::Link)
                                         .aria_label(remove_label.clone())

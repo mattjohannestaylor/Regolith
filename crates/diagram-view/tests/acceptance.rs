@@ -51,6 +51,24 @@ fn req_dgm_6_excalidraw_scenes_are_detected_and_drawn_as_svg() {
 }
 
 #[test]
+fn req_dgm_6_excalidraw_svg_has_a_white_backing() {
+    // D358: Excalidraw scenes carry light-canvas ink; the embedded card sits on Regolith's dark
+    // page, so the generated SVG must paint an opaque white backing behind the shapes.
+    let svg = to_svg(&detect("scene.excalidraw", EXCALIDRAW.as_bytes()).unwrap()).unwrap();
+    assert!(
+        svg.contains("<rect x=\"0\" y=\"0\" width=\"292\" height=\"92\" fill=\"#ffffff\"/>")
+            || svg.contains("fill=\"#ffffff\""),
+        "the embedded Excalidraw card must have a white backing: {svg}"
+    );
+    use regolith_markdown_blocks::sanitize::sanitize_svg;
+    let clean = sanitize_svg(&svg).expect("sanitized").svg;
+    assert!(
+        clean.contains("fill=\"#ffffff\""),
+        "the white backing must survive note sanitizing: {clean}"
+    );
+}
+
+#[test]
 fn req_dgm_6_deleted_excalidraw_elements_are_not_drawn() {
     // Excalidraw writes `isDeleted` as a JSON boolean, not the string "true".
     let scene = r##"{

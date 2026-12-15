@@ -38,6 +38,8 @@ class ComponentCheckTests(unittest.TestCase):
             "div().role(Role::Button)",
             "div().text_size(px(12.))",
             "let c = 0x8a5a62;",
+            "let d = 0x66FF_D54A;",
+            "let e = 0x00ff_ffff;",
             "kit_action_button(\"x\")",
             "kit_header_button(\"y\")",
         ]) + "\n")
@@ -48,8 +50,10 @@ class ComponentCheckTests(unittest.TestCase):
             f"BANNED {cc.WINDOW_DIR}/panels.rs:2 Role::Button",
             f"BANNED {cc.WINDOW_DIR}/panels.rs:3 text_size(px(",
             f"BANNED {cc.WINDOW_DIR}/panels.rs:4 hex literal",
-            f"BANNED {cc.WINDOW_DIR}/panels.rs:5 kit_action_button(",
-            f"BANNED {cc.WINDOW_DIR}/panels.rs:6 kit_header_button(",
+            f"BANNED {cc.WINDOW_DIR}/panels.rs:5 hex literal",
+            f"BANNED {cc.WINDOW_DIR}/panels.rs:6 hex literal",
+            f"BANNED {cc.WINDOW_DIR}/panels.rs:7 kit_action_button(",
+            f"BANNED {cc.WINDOW_DIR}/panels.rs:8 kit_header_button(",
         ])
 
     def test_a_comment_is_not_code(self):

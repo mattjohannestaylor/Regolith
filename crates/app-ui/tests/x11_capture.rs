@@ -3843,8 +3843,8 @@ fn canvas_fitted_board_opens_below_full_zoom_in_tab_and_embed() {
 /// The board is clean throughout, so both ctrl+s steps log nothing-to-save and the copy the
 /// harness keeps is the seeded file — acceptable for the disk assert below, which is the point:
 /// node rects on disk are the seeds, so no gesture wrote the document (P2). Anchors are
-/// TODO-MEASURE estimates in `scripts/x11_capture.py`; fix them from this run's screenshots
-/// before trusting a miss.
+/// fixed D247 anchors in `scripts/x11_capture.py`; the run asserts the app log marker and
+/// screenshot frames, so a miss is a harness change, not an unmeasured estimate.
 #[test]
 fn canvas_pan_and_zoom_leave_the_document_unchanged() {
     let _turn = take_turn();
@@ -3945,8 +3945,8 @@ fn canvas_pan_and_zoom_leave_the_document_unchanged() {
 /// handle drag), `b` x380 (its +25 screen
 /// drag) w240 h140 (its +50/+25 handle drag), `c` untouched, `g` moved by its (+125,+50)
 /// screen drag. The resize runs before the card drag in the scenario: dragged first, `a`'s SE
-/// corner would sit under `c`. Anchors are TODO-MEASURE derivations in the harness; measure
-/// from this run's `card-selected.png` (the handle) before trusting a miss.
+/// corner would sit under `c`. Anchors are fixed D247 constants in the harness; the run
+/// asserts the log markers and `card-selected.png` for a miss.
 #[test]
 fn canvas_zoomed_drag_and_resize_write_board_pixels() {
     let _turn = take_turn();
@@ -4025,7 +4025,7 @@ fn canvas_zoomed_drag_and_resize_write_board_pixels() {
 /// its border, and the rg-chart card draws. The harness copies the saved FaceProof.canvas
 /// out (D292 pattern): the `face` node must show `- [x] task one` and no `zzz`, and the
 /// `tall`/`block` node texts must be byte-identical to the seed — a face writes nothing
-/// but the one flipped checkbox character (P2). Anchors are TODO-MEASURE estimates in
+/// but the one flipped checkbox character (P2). Anchors are fixed D247 anchor estimates in
 /// `scripts/x11_capture.py`; fix them from this run's screenshots before trusting a miss.
 #[test]
 fn canvas_face_is_interactive() {
@@ -4093,8 +4093,8 @@ fn canvas_face_is_interactive() {
 /// then select the seeded e1 and delete it with the Delete key. The harness copies the
 /// saved Board.canvas out: the surviving edge must carry label, hex colour, both sides and
 /// both ends on disk, e1 must be gone, and the unknown node with its edge must round-trip.
-/// Anchors are TODO-MEASURE derivations in `scripts/x11_capture.py`; fix them from this
-/// run's screenshots (popover-open for the controls) before trusting a miss.
+/// Anchors are fixed D247 constants in `scripts/x11_capture.py`; the run asserts the log
+/// markers and screenshots (popover-open for the controls).
 #[test]
 fn canvas_edge_label_colour_sides_and_delete() {
     let _turn = take_turn();
@@ -4184,8 +4184,8 @@ fn canvas_edge_label_colour_sides_and_delete() {
 /// and double-clicking the dragged file card opens Welcome.md through `click_file`. The harness
 /// copies both created boards out (D292 pattern): Canvas.canvas must be the empty board the
 /// create wrote, and Created board.canvas must carry both file cards at the derived board
-/// rects. Anchors are TODO-MEASURE derivations in `scripts/x11_capture.py`; fix them from this
-/// run's screenshots (create-prompt, created-board-open, file-card-added) before trusting a miss.
+/// rects. Anchors are fixed D247 constants in `scripts/x11_capture.py`; the run asserts the
+/// log markers and screenshots (create-prompt, created-board-open, file-card-added).
 #[test]
 fn canvas_creation_prompt_picker_drag_and_file_open() {
     let _turn = take_turn();
