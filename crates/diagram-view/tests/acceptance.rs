@@ -275,3 +275,115 @@ fn req_dgm_6_a_scene_that_was_only_scrolled_holds_the_same_drawing() {
         None
     );
 }
+
+/// The points of every `<polyline>` of a drawing.
+fn lines_of(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    svg.match_indices("<polyline points=\"")
+        .map(|(at, tag)| {
+            svg[at + tag.len()..]
+                .split('"')
+                .next()
+                .unwrap()
+                .split(' ')
+                .map(|p| {
+                    let (x, y) = p.split_once(',').unwrap();
+                    (x.parse().unwrap(), y.parse().unwrap())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn drawio(cells: &str) -> String {
+    let xml = format!(
+        "<mxfile><diagram name=\"1\"><mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>{cells}</root></mxGraphModel></diagram></mxfile>"
+    );
+    to_svg(&detect("a.drawio", xml.as_bytes()).expect("detected")).expect("drawn")
+}
+
+#[test]
+fn req_dgm_6_a_drawio_line_runs_from_box_to_box_with_an_arrowhead_and_its_label() {
+    let svg = to_svg(&detect("flow.drawio", DRAWIO.as_bytes()).unwrap()).unwrap();
+    // From the right side of the first box to the left side of the second one, straight.
+    assert_eq!(
+        lines_of(&svg),
+        [vec![(160.0, 90.0), (300.0, 90.0)]],
+        "{svg}"
+    );
+    assert_eq!(svg.matches("<polygon").count(), 1, "one arrowhead: {svg}");
+
+    let boxes = r#"<mxCell id="a" value="A" vertex="1" parent="1"><mxGeometry width="40" height="40" as="geometry"/></mxCell>
+        <mxCell id="b" value="B" vertex="1" parent="1"><mxGeometry x="200" y="100" width="40" height="40" as="geometry"/></mxCell>"#;
+    let svg = drawio(&format!(
+        r#"{boxes}<mxCell id="e" value="yes" style="edgeStyle=orthogonalEdgeStyle;endArrow=none;" edge="1" source="a" target="b" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+    ));
+    assert_eq!(
+        lines_of(&svg),
+        [vec![
+            (40.0, 20.0),
+            (120.0, 20.0),
+            (120.0, 120.0),
+            (200.0, 120.0)
+        ]],
+        "{svg}"
+    );
+    assert!(!svg.contains("<polygon"), "endArrow=none: {svg}");
+    assert!(svg.contains(">yes</text>"), "{svg}");
+}
+
+#[test]
+fn req_dgm_6_drawio_shapes_colours_groups_and_labels_are_drawn() {
+    let svg = drawio(
+        r##"<mxCell id="g" style="swimlane;" value="Group" vertex="1" parent="1"><mxGeometry x="100" y="50" width="200" height="100" as="geometry"/></mxCell>
+        <mxCell id="q" value="Really?&lt;br&gt;&lt;b&gt;Yes &amp;amp; no&lt;/b&gt;" style="rhombus;html=1;fillColor=#ffcc00;strokeColor=#112233;" vertex="1" parent="g"><mxGeometry x="10" y="30" width="80" height="60" as="geometry"/></mxCell>
+        <mxCell id="t" value="plain" style="ellipse;fillColor=url(http://x/);" vertex="1" parent="1"><mxGeometry x="0" y="0" width="50" height="30" as="geometry"/></mxCell>
+        <mxCell id="h" value="secret" style="visible=0" vertex="1" parent="1"><mxGeometry width="50" height="30" as="geometry"/></mxCell>
+        <UserObject label="Wrapped" id="w"><mxCell style="text;" vertex="1" parent="1"><mxGeometry x="0" y="200" width="50" height="30" as="geometry"/></mxCell></UserObject>"##,
+    );
+    // The rhombus stands inside its group, which starts at 100, 50.
+    assert!(
+        svg.contains("points=\"150.0,80.0 190.0,110.0 150.0,140.0 110.0,110.0\" fill=\"#ffcc00\" stroke=\"#112233\""),
+        "{svg}"
+    );
+    for text in [
+        ">Really?</text>",
+        ">Yes &amp; no</text>",
+        ">Wrapped</text>",
+        ">Group</text>",
+    ] {
+        assert!(svg.contains(text), "{text} in {svg}");
+    }
+    assert!(svg.contains("<ellipse"), "{svg}");
+    assert!(!svg.contains("url("), "a colour is a colour: {svg}");
+    assert!(!svg.contains("secret"), "{svg}");
+}
+
+#[test]
+fn req_dgm_6_a_compressed_drawio_page_is_unpacked_and_only_the_first_page_is_drawn() {
+    // "<mxGraphModel><root>…" with one box named "Packed", as draw.io writes it.
+    let packed = "jVBLDsIgED3N7ClEL4DalYlXIDIpRJAGsdLbS2Bq00UTF5PMe2/e/EBIn/uoRnMNGh2IMwgZQ0gt81mic8CZ1SBOwDkrAfyyo3ZVZaOK+Ez/GHgzTMq9sTE3dX+gLlzHivVAOsaEeXdGpWhAj8FjinMpWQxtBTZv4cfqZIiiLZlBOxhqeiROvRoefo3Xe0pCJy1wfV3VNp/9Ag==";
+    let xml = format!(
+        "<mxfile><diagram id=\"a\" name=\"1\">{packed}</diagram><diagram id=\"b\" name=\"2\"><mxGraphModel><root><mxCell id=\"2\" value=\"Second\" vertex=\"1\"><mxGeometry width=\"9\" height=\"9\"/></mxCell></root></mxGraphModel></diagram></mxfile>"
+    );
+    let svg = to_svg(&detect("a.drawio", xml.as_bytes()).unwrap()).expect("unpacked");
+    assert!(svg.contains(">Packed 100%</text>"), "{svg}");
+    assert!(!svg.contains("Second"), "{svg}");
+
+    let xml = xml.replace(packed, "%%% not base64 %%%");
+    assert!(matches!(
+        to_svg(&detect("a.drawio", xml.as_bytes()).unwrap()),
+        Err(DiagramError::Damaged(_))
+    ));
+}
+
+#[test]
+fn req_dgm_6_drawio_groups_in_a_loop_and_ends_that_are_missing_do_no_harm() {
+    let svg = drawio(
+        r#"<mxCell id="x" value="X" vertex="1" parent="y"><mxGeometry width="9" height="9"/></mxCell>
+        <mxCell id="y" value="Y" vertex="1" parent="x"><mxGeometry width="9" height="9"/></mxCell>
+        <mxCell id="e" edge="1" source="nobody" target="x" parent="1"><mxGeometry relative="1"/></mxCell>
+        <mxCell id="ok" value="Fine" vertex="1" parent="1"><mxGeometry x="NaN" width="1e300" height="20"/></mxCell>"#,
+    );
+    assert!(svg.contains(">Fine</text>"), "{svg}");
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+}

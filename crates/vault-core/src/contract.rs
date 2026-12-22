@@ -456,8 +456,8 @@ pub struct DirEntryInfo {
 /// touching a real disk. The standard-library implementation is `StdFs` in the testkit and, at B2,
 /// in `vault-core` itself.
 ///
-/// The save protocol is these calls in this order (REQ-VLT-3): `create_temp_file`, `write_all`,
-/// `sync_file`, optionally `set_mode`, `rename`, `sync_dir`. A crash between any two of them must leave
+/// The save protocol is these calls in this order (REQ-VLT-3): `create_temp_file`, `inherit` over an
+/// existing file, `write_all`, `sync_file`, optionally `set_mode`, `rename`, `sync_dir`. A crash between any two of them must leave
 /// the target file entirely old or entirely new (INV-ATOMIC). Temporary files are named
 /// `.<name>.regolith-tmp-<id>` and are ignored by default (REQ-VLT-9), so one left behind by a crash is
 /// never mistaken for a note.
@@ -472,6 +472,13 @@ pub trait FileSystem: Send + Sync {
     fn canonicalize(&self, path: &Path) -> std::io::Result<std::path::PathBuf>;
     /// Create an empty file with a fresh unique name in `dir` for the save protocol; returns its path.
     fn create_temp_file(&self, dir: &Path, stem: &str) -> std::io::Result<std::path::PathBuf>;
+    /// Give the empty temporary file `temp` what belongs to `from`, the file it will replace, and is
+    /// not content or permission bits: group, access list and extended attributes. Until `set_mode`
+    /// nobody but the owner may read it, so a private note is not readable while it is saved. What
+    /// the platform refuses is left out, because a save must not fail over it.
+    fn inherit(&self, from: &Path, temp: &Path) {
+        let _ = (from, temp);
+    }
     /// Replace the content of a file with `bytes`.
     fn write_all(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
     /// Flush a file's content and metadata to stable storage.

@@ -6107,6 +6107,8 @@ dependencies = [
 name = "regolith-markdown-diagram-view"
 version = "0.5.0"
 dependencies = [
+ "base64 0.22.1",
+ "flate2",
  "quick-xml",
  "regolith-markdown-blocks",
  "regolith-markdown-testkit",
@@ -6269,6 +6271,7 @@ dependencies = [
  "regolith-markdown-platform",
  "regolith-markdown-syntax",
  "regolith-markdown-testkit",
+ "rustix",
 ]
 
 [[package]]

@@ -21,26 +21,23 @@ pub(super) fn example_excalidraw_scene(p: Palette) -> String {
     use gpui_excalidraw::core::{AppState, ElementOptions, Scene, new_rectangle, new_text};
 
     // D233/item 6: even a generated starter document takes its ink from the theme, so no colour is
-    // written in this file. A fresh theme repaints it the same way it repaints the window.
+    // written in this file. The ink of the words is the editor's own, which shows light on dark and is
+    // black in an export.
     let options = ElementOptions {
         stroke_color: format!("#{:06x}", p.accent),
-        background_color: format!("#{:06x}", p.surface),
         stroke_width: 2.0,
         ..ElementOptions::default()
     };
     let mut scene = Scene::new();
     // The editor paints scene coordinates in window space; keep the starter inside the centre pane.
     scene.add(new_rectangle(330.0, 270.0, 300.0, 170.0, &options));
-    let text_options = ElementOptions {
-        stroke_color: format!("#{:06x}", p.text),
-        ..ElementOptions::default()
-    };
+    let text_options = ElementOptions::default();
     scene.add(new_text(380.0, 330.0, "Excalidraw", 28.0, &text_options));
     gpui_excalidraw::export::scene_to_json(&scene, &AppState::default())
         .unwrap_or_else(|_| r##"{"type":"excalidraw","version":2,"elements":[]}"##.to_string())
 }
 /// A starter raw draw.io file for the same reason (D163).
-pub(super) const EXAMPLE_DRAWIO: &str = r#"<?xml version="1.0" encoding="UTF-8"?><mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+pub(super) const EXAMPLE_DRAWIO: &str = r#"<?xml version="1.0" encoding="UTF-8"?><mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="4" edge="1" source="2" target="3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
 /// A menu action. Non-capturing functions so the menu table can be shared by the bar and its dropdown.
 pub(super) type MenuAction = fn(&mut RootView, &mut Window, &mut Context<RootView>);
@@ -4730,6 +4727,9 @@ impl TabView {
                 | TabView::Pdf
                 | TabView::Trash
                 | TabView::History
+                | TabView::MermaidEditor
+                | TabView::Excalidraw
+                | TabView::Drawio
         )
     }
 }

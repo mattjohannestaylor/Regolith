@@ -2259,14 +2259,9 @@ impl Editor {
     }
 
     pub fn export_background(&self) -> &str {
-        if self.document.view_background_color == "#ffffff" {
-            match self.document.theme {
-                Theme::Light => "#ffffff",
-                Theme::Dark => "#121212",
-            }
-        } else {
-            &self.document.view_background_color
-        }
+        // Regolith: an export keeps the colours of the file, so its paper does too. Upstream put the
+        // black lines of a drawing on the dark theme's near-black paper.
+        &self.document.view_background_color
     }
 
     pub fn export_svg_string(&self) -> String {
@@ -4866,7 +4861,16 @@ impl Render for Editor {
         let preview = self.drag_preview();
         let ink = self.freedraw_preview().map(|p| p.to_vec());
         let ink_width = self.document.style.stroke_width;
-        let ink_color = crate::properties::parse_hex(&self.document.style.stroke_color);
+        // Regolith: the dark theme shows every colour of the drawing as upstream's web editor does.
+        let dark = self.document.theme == Theme::Dark;
+        let shown = |color: &str| {
+            crate::properties::parse_hex(&if dark {
+                darken_hex(color)
+            } else {
+                color.to_string()
+            })
+        };
+        let ink_color = shown(&self.document.style.stroke_color);
         let selection_color = tokens.accent();
 
         let view_bg = if self.document.view_background_color == "#ffffff"
@@ -4874,7 +4878,7 @@ impl Render for Editor {
         {
             tokens.canvas()
         } else {
-            crate::properties::parse_hex(&self.document.view_background_color)
+            shown(&self.document.view_background_color)
         };
         let canvas_area = div()
             .absolute()
@@ -4961,7 +4965,7 @@ impl Render for Editor {
                             );
                         }
                         crate::canvas::paint_scene(
-                            &scene, zoom, scroll_x, scroll_y, &images, window, cx,
+                            &scene, zoom, scroll_x, scroll_y, &images, dark, window, cx,
                         );
                         if let Some(el) = &preview {
                             crate::canvas::paint_elements(
@@ -4970,6 +4974,7 @@ impl Render for Editor {
                                 scroll_x,
                                 scroll_y,
                                 &images,
+                                dark,
                                 window,
                                 cx,
                             );
@@ -10295,7 +10300,9 @@ impl Editor {
                     bounds.origin.x.to_f64() + (available_w - width * zoom) / 2.0 - min_x * zoom;
                 let scroll_y =
                     bounds.origin.y.to_f64() + (available_h - height * zoom) / 2.0 - min_y * zoom;
-                crate::paint_elements(&elements, zoom, scroll_x, scroll_y, &images, window, cx);
+                crate::paint_elements(
+                    &elements, zoom, scroll_x, scroll_y, &images, false, window, cx,
+                );
             },
         )
         .absolute()

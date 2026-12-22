@@ -2187,6 +2187,8 @@ fn excalidraw_editor_draws_saves_and_exports_a_scene() {
         "excalidraw-draw",
         &[
             "opened the Excalidraw editor",
+            // The starter drawing has two; the third is the one drawn here.
+            "the scene holds 3 shapes",
             "saved ",
             "opened a saved scene from the vault",
             "exported ",
@@ -4425,6 +4427,9 @@ fn tree_and_tab_menus_open_and_run_their_rows() {
             "empty space menu",
             "tree     all folders closed, 1 were open",
             "prompt   chose ",
+            "click    files sort",
+            "tree     files ordered by name-down",
+            "tree     files ordered by newest",
             "click    files new folder",
             "click    files new note",
             "tab menu",
@@ -4432,6 +4437,7 @@ fn tree_and_tab_menus_open_and_run_their_rows() {
         &[
             "file-menu-open.png",
             "folder-asked.png",
+            "sort-menu-open.png",
             "tab-menu-open.png",
         ],
     );

@@ -795,6 +795,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "treemenu.file.copy_link": (130, 628),
     "treemenu.folder.collapse": (130, 334),
     "treemenu.folder.trash": (130, 430),  # from the click on the notes folder
+    "files.sort": (174, 115),
+    "sortmenu.down": (240, 159),  # rows of the order menu, from the click on files.sort
+    "sortmenu.newest": (240, 185),
     "files.new_note": (196, 115),
     "files.new_folder": (218, 115),
     "files.empty": (130, 640),
@@ -884,12 +887,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.note": (350, 132),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (341, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (300, 309),  # first list row (Welcome)
-    "diagram.mermaid.select_start": (337, 206),  # the Start node
+    "diagram.mermaid.select_start": (337, 172),  # the Start node
     "diagram.mermaid.export.svg": (447, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.export.png": (550, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.properties": (432, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.properties": (1166, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.label": (600, 677),  # the Label box, bottom row of the Mermaid pane (D260)
-    "diagram.mermaid.rename": (972, 677),  # Rename, bottom row of the Mermaid pane (D260)
+    "diagram.mermaid.rename": (1232, 677),  # Rename, bottom row of the Mermaid pane (D260)
     "pdf.outline.toggle": (681, 120),  # icon toolbar (D360)
     "pdf.outline.item": (870, 267),  # the Descendant bookmark (page 2) in the PDF outline
     "graph.filter.orphans": (482, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
@@ -1047,13 +1050,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.link.finish": (540, 108),  # canvas toolbar Connect button, measured span 525-595
     "canvas.delete": (630, 108),  # canvas toolbar Delete button, measured span 606-706
     "diagram.mermaid.add_node": (646, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.source.edit": (325, 139),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.source.apply": (950, 677),  # Apply source, at the bottom of the Mermaid pane (D260)
+    "diagram.mermaid.source.edit": (1060, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.source.apply": (1212, 677),  # Apply source, at the bottom of the Mermaid pane (D260)
     "diagram.mermaid.add_edge": (735, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.delete_node": (834, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.direction": (949, 105),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.excalidraw.export.svg": (472, 105),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.rectangle_tool": (519, 160),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.rectangle_tool": (649, 160),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.draw.rectangle.from": (700, 450),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.draw.rectangle.to": (900, 560),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.save_scene": (700, 105),  # Excalidraw toolbar (D255/D257)
@@ -2212,6 +2215,13 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=folder-asked",
         "click:@prompt.second=folder-trashed",
         "wait:2=folder-gone",
+        "click:@files.sort=files-sort",
+        "wait:1=sort-menu-open",
+        "click:@sortmenu.down=sorted-down",
+        "wait:1=sorted-down-shot",
+        "click:@files.sort=files-sort-2",
+        "click:@sortmenu.newest=sorted-newest",
+        "wait:1=sorted-newest-shot",
         "click:@files.new_folder=files-new-folder",
         "wait:1=files-folder-bar",
         "click:@folderbar.cancel=files-folder-cancelled",

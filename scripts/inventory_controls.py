@@ -265,6 +265,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "start-today": ("tab-close-last", "start    today's note button"),
     "file-menu-item": ("tree-menu", "click    file menu "),
     "files-new-folder": ("tree-menu", "click    files new folder"),
+    "files-sort": ("tree-menu", "click    files sort"),
     "files-new-note": ("tree-menu", "click    files new note"),
     "folder-cancel": ("menu-file-edit", "folder   cancelled"),
     "folder-go": ("menu-file-edit", "folder   created Drafts"),

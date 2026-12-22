@@ -955,6 +955,9 @@ impl RootView {
                 return;
             }
         };
+        let shapes = editor.read(cx).document.scene.non_deleted().count();
+        self.log
+            .event("diagram", &format!("the scene holds {shapes} shapes"));
         // D179 audit: save back to the file this scene was opened from; a new scene gets a fresh
         // name. When the file changed since it was read, both versions are kept (D7).
         let opened = self.diagram.as_ref().and_then(|state| {
@@ -1270,15 +1273,18 @@ impl RootView {
                     .collect()
             })
             .unwrap_or_default();
-        let edges: Vec<(f32, f32, f32, f32)> = parsed
+        // Each edge as its pieces; only the last one ends in the arrowhead.
+        let edges: Vec<(f32, f32, f32, f32, bool)> = parsed
             .as_ref()
             .map(|d| {
                 d.edges
                     .iter()
                     .flat_map(|e| {
+                        let last = e.points.len().saturating_sub(2);
                         e.points
                             .windows(2)
-                            .map(|w| (w[0].x, w[0].y, w[1].x, w[1].y))
+                            .enumerate()
+                            .map(move |(i, w)| (w[0].x, w[0].y, w[1].x, w[1].y, i == last))
                     })
                     .collect()
             })
@@ -1415,15 +1421,17 @@ impl RootView {
             .relative()
             .flex_1()
             .w_full()
-            .min_w(px(board_w))
-            .min_h(px(board_h))
+            // A picture is fitted to the pane; only the boxes need room of their own.
+            .when(preview.is_none(), |board| {
+                board.min_w(px(board_w)).min_h(px(board_h))
+            })
             .overflow_hidden()
             .bg(rgb(p.surface))
             .child(
                 canvas(
                     |_bounds, _window, _cx| (),
                     move |bounds, _state, window, _cx| {
-                        for (x1, y1, x2, y2) in edges.clone() {
+                        for (x1, y1, x2, y2, last) in edges.clone() {
                             let mut path = PathBuilder::stroke(px(2.));
                             path.move_to(point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)));
                             path.line_to(point(bounds.origin.x + px(x2), bounds.origin.y + px(y2)));
@@ -1431,7 +1439,9 @@ impl RootView {
                                 window.paint_path(path, rgb(p.accent));
                             }
                             // SURF-8 (D260): an 8 px filled arrowhead at the target end, along the edge.
-                            if let Some(tri) = crate::diagramtab::arrowhead((x1, y1), (x2, y2), 8.0)
+                            if last
+                                && let Some(tri) =
+                                    crate::diagramtab::arrowhead((x1, y1), (x2, y2), 8.0)
                             {
                                 let at = |(x, y): (f32, f32)| {
                                     point(bounds.origin.x + px(x), bounds.origin.y + px(y))
@@ -1519,6 +1529,9 @@ impl RootView {
                 .min_h(px(0.))
                 .overflow_scroll()
                 .p_4()
+                // A column, so the board can grow to the height of the pane.
+                .flex()
+                .flex_col()
                 .child(board),
         );
         if let Some(input) = source_input {

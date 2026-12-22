@@ -34,6 +34,14 @@ exporters, icons and fonts are otherwise unchanged by this.
 `req_off_1_excalidraw_welcome_has_no_sign_up_or_url_opener` in `crates/app-ui/tests/acceptance.rs` guards
 this patch. The existing real-editor acceptance test and XTEST scenarios continue to exercise D161/D179.
 
+### Colours in the dark theme (D360)
+
+`src/ui/canvas.rs` and `src/ui/editor.rs`: with the dark theme the canvas shows every colour of the drawing through the filter
+the web editor uses (`dark_mode_color`, which this crate had for exports only). Before, the default line colour `#1e1e1e` was
+drawn as it is on `#121212`, so new shapes and most files made elsewhere could not be seen. `export_background` gives the
+paper of the file and not the dark theme's, for the same reason. The opacity of a shape applies to its lines too. The file keeps
+its colours.
+
 ### Pictures in an export stay inside the file (D360)
 
 `src/render/export.rs` writes a picture's `dataURL` into the SVG only when it is a `data:image/` address. Upstream writes any

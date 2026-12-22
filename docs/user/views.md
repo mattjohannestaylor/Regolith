@@ -79,7 +79,9 @@ Excalidraw and draw.io submenus.
   back to that file and exports use its stem, while a new scene gets a fresh, collision-free name. A
   `.excalidraw` fence inside a note is still drawn as a native SVG card (D165).
 - **draw.io** files open as standalone tabs drawn from their own vector data, with the same export
-  controls; no draw.io icons, stencils or templates are bundled.
+  controls; no draw.io icons, stencils or templates are bundled. The first page is shown, with its lines,
+  arrows, colours and usual shapes; a shape Regolith does not know is a box with its label. Such a file
+  is shown, not edited.
 
 Diagrams stay vector: SVG is never rasterized for a photograph output or silently converted.
 
@@ -92,7 +94,8 @@ vertical axis with a day band and a tick per version; hovering a tick names the 
 changed. The timeline reads the repository and changes nothing.
 
 ## Trash (`Ctrl+Alt+R`)
-Deleting a note moves it to the trash instead of destroying it. The trash tab lists each item with
+Deleting a note moves it to the trash instead of destroying it. When the computer stopped in the middle
+of a save, the text of that save appears here a day later as “(unfinished save)”, unless the note already has it. The trash tab lists each item with
 its deletion time; **Restore** puts it back and **Delete forever** purges it. A configurable
 retention period in Settings purges expired items automatically (default 30 days, range 1 hour to
 1 year).

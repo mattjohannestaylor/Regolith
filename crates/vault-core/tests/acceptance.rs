@@ -185,6 +185,40 @@ fn req_vlt_3_creating_a_file_must_not_overwrite_one() {
     assert_eq!(dir.read("exists.md").expect("read"), b"mine\n");
 }
 
+/// D360: a save makes a new file, and the tags and comments other programs put on the old one must
+/// not go with it, whether the new file is written by the save or ahead of it.
+#[cfg(target_os = "linux")]
+#[test]
+fn req_vlt_3_a_save_keeps_the_attributes_other_programs_put_on_the_note() {
+    use rustix::fs::{XattrFlags, getxattr, setxattr};
+    let (dir, mut vault) = vault_with(&[("n.md", "old\n")]);
+    let full = dir.path().join("n.md");
+    let tags = "user.xdg.tags";
+    if let Err(e) = setxattr(&full, tags, b"work,draft", XattrFlags::empty()) {
+        println!("NOT RUN: this file system has no extended attributes ({e})");
+        return;
+    }
+    for (ahead, text) in [(false, b"second\n".as_slice()), (true, b"third\n")] {
+        let note = vault.read(&vp("n.md")).expect("read");
+        if ahead {
+            let staged = vault
+                .stager(&vp("n.md"))
+                .expect("a stager")
+                .write(text.to_vec())
+                .expect("written ahead");
+            vault.offer_staged(staged);
+        }
+        let outcome = vault
+            .save(&vp("n.md"), text, Some(&note.fingerprint))
+            .expect("save");
+        assert!(matches!(outcome, SaveOutcome::Saved(_)), "{outcome:?}");
+        assert_eq!(dir.read("n.md").expect("read"), text);
+        let mut value = [0u8; 64];
+        let len = getxattr(&full, tags, value.as_mut_slice()).expect("the tags are still there");
+        assert_eq!(&value[..len], b"work,draft", "ahead: {ahead}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn req_vlt_3_creating_a_file_creates_missing_folders() {

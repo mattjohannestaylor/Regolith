@@ -319,12 +319,14 @@ impl VaultImpl {
     }
 
     /// Writes a file that [`Self::write_atomic`] can then move to `target`.
-    pub(crate) fn stager_for(&self, target: &Path) -> Option<Stager> {
+    /// `over` says that `target` is a file of the user's that is there now.
+    pub(crate) fn stager_for(&self, target: &Path, over: bool) -> Option<Stager> {
         let stem = target.file_name()?.to_string_lossy().into_owned();
         Some(Stager::new(
             self.fs.clone(),
             target.parent()?.to_path_buf(),
             stem,
+            over.then(|| target.to_path_buf()),
         ))
     }
 
@@ -436,6 +438,9 @@ impl VaultImpl {
         };
         let result = (|| -> std::io::Result<bool> {
             if !ahead {
+                if mode.is_some() {
+                    self.fs.inherit(target, &temp);
+                }
                 self.fs.write_all(&temp, bytes)?;
                 self.fs.sync_file(&temp)?;
             }
@@ -643,7 +648,7 @@ impl Vault for VaultImpl {
     fn stager(&self, path: &VaultPath) -> Option<Stager> {
         self.ensure_intermediate_contained(path).ok()?;
         let (target, _) = self.target_of(path).ok()?;
-        self.stager_for(&target)
+        self.stager_for(&target, true)
     }
 
     fn offer_staged(&mut self, staged: Staged) {

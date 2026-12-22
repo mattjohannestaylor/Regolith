@@ -16,11 +16,23 @@ pub struct Stager {
     fs: Arc<dyn FileSystem>,
     dir: PathBuf,
     stem: String,
+    /// The file that is there now, if there is one.
+    over: Option<PathBuf>,
 }
 
 impl Stager {
-    pub(crate) fn new(fs: Arc<dyn FileSystem>, dir: PathBuf, stem: String) -> Self {
-        Stager { fs, dir, stem }
+    pub(crate) fn new(
+        fs: Arc<dyn FileSystem>,
+        dir: PathBuf,
+        stem: String,
+        over: Option<PathBuf>,
+    ) -> Self {
+        Stager {
+            fs,
+            dir,
+            stem,
+            over,
+        }
     }
 
     /// Write `bytes` and flush them to the disk. The target is not touched.
@@ -37,6 +49,9 @@ impl Stager {
             temp: Some(temp),
         };
         if let Some(temp) = &staged.temp {
+            if let Some(over) = &self.over {
+                staged.fs.inherit(over, temp);
+            }
             staged
                 .fs
                 .write_all(temp, &staged.bytes)

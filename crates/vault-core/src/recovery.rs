@@ -75,7 +75,7 @@ pub(crate) fn stage(
     base: Option<Fingerprint>,
 ) -> Option<(crate::Stager, Vec<u8>)> {
     let (target, content) = file_of(vault, path, bytes, base).ok()?;
-    Some((vault.stager_for(&target)?, content))
+    Some((vault.stager_for(&target, false)?, content))
 }
 
 pub(crate) fn snapshot(

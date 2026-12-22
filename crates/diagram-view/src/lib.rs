@@ -11,6 +11,8 @@
 
 pub mod canvas;
 
+mod drawio;
+
 use std::fmt;
 
 use regolith_markdown_blocks::sanitize::sanitize_generated_svg;
@@ -64,6 +66,7 @@ pub fn detect(name: &str, bytes: &[u8]) -> Result<Diagram, DiagramError> {
         });
     }
     if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
+        && text.contains("<svg")
         && text.contains("content=")
         && (text.contains("mxfile") || text.contains("mxGraphModel"))
     {
@@ -271,127 +274,11 @@ fn attr<'a>(
         })
 }
 
-#[derive(Default)]
-struct Cell {
-    id: String,
-    value: String,
-    vertex: bool,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-/// Draw a raw draw.io file as boxes and edges. Only the XML subset the format uses is read; nothing
-/// is evaluated or fetched.
-fn drawio_svg(xml: &str) -> Result<String, DiagramError> {
-    if !xml.contains("</mx") {
-        return Err(DiagramError::Damaged("unclosed diagram".to_string()));
-    }
-    let mut reader = quick_xml::Reader::from_str(xml);
-    let mut buf = Vec::new();
-    let mut cells: Vec<Cell> = Vec::new();
-    let mut current: Option<Cell> = None;
-    loop {
-        // draw.io writes geometry as a self-closing `<mxGeometry .../>`; quick-xml reports that as
-        // `Empty`, not `Start`. Handling only `Start` silently put every vertex at (0, 0) and drew
-        // all labels on top of each other (found by the draw.io GUI capture).
-        let event = match reader.read_event_into(&mut buf) {
-            Ok(quick_xml::events::Event::Start(event))
-            | Ok(quick_xml::events::Event::Empty(event)) => event,
-            Ok(quick_xml::events::Event::Eof) => break,
-            Err(e) => return Err(DiagramError::Damaged(e.to_string())),
-            _ => {
-                buf.clear();
-                continue;
-            }
-        };
-        if event.local_name().as_ref() == b"mxCell" {
-            if let Some(cell) = current.take() {
-                cells.push(cell);
-            }
-            current = Some(Cell {
-                id: attr(&event, b"id", &reader).unwrap_or_default(),
-                value: attr(&event, b"value", &reader).unwrap_or_default(),
-                vertex: attr(&event, b"vertex", &reader).as_deref() == Some("1"),
-                ..Cell::default()
-            });
-        } else if event.local_name().as_ref() == b"mxGeometry"
-            && let Some(cell) = current.as_mut()
-        {
-            cell.x = attr(&event, b"x", &reader)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.0);
-            cell.y = attr(&event, b"y", &reader)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.0);
-            cell.width = attr(&event, b"width", &reader)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(80.0);
-            cell.height = attr(&event, b"height", &reader)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(40.0);
-        }
-        buf.clear();
-    }
-    if let Some(cell) = current {
-        cells.push(cell);
-    }
-    let vertices: Vec<&Cell> = cells
-        .iter()
-        .filter(|c| c.vertex && c.id != "0" && c.id != "1")
-        .collect();
-    // Fit the canvas to the vertices, with a margin and a translation so negative coordinates are
-    // not clipped (req_dgm_6_diagrams_only_reserve_the_canvas_their_shapes_need).
-    let margin = 12.0_f64;
-    let (ox, oy, width, height) = if vertices.is_empty() {
-        (0.0, 0.0, 320.0, 180.0)
-    } else {
-        let min_x = vertices.iter().map(|c| c.x).fold(f64::INFINITY, f64::min);
-        let min_y = vertices.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
-        let max_x = vertices
-            .iter()
-            .map(|c| c.x + c.width)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let max_y = vertices
-            .iter()
-            .map(|c| c.y + c.height)
-            .fold(f64::NEG_INFINITY, f64::max);
-        (
-            min_x - margin,
-            min_y - margin,
-            max_x - min_x + 2.0 * margin,
-            max_y - min_y + 2.0 * margin,
-        )
-    };
-    let mut body = String::new();
-    for cell in vertices {
-        let (x, y) = (cell.x - ox, cell.y - oy);
-        body.push_str(&format!(
-            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#f8f8f8\" stroke=\"#1e1e1e\"/>",
-            x, y, cell.width, cell.height
-        ));
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"14\" font-family=\"sans-serif\" fill=\"#1e1e1e\">{}</text>",
-            x + 6.0,
-            y + 18.0,
-            escape(&cell.value)
-        ));
-    }
-    Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\">{body}</svg>",
-        width.ceil(),
-        height.ceil(),
-        width.ceil(),
-        height.ceil()
-    ))
-}
-
 /// Convert a detected diagram to SVG text.
 pub fn to_svg(diagram: &Diagram) -> Result<String, DiagramError> {
     match diagram {
         Diagram::Excalidraw { scene } => excalidraw_svg(scene),
-        Diagram::DrawioRaw { xml } => drawio_svg(xml),
+        Diagram::DrawioRaw { xml } => drawio::svg(xml),
         // The file is somebody's text, not our renderer's (D360).
         Diagram::DrawioSvg { svg } => sanitize_generated_svg(svg)
             .map(|clean| with_drawio_source(clean.svg, svg))

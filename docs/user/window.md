@@ -67,6 +67,10 @@ open at once and each may take up to 35 % of the window, so on a narrow window t
 can be quite narrow; collapse a pane with its header arrow to reclaim the width. The top row
 clips its menus and file name on the right rather than overlapping them.
 
+The first button in the header of the Files pane sets the order of the files: **Sort A to Z**,
+**Sort Z to A** or **Newest first**, which puts the file changed last at the top of its folder.
+Folders always stand before files. The order is kept for the next start.
+
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
 formatting bar offers bold, italic, strikethrough, code, links, headings, lists, task, quote,

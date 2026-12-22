@@ -42,7 +42,41 @@ pub struct TreeRow {
     pub kind: RowKind,
 }
 
-/// The state of the tree: which folders are open, and the folder-page setting.
+/// The order of the files in each folder. Folders stand first, by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TreeSort {
+    /// A to Z, folders too.
+    #[default]
+    NameUp,
+    /// Z to A, folders too.
+    NameDown,
+    /// The file changed last comes first; folders stay A to Z.
+    Newest,
+}
+
+impl TreeSort {
+    /// Every order, as the menu lists them.
+    pub const ALL: [TreeSort; 3] = [TreeSort::NameUp, TreeSort::NameDown, TreeSort::Newest];
+
+    /// The word in the settings file.
+    pub fn id(self) -> &'static str {
+        match self {
+            TreeSort::NameUp => "name",
+            TreeSort::NameDown => "name-down",
+            TreeSort::Newest => "newest",
+        }
+    }
+
+    /// The order a settings file names; an unknown word is the default.
+    pub fn from_id(id: &str) -> TreeSort {
+        TreeSort::ALL
+            .into_iter()
+            .find(|sort| sort.id() == id)
+            .unwrap_or_default()
+    }
+}
+
+/// The state of the tree: which folders are open, their order, and the folder-page setting.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileTreeState {
     /// Open folders.
@@ -51,6 +85,8 @@ pub struct FileTreeState {
     pub hide_folder_pages: bool,
     /// Page names by convention; empty means the defaults of `vault-core`.
     pub conventions: Vec<String>,
+    /// The order of the rows.
+    pub sort: TreeSort,
 }
 
 impl FileTreeState {
@@ -104,8 +140,19 @@ impl FileTreeState {
 
     /// The same rows, with the vault's folders given as well, so a folder with no file in it shows too.
     pub fn rows_with(&self, files: &[VaultPath], folders: &[String]) -> Vec<TreeRow> {
+        self.rows_sorted(files, folders, &mut |_| 0)
+    }
+
+    /// The same rows. `changed` gives the time a file was changed last; it is asked only for the files
+    /// of open folders, and only when the newest come first.
+    pub fn rows_sorted(
+        &self,
+        files: &[VaultPath],
+        folders: &[String],
+        changed: &mut dyn FnMut(&VaultPath) -> i128,
+    ) -> Vec<TreeRow> {
         let mut out = Vec::new();
-        self.list_level(files, folders, "", 0, &mut out);
+        self.list_level(files, folders, "", 0, changed, &mut out);
         out
     }
 
@@ -127,6 +174,7 @@ impl FileTreeState {
         all_folders: &[String],
         folder: &str,
         depth: usize,
+        changed: &mut dyn FnMut(&VaultPath) -> i128,
         out: &mut Vec<TreeRow>,
     ) {
         let prefix = if folder.is_empty() {
@@ -173,6 +221,9 @@ impl FileTreeState {
         };
         let mut names: Vec<&str> = folders.keys().copied().collect();
         names.sort_by_key(|name| name.to_lowercase());
+        if self.sort == TreeSort::NameDown {
+            names.reverse();
+        }
         for name in names {
             let direct = folders.remove(name).unwrap_or_default();
             let path = if folder.is_empty() {
@@ -192,10 +243,16 @@ impl FileTreeState {
                 kind: RowKind::Folder { expanded, page },
             });
             if expanded {
-                self.list_level(files, all_folders, &path, depth + 1, out);
+                self.list_level(files, all_folders, &path, depth + 1, changed, out);
             }
         }
         here.sort_by_key(|f| f.file_name().to_lowercase());
+        match self.sort {
+            TreeSort::NameUp => {}
+            TreeSort::NameDown => here.reverse(),
+            // Files changed at the same time stay in the order of their names.
+            TreeSort::Newest => here.sort_by_cached_key(|f| std::cmp::Reverse(changed(f))),
+        }
         for f in here {
             if own_page.as_deref() == Some(f.as_str()) {
                 continue;
@@ -213,6 +270,48 @@ impl FileTreeState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_of_files_and_folders_follows_the_setting() {
+        let files = ["Work/x.md", "a.md", "B.md", "c.md"].map(|p| VaultPath::new(p).unwrap());
+        let folders = ["Archive", "Work"].map(str::to_string);
+        let mut asked = Vec::new();
+        let mut shown = |sort| -> Vec<String> {
+            let tree = FileTreeState {
+                sort,
+                ..FileTreeState::default()
+            };
+            tree.rows_sorted(&files, &folders, &mut |file| {
+                asked.push(file.as_str().to_string());
+                if file.as_str() == "B.md" { 9 } else { 1 }
+            })
+            .into_iter()
+            .map(|row| row.name)
+            .collect()
+        };
+        assert_eq!(
+            shown(TreeSort::NameUp),
+            ["Archive", "Work", "a.md", "B.md", "c.md"]
+        );
+        assert_eq!(
+            shown(TreeSort::NameDown),
+            ["Work", "Archive", "c.md", "B.md", "a.md"]
+        );
+        assert_eq!(
+            shown(TreeSort::Newest),
+            ["Archive", "Work", "B.md", "a.md", "c.md"]
+        );
+        asked.sort();
+        assert_eq!(
+            asked,
+            ["B.md", "a.md", "c.md"],
+            "only files on screen, only for the order that needs it"
+        );
+        for sort in TreeSort::ALL {
+            assert_eq!(TreeSort::from_id(sort.id()), sort);
+        }
+        assert_eq!(TreeSort::from_id("other"), TreeSort::NameUp);
+    }
 
     #[test]
     fn an_empty_folder_has_a_row_and_open_folders_follow_a_rename() {

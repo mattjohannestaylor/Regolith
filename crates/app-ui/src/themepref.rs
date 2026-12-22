@@ -17,6 +17,7 @@ use regolith_markdown_app_model::{
 use regolith_markdown_tasks::Weekday;
 
 use crate::applog::user_settings_path;
+use crate::filetree::TreeSort;
 
 /// The settings key that holds the choice.
 pub const THEME_KEY: &str = "appearance.theme";
@@ -31,6 +32,8 @@ pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
 /// The two save-mode keys in the top row (2026-12-10): autosave is on by default and waits the
 /// delay above; instant save is off by default and pins the wait at [`INSTANT_SAVE_MS`].
 pub const AUTOSAVE_ON_KEY: &str = "editor.autosave";
+/// The order of the file tree (D360, U6): `name`, `name-down` or `newest`.
+pub const TREE_SORT_KEY: &str = "files.sort";
 pub const INSTANT_SAVE_KEY: &str = "editor.instant_save";
 /// Instant save's fixed rest interval: one second after the last change.
 pub const INSTANT_SAVE_MS: u64 = 1000;
@@ -593,6 +596,33 @@ pub fn set_save_mode(autosave: bool, instant: bool) -> Result<(), String> {
     let existing = read_existing_settings(&path)?;
     let text = settings_with_save_mode(&existing, autosave, instant)?;
     write_atomic(&path, &text)
+}
+
+/// The order of the file tree in a settings file's text; A to Z when it is missing or unknown.
+pub fn tree_sort_in(text: &str) -> TreeSort {
+    match parse_settings(text)
+        .ok()
+        .and_then(|doc| doc.get(TREE_SORT_KEY))
+    {
+        Some(Value::Str(id)) => TreeSort::from_id(id.trim()),
+        _ => TreeSort::default(),
+    }
+}
+
+/// The order of the file tree from the user's settings file.
+pub fn tree_sort() -> TreeSort {
+    user_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| tree_sort_in(&text))
+        .unwrap_or_default()
+}
+
+/// Keeps the order of the file tree, and every other setting as it is.
+pub fn set_tree_sort(sort: TreeSort) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let mut doc = parse_settings(&read_existing_settings(&path)?).map_err(|e| e.to_string())?;
+    doc.set(TREE_SORT_KEY, Value::Str(sort.id().to_string()));
+    write_atomic(&path, &doc.to_toml())
 }
 
 /// The note-text font in a settings file's text: the stored family, or `""` for CommitMono (D253).

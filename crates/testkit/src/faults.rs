@@ -236,6 +236,9 @@ impl<F: FileSystem> FileSystem for FaultInjectingFs<F> {
         self.gate("create_temp_file")?;
         self.inner.create_temp_file(dir, stem)
     }
+    fn inherit(&self, from: &Path, temp: &Path) {
+        self.inner.inherit(from, temp)
+    }
     fn write_all(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.gate("write_all")?;
         self.inner.write_all(path, bytes)
@@ -314,6 +317,9 @@ impl<F: FileSystem> FileSystem for SharedFaultFs<F> {
     }
     fn create_temp_file(&self, dir: &Path, stem: &str) -> io::Result<PathBuf> {
         self.0.create_temp_file(dir, stem)
+    }
+    fn inherit(&self, from: &Path, temp: &Path) {
+        self.0.inherit(from, temp)
     }
     fn write_all(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.0.write_all(path, bytes)

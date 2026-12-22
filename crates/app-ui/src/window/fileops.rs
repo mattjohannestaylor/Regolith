@@ -18,6 +18,7 @@ pub(super) enum FileAction {
     Trash(String),
     TrashFolder(String),
     CollapseAll,
+    Sort(TreeSort),
     CloseTab(TabId),
     CloseOtherTabs(TabId),
     CloseTabsRight(TabId),
@@ -113,6 +114,21 @@ fn file_rows(path: &str) -> Vec<FileRow> {
     }
     rows.push(("tree.menu.trash", FileAction::Trash(p()), false));
     rows
+}
+
+/// The three orders of the tree; the menu marks the one in use.
+fn sort_rows() -> Vec<FileRow> {
+    TreeSort::ALL
+        .into_iter()
+        .map(|sort| {
+            let label = match sort {
+                TreeSort::NameUp => "tree.menu.sort_name",
+                TreeSort::NameDown => "tree.menu.sort_name_down",
+                TreeSort::Newest => "tree.menu.sort_newest",
+            };
+            (label, FileAction::Sort(sort), false)
+        })
+        .collect()
 }
 
 /// The rows for a folder, or for the empty part of the tree when `folder` is empty.
@@ -313,6 +329,30 @@ impl RootView {
         self.show_file_menu(folder_rows(folder), at, cx);
     }
 
+    pub(super) fn open_sort_menu(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.log.event("menu", "tree order menu");
+        self.show_file_menu(sort_rows(), at, cx);
+    }
+
+    /// Puts the files in another order and keeps it for the next start.
+    fn sort_tree(&mut self, sort: TreeSort) {
+        self.tree.sort = sort;
+        self.log
+            .event("tree", &format!("files ordered by {}", sort.id()));
+        if let Err(reason) = crate::themepref::set_tree_sort(sort) {
+            self.log
+                .event("error", &format!("the order was not kept: {reason}"));
+        }
+    }
+
+    /// A file has new content, so its place among the newest changes.
+    pub(super) fn tree_file_changed(&mut self, path: &str) {
+        self.tree_times.remove(path);
+        if self.tree.sort == TreeSort::Newest {
+            self.tree_rows_cache = None;
+        }
+    }
+
     pub(super) fn open_tab_menu(
         &mut self,
         id: TabId,
@@ -401,6 +441,7 @@ impl RootView {
             .flex()
             .flex_col()
             .border_1()
+            .rounded(self.metrics.radius())
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));
         for (i, (label, action, line)) in menu.rows.iter().enumerate() {
@@ -412,7 +453,10 @@ impl RootView {
                 None,
                 matches!(action, FileAction::Trash(_) | FileAction::TrashFolder(_)),
                 false,
-                None,
+                match action {
+                    FileAction::Sort(sort) => Some(self.tree.sort == sort),
+                    _ => None,
+                },
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("file menu {label}"));
                     this.file_menu = None;
@@ -446,6 +490,7 @@ impl RootView {
                 self.new_note_in(&folder, window, cx);
             }
             FileAction::NewFolder(parent) => self.open_folder_prompt(&parent, window, cx),
+            FileAction::Sort(sort) => self.sort_tree(sort),
             FileAction::CollapseAll => {
                 let open = self.tree.expanded.len();
                 self.tree.expanded.clear();

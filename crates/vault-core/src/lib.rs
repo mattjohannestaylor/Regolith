@@ -9,6 +9,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod attributes;
 mod canonical;
 pub mod contract;
 mod dates;

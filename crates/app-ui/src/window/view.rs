@@ -262,6 +262,20 @@ impl Render for RootView {
                 cx,
             )
             .into_any_element();
+        let files_sort: AnyElement = self
+            .button(
+                "files-sort",
+                Content::Icon("sort-asc"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("files.sort")),
+                act(|this, window, cx| {
+                    this.log.event("click", "files sort");
+                    this.open_sort_menu(window.mouse_position(), cx)
+                }),
+                cx,
+            )
+            .into_any_element();
         let files_new_note: AnyElement = self
             .button(
                 "files-new-note",
@@ -314,7 +328,7 @@ impl Render for RootView {
                 )
                 .child(self.panel_header(
                     &self.msg("sidebar.files"),
-                    vec![files_new_note, files_new_folder, files_collapse],
+                    vec![files_sort, files_new_note, files_new_folder, files_collapse],
                 ))
                 // The header stays while the rows under it scroll (U44).
                 .child(

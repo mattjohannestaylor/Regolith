@@ -7,11 +7,16 @@ use crate::{
     render::shape::{Op, TextDrawable, render_element_with_lookup},
 };
 
-fn rgba_hex(r: f64, g: f64, b: f64, a: f64) -> Rgba {
-    let r = (r.clamp(0.0, 1.0) * 255.0) as u32;
-    let g = (g.clamp(0.0, 1.0) * 255.0) as u32;
-    let b = (b.clamp(0.0, 1.0) * 255.0) as u32;
-    rgb((r << 16) | (g << 8) | b).alpha(a as f32)
+/// Regolith: with `dark`, the colour the dark theme shows for it, as upstream's web editor does.
+fn rgba_hex(dark: bool, r: f64, g: f64, b: f64, a: f64) -> Rgba {
+    let byte = |c: f64| (c.clamp(0.0, 1.0) * 255.0) as u8;
+    let (r, g, b) = (byte(r), byte(g), byte(b));
+    let (r, g, b) = if dark {
+        crate::render::export::dark_mode_color(r, g, b)
+    } else {
+        (r, g, b)
+    };
+    rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32).alpha(a as f32)
 }
 
 pub fn paint_scene(
@@ -20,11 +25,12 @@ pub fn paint_scene(
     scroll_x: f64,
     scroll_y: f64,
     files: &HashMap<String, Arc<RenderImage>>,
+    dark: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
     let elements: Vec<Element> = scene.non_deleted().cloned().collect();
-    paint_elements(&elements, zoom, scroll_x, scroll_y, files, window, cx);
+    paint_elements(&elements, zoom, scroll_x, scroll_y, files, dark, window, cx);
 }
 
 pub fn paint_elements(
@@ -33,6 +39,7 @@ pub fn paint_elements(
     scroll_x: f64,
     scroll_y: f64,
     files: &HashMap<String, Arc<RenderImage>>,
+    dark: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -40,7 +47,7 @@ pub fn paint_elements(
     for element in elements {
         for d in render_element_with_lookup(element, &lookup) {
             if let Some(t) = &d.text {
-                paint_text(t, zoom, scroll_x, scroll_y, window, cx);
+                paint_text(t, zoom, scroll_x, scroll_y, dark, window, cx);
                 continue;
             }
             if let Some(img) = &d.image {
@@ -85,7 +92,7 @@ pub fn paint_elements(
                 if let Ok(path) = ib.build() {
                     let opacity = (d.options.opacity / 100.0).clamp(0.0, 1.0);
                     let c = d.options.stroke_color;
-                    let color = rgba_hex(c.r, c.g, c.b, c.a * opacity);
+                    let color = rgba_hex(dark, c.r, c.g, c.b, c.a * opacity);
                     window.paint_path(path, color);
                 }
                 continue;
@@ -129,6 +136,7 @@ pub fn paint_elements(
                 if let Ok(path) = fb.build() {
                     let opacity = (d.options.opacity / 100.0).clamp(0.0, 1.0);
                     let color = rgba_hex(
+                        dark,
                         fill_color.r,
                         fill_color.g,
                         fill_color.b,
@@ -188,10 +196,11 @@ pub fn paint_elements(
                 }
                 if let Ok(path) = builder.build() {
                     let color = rgba_hex(
+                        dark,
                         d.options.stroke_color.r,
                         d.options.stroke_color.g,
                         d.options.stroke_color.b,
-                        d.options.stroke_color.a,
+                        d.options.stroke_color.a * (d.options.opacity / 100.0).clamp(0.0, 1.0),
                     );
                     window.paint_path(path, color);
                 }
@@ -205,6 +214,7 @@ fn paint_text(
     zoom: f64,
     scroll_x: f64,
     scroll_y: f64,
+    dark: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -224,7 +234,7 @@ fn paint_text(
         crate::core::types::FontFamily::Lilita => "Lilita One",
         crate::core::types::FontFamily::Xiaolai => "Xiaolai SC",
     };
-    let color = rgba_hex(t.color.r, t.color.g, t.color.b, t.color.a);
+    let color = rgba_hex(dark, t.color.r, t.color.g, t.color.b, t.color.a);
     let run = TextRun {
         len: t.text.len(),
         font: font(family),
@@ -721,7 +731,7 @@ impl Render for CanvasView {
         canvas(
             move |_bounds, _window, _cx| (),
             move |_bounds, _state, window, cx| {
-                paint_scene(&scene, zoom, scroll_x, scroll_y, &images, window, cx);
+                paint_scene(&scene, zoom, scroll_x, scroll_y, &images, false, window, cx);
             },
         )
         .size_full()

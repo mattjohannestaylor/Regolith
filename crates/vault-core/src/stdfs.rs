@@ -111,6 +111,27 @@ impl FileSystem for StdFileSystem {
         }
     }
 
+    fn inherit(&self, from: &Path, temp: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+            if let (Ok(old), Ok(new)) = (std::fs::metadata(from), std::fs::metadata(temp)) {
+                if old.gid() != new.gid() {
+                    let _ = chown(temp, None, Some(old.gid()));
+                }
+                // Only the superuser may give a file away.
+                if old.uid() != new.uid() {
+                    let _ = chown(temp, Some(old.uid()), None);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            crate::attributes::copy(from, temp);
+            let _ = std::fs::set_permissions(temp, std::fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(not(unix))]
+        let _ = (from, temp);
+    }
+
     fn write_all(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::fs::write(path, bytes)
     }
@@ -185,6 +206,22 @@ mod tests {
     use super::*;
     use regolith_markdown_testkit::tempdir::scratch_root;
     use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_being_saved_can_only_be_read_by_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_root().join(format!("regolith-inherit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let note = dir.join("n.md");
+        std::fs::write(&note, "private").expect("note");
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        let temp = StdFileSystem.create_temp_file(&dir, "n.md").expect("temp");
+        StdFileSystem.inherit(&note, &temp);
+        let mode = std::fs::metadata(&temp).expect("temp").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn busy() -> io::Error {
         io::Error::new(io::ErrorKind::PermissionDenied, "held open")

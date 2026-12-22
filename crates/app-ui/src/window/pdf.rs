@@ -1560,12 +1560,16 @@ impl RootView {
             .child(self.toolbar_group(&self.msg("pdf.group_document"), document_group, true))
             .child(div().flex_1())
             .child(close_button);
+        let no_finds = self
+            .pdf
+            .as_ref()
+            .is_none_or(|pane| pane.view.hits().is_empty());
         let find_previous = self.button(
             "pdf-find-previous",
             Content::Label(find_previous_label.clone()),
             Variant::Secondary,
             Size::Md,
-            ButtonState::default(),
+            ButtonState::disabled(no_finds),
             act(|this, _window, cx| {
                 this.log.event("pdf", "find previous");
                 this.pdf_step_hit(false);
@@ -1578,7 +1582,7 @@ impl RootView {
             Content::Label(find_next_label.clone()),
             Variant::Secondary,
             Size::Md,
-            ButtonState::default(),
+            ButtonState::disabled(no_finds),
             act(|this, _window, cx| {
                 this.log.event("pdf", "find next");
                 this.pdf_step_hit(true);

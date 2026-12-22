@@ -1274,6 +1274,7 @@ impl RootView {
             .flex()
             .flex_col()
             .border_1()
+            .rounded(self.metrics.radius())
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface))
             .on_hover(cx.listener(|this, inside: &bool, _, _| {
@@ -1393,6 +1394,7 @@ impl RootView {
                 cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
             )
             .border_1()
+            .rounded(self.metrics.radius())
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface))
             .on_hover(cx.listener(|this, inside: &bool, _, _| {

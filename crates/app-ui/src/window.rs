@@ -53,7 +53,7 @@ use crate::blockviews::{
 use crate::catalog::english_catalog;
 use crate::clock::SystemClock;
 use crate::crossvault;
-use crate::filetree::{FileTreeState, RowKind, TreeAction};
+use crate::filetree::{FileTreeState, RowKind, TreeAction, TreeSort};
 use crate::foldstore;
 use crate::format_buttons;
 use crate::graphfilter;
@@ -884,6 +884,8 @@ struct RootView {
     index_checked: Instant,
     files: Vec<VaultPath>,
     tree: FileTreeState,
+    /// When each file was changed last, as far as the order of the tree has needed it.
+    tree_times: HashMap<String, i128>,
     /// The file tree is rebuilt only when the file list or the tree state changes, never on every
     /// frame (D188). The version guards against the list being replaced with a different vault.
     files_version: u64,
@@ -1764,7 +1766,18 @@ impl RootView {
         let mut history_notice: Option<String> = None;
         for (_, event) in &events {
             match event {
-                SessionEvent::FileChanged(path) => list_changes.push(path.clone()),
+                SessionEvent::FileChanged(path) => {
+                    self.tree_file_changed(path.as_str());
+                    list_changes.push(path.clone());
+                }
+                SessionEvent::DocumentSaved(d) => {
+                    let path = self
+                        .with_session(|s| s.document(*d).map(|d| d.path.as_str().to_string()))
+                        .flatten();
+                    if let Some(path) = path {
+                        self.tree_file_changed(&path);
+                    }
+                }
                 SessionEvent::DocumentReloaded(d) | SessionEvent::DocumentMerged(d) => {
                     docs.insert(*d);
                 }
@@ -2476,6 +2489,7 @@ impl RootView {
             .flex()
             .flex_col()
             .border_1()
+            .rounded(self.metrics.radius())
             .border_color(rgb(p.border_strong))
             .bg(rgb(p.surface));
         for (i, (label, action)) in items.iter().enumerate() {
@@ -3038,7 +3052,11 @@ impl RootView {
             last_layout: None,
             index_checked: Instant::now(),
             files: Vec::new(),
-            tree: FileTreeState::default(),
+            tree: FileTreeState {
+                sort: crate::themepref::tree_sort(),
+                ..FileTreeState::default()
+            },
+            tree_times: HashMap::new(),
             files_version: 0,
             link_candidates: Rc::new(RefCell::new(Vec::new())),
             link_candidates_version: None,
@@ -3271,6 +3289,7 @@ impl RootView {
     fn start_trash_purge(&mut self, cx: &mut Context<Self>) {
         let mut last = 0i64;
         let interval = crate::trash::PURGE_INTERVAL_SECS;
+        let mut tidied = PathBuf::new();
         cx.spawn(async move |this, cx| {
             loop {
                 let now = std::time::SystemTime::now()
@@ -3304,12 +3323,54 @@ impl RootView {
                     }
                     last = now;
                 }
+                // Once for each vault this window shows: what a crash left of a save (D18).
+                let Ok(root) = this.update(cx, |this, _| this.vault_root.clone()) else {
+                    break;
+                };
+                if !root.as_os_str().is_empty() && root != tidied {
+                    tidied = root.clone();
+                    let done = cx
+                        .background_executor()
+                        .spawn(async move {
+                            crate::leftovers::tidy(&root, std::time::SystemTime::now())
+                        })
+                        .await;
+                    let told = this.update(cx, |this, cx| this.unfinished_saves_found(&done, cx));
+                    if told.is_err() {
+                        break;
+                    }
+                }
                 cx.background_executor()
                     .timer(Duration::from_secs(interval as u64))
                     .await;
             }
         })
         .detach();
+    }
+
+    fn unfinished_saves_found(&mut self, done: &crate::leftovers::Tidied, cx: &mut Context<Self>) {
+        if *done == Default::default() {
+            return;
+        }
+        self.log.event(
+            "trash",
+            &format!(
+                "unfinished saves: {} held nothing new, {} went to the trash",
+                done.removed,
+                done.trashed.len()
+            ),
+        );
+        for reason in &done.failed {
+            self.log
+                .event("error", &format!("unfinished save kept: {reason}"));
+        }
+        if !done.trashed.is_empty() {
+            self.status = self
+                .msg("status.unfinished_saves")
+                .replace("{names}", &done.trashed.join(", "));
+            self.refresh_trash_state();
+            cx.notify();
+        }
     }
 
     /// The headings of `doc` from the session editor's maintained syntax snapshot (Md 9b), when
@@ -6812,6 +6873,7 @@ impl RootView {
                 .flex()
                 .flex_col()
                 .border_1()
+                .rounded(self.metrics.radius())
                 .border_color(rgb(p.border_strong))
                 .bg(rgb(p.surface));
             for group in format_groups().iter().filter(|g| moved.contains(&g.id)) {
@@ -7093,7 +7155,11 @@ impl RootView {
         // The tree rows are cached by file-list version. Clearing the list without a bump left the
         // empty window drawing the closed vault's files (found by the empty-state capture).
         self.files_version = self.files_version.wrapping_add(1);
-        self.tree = FileTreeState::default();
+        self.tree = FileTreeState {
+            sort: self.tree.sort,
+            ..FileTreeState::default()
+        };
+        self.tree_times.clear();
         self.vault_watcher = None;
         // VAULT-3/TB-6 (D251): the window shows the picker. One placeholder tab stays behind the
         // picker because the window's editor accessors need a tab; it is never drawn, focused or
@@ -9088,7 +9154,22 @@ impl RootView {
             });
         if stale {
             let started = Instant::now();
-            let rows = Arc::new(self.tree.rows_with(&self.files, &self.folders));
+            let (root, times) = (&self.vault_root, &mut self.tree_times);
+            let mut changed = |file: &VaultPath| -> i128 {
+                *times.entry(file.as_str().to_string()).or_insert_with(|| {
+                    std::fs::metadata(
+                        root.join(file.as_str().replace('/', std::path::MAIN_SEPARATOR_STR)),
+                    )
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos() as i128)
+                })
+            };
+            let rows = Arc::new(
+                self.tree
+                    .rows_sorted(&self.files, &self.folders, &mut changed),
+            );
             let elapsed = started.elapsed();
             // A rebuilt empty tree is the observable proof that a closed vault's rows are gone; the
             // version bump in close_vault is what makes this branch run.
