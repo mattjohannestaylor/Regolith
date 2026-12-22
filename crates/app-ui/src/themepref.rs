@@ -1304,4 +1304,125 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x = 1\n");
         std::fs::remove_file(&path).unwrap();
     }
+
+    /// T12: every setting the pages write is read back, one write keeps the others, and a file that does not
+    /// parse is left alone. The functions use the user's own settings file, so the test runs itself again as a
+    /// child process with a state folder of its own.
+    #[test]
+    fn every_saved_setting_reads_back() {
+        const CHILD: &str = "REGOLITH_TEST_SETTINGS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir =
+                regolith_markdown_testkit::tempdir::TempDir::new("settings").expect("a folder");
+            let done = std::process::Command::new(std::env::current_exe().expect("this test"))
+                .args([
+                    "--exact",
+                    "themepref::tests::every_saved_setting_reads_back",
+                ])
+                .args(["--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("XDG_STATE_HOME", dir.path())
+                .env("LOCALAPPDATA", dir.path())
+                .env_remove("REGOLITH_OCR_DET")
+                .env_remove("REGOLITH_OCR_REC")
+                .output()
+                .expect("started");
+            let said = String::from_utf8_lossy(&done.stdout);
+            assert!(
+                done.status.success(),
+                "{said}{}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+            assert!(said.contains("1 passed"), "the child ran the test: {said}");
+            return;
+        }
+        let path = user_settings_path().expect("a state folder");
+        assert!(!path.exists(), "a folder of its own");
+        // Without a file: the defaults.
+        assert_eq!(history_settings(), HistorySettings::default());
+        assert_eq!(ocr_settings(), OcrSettings::default());
+        assert_eq!(
+            (autosave_ms(), trash_ttl_secs()),
+            (DEFAULT_AUTOSAVE_MS, DEFAULT_TRASH_TTL_SECS)
+        );
+        assert_eq!((prose_font().as_str(), spelling().as_str()), ("", "auto"));
+
+        let ok = |result: Result<(), String>| result.expect("written");
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("made");
+        std::fs::write(&path, "# mine\n[own]\nkey = 1 # kept\n").expect("written");
+        ok(set_history_enabled(false));
+        ok(set_history_repository(false));
+        ok(set_history_versions(false));
+        ok(set_history_saves(false));
+        ok(set_history_sync_saves(false));
+        ok(set_history_version_idle_minutes(500));
+        ok(set_history_save_coalesce_seconds(1));
+        ok(set_ocr_settings(true, "/m/det.onnx", "/m/rec.onnx"));
+        ok(set_autosave_ms(5_000));
+        ok(set_spelling("en_GB"));
+        ok(set_prose_font(" Charter "));
+        ok(set_trash_ttl_secs(1));
+        ok(set_scale(crate::themepref::UI_SCALE_KEY, 1.25));
+        ok(set_save_mode(false, true));
+        assert_eq!(
+            history_settings(),
+            HistorySettings {
+                enabled: false,
+                repository: false,
+                versions: false,
+                saves: false,
+                sync_saves: false,
+                version_idle_minutes: 120,
+                save_coalesce_seconds: 10,
+            }
+        );
+        let ocr = ocr_settings();
+        assert!(ocr.enabled);
+        assert_eq!(ocr.detection.as_deref(), Some(Path::new("/m/det.onnx")));
+        assert_eq!(ocr.recognition.as_deref(), Some(Path::new("/m/rec.onnx")));
+        assert_eq!((autosave_ms(), trash_ttl_secs()), (5_000, 3_600));
+        assert_eq!(
+            (prose_font().as_str(), spelling().as_str()),
+            ("Charter", "en_GB")
+        );
+        assert_eq!(scales().ui, 1.25);
+        assert_eq!(
+            save_mode(),
+            save_mode_in(&std::fs::read_to_string(&path).expect("read"))
+        );
+        assert_ne!(save_mode(), save_mode_in(""), "not the default");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            text.starts_with("# mine\n") && text.contains("[own]\nkey = 1 # kept\n"),
+            "{text}"
+        );
+
+        // A theme of one's own, and back.
+        let theme = regolith_markdown_app_model::builtin_themes().remove(0);
+        let copy =
+            save_custom_theme(&regolith_markdown_app_model::theme_to_toml(&theme)).expect("kept");
+        assert!(copy.is_file());
+        assert_eq!(load_custom_theme(), Ok(Some(theme)));
+        ok(clear_custom_theme());
+        assert_eq!(load_custom_theme(), Ok(None));
+
+        // Broken by hand: nothing is written over it, and the defaults are used.
+        std::fs::write(&path, "[history\nenabled = false").expect("written");
+        for result in [
+            set_history_enabled(true),
+            set_ocr_settings(false, "", ""),
+            set_autosave_ms(1_000),
+            set_spelling("off"),
+            set_prose_font("x"),
+            set_trash_ttl_secs(7_200),
+            set_save_mode(true, false),
+        ] {
+            assert!(result.is_err());
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "[history\nenabled = false"
+        );
+        assert_eq!(history_settings(), HistorySettings::default());
+    }
 }

@@ -656,6 +656,24 @@ pub fn run(args: &[String]) -> ExitCode {
         &[],
         false,
     );
+    // T13: the pure-Rust PDF backend is off by default, so the workspace run compiles its tests to nothing.
+    harness.run_step(
+        "hayro backend tests",
+        cmd(&[
+            "cargo",
+            "test",
+            "-p",
+            "regolith-markdown-pdf-core",
+            "--features",
+            "hayro",
+            "--test",
+            "hayro_backend",
+            "--test",
+            "hayro_corpus",
+        ]),
+        &[],
+        false,
+    );
     let test_log = harness.run_step(
         "workspace tests",
         cmd(&["cargo", "test", "--workspace", "--no-fail-fast"]),

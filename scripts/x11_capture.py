@@ -810,6 +810,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.edit.palette": (170, 244),
     "menurow.view.back": (316, 418),
     "menurow.view.forward": (316, 444),
+    "menurow.view.fold_all": (316, 479),
+    "menurow.view.unfold_all": (316, 505),
     "menurow.find.replace": (220, 148),
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     # The Tasks view lists by urgency: four overdue tasks, then "Open the test vault" (Daily/2026-10-23.md),
@@ -1266,6 +1268,8 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.edit.palette": "menu.command_palette",
     "menurow.view.back": "menu.back",
     "menurow.view.forward": "menu.forward",
+    "menurow.view.fold_all": "menu.fold_all",
+    "menurow.view.unfold_all": "menu.unfold_all",
     "menurow.insert.block": "menu.insert_block",
     "menurow.insert.history": "menu.insert_history",
     "menurow.insert.text": "menu.insert_text",
@@ -2219,6 +2223,48 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # E23: an unknown word is underlined, replaced from its menu, and added to the dictionary; the setting turns
     # it off. The dictionary is a small one the harness writes, so the machine's own do not matter.
+    # D360: the end of a long note, and what undo and redo change, are scrolled into view.
+    "caret-follow": [
+        "write:Long.md|" + "Words in a line.\\n\\n" * 60 + "The last line.=long-written",
+        "key:ctrl+p=switcher",
+        "type:Long=long-typed",
+        "key:Return=long-open",
+        "waitlog:ok Long.md|10=long-opened",
+        "wait:1=open-shot",
+        "type:zebra=typed",
+        "key:ctrl+End=end",
+        "waitlog:to the caret, line 121|5=end-shown",
+        "wait:1=end-shot",
+        "key:ctrl+z=undo",
+        "waitlog:to the caret, line 1|5=undo-shown",
+        "wait:1=undo-shot",
+    ],
+    # D360: headings and list items fold from the View menu, and Tab after the last cell of a table adds a row.
+    "folding": [
+        "write:Fold.md|# Trip\\n\\n- Pack\\n  - Socks\\n  - Map\\n- Book\\n\\nLater.\\n\\n## Costs\\n\\n| What | Price |\\n| --- | --- |\\n| Bus | 9 |\\n=fold-written",
+        "key:ctrl+p=switcher",
+        "type:Fold=fold-typed",
+        "key:Return=fold-open",
+        "waitlog:Fold.md|10=fold-opened",
+        "wait:1=open-shot",
+        "click:@menu.view=view-menu-fold",
+        "click:@menurow.view.fold_all=fold-all",
+        "waitlog:fold     all: 3 folded|5=folded",
+        "wait:1=folded-shot",
+        "click:@menu.view=view-menu-unfold",
+        "click:@menurow.view.unfold_all=unfold-all",
+        "waitlog:fold     all: 0 folded|5=unfolded",
+        "wait:1=unfolded-shot",
+        "key:ctrl+End=table-end",
+        "key:Up=table-last-row",
+        "key:End=table-last-cell",
+        "key:Tab=row-added",
+        "type:Tram=row-typed",
+        "key:ctrl+s=saved",
+        "wait:1=row-shot",
+        "holds:Fold.md|| Bus | 9 |=old-row-kept",
+        "holds:Fold.md|Tram=row-on-disk",
+    ],
     # D360: the folders of a vault are typed in Settings, checked, kept in the vault and used at once; a shortcut
     # does nothing behind Settings; the Note menu steps between daily notes.
     "folders": [
@@ -4468,6 +4514,16 @@ def run_capture_locked(args) -> dict:
                                 time.sleep(0.2)
                             return False
 
+                        # The chooser gets a home of its own (D360). It writes what it opened to the person's
+                        # recent files, and a path that loses its first letters while it is typed is taken
+                        # from the home folder: one run printed into `~/kspace/...`.
+                        portal_home = scratch_dir / "portal-home"
+                        portal_home.mkdir(exist_ok=True)
+                        portal_env = dict(env, DISPLAY=display, HOME=str(portal_home),
+                                          XDG_DATA_HOME=str(portal_home / "data"),
+                                          XDG_CONFIG_HOME=str(portal_home / "config"),
+                                          XDG_CACHE_HOME=str(portal_home / "cache"))
+
                         # The backend must own its name before the front-end starts. Otherwise the
                         # front-end activates the backend through the bus, whose activation
                         # environment has no DISPLAY: the chooser then cannot map a window and the
@@ -4483,7 +4539,7 @@ def run_capture_locked(args) -> dict:
                             drop = shutil.which("setpriv")
                             plain = [drop, "--ambient-caps=-all", "--inh-caps=-all"] if drop else []
                             portal = subprocess.Popen(
-                                [*plain, backend], env=dict(env, DISPLAY=display),
+                                [*plain, backend], env=portal_env,
                                 stdout=(out / "xdg-desktop-portal-gtk.log").open("w", encoding="utf-8"),
                                 stderr=subprocess.STDOUT, start_new_session=True,
                             )
@@ -4494,7 +4550,7 @@ def run_capture_locked(args) -> dict:
                         frontend = "/usr/libexec/xdg-desktop-portal"
                         if pathlib.Path(frontend).is_file():
                             portal = subprocess.Popen(
-                                [frontend], env=dict(env, DISPLAY=display),
+                                [frontend], env=portal_env,
                                 stdout=(out / "xdg-desktop-portal.log").open("w", encoding="utf-8"),
                                 stderr=subprocess.STDOUT, start_new_session=True,
                             )
@@ -4559,6 +4615,23 @@ def run_capture_locked(args) -> dict:
                         manifest.append(entry)
                         timing("shot", time.perf_counter() - shot_started)
                         print(f"captured {name} ({entry['colours']} colours)", flush=True)
+
+                    def dialog_answered(name):
+                        """Wait until the chooser shows the last step: it has no log to read (D360).
+
+                        Its location box opens a moment after ctrl+l, and letters typed before that are lost.
+                        """
+                        path = out / ".dialog.png"
+                        deadline = time.monotonic() + 8.0
+                        while time.monotonic() < deadline:
+                            time.sleep(0.1)
+                            sway.capture(path)
+                            if path.read_bytes() != last_shot["data"]:
+                                time.sleep(0.3)
+                                path.unlink()
+                                return
+                        path.unlink(missing_ok=True)
+                        print(f"warning: the chooser did not change after {name}", flush=True)
 
                     launch = LAUNCH_ARG.get(args.scenario, ".")
                     positional = (
@@ -4658,6 +4731,8 @@ def run_capture_locked(args) -> dict:
                                 focus_only = name.startswith(("refocus", "focus-editor"))
                                 if in_portal or focus_only:
                                     settle_app(app_log)
+                                    if in_portal and (x, y) == ANCHORS.get("portal.home"):
+                                        dialog_answered(name)
                                 else:
                                     # D234: a press that is merely late must not be repeated: a
                                     # second click toggles a menu shut, and that is how the
@@ -4766,6 +4841,8 @@ def run_capture_locked(args) -> dict:
                                 if in_portal:
                                     # This key went to the portal; it has no app receipt.
                                     settle_app(app_log, timeout=2.0)
+                                    if chord == "ctrl+l":
+                                        dialog_answered(name)
                                 else:
                                     if not wait_input(app_log, "resolved ", seen, 6.0):
                                         print("retrying lost key:", name, flush=True)

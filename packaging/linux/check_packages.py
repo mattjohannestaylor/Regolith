@@ -150,7 +150,20 @@ def main() -> int:
         "appimage.sh puts the desktop entry at the AppDir root for appimagetool",
     )
 
+    # The version is written once, in Cargo.toml; the recipes that repeat it must agree.
+    version = re.search(r'^version = "([^"]+)"', read(ROOT / "Cargo.toml"), re.MULTILINE)
+    version = version.group(1) if version else "?"
+    for name, pattern in {
+        "flake.nix": r'version = "(\d+\.\d+\.\d+)"',
+        "regolith.spec": r"^Version:\s+(\S+)",
+        "README.md": r"[Rr]egolith[-_](\d+\.\d+\.\d+)",
+    }.items():
+        named = set(re.findall(pattern, read(LINUX / name), re.MULTILINE))
+        check(named == {version}, f"{name} names version {version} (found {sorted(named)})")
+
     for name in ("build_deb.sh", "tarball.sh"):
+        text = read(LINUX / name)
+        check("Cargo.lock sha256" in text, f"{name} refuses notices made for another Cargo.lock")
         check("pdfium.sha256" in read(LINUX / name), f"{name} checks PDFium against pdfium.sha256")
     pinned = [line.split() for line in read(LINUX / "pdfium.sha256").splitlines() if line and line[0] != "#"]
     check(

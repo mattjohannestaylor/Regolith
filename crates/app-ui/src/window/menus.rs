@@ -410,6 +410,8 @@ impl RootView {
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
                     ("menu.back", |t, w, c| t.travel(Way::Back, w, c)),
                     ("menu.forward", |t, w, c| t.travel(Way::Forward, w, c)),
+                    ("menu.fold_all", |t, _, c| t.fold_all(true, c)),
+                    ("menu.unfold_all", |t, _, c| t.fold_all(false, c)),
                 ],
             ),
             (
@@ -724,6 +726,7 @@ impl RootView {
                 | "menu.templates"
                 | "menu.next_daily"
                 | "menu.close_split"
+                | "menu.forward"
         )
     }
 
@@ -789,6 +792,8 @@ impl RootView {
             | "menu.copy"
             | "menu.paste"
             | "menu.select_all"
+            | "menu.fold_all"
+            | "menu.unfold_all"
             | "menu.find_note"
             | "menu.find_next"
             | "menu.replace_note"

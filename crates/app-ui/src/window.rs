@@ -1407,6 +1407,8 @@ impl RootView {
     /// The editor asked for an undo or a redo; the document's history is in the session (REQ-WIN-2: undo is per
     /// document, so an edit made in another tab of the same note is undone first when it was the last).
     fn host_undo_redo(&mut self, source: &Entity<EditorState>, redo: bool, cx: &mut Context<Self>) {
+        // What is undone must be seen: the caret goes there, and it can be pages away.
+        self.follow_caret |= *source == self.editor();
         // A loose tab's history is its own buffer's, not a session document's (D279).
         if self.loose_of_editor(source).is_some() {
             self.loose_undo_redo(source, redo, cx);
@@ -4444,6 +4446,16 @@ impl RootView {
         self.collapsed.clear();
         self.follow_active_note(cx);
         self.status = self.msgf("status.opened", &[("name", opened.path.file_name())]);
+    }
+
+    /// Fold every heading and list item of the note in front, or open them all (D360). The note is not changed.
+    pub(crate) fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
+        if self.tab().view != TabView::Loose && !self.surface_ready(TabView::Note, "fold") {
+            return;
+        }
+        let folded = self.editor().update(cx, |ed, cx| ed.fold_all(fold, cx));
+        self.log.event("fold", &format!("all: {folded} folded"));
+        cx.notify();
     }
 
     /// The daily note before or after the one in front, across days without one (REQ-DAILY-2); from today when
@@ -8836,9 +8848,15 @@ impl RootView {
             (f32::from(view.top()), f32::from(view.bottom())),
             (f32::from(caret.top()), f32::from(caret.bottom())),
         );
-        if step != 0.0 {
-            let at = scroll.offset();
-            scroll.set_offset(point(at.x, at.y - px(step)));
+        let at = scroll.offset();
+        // The first line has none above it to spare; the end of the note may be growing, so only the top is a limit.
+        let y = (at.y - px(step)).min(px(0.));
+        if y != at.y {
+            scroll.set_offset(point(at.x, y));
+            let ed = editor.read(cx);
+            let line = ed.text()[..ed.cursor()].matches('\n').count() + 1;
+            self.log
+                .event("scroll", &format!("to the caret, line {line}"));
             cx.notify();
         }
     }

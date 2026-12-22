@@ -272,7 +272,8 @@ pub fn restore(root: &Path, id: &str) -> Result<String, TrashError> {
         std::io::ErrorKind::AlreadyExists => TrashError::Io(format!("{original} already exists")),
         _ => io(e),
     })?;
-    forget(root, id)?;
+    // The note is back. A trash entry that cannot be removed is a copy too many, not a failed restore.
+    let _ = forget(root, id);
     Ok(original)
 }
 
@@ -335,6 +336,40 @@ mod tests {
         assert_eq!(restore(&dir, &entry.id).unwrap(), "notes/a.md");
         assert_eq!(std::fs::read(dir.join("notes/a.md")).unwrap(), b"# A\n");
         assert!(list(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_trashed_is_refused_and_leaves_nothing_half_done() {
+        let dir = root("no-trash");
+        // A file where the trash folder should be.
+        let trash = trash_dir(&dir);
+        std::fs::create_dir_all(trash.parent().unwrap()).unwrap();
+        std::fs::write(&trash, "in the way").unwrap();
+        assert!(matches!(
+            trash_file(&dir, "a.md", b"# A\n", 1000),
+            Err(TrashError::Io(_))
+        ));
+        assert_eq!(std::fs::read(&trash).unwrap(), b"in the way");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_note_is_restored_even_when_the_trash_cannot_be_tidied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = root("read-only-trash");
+        let entry = trash_file(&dir, "a.md", b"# A\n", 1000).unwrap();
+        let mode = |bits| {
+            std::fs::set_permissions(trash_dir(&dir), std::fs::Permissions::from_mode(bits))
+                .unwrap()
+        };
+        mode(0o555);
+        let restored = restore(&dir, &entry.id);
+        let refused = trash_file(&dir, "b.md", b"# B\n", 1001);
+        mode(0o755);
+        assert_eq!(restored.unwrap(), "a.md");
+        assert_eq!(std::fs::read(dir.join("a.md")).unwrap(), b"# A\n");
+        assert!(refused.is_err(), "a trash that cannot be written refuses");
+        assert_eq!(list(&dir).unwrap().len(), 1, "only the first note is in it");
     }
 
     #[test]

@@ -1102,7 +1102,8 @@ impl Inline<'_> {
     fn tag(&self, i: usize, hi: usize) -> Option<(TNode, usize)> {
         let prev_ok = match self.prev_char(i) {
             None => true,
-            Some(c) => c.is_whitespace() || "*_~=([{\"'".contains(c),
+            // `>`: the text of an HTML element, `<b>#tag</b>` (D360).
+            Some(c) => c.is_whitespace() || "*_~=([{\"'>".contains(c),
         };
         if !prev_ok {
             return None;

@@ -77,6 +77,10 @@ for required in \
 do
     [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md"
 done
+# The notices name the exact crates, so they must come from this Cargo.lock (scripts/gen_notices.py writes the line).
+LOCK="$(sha256sum -- "$ROOT/Cargo.lock" | cut -d ' ' -f 1)"
+grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/THIRD_PARTY_NOTICES.md" \
+    || die "THIRD_PARTY_NOTICES.md was made for another Cargo.lock; run: python3 scripts/gen_notices.py"
 for size in "${SIZES[@]}"; do
     [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
 done
@@ -145,7 +149,8 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
 
 # The archive is only useful if the loader will find the library, so prove the layout.
 members="$(tar -tzf "$OUT")"
-for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/PDFIUM-LICENSE.txt"; do
+for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/PDFIUM-LICENSE.txt" \
+    "$PKG/LICENSE-GPL-3.0-or-later" "$PKG/LICENSE-CommitMono.txt" "$PKG/THIRD_PARTY_NOTICES.md"; do
     grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 done
 

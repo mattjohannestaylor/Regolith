@@ -94,6 +94,8 @@ const SCENARIOS: &[&str] = &[
     "note-clicks",
     "spelling",
     "folders",
+    "folding",
+    "caret-follow",
     "keys-after-palette",
     "overlays",
     "panel-controls",
@@ -4463,6 +4465,36 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
             "saved Brand new.md",
         ],
         &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// D360: the caret is scrolled to in a long note, by Ctrl+End and by undo.
+#[test]
+fn the_end_of_a_note_and_an_undone_change_are_scrolled_into_view() {
+    let _turn = take_turn();
+    run_scenario(
+        "caret-follow",
+        &[
+            "scroll   to the caret, line 121",
+            "scroll   to the caret, line 1\n",
+        ],
+        &["end-shot.png", "undo-shot.png"],
+    );
+}
+
+/// D360: fold all, unfold all, and the row Tab adds after the last cell of a table.
+#[test]
+fn headings_and_lists_fold_and_tab_adds_a_table_row() {
+    let _turn = take_turn();
+    run_scenario(
+        "folding",
+        &[
+            "menu item menu.fold_all",
+            "fold     all: 3 folded",
+            "menu item menu.unfold_all",
+            "fold     all: 0 folded",
+        ],
+        &["folded-shot.png", "unfolded-shot.png", "row-shot.png"],
     );
 }
 

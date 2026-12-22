@@ -122,6 +122,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.close_split", "Close split"),
     ("menu.back", "Go back"),
     ("menu.forward", "Go forward"),
+    ("menu.fold_all", "Fold all"),
+    ("menu.unfold_all", "Unfold all"),
     ("status.no_back", "No earlier note"),
     ("status.no_forward", "No later note"),
     ("menu.open_vault", "Open vault"),

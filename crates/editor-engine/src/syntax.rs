@@ -528,10 +528,23 @@ pub fn wiki_target_display(inner: &str) -> (&str, &str) {
     }
 }
 
-/// Whether `c` can appear inside a `#tag` name (after the `#`). `/` is
-/// included — Logseq-style namespaced tags (`#area/sub`) are one tag.
-pub fn is_tag_char(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'/')
+/// Where the `#tag` whose `#` is at byte `hash` of `line` ends, or `None` when it is not a tag. The rule is the
+/// one the index uses (`md-syntax`, `inline::tag`), so what looks like a tag is one (D360): letters of any
+/// alphabet, digits, `_`, `-` and `/` inside (`#area/sub`), not digits alone (`#12`), and after a space, a
+/// bracket, a quote, an emphasis mark or an HTML tag only.
+pub fn tag_end(line: &str, hash: usize) -> Option<usize> {
+    let before = line[..hash].chars().next_back();
+    if before.is_some_and(|c| !c.is_whitespace() && !"*_~=([{\"'>".contains(c)) {
+        return None;
+    }
+    let name = &line[hash + 1..];
+    let long = name
+        .find(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '/'))
+        .unwrap_or(name.len());
+    let name = name[..long].trim_end_matches('/');
+    name.chars()
+        .any(|c| !c.is_ascii_digit())
+        .then_some(hash + 1 + name.len())
 }
 
 /// A word character for boundary checks (a `#` glued to a word isn't a tag;
@@ -670,16 +683,12 @@ pub fn links(line: &str) -> Vec<(std::ops::Range<usize>, LinkHit)> {
             continue;
         }
         // Tag: #tag.
-        if c == b'#' && (i == 0 || !is_word_char(b[i - 1])) {
-            let mut j = i + 1;
-            while j < end && is_tag_char(b[j]) {
-                j += 1;
-            }
-            if j > i + 1 {
-                out.push((i..j, LinkHit::Tag(line[i + 1..j].to_string())));
-                i = j;
-                continue;
-            }
+        if c == b'#'
+            && let Some(j) = tag_end(&line[..end], i)
+        {
+            out.push((i..j, LinkHit::Tag(line[i + 1..j].to_string())));
+            i = j;
+            continue;
         }
         // Bare URL: http(s)://… at a word boundary (GFM autolink literal).
         // Compare BYTES: `i` walks bytes, so a str slice here would panic

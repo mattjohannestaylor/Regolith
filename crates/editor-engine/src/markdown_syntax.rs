@@ -1181,24 +1181,20 @@ fn scan_inline(
             }
         }
         // Tag: #tag (at a non-word boundary; needs at least one tag char).
-        if c == b'#' && (i == start || !is_word(b[i - 1])) {
-            let mut j = i + 1;
-            while j < end && is_tag(b[j]) {
-                j += 1;
-            }
-            if j > i + 1 {
-                push(
-                    out,
-                    i..j,
-                    Style {
-                        color: Some(st.tag),
-                        ..Default::default()
-                    }
-                    .over(base),
-                );
-                i = j;
-                continue;
-            }
+        if c == b'#'
+            && let Some(j) = crate::syntax::tag_end(&text[..end], i)
+        {
+            push(
+                out,
+                i..j,
+                Style {
+                    color: Some(st.tag),
+                    ..Default::default()
+                }
+                .over(base),
+            );
+            i = j;
+            continue;
         }
         i += 1;
     }
@@ -1284,6 +1280,41 @@ pub(crate) fn line_heading_level(line: &str) -> Option<(u8, Option<usize>)> {
     Some((l, Some(line.len() - line.trim_start().len())))
 }
 
+/// [`line_heading_level`], or a list item with lines below it that belong to it (D360): both fold. An item's
+/// lines are the ones deeper than its marker, as in Obsidian and in outliners, so the depth it returns says nothing.
+pub(crate) fn fold_level(lines: &[&str], row: usize) -> Option<(u8, Option<usize>)> {
+    let line = lines[row];
+    if let Some(level) = line_heading_level(line) {
+        return Some(level);
+    }
+    let (_, indent, ..) = list_prefix(line)?;
+    let next = lines[row + 1..].iter().find(|l| !l.trim().is_empty())?;
+    (next.len() - next.trim_start().len() > indent).then_some((0, Some(indent)))
+}
+
+/// The lines that fold with something below them: what "Fold all" folds.
+pub(crate) fn foldable_keys(content: &str) -> std::collections::HashSet<String> {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let fenced = crate::edit_keys::fenced_lines(&lines);
+    let front = lines.first().is_some_and(|l| l.trim_end() == "---");
+    let body = front
+        .then(|| lines.iter().skip(1).position(|l| l.trim_end() == "---"))
+        .flatten()
+        .map_or(0, |end| end + 2);
+    (body..lines.len())
+        .filter(|&i| !fenced[i])
+        .filter(|&i| match fold_level(&lines, i) {
+            // A heading with nothing before the next one has nothing to hide.
+            Some((level, None)) => lines[i + 1..]
+                .iter()
+                .find(|l| !l.trim().is_empty())
+                .is_some_and(|l| heading_level(l).is_none_or(|n| n > level)),
+            other => other.is_some(),
+        })
+        .map(|i| lines[i].trim().to_string())
+        .collect()
+}
+
 /// Line ranges (heading line through section end) of collapsed heading
 /// sections: `folded` holds the trimmed source lines of folded headings
 /// (`## Goals`). A top-level section runs from its heading to the next
@@ -1306,13 +1337,13 @@ pub(crate) fn heading_fold_regions(
     let fenced = crate::edit_keys::fenced_lines(&lines);
     let mut i = 0;
     while i < lines.len() {
-        let level = if fenced[i] {
+        let level = if fenced[i] || !folded.contains(lines[i].trim()) {
             None
         } else {
-            line_heading_level(lines[i])
+            fold_level(&lines, i)
         };
         match level {
-            Some((l, list_indent)) if folded.contains(lines[i].trim()) => {
+            Some((l, list_indent)) => {
                 let start = i;
                 i += 1;
                 while i < lines.len() {
@@ -1326,6 +1357,10 @@ pub(crate) fn heading_fold_regions(
                         }
                     }
                     i += 1;
+                }
+                // The blank line after a list belongs to what follows it.
+                while list_indent.is_some() && lines[i - 1].trim().is_empty() {
+                    i -= 1;
                 }
                 out.push(start..i);
             }
@@ -2512,7 +2547,6 @@ fn is_word(c: u8) -> bool {
 }
 
 // One tag grammar with the reader (namespaced `#a/b` included).
-use crate::syntax::is_tag_char as is_tag;
 
 #[cfg(test)]
 mod tests {
@@ -3672,6 +3706,29 @@ mod tests {
         let src = "* ### Notes: ^abc\n  - one\n\n  - two\n* sibling\n# After";
         let folded: std::collections::HashSet<String> = ["* ### Notes: ^abc".to_string()].into();
         assert_eq!(heading_fold_regions(src, &folded), vec![0..4]);
+    }
+
+    #[test]
+    fn a_list_item_folds_the_lines_that_belong_to_it() {
+        let fold = |src: &str, key: &str| heading_fold_regions(src, &[key.to_string()].into());
+        let src = "- a\n  - b\n    more\n\n  - c\n- d\n\nText\n";
+        assert_eq!(fold(src, "- a"), vec![0..5]);
+        assert_eq!(fold(src, "- b"), vec![1..3], "not the blank line after it");
+        assert!(fold(src, "- d").is_empty(), "nothing belongs to it");
+        assert_eq!(fold("1. a\n   - b\n\nText", "1. a"), vec![0..2]);
+        assert_eq!(fold("- [ ] a\n\t- b", "- [ ] a"), vec![0..2]);
+        assert!(fold("```\n- a\n  - b\n```", "- a").is_empty(), "code");
+
+        let keys = |src: &str| {
+            let mut keys: Vec<String> = foldable_keys(src).into_iter().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(
+            keys("---\ntags:\n- x\n  - y\n---\n# A\n## B\n- a\n  - b\n# C\n# D\n"),
+            ["# A", "## B", "- a"],
+            "not the front matter, nor headings with nothing below them"
+        );
     }
 
     #[test]

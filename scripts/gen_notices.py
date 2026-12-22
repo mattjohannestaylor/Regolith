@@ -429,7 +429,9 @@ def main() -> int:
         print("\n".join(problems))
         return 1
     out = root / "THIRD_PARTY_NOTICES.md"
-    out.write_text(render(packages, resolved, bundled_texts(root)), encoding="utf-8")
+    # The packaging scripts compare this line, so a package cannot carry the notices of another set of crates.
+    stamp = f"\n<!-- Cargo.lock sha256: {hashlib.sha256((root / 'Cargo.lock').read_bytes()).hexdigest()} -->\n"
+    out.write_text(render(packages, resolved, bundled_texts(root)) + stamp, encoding="utf-8")
     print(f"wrote {out.name}: {summary(packages, resolved)}")
     return 0
 

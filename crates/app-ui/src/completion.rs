@@ -174,4 +174,39 @@ mod tests {
             SHOWN
         );
     }
+
+    /// The editor colours and opens tags by its own scan; the index lists them from the syntax tree.
+    #[cfg(feature = "window")]
+    #[test]
+    fn what_looks_like_a_tag_is_one_in_the_index() {
+        use regolith_markdown_editor_engine::syntax::{LinkHit, links};
+        use regolith_markdown_syntax::{NodeKind, ParseOptions, parse};
+        for text in [
+            "#plain and #area/sub here",
+            "#größe #日本語 #été/août, #naïve.",
+            "#12 #2026 #12a #a12",
+            "word#no (#yes) [#yes2] *#yes3* \"#yes4\"",
+            "#end/ #a/b/ # #- #_x",
+            "x:#no |#no a/#no",
+            "Some <b>#bold</b> <span style=\"color: #e03e3e\">#red</span>",
+        ] {
+            let tree = parse(text, &ParseOptions::default()).snapshot();
+            let mut indexed: Vec<String> = tree
+                .nodes_in(0..text.len())
+                .into_iter()
+                .map(|id| tree.node(id))
+                .filter(|n| n.kind == NodeKind::Tag)
+                .map(|n| text[n.content_range.clone()].to_string())
+                .collect();
+            indexed.dedup();
+            let seen: Vec<String> = links(text)
+                .into_iter()
+                .filter_map(|(_, hit)| match hit {
+                    LinkHit::Tag(name) => Some(name),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(seen, indexed, "{text}");
+        }
+    }
 }

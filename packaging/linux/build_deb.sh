@@ -84,6 +84,10 @@ for required in \
 do
     [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md for how to generate it"
 done
+# The notices name the exact crates, so they must come from this Cargo.lock (scripts/gen_notices.py writes the line).
+LOCK="$(sha256sum -- "$ROOT/Cargo.lock" | cut -d ' ' -f 1)"
+grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/THIRD_PARTY_NOTICES.md" \
+    || die "THIRD_PARTY_NOTICES.md was made for another Cargo.lock; run: python3 scripts/gen_notices.py"
 for size in "${SIZES[@]}"; do
     [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
 done

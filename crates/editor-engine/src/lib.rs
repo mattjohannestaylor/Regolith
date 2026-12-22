@@ -1764,6 +1764,25 @@ impl EditorState {
         cx.notify();
     }
 
+    /// Fold every heading and list item that has something below it, or open them all. Returns how many lines
+    /// fold now. The caret goes to the outermost folded line above it: a fold with the caret inside stays open.
+    pub fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) -> usize {
+        self.folded_headings = if fold {
+            markdown_syntax::foldable_keys(&self.content)
+        } else {
+            Default::default()
+        };
+        let row = self.row_col(self.cursor_offset()).0;
+        let outer = markdown_syntax::heading_fold_regions(&self.content, &self.folded_headings)
+            .into_iter()
+            .find(|r| r.start < row && row < r.end);
+        if let Some(outer) = outer {
+            self.move_to(self.line_end(outer.start), cx);
+        }
+        cx.notify();
+        self.folded_headings.len()
+    }
+
     /// Install the provider consulted when the user right-clicks a flagged word.
     /// It's handed the offending word and returns replacements (best first).
     /// Kept lazy by design — the OS suggestion call can be slow, so it runs only
@@ -3373,7 +3392,12 @@ impl EditorState {
         // In a table, Tab moves to the next cell rather than indenting.
         if self.caret_in_table() {
             if let Some(offset) = self.table_cell_nav(true) {
-                self.move_to(offset, cx);
+                if offset == self.cursor_offset() {
+                    // Past the last cell: a new row, as in Obsidian and word processors (E11).
+                    self.insert_table_row(true, cx);
+                } else {
+                    self.move_to(offset, cx);
+                }
             }
             return;
         }
@@ -5207,7 +5231,9 @@ impl EditorState {
         let p = self
             .wrapped
             .get(row)?
-            .position_for_index(self.display_col(row, col), lh)?;
+            .position_for_index(self.display_col(row, col), lh)
+            // A line far outside the view is not shaped: its own place will do to scroll there (D360).
+            .unwrap_or_default();
         let top = bounds.top() + self.line_tops.get(row).copied().unwrap_or(px(0.)) + p.y;
         Some(Bounds::from_corners(
             point(bounds.left(), top),

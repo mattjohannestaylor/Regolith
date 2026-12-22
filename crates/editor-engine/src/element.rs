@@ -728,6 +728,7 @@ impl Element for EditorElement {
         let mut heading_row_rects = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
+            let all: Vec<&str> = editor.content.split('\n').collect();
             for (i, line_shaped) in wrapped.iter().enumerate() {
                 // A fence's `# comment` line isn't a heading; folded rows
                 // (height 0, inside an outer fold) can't anchor a chevron.
@@ -738,7 +739,8 @@ impl Element for EditorElement {
                     continue;
                 };
                 let line = &editor.content[start..editor.line_end(i)];
-                if markdown_syntax::line_heading_level(line).is_none() || lh == px(0.) {
+                if lh == px(0.) || i >= all.len() || markdown_syntax::fold_level(&all, i).is_none()
+                {
                     continue;
                 }
                 let top = bounds.origin.y + line_tops[i];
