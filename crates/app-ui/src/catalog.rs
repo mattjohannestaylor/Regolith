@@ -523,11 +523,16 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "conflict.message",
-        "{name} changed on disk while it had changes here. Choose which text to keep.",
+        "{name} changed on disk while it had changes here. Which text do you want to keep?",
     ),
     ("conflict.keep_mine", "Keep my text"),
     ("conflict.take_theirs", "Use the file on disk"),
     ("conflict.save_copy", "Save mine as a copy"),
+    ("conflict.changes", "Show differences"),
+    (
+        "conflict.changes_key",
+        "− only in your text   + only in the file on disk",
+    ),
     ("pdf.password_field", "Password"),
     (
         "pdf.password_hint",
@@ -630,6 +635,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("sidebar.no_note", "No note selected"),
     ("sidebar.no_backlinks", "No other note links here"),
     ("sidebar.no_tags", "This note has no tags"),
+    ("property.add", "Add property"),
+    ("property.add_hint", "name: value"),
+    ("property.bad_name", "Write the property as name: value"),
+    ("property.exists", "This note has that property already"),
+    (
+        "property.in_note",
+        "Edit this property in the note: it has more than one level",
+    ),
+    ("property.value_hint", "Property value"),
     ("sidebar.no_properties", "This note has no properties"),
     ("sidebar.no_history", "No saved versions of this note yet"),
     ("outline.title", "Outline"),

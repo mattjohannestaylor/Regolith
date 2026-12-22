@@ -2373,7 +2373,15 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("pdf-outline-click", &["pdf      jumped to page"]),
-        ("properties", &["sidebar  editing property title"]),
+        (
+            "properties",
+            &[
+                "sidebar  editing property title",
+                "sidebar  adding a property",
+                "property not added: property.exists",
+                "property edited status",
+            ],
+        ),
         (
             "save-button",
             &[
@@ -3361,6 +3369,7 @@ fn conflict_bar_choices_resolve_the_note() {
         "conflict",
         &[
             // The log pads a short category name with nothing, so `conflict` is followed by one space.
+            "conflict showing the differences",
             "conflict resolved with Overwrite",
             "conflict resolved with Reload",
             "conflict resolved with SaveCopy",

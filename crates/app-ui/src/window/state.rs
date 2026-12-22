@@ -1241,6 +1241,15 @@ pub(super) struct ContextTarget {
     pub(super) row: Vec<usize>,
 }
 
+/// The note whose conflict shows its differences, and the lines with the buffer version they were made for.
+pub(super) type ConflictShown = (
+    regolith_markdown_workspace::DocumentId,
+    Option<(
+        regolith_markdown_editor_core::Version,
+        Rc<Vec<regolith_markdown_workspace::CompareRow>>,
+    )>,
+);
+
 /// An open right-click menu (A3).
 #[derive(Clone, Debug)]
 pub(super) struct ContextMenuState {

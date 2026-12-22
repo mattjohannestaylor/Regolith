@@ -91,6 +91,7 @@ actions!(
         SelectAll,
         Newline,
         Paste,
+        PastePlain,
         Copy,
         Cut,
         ShowCharacterPalette,
@@ -149,6 +150,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", Copy, ctx),
         KeyBinding::new("ctrl-c", Copy, ctx),
         KeyBinding::new("cmd-v", Paste, ctx),
+        KeyBinding::new("cmd-shift-v", PastePlain, ctx),
+        KeyBinding::new("ctrl-shift-v", PastePlain, ctx),
         KeyBinding::new("ctrl-v", Paste, ctx),
         KeyBinding::new("cmd-x", Cut, ctx),
         KeyBinding::new("ctrl-x", Cut, ctx),
@@ -3409,7 +3412,16 @@ impl EditorState {
         }
     }
 
+    /// Paste the clipboard's text as it is, without making a link of an address.
+    fn paste_plain(&mut self, _: &PastePlain, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_text(false, window, cx);
+    }
+
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_text(true, window, cx);
+    }
+
+    fn paste_text(&mut self, links: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
@@ -3425,6 +3437,20 @@ impl EditorState {
         });
         match item.and_then(|i| i.text()).filter(|_| !has_files) {
             Some(text) => {
+                let (row, _) = self.row_col(self.selected_range.start);
+                let in_code = self
+                    .scan_data()
+                    .fence_odd
+                    .get(row)
+                    .copied()
+                    .unwrap_or(false);
+                if links && !in_code && self.markdown_style.is_some() {
+                    let edit = edit_keys::link_paste(&self.content, &self.selected_range, &text);
+                    if edit.is_some() {
+                        self.apply_key_edit(edit, cx);
+                        return;
+                    }
+                }
                 // Normalize foreign line endings — a Windows/browser copy
                 // carries \r\n (or bare \r), and a literal \r in the buffer
                 // garbles rendering + desyncs the \n-based column math.
@@ -6367,6 +6393,7 @@ impl Render for EditorState {
             .on_action(cx.listener(Self::indent))
             .on_action(cx.listener(Self::outdent))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::paste_plain))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::show_character_palette))

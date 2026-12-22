@@ -492,7 +492,7 @@ impl RootView {
                         cx,
                     ))
             }))
-            .children(comparison.map(|rows| self.comparison(rows)))
+            .children(comparison.map(|rows| self.comparison(rows, "history.changes_key")))
             .when(comparison.is_none(), |detail| {
                 detail.child(
                     div()
@@ -561,7 +561,11 @@ impl RootView {
     }
 
     /// What Restore would do: a `+` line comes back, a `−` line goes.
-    fn comparison(&self, rows: &[regolith_markdown_workspace::CompareRow]) -> Div {
+    pub(super) fn comparison(
+        &self,
+        rows: &[regolith_markdown_workspace::CompareRow],
+        key: &str,
+    ) -> Div {
         use regolith_markdown_workspace::CompareRow;
         const MOST: usize = 2000;
         let p = self.palette;
@@ -601,7 +605,7 @@ impl RootView {
                         },
                     ))
             };
-        let mut frame = frame.child(note(self.msg("history.changes_key")));
+        let mut frame = frame.child(note(self.msg(key)));
         for row in rows.iter().take(MOST) {
             frame = frame.child(match row {
                 CompareRow::Same(text) => line(" ", text, p.muted, None),

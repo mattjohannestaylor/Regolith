@@ -754,6 +754,8 @@ struct RootView {
     note_find_refocus: bool,
     /// The right-click menu on an Outline row, if any (A3).
     context_menu: Option<ContextMenuState>,
+    /// The note whose conflict shows its differences, with the buffer version and the lines they are for.
+    conflict_shown: Option<ConflictShown>,
     /// The open right-click menu of a tree row or a tab (D360).
     file_menu: Option<fileops::FileMenuState>,
     /// The new-folder bar (D360).
@@ -2888,6 +2890,7 @@ impl RootView {
             note_find_wrap: true,
             note_find_refocus: false,
             context_menu: None,
+            conflict_shown: None,
             file_menu: None,
             folder_create: None,
             folders: Vec::new(),
@@ -8299,7 +8302,7 @@ impl RootView {
 
     /// The bar shown while the active tab's document is in conflict with the file on disk (REQ-VLT-5): keep the text
     /// here, take the file on disk, or keep both by saving this text as a copy.
-    fn conflict_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+    fn conflict_bar(&mut self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let doc = self.open_ref().map(|o| o.doc)?;
         let in_conflict = self.with_session(|s| s.conflict(doc).is_some())?;
         if !in_conflict {
@@ -8334,25 +8337,13 @@ impl RootView {
                 .unwrap_or(o.path.as_str());
             VaultPath::new(&format!("{stem} (my copy).md")).ok()
         });
-        let mut bar = div()
-            .id("conflict-bar")
-            .role(Role::Alert)
-            .aria_label(message.clone())
+        let differences = self.conflict_changes(doc);
+        let shown = differences.is_some();
+        let mut buttons = div()
             .flex()
             .flex_row()
             .flex_wrap()
-            .gap_2()
-            .items_center()
-            .px(self.metrics.space(2))
-            .py(self.metrics.space(1))
-            .border_b_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(p.surface))
-            .text_color(rgb(p.error))
-            // The message takes what is left and wraps; the three buttons keep their size, so none
-            // of them is pushed off the right edge of a 1280px window (found by the QC pass: the
-            // third button could not be clicked at the reference width).
-            .child(div().flex_1().min_w(px(0.)).child(message))
+            .gap(self.metrics.space(1))
             .child(button(
                 self,
                 "conflict-mine",
@@ -8368,7 +8359,7 @@ impl RootView {
                 cx,
             ));
         if let Some(copy) = copy_path {
-            bar = bar.child(button(
+            buttons = buttons.child(button(
                 self,
                 "conflict-copy",
                 self.msg("conflict.save_copy"),
@@ -8376,7 +8367,95 @@ impl RootView {
                 cx,
             ));
         }
+        buttons = buttons.child(self.button(
+            "conflict-changes",
+            Content::Label(self.msg("conflict.changes")),
+            Variant::Toggle,
+            Size::Md,
+            ButtonState::on(shown),
+            act(move |this, _window, cx| {
+                this.conflict_shown = (!shown).then_some((doc, None));
+                this.log.event(
+                    "conflict",
+                    if shown {
+                        "hiding the differences"
+                    } else {
+                        "showing the differences"
+                    },
+                );
+                cx.notify();
+            }),
+            cx,
+        ));
+        let bar = div()
+            .id("conflict-bar")
+            .role(Role::Alert)
+            .aria_label(message.clone())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(self.metrics.space(1))
+            .px(self.metrics.space(2))
+            .py(self.metrics.space(1))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.surface))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(self.metrics.space(1))
+                    .text_color(rgb(p.error))
+                    .child(icon_element(
+                        "warning",
+                        p.error,
+                        16. * self.metrics.ui_scale,
+                    ))
+                    .child(div().flex_1().min_w(px(0.)).child(message)),
+            )
+            .child(buttons)
+            .children(differences.map(|rows| {
+                div()
+                    .id("conflict-differences")
+                    .max_h(px(240. * self.metrics.ui_scale))
+                    .overflow_y_scroll()
+                    .child(self.comparison(&rows, "conflict.changes_key"))
+            }));
         Some(bar)
+    }
+
+    /// The lines that differ between the text here and the file, while they are shown; worked out again only
+    /// when the text here has changed.
+    fn conflict_changes(
+        &mut self,
+        doc: regolith_markdown_workspace::DocumentId,
+    ) -> Option<Rc<Vec<regolith_markdown_workspace::CompareRow>>> {
+        let (shown, known) = self.conflict_shown.clone()?;
+        if shown != doc {
+            return None;
+        }
+        let known_version = known.as_ref().map(|(version, _)| *version);
+        let fresh = self
+            .with_session(|s| {
+                let editor = s.editor(doc)?;
+                let version = editor.version();
+                if known_version == Some(version) {
+                    return None;
+                }
+                let theirs = s.conflict(doc)?.theirs;
+                let rows = regolith_markdown_workspace::compare_lines(&editor.text(), &theirs, 2);
+                Some((version, Rc::new(rows)))
+            })
+            .flatten();
+        if fresh.is_some() {
+            self.conflict_shown = Some((doc, fresh));
+        }
+        self.conflict_shown
+            .as_ref()
+            .and_then(|(_, rows)| rows.as_ref())
+            .map(|(_, rows)| rows.clone())
     }
 
     /// Carry out the user's choice for the active tab's document, then show the text the document now has.
@@ -8385,6 +8464,7 @@ impl RootView {
             return;
         };
         let choice_text = format!("{choice:?}");
+        self.conflict_shown = None;
         match self.with_session(|s| s.resolve_conflict(doc, choice)) {
             Some(Ok(())) => {
                 self.log

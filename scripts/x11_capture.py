@@ -915,9 +915,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "img.open": (639, 483),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (466, 220),  # the Appearance page (SET-6)
     "editor.conflict": (640, 258),  # editor, note view (content starts 42 px higher, D257)
-    "editor.conflict.keep_mine": (609, 181),  # conflict bar under the note tab strip (D257)
-    "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
-    "editor.conflict.save_copy": (929, 181),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.keep_mine": (325, 180),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.changes": (800, 180),  # Show differences (D360)
+    "editor.conflict.take_theirs": (471, 180),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.save_copy": (640, 180),  # conflict bar under the note tab strip (D257)
     "menurow.file.print": (94, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "side.history.oldest": (420, 296),  # the third version
     "side.history.changes": (884, 167),
@@ -1215,6 +1216,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "sidebar.tab.properties": (1114, 116),  # sidebar tab row, note view (D260)
     "sidebar.tab.history": (1140, 116),  # sidebar tab row, note view (D260)
     "sidebar.row0": (1140, 175),  # first sidebar list row, note view (D260)
+    "sidebar.property.add": (1090, 262),  # under the three properties of Welcome (D360)
     "sidebar.property.value0": (1200, 171),  # the first property's value (title), note view (D260)
     "editor.properties.chevron": (300, 173),  # the properties card's chevron, first line of Welcome (D259)
     "editor.properties.card": (760, 173),  # the card's header right of "PROPERTIES" (not the chevron)
@@ -2444,8 +2446,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=conflict-watch",
         "key:ctrl+s=conflict-save",
         "wait:2=conflict-bar",
-        # The bar wraps the message onto its own lines, so all three buttons stay on screen:
-        # Keep my text, Use the file on disk, Save mine as a copy.
+        # D360: the message has a line of its own, the buttons stand under it. The differences open and close
+        # before the choice.
+        "click:@editor.conflict.changes=conflict-changes",
+        "wait:1=conflict-changes-shown",
+        "click:@editor.conflict.changes=conflict-changes-hidden",
         "click:@editor.conflict.keep_mine=keep-mine",
         "wait:1=mine-kept",
         "holds:Welcome.md|local change=mine-on-disk",
@@ -3402,6 +3407,16 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=saved-property",
         "waitlog:saved Welcome.md|20=property-saved",
         "wait:1=property-saved-shot",
+        # D360: a name the note has is refused and the box stays; then the new one is added and saved.
+        "click:@sidebar.property.add=property-add",
+        "type:title: again=property-twice",
+        "key:Return=property-refused",
+        "key:ctrl+a=property-retype",
+        "type:status: draft=property-typed",
+        "key:Return=property-added",
+        "key:ctrl+s=property-added-saved",
+        "wait:1=property-added-shot",
+        "holds:Welcome.md|status: draft=property-on-disk",
     ],
     # The template picker (item 24): the orphaned templates module is now reachable and lists real templates.
     "templates": [

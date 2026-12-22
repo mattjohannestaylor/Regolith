@@ -160,6 +160,37 @@ pub(crate) fn quote_newline(content: &str, caret: usize) -> Option<KeyEdit> {
     }
 }
 
+/// A web address pasted over selected words makes them a link to it. `None` when it is an ordinary paste: no
+/// single address on the clipboard, a selection that is an address itself or holds brackets or a line break,
+/// or one that is already the address of a link.
+pub(crate) fn link_paste(content: &str, sel: &Range<usize>, pasted: &str) -> Option<KeyEdit> {
+    let url = pasted.trim();
+    let is_url = |s: &str| {
+        ["https://", "http://", "mailto:"]
+            .iter()
+            .any(|scheme| s.len() > scheme.len() && s.starts_with(scheme))
+            && !s.contains(|c: char| c.is_whitespace() || matches!(c, '<' | '>'))
+    };
+    let target = trimmed(content, sel)?;
+    let words = &content[target.clone()];
+    if !is_url(url)
+        || is_url(words)
+        || words.contains(['\n', '[', ']'])
+        || content[..target.start].ends_with("](")
+    {
+        return None;
+    }
+    // A bracket in the address would end the link early.
+    let url = url.replace('(', "%28").replace(')', "%29");
+    let text = format!("[{words}]({url})");
+    let end = target.start + text.len();
+    Some(KeyEdit {
+        range: target,
+        text,
+        selection: end..end,
+    })
+}
+
 /// The length of the run of `marker` ending at `at` and of the run starting there.
 fn runs_around(text: &str, at: Range<usize>, marker: u8) -> (usize, usize) {
     let before = text.as_bytes()[..at.start]
@@ -438,6 +469,30 @@ mod tests {
         assert_eq!(enter("> a\n> ", 6), ("> a\n".into(), 4));
         assert_eq!(enter("> a", 1), ("\n> a".into(), 2));
         assert_eq!(quote_newline("plain", 3), None);
+    }
+
+    #[test]
+    fn an_address_pasted_over_words_makes_a_link() {
+        let paste = |doc: &str, sel: Range<usize>, url: &str| {
+            link_paste(doc, &sel, url).map(|edit| apply(doc, Some(edit)).0)
+        };
+        let url = "https://example.com/a";
+        assert_eq!(
+            paste("see this page", 4..8, url).as_deref(),
+            Some("see [this](https://example.com/a) page")
+        );
+        assert_eq!(
+            paste("see this page", 4..9, " https://e.com/x_(y)\n").as_deref(),
+            Some("see [this](https://e.com/x_%28y%29) page"),
+            "spaces stay outside the link"
+        );
+        assert_eq!(paste("see this", 4..4, url), None, "nothing selected");
+        assert_eq!(paste("see this", 4..8, "two words"), None);
+        assert_eq!(paste("see this", 4..8, "https://"), None);
+        assert_eq!(paste("a\nb", 0..3, url), None);
+        assert_eq!(paste("http://old.com", 0..14, url), None);
+        assert_eq!(paste("[a](old)", 4..7, url), None, "the link's own address");
+        assert_eq!(paste("[a](old)", 0..8, url), None);
     }
 
     #[test]

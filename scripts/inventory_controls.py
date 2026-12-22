@@ -168,6 +168,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- the right sidebar (D260) -----------------------------------------------------------
     "sidebar-tab": ("sidebar", "sidebar  tab history"),
     "sidebar-row": ("panel-controls", "sidebar  row opens Welcome.md"),
+    "property-add": ("properties", "sidebar  adding a property"),
     "property-value": ("properties", "property edited title"),
     # --- templates and properties -----------------------------------------------------------
     "template-row": ("templates", "selected template 0"),
@@ -297,6 +298,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "pdf-tool-Objects-more": ("pdf-edit-all", "pdf toolbar Objects"),
     "pdf-form-set": ("pdf-form", "pdf-edit set form field"),
     # --- merge-conflict bar (each choice logs the ConflictChoice it carried out) --------------
+    "conflict-changes": ("conflict", "conflict showing the differences"),
     "conflict-mine": ("conflict", "resolved with Overwrite"),
     "conflict-theirs": ("conflict", "resolved with Reload"),
     "conflict-copy": ("conflict", "resolved with SaveCopy"),

@@ -85,8 +85,10 @@ pub(super) enum SideAction {
 
 /// The in-place editor of one property value.
 pub(super) struct SideEdit {
-    pub(super) key: String,
-    pub(super) range: std::ops::Range<usize>,
+    /// The property, or nothing while a new one is typed.
+    pub(super) key: Option<String>,
+    /// The value's text when the box opened: if it is different at Enter, nothing is written.
+    was: String,
     pub(super) input: Entity<crate::textbox::TextBox>,
 }
 
@@ -140,8 +142,11 @@ pub(super) fn frontmatter_values(text: &str) -> Vec<(String, std::ops::Range<usi
         if body.trim_end() == "---" || body.trim_end() == "..." {
             return out;
         }
-        let indented = body.starts_with(' ') || body.starts_with('\t');
-        if indented {
+        // A list may stand under its key without any indent, and a comment is not a key.
+        let indented = body.starts_with([' ', '\t']) || body == "-" || body.starts_with("- ");
+        if body.starts_with('#') {
+            // Skipped: a value never grows over it.
+        } else if indented {
             // A block-list item: the previous empty value grows to cover it.
             if let Some(last) = out.last_mut()
                 && last.1.end == at.saturating_sub(1).max(last.1.start)
@@ -277,7 +282,7 @@ impl RootView {
                     .into_iter()
                     .map(|(key, range)| SideRow {
                         primary: key.clone(),
-                        secondary: Some(text[range.clone()].trim().to_string()),
+                        secondary: Some(crate::propvalue::shown(&text[range.clone()])),
                         accent: None,
                         action: SideAction::Property(key, range),
                     })
@@ -364,10 +369,44 @@ impl RootView {
             return;
         }
         let text = self.editor().read(cx).text().to_string();
-        let Some(value) = text.get(range.clone()) else {
+        let Some(was) = text.get(range) else {
             return;
         };
-        let input = cx.new(|cx| crate::textbox::TextBox::new("Property value", window, cx));
+        let Some(value) = crate::propvalue::one_line(was) else {
+            self.status = self.msg("property.in_note");
+            self.log
+                .event("sidebar", &format!("property {key} is edited in the note"));
+            return;
+        };
+        self.log
+            .event("sidebar", &format!("editing property {key}"));
+        self.open_property_box(Some(key), was.to_string(), &value, window, cx);
+    }
+
+    /// Type a new property as `name: value` under the list.
+    fn start_property_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor().read(cx).is_read_only() {
+            self.status = "This note is read-only, so the property was not edited".to_string();
+            return;
+        }
+        self.log.event("sidebar", "adding a property");
+        self.open_property_box(None, String::new(), "", window, cx);
+    }
+
+    fn open_property_box(
+        &mut self,
+        key: Option<String>,
+        was: String,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hint = self.msg(if key.is_some() {
+            "property.value_hint"
+        } else {
+            "property.add_hint"
+        });
+        let input = cx.new(|cx| crate::textbox::TextBox::new(hint, window, cx));
         input.update(cx, |b, cx| b.set_text(value, cx));
         cx.subscribe(
             &input,
@@ -385,10 +424,9 @@ impl RootView {
             },
         )
         .detach();
-        self.log
-            .event("sidebar", &format!("editing property {key}"));
         input.update(cx, |b, cx| b.focus(window, cx));
-        self.sidebar_edit = Some(SideEdit { key, range, input });
+        self.sidebar_edit = Some(SideEdit { key, was, input });
+        cx.notify();
     }
 
     /// Enter in the property box: replace only the value's bytes, as one undoable edit (P2).
@@ -396,6 +434,12 @@ impl RootView {
         let Some(edit) = self.sidebar_edit.take() else {
             return;
         };
+        // Enter on the value as it was: a list over several lines stays as it is written.
+        if edit.key.is_some() && crate::propvalue::one_line(&edit.was).as_ref() == Some(&value) {
+            self.note_find_refocus = true;
+            cx.notify();
+            return;
+        }
         let editor = self.editor();
         // The mode can change while the box is open; `replace_range` no-ops on a read-only
         // editor, so check here too or the log/status below would claim an edit that never
@@ -405,29 +449,70 @@ impl RootView {
             cx.notify();
             return;
         }
-        let fits = editor.read(cx).text().get(edit.range.clone()).is_some();
-        if !fits {
-            self.status = "The note changed; edit the property again".to_string();
-            cx.notify();
-            return;
-        }
+        let text = editor.read(cx).text().to_string();
+        let properties = frontmatter_values(&text);
         let mut value = value.replace('\n', " ");
-        // A block-list value starts right after `key:`; YAML needs a space there.
-        let after_colon = edit.range.start > 0
-            && editor.read(cx).text().as_bytes().get(edit.range.start - 1) == Some(&b':');
-        if after_colon && !value.is_empty() && !value.starts_with(' ') {
-            value.insert(0, ' ');
-        }
+        let (range, value, name) = match edit.key {
+            Some(key) => {
+                // The note may have changed while the box was open, so the value is looked up again.
+                let range = properties
+                    .into_iter()
+                    .find(|(k, range)| *k == key && text[range.clone()] == edit.was)
+                    .map(|(_, range)| range);
+                let Some(range) = range else {
+                    self.status = "The note changed; edit the property again".to_string();
+                    cx.notify();
+                    return;
+                };
+                // A block-list value starts right after `key:`; YAML needs a space there.
+                if text[..range.start].ends_with(':')
+                    && !value.is_empty()
+                    && !value.starts_with(' ')
+                {
+                    value.insert(0, ' ');
+                }
+                (range, value, key)
+            }
+            None => {
+                let names: Vec<String> = properties.into_iter().map(|(k, _)| k).collect();
+                match crate::propvalue::addition(&text, &names, &value) {
+                    Ok((at, line)) => {
+                        let name = value.split(':').next().unwrap_or("").trim().to_string();
+                        (at..at, line, name)
+                    }
+                    Err(reason) => {
+                        self.status = self.msg(reason);
+                        self.log.event("property", &format!("not added: {reason}"));
+                        // The box stays, so the text can be corrected.
+                        self.sidebar_edit = Some(edit);
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        };
+        // The caret stays with its text: `replace_range` would leave it in the frontmatter, which then opens as
+        // source.
+        let caret = editor.read(cx).selection();
+        let moved = |at: usize| {
+            if at >= range.end {
+                at - range.len() + value.len()
+            } else {
+                at.min(range.start)
+            }
+        };
+        let (start, end) = (moved(caret.0), moved(caret.1));
         editor.update(cx, |ed, cx| {
-            ed.replace_range(edit.range.clone(), &value, cx)
+            ed.replace_range(range.clone(), &value, cx);
+            ed.set_selection(start, end, cx);
         });
         // `replace_range` queues the edit without emitting `Changed`; push it now, or the
         // session (and its dirty flag) never sees it and closing the tab drops it.
         self.push_editor_edits(&editor, cx);
         self.refresh_outline(cx);
         self.schedule_autosave(cx);
-        self.log.event("property", &format!("edited {}", edit.key));
-        self.status = format!("Updated the property {}", edit.key);
+        self.log.event("property", &format!("edited {name}"));
+        self.status = format!("Updated the property {name}");
         self.note_find_refocus = true;
         cx.notify();
     }
@@ -494,7 +579,7 @@ impl RootView {
             (Some(_), SidebarTab::Outline) => outline,
             (Some(note), tab) => {
                 let rows = self.sidebar_rows(note, cx);
-                if rows.is_empty() {
+                let mut body = if rows.is_empty() {
                     let key = match tab {
                         SidebarTab::Backlinks => "sidebar.no_backlinks",
                         SidebarTab::Tags => "sidebar.no_tags",
@@ -507,7 +592,11 @@ impl RootView {
                         .enumerate()
                         .map(|(i, row)| self.side_row(i, row, cx))
                         .collect()
+                };
+                if tab == SidebarTab::Properties {
+                    body.push(self.property_add_row(cx));
                 }
+                body
             }
         };
         div()
@@ -541,6 +630,27 @@ impl RootView {
             .into_any_element()
     }
 
+    /// Under the properties: the button that adds one, or the box a new one is typed in.
+    fn property_add_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let row = div()
+            .px(px(10. * self.metrics.ui_scale))
+            .py(px(6. * self.metrics.ui_scale))
+            .flex();
+        match self.sidebar_edit.as_ref().filter(|e| e.key.is_none()) {
+            Some(edit) => row.child(self.find_box(edit.input.clone(), cx).max_w_full()),
+            None => row.child(self.button(
+                "property-add",
+                Content::IconLabel("plus", self.msg("property.add")),
+                Variant::Ghost,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("property.add_hint")),
+                act(|this, window, cx| this.start_property_add(window, cx)),
+                cx,
+            )),
+        }
+        .into_any_element()
+    }
+
     fn side_row(&self, i: usize, row: SideRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         if let SideAction::Property(key, range) = &row.action {
@@ -548,11 +658,11 @@ impl RootView {
             let editing = self
                 .sidebar_edit
                 .as_ref()
-                .filter(|e| e.key == *key)
+                .filter(|e| e.key.as_ref() == Some(key))
                 .map(|e| e.input.clone());
             let (key2, range2) = (key.clone(), range.clone());
             let value: AnyElement = match editing {
-                Some(input) => div().flex_1().child(input).into_any_element(),
+                Some(input) => self.find_box(input, cx).max_w_full().into_any_element(),
                 None => self
                     .clickable_event(
                         ("property-value", i),
@@ -569,26 +679,26 @@ impl RootView {
                     )
                     .flex_1()
                     .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    .min_h(px(20. * self.metrics.ui_scale))
                     .cursor_text()
                     .child(row.secondary.clone().unwrap_or_default())
                     .into_any_element(),
             };
             return div()
                 .id(("sidebar-property", i))
-                .h(px(28. * self.metrics.ui_scale))
+                .min_h(px(28. * self.metrics.ui_scale))
+                .py(px(4. * self.metrics.ui_scale))
                 .flex_none()
                 .px(px(10. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
                 .gap(px(6. * self.metrics.ui_scale))
                 .text_size(TypeRole::Row.size(&self.metrics))
                 .child(
                     div()
-                        .w(px(120. * self.metrics.ui_scale))
+                        .w(px(88. * self.metrics.ui_scale))
+                        .pt(px(3. * self.metrics.ui_scale))
                         .flex_none()
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -667,6 +777,22 @@ mod tests {
         assert_eq!(hit.map(|r| &text[r]), Some("home"));
         let (text, hit) = plain_snippet("no links here", "Welcome");
         assert_eq!((text.as_str(), hit), ("no links here", None));
+    }
+
+    #[test]
+    fn a_list_without_indent_belongs_to_its_key_and_a_comment_is_no_key() {
+        let text = "---\n# note: x\ntags:\n- a\n- b\ntitle: T\n---\n";
+        let values: Vec<(String, &str)> = frontmatter_values(text)
+            .into_iter()
+            .map(|(key, range)| (key, &text[range]))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("tags".to_string(), "\n- a\n- b"),
+                ("title".to_string(), "T")
+            ]
+        );
     }
 
     #[test]

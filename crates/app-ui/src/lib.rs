@@ -37,6 +37,8 @@ pub mod pdfview;
 pub mod perf;
 mod print;
 pub mod printing;
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+mod propvalue;
 mod rasterpolicy;
 pub mod recents;
 mod shell;
