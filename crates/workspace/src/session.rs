@@ -399,7 +399,7 @@ pub(crate) struct SessionImpl {
     blur_fired: bool,
     changes_pending: bool,
     /// Paths the watcher or an edit reported since the last save commit (D268, REQ-GIT-3).
-    pending_paths: Vec<VaultPath>,
+    pending_paths: BTreeSet<VaultPath>,
     /// Milliseconds of the last automatic save, for the throttle (D268).
     save_at: Option<u64>,
     /// The clock reading of the last save that took a version, for the sync throttle.
@@ -604,7 +604,7 @@ impl SessionImpl {
             blur_since: None,
             blur_fired: false,
             changes_pending: false,
-            pending_paths: Vec::new(),
+            pending_paths: BTreeSet::new(),
             save_at: Some(0),
             sync_at: None,
             change_serial: 0,
@@ -951,8 +951,11 @@ impl SessionImpl {
         if let Some(version) = version {
             self.emit(SessionEvent::DocumentChanged { doc, version });
         }
-        if let Some(path) = self.docs.get(&doc).map(|d| d.path.clone()) {
-            self.pending_paths.push(path);
+        // Only a vault with history takes these; without it nothing would ever empty the set.
+        if self.vcs.is_some()
+            && let Some(path) = self.docs.get(&doc).map(|d| d.path.clone())
+        {
+            self.pending_paths.insert(path);
         }
         self.changes_pending = true;
         // D268: every edit restarts the version timer. The timer reads the serial, so a run of
@@ -1456,7 +1459,11 @@ impl Session for SessionImpl {
             // The incremental path is safe for an edit; blur and close rescan, because an external
             // change (a checkout, a sync) is exactly what a rescan is for.
             let changed = match trigger {
-                SnapshotTrigger::Idle => Some(std::mem::take(&mut self.pending_paths)),
+                SnapshotTrigger::Idle => Some(
+                    std::mem::take(&mut self.pending_paths)
+                        .into_iter()
+                        .collect(),
+                ),
                 _ => {
                     self.pending_paths.clear();
                     None
@@ -1973,7 +1980,9 @@ impl Session for SessionImpl {
             } else {
                 IndexChange::Upsert(path.as_str().to_string())
             });
-            self.pending_paths.push(path.clone());
+            if self.vcs.is_some() {
+                self.pending_paths.insert(path.clone());
+            }
             self.changes_pending = true;
             self.change_serial = self.change_serial.wrapping_add(1);
             if !removed

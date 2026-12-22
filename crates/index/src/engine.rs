@@ -117,6 +117,9 @@ pub(crate) struct IndexImpl {
     opens: HashMap<String, (u32, u64)>,
     tick: u64,
     unsaved: usize,
+    /// The thread writing the cache file, if one was started. At most one runs at a time, so an older copy can
+    /// never replace a newer one.
+    writer: Option<std::thread::JoinHandle<()>>,
     version: u64,
     /// Set when a persisted cache could not be read and was discarded (D358).
     open_notice: Option<String>,
@@ -140,6 +143,7 @@ pub(crate) fn open(
         opens: HashMap::new(),
         tick: 0,
         unsaved: 0,
+        writer: None,
         version: 0,
         open_notice: None,
     };
@@ -513,12 +517,27 @@ impl IndexImpl {
         }
     }
 
+    /// Write the cache file on a thread of its own: it holds the text of the whole vault, and an update runs on
+    /// the window's thread. While a write is running this one is left for the next change, or for the close.
     fn save(&mut self) {
-        if let Some(dir) = &self.cache_dir {
-            // A cache that cannot be written costs speed at the next start, nothing else.
-            let _ = persist::save(dir, &self.stored());
+        let Some(dir) = self.cache_dir.clone() else {
+            self.unsaved = 0;
+            return;
+        };
+        if self.writer.as_ref().is_some_and(|w| !w.is_finished()) {
+            return;
         }
-        self.unsaved = 0;
+        let stored = self.stored();
+        // A cache that cannot be written costs speed at the next start, nothing else.
+        self.writer = std::thread::Builder::new()
+            .name("index-cache".to_string())
+            .spawn(move || {
+                let _ = persist::save(&dir, &stored);
+            })
+            .ok();
+        if self.writer.is_some() {
+            self.unsaved = 0;
+        }
     }
 
     fn avg_len(&self, field: u8) -> f64 {
@@ -862,6 +881,7 @@ impl Index for IndexImpl {
         }
         if report.files_indexed + report.files_removed > 0 {
             self.relink();
+            self.unsaved += report.files_indexed + report.files_removed;
             self.save();
         }
         Ok(report)
@@ -1328,8 +1348,14 @@ impl Index for IndexImpl {
 
 impl Drop for IndexImpl {
     fn drop(&mut self) {
-        if self.unsaved > 0 {
-            self.save();
+        // Wait for a running write first, or it would replace the newer file written here.
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        if self.unsaved > 0
+            && let Some(dir) = &self.cache_dir
+        {
+            let _ = persist::save(dir, &self.stored());
         }
     }
 }

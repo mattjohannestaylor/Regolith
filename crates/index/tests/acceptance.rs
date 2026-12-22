@@ -834,6 +834,41 @@ fn req_vlt_10_a_restart_reads_no_files_and_a_reconcile_reads_only_what_changed()
 }
 
 #[test]
+fn req_vlt_10_a_cache_written_while_notes_change_holds_the_last_change_after_a_close() {
+    let cache = TempDir::new("index-writer").expect("temp dir");
+    let source = MemorySource::new(NOTES);
+    let options = IndexOptions {
+        cache_dir: Some(cache.path().to_path_buf()),
+    };
+    {
+        let mut first = open_index(Box::new(source.clone()), &options).expect("open");
+        first.reconcile().expect("fill");
+        // Enough changes for several writes, faster than one write can finish.
+        for n in 0..200 {
+            source.set("Notes/Cooking.md", &format!("# Cooking\n\nround{n}\n"));
+            first
+                .update(&[Change::Upsert("Notes/Cooking.md".to_string())])
+                .expect("update");
+        }
+    }
+    let before = source.reads();
+    let second = open_index(Box::new(source.clone()), &options).expect("reopen");
+    assert_eq!(source.reads(), before, "all of it came from the cache");
+    // The search forgives a typo, so "round198" finds round199 too: compare with an index that never had a cache.
+    let mut fresh =
+        open_index(Box::new(source.clone()), &IndexOptions { cache_dir: None }).expect("open");
+    fresh.reconcile().expect("fill");
+    for query in ["round199", "round198", "round7"] {
+        assert_eq!(
+            format!("{:?}", find(second.as_ref(), query)),
+            format!("{:?}", find(fresh.as_ref(), query)),
+            "{query}"
+        );
+    }
+    assert!(!find(second.as_ref(), "round199").is_empty());
+}
+
+#[test]
 fn req_vlt_10_an_unreadable_cache_is_discarded_and_rebuilt() {
     let cache = TempDir::new("index-corrupt").expect("temp dir");
     let source = MemorySource::new(NOTES);
