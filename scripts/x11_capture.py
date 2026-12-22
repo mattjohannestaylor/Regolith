@@ -830,10 +830,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # the first task without a date.
     "side.tasks.row": (520, 383),
     "side.tasks.toggle": (285, 383),
-    "side.tasks.open": (893, 112),
-    "side.tasks.done": (940, 112),
-    "side.tasks.all": (983, 112),
-    "side.tasks.filter": (753, 112),
+    "side.tasks.open": (1151, 112),
+    "side.tasks.done": (1199, 112),
+    "side.tasks.all": (1243, 112),
+    "side.tasks.filter": (1011, 112),
     "graph.zoom.out": (287, 671),
     "graph.zoom.in": (320, 671),
     "graph.zoom.fit": (361, 671),
@@ -894,25 +894,25 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.mermaid.label": (600, 677),  # the Label box, bottom row of the Mermaid pane (D260)
     "diagram.mermaid.rename": (1232, 677),  # Rename, bottom row of the Mermaid pane (D260)
     "pdf.outline.toggle": (681, 120),  # icon toolbar (D360)
-    "pdf.outline.item": (870, 267),  # the Descendant bookmark (page 2) in the PDF outline
+    "pdf.outline.item": (1139, 265),  # the Descendant bookmark (page 2) in the PDF outline
     "graph.filter.orphans": (482, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.attachments": (571, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.unresolved": (673, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.folder": (774, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.tags": (864, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.view.map": (292, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "graph.node.point": (647, 389),  # the Welcome node after Orphans off, Filters and Map
+    "graph.node.point": (776, 388),  # the Welcome node after Orphans off, Filters and Map
     "graph.scope.local": (398, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "ovl.search.row": (640, 178),  # first result row in the 640 px overlay panel (D258)
     "ovl.palette.row": (640, 172),  # first row of the 640 px overlay panel (D258)
     "ovl.switch.row": (640, 172),  # first row of the 640 px overlay panel (D258)
     "ovl.slash.row": (640, 172),  # first row of the 640 px overlay panel (D258)
-    "graph.depth.less": (312, 164),  # LOCAL group, second header row (D255)
-    "graph.depth.more": (431, 164),  # LOCAL group, second header row (D255)
-    "graph.direction": (504, 164),  # LOCAL group, second header row (D255)
-    "graph.pin": (571, 164),  # LOCAL group, second header row (D255)
+    "graph.depth.less": (942, 120),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.depth.more": (1061, 120),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.direction": (1134, 120),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.pin": (1202, 120),  # LOCAL group in the header row (the page has the whole width, Q9)
     "graph.scope.whole": (398, 120),  # the Local toggle again: back to the whole vault
-    "graph.close": (980, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "graph.close": (1239, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "settings.reset": (636, 220),  # the Appearance page (SET-6)
     "pdf.select_text.from": (556, 287),  # just left of 'Goodbye, world!' on page 1
     "pdf.select_text.to": (690, 287),  # just right of it
@@ -928,8 +928,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.find.box": (404, 208),  # PDF find box under the edit row
     "ovl.find.prev": (744, 208),  # PDF find Previous after the summary shows (D358 flexing find box)
     "ovl.find.next": (818, 208),  # PDF find Next after the summary shows (D358 flexing find box)
-    "pdf.highlight.remove": (878, 364),  # Remove highlight in the PDF side column
-    "pdf.close": (997, 120),  # icon toolbar (D360)
+    "pdf.highlight.remove": (1138, 362),  # Remove highlight in the PDF side column
+    "pdf.close": (1257, 120),  # icon toolbar (D360)
     "menurow.vault.open": (482, 70),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "portal.home": (100, 58),  # open-home (click 100,58)
     "portal.select": (1143, 694),  # open-select (click 1143,694)
@@ -1081,11 +1081,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # board is open already, so this click must focus it through the tree's own open route.
     "tree.canvas": (70, 307),
     "trash.row": (400, 154),  # first Trash row (D260)
-    "trash.restore": (853, 153),  # the first row's Restore button (D260)
+    "trash.restore": (1112, 155),  # the first row's Restore button (D260)
     "tree.readme": (60, 336),  # README.md in the tree on a non-note tab
-    "trash.empty": (954, 111),  # Empty trash in the Trash title row (D260)
+    "trash.empty": (1213, 111),  # Empty trash in the Trash title row (D260)
     "tree.welcome.after_purge": (60, 366),  # Welcome.md in the tree once README is gone, non-note tab
-    "trash.delete": (951, 153),  # the first row's Delete forever button (D260)
+    "trash.delete": (1211, 155),  # the first row's Delete forever button (D260)
     "menurow.context.copy_path": (960, 429),  # under the 28 px sidebar tab row (D260)
     "editor.callout.header": (520, 165),  # the callout title line, first line of the note under the toolbar (D257)
     "bases.sort.note": (300, 158),  # the Bases table's Note header, non-note tab (D260)
@@ -2064,7 +2064,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=graph-canvas",
         "click:@graph.scope.local=local-scope",
         "wait:1=local-shown",
-        # The LOCAL group sits on a second row. Less is disabled at depth 1 (D255), so More goes
+        # Less is disabled at depth 1 (D255), so More goes
         # first and Less then steps back. CommitMono keeps "Depth N" the same width as N changes.
         "click:@graph.depth.more=more-depth",
         "wait:1=depth-more",

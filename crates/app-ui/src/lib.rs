@@ -8,12 +8,13 @@
 //! `docs/contributor/interfaces/app-ui.md`.
 
 #![forbid(unsafe_code)]
+// Most models here have the window as their only caller. The build with the window still finds dead code.
+#![cfg_attr(not(feature = "window"), allow(dead_code))]
 
 mod applog;
 pub mod blockviews;
 mod catalog;
 pub mod clock;
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 #[cfg(any(feature = "window", test))]
 mod codecolor;
 mod completion;
@@ -23,7 +24,6 @@ pub mod diagramtab;
 pub mod durable;
 mod filetree;
 pub mod fixture;
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod folders;
 pub mod foldstore;
 mod fonts;
@@ -49,7 +49,6 @@ mod rasterpolicy;
 pub mod recents;
 mod shell;
 pub mod shortcuts;
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod spelling;
 pub mod statusbar;
 pub mod surfaces;
@@ -60,7 +59,6 @@ mod trail;
 pub mod trash;
 // Only the window build draws the graph; the headless build still compiles it and runs its unit tests.
 mod graphnav;
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod graphview;
 mod templates;
 #[cfg(feature = "window")]
