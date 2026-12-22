@@ -529,6 +529,23 @@ const MESSAGES: &[(&str, &str)] = &[
     ("conflict.take_theirs", "Use the file on disk"),
     ("conflict.save_copy", "Save mine as a copy"),
     ("conflict.changes", "Show differences"),
+    ("settings.spelling", "Spelling"),
+    ("settings.spelling_off", "Off"),
+    (
+        "settings.spelling_auto",
+        "Automatic (language of the system)",
+    ),
+    (
+        "settings.spelling_hint",
+        "Unknown words are underlined; right-click one for suggestions. More languages: put a Hunspell .aff and .dic file in {folder}",
+    ),
+    ("spelling.added", "Added \"{word}\" to the dictionary"),
+    ("spelling.not_added", "Could not add the word: {reason}"),
+    (
+        "spelling.not_read",
+        "Could not read the dictionary: {reason}",
+    ),
+    ("spelling.not_saved", "Could not save the setting: {reason}"),
     (
         "conflict.changes_key",
         "− only in your text   + only in the file on disk",

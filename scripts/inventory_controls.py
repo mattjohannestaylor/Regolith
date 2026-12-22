@@ -126,6 +126,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-scrim": ("settings", "settings closed by the scrim"),
     "settings-load-theme": ("theme-portal", "theme    loaded "),
     "settings-reset-theme": ("appearance-all", "reset to the built-in theme"),
+    "settings-spelling": ("spelling", "settings spelling off"),
     "settings-autosave": ("settings-controls", "settings autosave"),
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
     "settings-font": ("settings-font", "setting fonts.prose = serif"),

@@ -134,11 +134,14 @@ impl RootView {
         }
         self.settings_open = true;
         self.settings_page = page;
+        // Looked for again each time, so a dictionary added since then is in the list.
+        self.spelling.found = None;
         // Modal: no menu, overlay or context menu may paint above the card.
         self.overlay = None;
         self.close_menu();
         self.context_menu = None;
         self.pdf_tool_menu = None;
+        self.editor().update(cx, |ed, cx| ed.close_menus(cx));
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -562,6 +565,47 @@ impl RootView {
                 cx,
             ));
         }
+        editor_section = editor_section.child(
+            div()
+                .pt(self.metrics.space(1))
+                .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                .font_weight(TypeRole::SectionTitle.weight())
+                .child(self.msg("settings.spelling").to_uppercase()),
+        );
+        let found = self
+            .spelling
+            .found
+            .get_or_insert_with(|| crate::spelling::available(&crate::spelling::folders()))
+            .clone();
+        let mut choices = vec![
+            ("off".to_string(), self.msg("settings.spelling_off")),
+            ("auto".to_string(), self.msg("settings.spelling_auto")),
+        ];
+        choices.extend(
+            crate::spelling::distinct(&found)
+                .into_iter()
+                .map(|f| (f.language.clone(), f.language.replace('_', "-"))),
+        );
+        for (i, (setting, label)) in choices.into_iter().enumerate() {
+            editor_section = editor_section.child(self.choice_row(
+                ("settings-spelling", i),
+                label.clone(),
+                self.spelling.setting == setting,
+                true,
+                Some(label),
+                act(move |this, _window, cx| this.set_spelling(&setting, cx)),
+                cx,
+            ));
+        }
+        let folder = crate::spelling::own_folder()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        editor_section = editor_section.child(
+            div()
+                .text_size(TypeRole::Caption.size(&self.metrics))
+                .text_color(rgb(self.palette.muted))
+                .child(self.msgf("settings.spelling_hint", &[("folder", &folder)])),
+        );
         editor_section.into_any_element()
     }
 

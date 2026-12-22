@@ -825,6 +825,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 170),  # under the 28 px sidebar tab row (D260)
     "side.outline.text": (1076, 170),  # under the 28 px sidebar tab row (D260)
+    "settings.spelling.off": (494, 372),  # the first choice under Spelling (E23)
     "settings.autosave.2000": (494, 225),
     "settings.autosave.15000": (494, 298),
     # SET-6: the Settings popup. Card x 190..1090, y 58..678; rail rows at x 278 with a 30 px
@@ -934,6 +935,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # `note-clicks`: Start.md takes the row Welcome.md had.
     "tree.start": (70, 444),
     "note.link.line3": (320, 230),
+    "note.word.suggestion1": (360, 250),  # in the menu that opens at that click
+    "note.word.learn": (360, 282),  # under one suggestion, or under "No suggestions"
     "note.below.text": (500, 560),
     # The History pane's own turn-on button, under the empty-state line.
     "history.pane.enable": (440, 212),
@@ -2204,6 +2207,36 @@ SCENARIOS: dict[str, list[str]] = {
         "waitlog:saved Brand new.md|10=new-note-saved",
         "holds:Brand new.md|zebra=text-on-disk",
         "holds:Start.md|[[Brand new]]=link-untouched",
+    ],
+    # E23: an unknown word is underlined, replaced from its menu, and added to the dictionary; the setting turns
+    # it off. The dictionary is a small one the harness writes, so the machine's own do not matter.
+    "spelling": [
+        "write:Start.md|# Start\\n\\nnotebok is open\\n=start-written",
+        "wait:3=start-listed",
+        "click:@tree.start=start-open",
+        "waitlog:1 unknown words|10=word-underlined",
+        "clickright:@note.link.line3=word-menu",
+        "click:@note.word.suggestion1=word-replaced",
+        "key:ctrl+s=word-saved",
+        "wait:1=word-shot",
+        "holds:Start.md|notebook is open=word-on-disk",
+        "key:ctrl+Home=to-start",
+        "key:Down=to-line-2",
+        "key:Down=to-line-3",
+        "key:Home=to-word",
+        "type:zorblat =new-word",
+        "wait:1=new-word-shot",
+        "clickright:@note.link.line3=new-word-menu",
+        "click:@note.word.learn=new-word-learnt",
+        "waitlog:added a word to the dictionary|5=learnt",
+        "clickright:@note.below.text=menu-below-text",
+        "key:ctrl+comma=settings-over-menu",
+        "wait:1=settings-shot",
+        "click:@settings.section.editor=editor-page",
+        "wait:1=editor-page-shot",
+        "click:@settings.spelling.off=spelling-off",
+        "waitlog:no dictionary in use|5=off",
+        "wait:1=off-shot",
     ],
     # D360: a palette command that opens nothing must not leave the window without the keyboard.
     "keys-after-palette": [
@@ -3777,7 +3810,10 @@ def run_capture_locked(args) -> dict:
             state_dir = scratch_dir / f"state{suffix}"
             settings = state_dir / "regolith" / "settings.toml"
             settings.parent.mkdir(parents=True)
-            settings.write_text('[appearance]\ntheme = "light"\n', encoding="utf-8")
+            settings.write_text(
+                # Underlines depend on the dictionaries of the machine: only the scenario about them has them on.
+                ('spelling = "en_US"\n' if args.scenario == "spelling" else 'spelling = "off"\n')
+                + '[appearance]\ntheme = "light"\n', encoding="utf-8")
             # No autosave-off seeds (D350): canvas-edges/canvas-colours used to disable
             # autosave because a commit-first save closed their open popovers and the
             # steps could not beat the 2 s re-arm. D313's save_is_automatic discriminator
@@ -3785,6 +3821,11 @@ def run_capture_locked(args) -> dict:
             # editor/popover open), so both scenarios now run with default autosave —
             # the mid-popover autosave is the tested path. Their explicit ctrl+s still
             # saves and asserts on disk.
+            if args.scenario == "spelling":
+                words = settings.parent / "dictionaries"
+                words.mkdir()
+                (words / "en_US.aff").write_text("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\n", encoding="utf-8")
+                (words / "en_US.dic").write_text("4\nnotebook\nis\nopen\nStart\n", encoding="utf-8")
             recent = recent_lines(args.scenario, scratch_dir, work_vault)
             if recent is not None:
                 (settings.parent / "recent.txt").write_text(

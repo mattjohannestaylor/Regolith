@@ -486,6 +486,16 @@ impl Render for RootView {
                     }
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    let editor = this.editor();
+                    if editor.update(cx, |ed, cx| ed.menu_beside(ev.position, window, cx)) {
+                        window.prevent_default();
+                        this.log.event("click", "menu beside the text");
+                    }
+                }),
+            )
             .track_scroll(&scroll)
             .flex_1()
             .h_full()

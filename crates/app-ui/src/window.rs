@@ -756,6 +756,8 @@ struct RootView {
     context_menu: Option<ContextMenuState>,
     /// The note whose conflict shows its differences, with the buffer version and the lines they are for.
     conflict_shown: Option<ConflictShown>,
+    /// The dictionary in use and the checks that are waiting (`window/spell.rs`).
+    spelling: spell::Spelling,
     /// The open right-click menu of a tree row or a tab (D360).
     file_menu: Option<fileops::FileMenuState>,
     /// The new-folder bar (D360).
@@ -1239,6 +1241,7 @@ impl RootView {
         self.store_selection(&editor, cx);
         self.log
             .event("sync", "the editor loaded the document's text again");
+        self.check_spelling(&editor, cx);
         cx.notify();
     }
 
@@ -1912,6 +1915,7 @@ impl RootView {
         // D353 (slice 8): the inline-image provider, so a note's `![](src)` pictures draw
         // in the editor (standalone lines and mid-text alike) instead of showing raw source.
         self.install_editor_image_provider(&editor, embed::EmbedHost::Tab, cx);
+        self.install_spelling(&editor, cx);
         cx.subscribe(
             &editor,
             |this: &mut RootView, source, event: &EditorEvent, cx| {
@@ -1923,12 +1927,14 @@ impl RootView {
                         this.refresh_outline(cx);
                         this.schedule_autosave(cx);
                         this.update_completion(&source, true, cx);
+                        this.check_spelling(&source, cx);
                         cx.notify();
                     }
                     EditorEvent::SelectionChanged => {
                         this.follow_caret = true;
                         this.store_selection(&source, cx);
                         this.update_completion(&source, false, cx);
+                        this.spelling_caret_moved(&source, cx);
                         cx.notify();
                     }
                     EditorEvent::UndoRequested => this.host_undo_redo(&source, false, cx),
@@ -1937,6 +1943,7 @@ impl RootView {
                     EditorEvent::OpenTag(tag) => this.follow_tag(tag.to_string(), cx),
                     EditorEvent::Rendered(fact) => this.log.event("editor", fact.as_ref()),
                     EditorEvent::OpenLink(url) => this.follow_link_url(url.as_ref(), cx),
+                    EditorEvent::LearnWord(word) => this.learn_word(word.as_ref(), cx),
                     _ => {}
                 }
             },
@@ -2891,6 +2898,7 @@ impl RootView {
             note_find_refocus: false,
             context_menu: None,
             conflict_shown: None,
+            spelling: spell::Spelling::default(),
             file_menu: None,
             folder_create: None,
             folders: Vec::new(),
@@ -3153,6 +3161,7 @@ impl RootView {
         } else {
             view.focus.focus(window, cx);
         }
+        view.start_spelling(cx);
         // Drawings finish on a worker thread; this tick moves them into the cards (about 20 times a second
         // while anything is pending, and cheap otherwise).
         cx.spawn(async move |this, cx| {
@@ -5691,6 +5700,7 @@ impl RootView {
         self.close_menu();
         self.file_menu = None;
         self.context_menu = None;
+        self.editor().update(cx, |ed, cx| ed.close_menus(cx));
         self.log.event("overlay", &format!("opened {kind:?}"));
         let placeholder = self.overlay_placeholder(kind);
         let input = cx.new(|cx| TextBox::new(placeholder, window, cx));
@@ -9908,6 +9918,7 @@ mod picker;
 mod safety;
 mod settings;
 mod sidebar;
+mod spell;
 mod state;
 use state::*;
 pub use state::{LaunchOptions, accessible_role};

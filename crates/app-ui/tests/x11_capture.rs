@@ -92,6 +92,7 @@ const SCENARIOS: &[&str] = &[
     "ocr",
     "overlay-click",
     "note-clicks",
+    "spelling",
     "keys-after-palette",
     "overlays",
     "panel-controls",
@@ -4461,6 +4462,24 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
             "saved Brand new.md",
         ],
         &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// E23: the underline, the replacement, "Add to dictionary", the menu below the text and the setting.
+#[test]
+fn spelling_is_underlined_replaced_learnt_and_turned_off() {
+    let _turn = take_turn();
+    run_scenario(
+        "spelling",
+        &[
+            "spelling dictionary en_US",
+            "spelling 1 unknown words",
+            "spelling added a word to the dictionary",
+            "click    menu beside the text",
+            "settings spelling off",
+            "spelling no dictionary in use",
+        ],
+        &["word-menu.png", "editor-page-shot.png"],
     );
 }
 

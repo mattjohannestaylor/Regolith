@@ -583,6 +583,9 @@ pub enum EditorEvent {
         at_end: bool,
         row: Option<usize>,
     },
+    /// "Add to dictionary" was chosen for a flagged word: the host remembers it and
+    /// refreshes the diagnostics.
+    LearnWord(SharedString),
     /// An inline `![](src)` image was left-clicked — the host opens a full-size
     /// preview. The text is untouched.
     PreviewImage(SharedString),
@@ -762,6 +765,9 @@ pub struct Labels {
     pub copy: SharedString,
     pub copy_as_markdown: SharedString,
     pub paste: SharedString,
+    /// A flagged word's rows in that menu.
+    pub add_to_dictionary: SharedString,
+    pub no_suggestions: SharedString,
     /// Code-block / formula chrome.
     pub code_copy: SharedString,
     pub math_copy: SharedString,
@@ -810,6 +816,8 @@ impl Default for Labels {
             copy: "Copy".into(),
             copy_as_markdown: "Copy as Markdown".into(),
             paste: "Paste".into(),
+            add_to_dictionary: "Add to dictionary".into(),
+            no_suggestions: "No suggestions".into(),
             code_copy: "Copy".into(),
             math_copy: "Copy".into(),
             turn_into: "Turn into".into(),
@@ -1680,6 +1688,11 @@ impl EditorState {
         cx.notify();
     }
 
+    /// The flagged spans as they are now, moved along with the edits since they were set.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
     /// Replace the set of diagnostics (underlined spans). The host computes these
     /// (e.g. spell-check) and refreshes them as the text changes.
     pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>, cx: &mut Context<Self>) {
@@ -2524,6 +2537,29 @@ impl EditorState {
             self.index_for_mouse_position(position)
         };
         self.move_to(offset, cx);
+        true
+    }
+
+    /// A right click on the page around the text: the caret goes where [`Self::press_beside`] puts it and the
+    /// menu opens there, so an empty note can be pasted into. False for a click on the text itself.
+    pub fn menu_beside(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.read_only || !self.press_beside(position, window, cx) {
+            return false;
+        }
+        let caret = self.cursor_offset();
+        self.menu = Some(DiagMenu {
+            anchor: position,
+            range: caret..caret,
+            suggestions: Vec::new(),
+            scroll: ScrollHandle::new(),
+            turn_into: false,
+        });
+        cx.notify();
         true
     }
 
@@ -4674,6 +4710,11 @@ impl EditorState {
 
     /// Close the suggestions menu (Escape, or a click elsewhere).
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        self.close_menus(cx);
+    }
+
+    /// Close every right-click menu of this editor; the host calls it before it opens something on top.
+    pub fn close_menus(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some()
             || self.table_menu.take().is_some()
             || self.image_menu.take().is_some()
@@ -6430,6 +6471,13 @@ impl Render for EditorState {
                     turn_into: menu_turn_into,
                 } = menu;
                 let count = suggestions.len();
+                // Empty unless the click landed on a flagged word.
+                let flagged = SharedString::from(
+                    self.content
+                        .get(range.clone())
+                        .unwrap_or_default()
+                        .to_string(),
+                );
                 // Menu chrome from the host's theme (fallbacks match the former
                 // hardcoded dark menu when no markdown style is set).
                 let st = self.markdown_style.as_ref();
@@ -6512,6 +6560,33 @@ impl Render for EditorState {
                         .hover(move |s| s.bg(hover))
                         .child(label)
                 };
+                let learn = (!flagged.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .py(px(4.))
+                        .border_b_1()
+                        .border_color(menu_border)
+                        .children((count == 0).then(|| {
+                            div()
+                                .px(px(10.))
+                                .py(px(3.))
+                                .opacity(0.7)
+                                .child(self.labels.no_suggestions.clone())
+                        }))
+                        .child(
+                            clip_item("menu-learn", self.labels.add_to_dictionary.clone())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        editor.menu = None;
+                                        cx.emit(EditorEvent::LearnWord(flagged.clone()));
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                });
                 let mut clipboard = div().flex().flex_col().py(px(4.));
                 if has_sel {
                     clipboard = clipboard
@@ -6806,7 +6881,7 @@ impl Render for EditorState {
                                         .py(px(PAD))
                                         .children(rows)
                                 }))
-                                .children((count > 0).then(|| div().h(px(1.)).bg(menu_border)))
+                                .children(learn)
                                 .child(clipboard)
                                 .child(div().h(px(1.)).bg(menu_border))
                                 .child(div().flex().flex_col().py(px(4.)).child(turn_row))

@@ -78,7 +78,7 @@ fn read_existing_settings(path: &Path) -> Result<String, String> {
 /// before the rename and (where the platform allows it) the folder synced after it, so a crash
 /// cannot leave a half-written file at `path`. The temporary name carries the process id and a
 /// counter: two writers (or two threads of one writer) never share a temporary file.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -477,6 +477,25 @@ pub fn autosave_ms() -> u64 {
         Some(Value::Int(ms)) if (250..=60_000).contains(&ms) => ms as u64,
         _ => DEFAULT_AUTOSAVE_MS,
     }
+}
+
+/// The saved spelling setting: `auto`, `off` or a language (`crate::spelling`).
+pub fn spelling() -> String {
+    user_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map_or_else(
+            || "auto".to_string(),
+            |text| crate::spelling::setting_in(&text),
+        )
+}
+
+/// Writes the spelling setting, keeping every other one.
+pub fn set_spelling(setting: &str) -> Result<(), String> {
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = read_existing_settings(&path)?;
+    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
+    doc.set(crate::spelling::KEY, Value::Str(setting.to_string()));
+    write_atomic(&path, &doc.to_toml())
 }
 
 /// The autosave interval as the top-row toggle shows it, in the largest whole unit (D357):

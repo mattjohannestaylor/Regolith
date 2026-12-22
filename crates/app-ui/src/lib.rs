@@ -43,6 +43,8 @@ mod rasterpolicy;
 pub mod recents;
 mod shell;
 pub mod shortcuts;
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+mod spelling;
 pub mod statusbar;
 pub mod surfaces;
 pub mod sync;
