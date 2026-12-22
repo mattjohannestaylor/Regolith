@@ -39,7 +39,8 @@ use regolith_markdown_editor_ui::{EditorPalette, syntax_style};
 use regolith_markdown_index::{SearchOptions, parse_query};
 use regolith_markdown_syntax::{HeadingRef, headings_of_snapshot, scan};
 use regolith_markdown_vault_core::{
-    FileKind, MAX_ATTACHMENT_BYTES, RenamePlan, Resolution, VaultError, VaultPath, read_regular,
+    DayDirection, FileKind, MAX_ATTACHMENT_BYTES, RenamePlan, Resolution, VaultError, VaultPath,
+    parse_daily_note_path, read_regular,
 };
 use regolith_markdown_vcs::VcsError;
 
@@ -202,8 +203,7 @@ fn write_note_pdf(
     let width = options.page_width - 2.0 * options.margin;
     let items = crate::noteprint::note_inputs(text, width, &draw);
     let writer = crate::bundled::print_writer();
-    let printed =
-        print_document(&items, &options, writer.as_ref()).map_err(|e| format!("{e:?}"))?;
+    let printed = print_document(&items, &options, writer.as_ref()).map_err(|e| e.to_string())?;
     let path = FileSink { dir }.deliver(&printed.bytes, title)?;
     Ok((path, printed.notes))
 }
@@ -311,12 +311,12 @@ impl RootView {
             let loaded = (|| -> Result<Theme, String> {
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                let theme = theme_from_toml(&text).map_err(|e| format!("{e:?}"))?;
+                let theme = theme_from_toml(&text).map_err(|e| e.to_string())?;
                 let problems = validate_theme(&theme);
                 if problems.is_empty() {
                     Ok(theme)
                 } else {
-                    Err(format!("the file has problems: {problems:?}"))
+                    Err(crate::themepref::problem_list(&problems))
                 }
             })();
             this.update_in(cx, move |this, _window, cx| match loaded {
@@ -712,6 +712,13 @@ struct RootView {
     font_fallbacks: Option<gpui::FontFallbacks>,
     /// The Custom… note-font box in Settings, while it is shown.
     prose_font_input: Option<Entity<TextBox>>,
+    /// The folders of this vault, the boxes that change them (made when the Vault page is shown) and what is
+    /// wrong with the texts typed.
+    vault_folders: crate::folders::Folders,
+    folder_inputs: Vec<(crate::folders::FolderKey, Entity<TextBox>)>,
+    folder_problem: Option<String>,
+    /// Keeps shortcuts from acting behind Settings or a question (`modal_key`).
+    modal_keys: Option<gpui::Subscription>,
     /// Custom… is chosen in Settings (the box shows even before anything was applied).
     prose_font_custom: bool,
     /// The open text-box overlay: search panel, quick switcher, command palette or slash menu.
@@ -1109,6 +1116,13 @@ impl RootView {
     }
 
     /// Whether the active tab's document has unsaved changes. The session keeps this (REQ-WIN-1), not the window.
+    /// Whether Save has something to do with the page in front: a note, a board or a loose file.
+    fn page_saves(&self) -> bool {
+        self.tab().view == TabView::Canvas
+            || self.tab().loose.is_some()
+            || self.open_ref().is_some()
+    }
+
     fn is_dirty(&self) -> bool {
         self.tab_dirty(self.tab())
     }
@@ -2423,7 +2437,7 @@ impl RootView {
             )
             .left(px(x))
             .top(px(y))
-            .min_w(px(230.))
+            .min_w(px(230. * self.metrics.ui_scale))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -2874,6 +2888,10 @@ impl RootView {
                 (!found.is_empty()).then(|| gpui::FontFallbacks::from_fonts(found))
             },
             prose_font_input: None,
+            vault_folders: crate::folders::Folders::default(),
+            folder_inputs: Vec::new(),
+            folder_problem: None,
+            modal_keys: None,
             prose_font_custom: false,
             pdf: None,
             dark: true,
@@ -3151,6 +3169,13 @@ impl RootView {
             }
         })
         .detach();
+        let own = window.window_handle();
+        let root = cx.weak_entity();
+        view.modal_keys = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle() == own {
+                let _ = root.update(cx, |this, cx| this.modal_key(&ev.keystroke, window, cx));
+            }
+        }));
         cx.observe_window_activation(window, |this, window, _cx| {
             let (active, id) = (window.is_window_active(), this.window_id);
             if let Some(id) = id {
@@ -4421,6 +4446,49 @@ impl RootView {
         self.status = self.msgf("status.opened", &[("name", opened.path.file_name())]);
     }
 
+    /// The daily note before or after the one in front, across days without one (REQ-DAILY-2); from today when
+    /// another note is in front.
+    fn open_neighbour_daily(
+        &mut self,
+        direction: DayDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.leave_active_tab(cx) {
+            return;
+        }
+        let Some(window_id) = self.window_id else {
+            return;
+        };
+        let from = self
+            .open_ref()
+            .and_then(|open| parse_daily_note_path(&self.vault_folders.daily(), &open.path))
+            .unwrap_or_else(crate::folders::today);
+        let opened = self.with_session(|s| s.open_neighbour_daily_note(window_id, from, direction));
+        match opened {
+            Some(Ok(Some(opened))) => {
+                self.show_opened(&opened, cx);
+                self.log
+                    .event("daily", &format!("opened {}", opened.path.as_str()));
+                self.editor().update(cx, |ed, cx| ed.focus(window, cx));
+                self.save_layout_soon(cx);
+            }
+            Some(Ok(None)) => {
+                self.log.event("daily", &format!("no note {direction:?}"));
+                self.status = self.msg(match direction {
+                    DayDirection::Previous => "status.no_earlier_daily",
+                    DayDirection::Next => "status.no_later_daily",
+                });
+            }
+            Some(Err(reason)) => {
+                self.log.event("error", &format!("daily note: {reason:?}"));
+                self.status = self.failure_text(&reason);
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
     /// Open the daily, weekly or monthly note for today (items 15, D151). The session creates an unsaved new note
     /// with the configured template when the file does not exist, so nothing is written until the first edit.
     fn open_dated_note(&mut self, window: &mut Window, cx: &mut Context<Self>, kind: DatedNote) {
@@ -4459,7 +4527,20 @@ impl RootView {
         };
         self.log
             .event(kind, &format!("opened {}", opened.path.as_str()));
-        self.focus.focus(window, cx);
+        // The note is there to be written in; a new one after what its template says.
+        let new = self
+            .with_session(|s| {
+                s.document(opened.doc)
+                    .is_some_and(|d| d.unsaved_new && !d.dirty)
+            })
+            .unwrap_or(false);
+        self.editor().update(cx, |ed, cx| {
+            if new {
+                let end = ed.text().len();
+                ed.set_selection(end, end, cx);
+            }
+            ed.focus(window, cx);
+        });
         if !self.restoring {
             self.save_layout_soon(cx);
         }
@@ -6390,7 +6471,7 @@ impl RootView {
             .capture_any_mouse_down(
                 cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
             )
-            .w(px(640.))
+            .w(px(640. * m.ui_scale))
             .max_w_full()
             .max_h(px(height * 0.6))
             .flex()
@@ -6840,7 +6921,10 @@ impl RootView {
         let Some(window_id) = self.window_id else {
             // D251: the picker's window has no vault yet. Open one the way start-up does and
             // register this window for it, as `open_root_window` does.
-            let opened = self.ws.borrow_mut().open_vault(&root, &session_options());
+            let opened = self
+                .ws
+                .borrow_mut()
+                .open_vault(&root, &session_options(&root));
             match opened {
                 Ok(opened) => {
                     if let Some(handle) = window.window_handle().downcast::<RootView>() {
@@ -6864,7 +6948,7 @@ impl RootView {
         let opened =
             self.ws
                 .borrow_mut()
-                .open_vault_in_window(window_id, &root, &session_options());
+                .open_vault_in_window(window_id, &root, &session_options(&root));
         match opened {
             Ok(opened) => self.adopt_session(opened, root, window, cx),
             Err(e) => {
@@ -7050,6 +7134,15 @@ impl RootView {
         // The block settings (REQ-BLK-3, REQ-QRY-7): the vault's settings file and the user's, over the defaults.
         let (timeout, query_limit) = load_block_settings(&self.vault_root, &self.log);
         self.blocks.borrow_mut().configure(timeout, query_limit);
+        let (folders, problem) = crate::folders::load(&self.vault_root);
+        if let Some(problem) = problem {
+            self.log.event(
+                "settings",
+                &format!("the vault's folder settings are not used: {problem}"),
+            );
+        }
+        self.vault_folders = folders;
+        self.folder_inputs.clear();
     }
 
     /// This window now shows another vault's session: every tab, pane and per-vault state starts again, and the
@@ -7534,7 +7627,7 @@ impl RootView {
                 column.into_any_element()
             }
             None if matches!(tab.view, TabView::Note | TabView::Loose) => div()
-                .max_w(px(760.))
+                .max_w(px(760. * self.metrics.ui_scale))
                 .mx_auto()
                 .px(px(24.))
                 .py(px(16.))
@@ -7546,7 +7639,7 @@ impl RootView {
                 .into_any_element(),
             None if tab.view == TabView::CrossVault => match tab.foreign.as_ref() {
                 Some(foreign) => div()
-                    .max_w(px(760.))
+                    .max_w(px(760. * self.metrics.ui_scale))
                     .mx_auto()
                     .px(px(24.))
                     .py(px(16.))
@@ -9221,12 +9314,20 @@ fn extract_settings() -> ExtractSettings {
 }
 
 /// The session options every vault is opened with, read from `settings.toml` (D268).
-fn session_options() -> SessionOptions {
-    SessionOptions {
+fn session_options(root: &std::path::Path) -> SessionOptions {
+    let (folders, _) = crate::folders::load(root);
+    let mut options = SessionOptions {
+        daily: folders.daily(),
+        daily_template: folders.daily_template(),
         history: history_options(),
         extract: extract_settings(),
         ..SessionOptions::default()
+    };
+    let templates = folders.get(crate::folders::FolderKey::Templates);
+    if !templates.is_empty() {
+        options.template_folder = templates.to_string();
     }
+    options
 }
 
 fn open_root_window(
@@ -9805,7 +9906,7 @@ pub fn run_window(
                 }
             }
             let opened = match options.vault_root.as_ref() {
-                Some(root) => ws.borrow_mut().open_vault(root, &session_options()),
+                Some(root) => ws.borrow_mut().open_vault(root, &session_options(root)),
                 None => Err(WorkspaceError::Unknown("no vault".into())),
             };
             // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
@@ -9908,6 +10009,7 @@ mod editor_image;
 mod embed;
 mod fileops;
 mod find;
+mod folders;
 mod graph;
 mod group_background;
 mod history;

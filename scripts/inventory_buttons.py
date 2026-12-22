@@ -157,6 +157,8 @@ MENU_CLICKS = {
     "menu.daily_note": ("menu-rows-final", "note-today"),
     "menu.weekly_note": ("menu-note-rest", "note-weekly"),
     "menu.monthly_note": ("menu-rows-more", "note-monthly"),
+    "menu.previous_daily": ("folders", "note-previous"),
+    "menu.next_daily": ("folders", "note-next"),
     "menu.open_vault": ("vault-portal", "vault-open-row-click"),
     "menu.new_vault": ("vault-portal", "vault-new-row-click"),
     "menu.close_vault": ("menu-rows-final", "vault-close-row"),

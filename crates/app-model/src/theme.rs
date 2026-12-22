@@ -402,6 +402,23 @@ mod tests {
     }
 
     #[test]
+    fn problems_read_as_plain_words() {
+        let low = ThemeProblem::LowContrast {
+            pair: "text on background".to_string(),
+            ratio: 2.345,
+        };
+        assert_eq!(
+            low.to_string(),
+            "text on background is hard to read (contrast 2.3)"
+        );
+        let error = from_toml("id = ").expect_err("not TOML").to_string();
+        assert!(
+            error.starts_with("the theme file cannot be read: ") && !error.contains("Parse("),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_non_finite_scale_step_is_a_bad_scale() {
         for bad in [f32::INFINITY, f32::NAN] {
             let mut t = builtin().into_iter().next().expect("the shipped theme");

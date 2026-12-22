@@ -384,15 +384,32 @@ impl PdfDocument for PdfiumDocument {
         guarded("reading the text layer", || {
             let page = self.document.pages().get(index).map_err(damaged)?;
             let text = page.text().map_err(damaged)?;
+            // Every character of the page with its left and right edge; `None` for one PDFium adds between words.
+            let letters: Vec<(char, Option<(f32, f32)>)> = text
+                .chars()
+                .iter()
+                .filter_map(|letter| {
+                    let edges = letter
+                        .loose_bounds()
+                        .ok()
+                        .map(|r| (r.left().value, r.right().value))
+                        .filter(|(left, right)| right > left);
+                    Some((letter.unicode_char()?, edges))
+                })
+                .collect();
+            let mut next_letter = 0usize;
             let mut runs = Vec::new();
             for segment in text.segments().iter() {
                 let content = segment.text();
                 if content.trim().is_empty() {
                     continue;
                 }
+                let rect = to_rect(segment.bounds(), height);
+                let ends = letter_ends(&content, &letters, &mut next_letter, rect.x + rect.width);
                 runs.push(TextRun {
                     text: content,
-                    rect: to_rect(segment.bounds(), height),
+                    rect,
+                    ends,
                 });
             }
             Ok(runs)
@@ -750,6 +767,48 @@ impl PdfDocument for PdfiumDocument {
             out
         })
     }
+}
+
+/// How many characters of the page are looked at for the next one of a run: the page also holds line breaks and
+/// characters that belong to no run.
+const LETTER_SEARCH: usize = 64;
+
+/// Where each character of a run ends. The runs follow the order of the page's characters, so each is looked for
+/// after the one before it, from `next` on. Empty when a character is not found, or when the text does not go
+/// from left to right.
+fn letter_ends(
+    text: &str,
+    letters: &[(char, Option<(f32, f32)>)],
+    next: &mut usize,
+    right: f32,
+) -> Vec<f32> {
+    let mut found = Vec::new();
+    let mut at = *next;
+    for c in text.chars() {
+        let Some(step) = letters
+            .iter()
+            .skip(at)
+            .take(LETTER_SEARCH)
+            .position(|(letter, _)| *letter == c)
+        else {
+            return Vec::new();
+        };
+        at += step;
+        found.push(letters[at].1);
+        at += 1;
+    }
+    *next = at;
+    let mut ends = vec![right; found.len()];
+    let mut following = right;
+    for (end, edges) in ends.iter_mut().zip(&found).rev() {
+        // A space PDFium adds reaches to the next character.
+        *end = edges.map_or(following, |(_, right)| right);
+        following = edges.map_or(following, |(left, _)| left);
+    }
+    if ends.windows(2).any(|pair| pair[1] < pair[0]) {
+        return Vec::new();
+    }
+    ends
 }
 
 #[cfg(test)]

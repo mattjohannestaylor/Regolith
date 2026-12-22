@@ -21,6 +21,8 @@ pub mod diagramtab;
 pub mod durable;
 mod filetree;
 pub mod fixture;
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+mod folders;
 pub mod foldstore;
 mod fonts;
 pub mod formatstate;
@@ -37,7 +39,6 @@ pub mod pdfview;
 pub mod perf;
 mod print;
 pub mod printing;
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod propvalue;
 mod rasterpolicy;
 pub mod recents;

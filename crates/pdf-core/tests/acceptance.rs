@@ -80,6 +80,7 @@ fn run(text: &str, x: f32, y: f32, width: f32) -> TextRun {
             width,
             height: 12.0,
         },
+        ends: Vec::new(),
     }
 }
 
@@ -132,6 +133,32 @@ fn req_pdf_1_a_selection_maps_to_one_rectangle_per_run_touched() {
     #[allow(clippy::reversed_empty_ranges)]
     let reversed = selection_rects(&runs, 5..2);
     assert!(reversed.is_empty());
+}
+
+#[test]
+fn req_pdf_1_a_selection_follows_the_real_widths_of_the_letters() {
+    // "will": a wide letter and three narrow ones.
+    let mut word = run("will", 10.0, 0.0, 24.0);
+    word.ends = vec![25.0, 28.0, 31.0, 34.0];
+    let runs = vec![word];
+    let of = |range| {
+        let rects = selection_rects(&runs, range);
+        (rects[0].x, rects[0].width)
+    };
+    assert_eq!(of(0..1), (10.0, 15.0), "the w");
+    assert_eq!(of(1..3), (25.0, 6.0), "the i and the first l");
+    assert_eq!(of(0..4), (10.0, 24.0));
+    // The nearer edge of the letter under the pointer.
+    for (x, caret) in [
+        (5.0, 0),
+        (17.0, 0),
+        (18.0, 1),
+        (26.0, 1),
+        (27.0, 2),
+        (99.0, 4),
+    ] {
+        assert_eq!(caret_at_point(&runs, x, 5.0), Some(caret), "at {x}");
+    }
 }
 
 #[test]

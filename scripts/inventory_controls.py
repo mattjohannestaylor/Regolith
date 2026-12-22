@@ -130,6 +130,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-autosave": ("settings-controls", "settings autosave"),
     "settings-trash-ttl": ("settings-controls", "settings trash retention"),
     "settings-font": ("settings-font", "setting fonts.prose = serif"),
+    "settings-folders-apply": ("folders", "click    settings folders apply"),
     "settings-font-apply": ("settings-font", "click    settings font apply"),
     # SET-5: one scenario per scale row; the marker carries the factor.
     "settings-text-scale": ("settings-scale-text", "text scale 125 %"),

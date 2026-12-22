@@ -267,6 +267,13 @@ pub enum SettingsError {
     Parse(String),
 }
 
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let SettingsError::Parse(problem) = self;
+        write!(f, "the settings file cannot be read: {problem}")
+    }
+}
+
 /// A problem found when checking a settings layer. Problems never stop a file from loading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingIssue {
@@ -416,6 +423,13 @@ pub enum ThemeError {
     Parse(String),
 }
 
+impl std::fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ThemeError::Parse(problem) = self;
+        write!(f, "the theme file cannot be read: {problem}")
+    }
+}
+
 /// A problem with a theme. Validation reports all of them at once.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThemeProblem {
@@ -433,6 +447,24 @@ pub enum ThemeProblem {
     BadScale(String),
     /// A color token is not opaque where it must be (`background`, `surface`, `text`).
     NotOpaque(String),
+}
+
+impl std::fmt::Display for ThemeProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ThemeProblem::MissingToken(name) => write!(f, "the colour {name} is missing"),
+            ThemeProblem::LowContrast { pair, ratio } => {
+                write!(f, "{pair} is hard to read (contrast {ratio:.1})")
+            }
+            ThemeProblem::BadScale(name) => {
+                write!(
+                    f,
+                    "{name} needs at least five numbers, each larger than the last"
+                )
+            }
+            ThemeProblem::NotOpaque(name) => write!(f, "the colour {name} must not be see-through"),
+        }
+    }
 }
 
 /// The WCAG contrast ratio of two opaque colors, from 1.0 to 21.0. Pure.

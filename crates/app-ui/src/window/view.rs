@@ -505,7 +505,7 @@ impl Render for RootView {
             .overflow_y_scroll()
             .child(
                 self.takes_files(self.completion_keys(div(), cx), cx)
-                    .max_w(px(760.))
+                    .max_w(px(760. * self.metrics.ui_scale))
                     .mx_auto()
                     .px(px(24.))
                     .py(px(16.))
@@ -902,14 +902,10 @@ impl Render for RootView {
                 // SET-6: the Settings popup owns the keyboard while it is up. The Custom font box
                 // keeps the keys so a family name can be typed; Esc there closes the box only.
                 if this.settings_open {
-                    if this.prose_font_input.is_some() {
+                    // A box takes the keys while it is typed in.
+                    if this.settings_box_focused(window, cx) {
                         if k.key.as_str() == "escape" {
-                            // Escape leaves the box and the Custom choice together; leaving
-                            // Custom selected with no input made the row look stuck open.
-                            this.prose_font_input = None;
-                            this.prose_font_custom = false;
-                            this.focus.focus(window, cx);
-                            cx.notify();
+                            this.leave_settings_box(window, cx);
                             cx.stop_propagation();
                         }
                     } else {
@@ -968,6 +964,12 @@ impl Render for RootView {
                         }
                         _ => {}
                     }
+                }
+                if this.tab().view == TabView::Templates
+                    && this.focus.is_focused(window)
+                    && !(m.control || m.platform || m.alt || m.shift)
+                {
+                    this.templates_key(k.key.as_str(), window, cx);
                 }
                 // Esc during a tree drag cancels it (C4): nothing is placed, the status says
                 // where to drop instead, and the release that follows cannot open the file.

@@ -474,6 +474,12 @@ impl RootView {
                     ("menu.monthly_note", |t, w, c| {
                         t.open_dated_note(w, c, DatedNote::Monthly)
                     }),
+                    ("menu.previous_daily", |t, w, c| {
+                        t.open_neighbour_daily(DayDirection::Previous, w, c)
+                    }),
+                    ("menu.next_daily", |t, w, c| {
+                        t.open_neighbour_daily(DayDirection::Next, w, c)
+                    }),
                     ("menu.trash", |t, w, c| t.open_trash_tab(w, c)),
                     ("menu.move_to_trash", |t, w, c| t.trash_active_note(w, c)),
                 ],
@@ -716,7 +722,7 @@ impl RootView {
                 | "menu.bases"
                 | "menu.tags"
                 | "menu.templates"
-                | "menu.monthly_note"
+                | "menu.next_daily"
                 | "menu.close_split"
         )
     }
@@ -1081,7 +1087,12 @@ impl RootView {
                         Variant::Secondary
                     },
                     Size::Sm,
-                    ButtonState::default().tip(self.msg("action.save_tip")),
+                    // Nothing on this page is saved with it (U2): the graph, Tasks, a PDF, no note.
+                    if self.page_saves() {
+                        ButtonState::default().tip(self.msg("action.save_tip"))
+                    } else {
+                        ButtonState::disabled(true).tip(self.msg("menu.reason.no_note"))
+                    },
                     act(|this, _window, cx| {
                         this.log.event("click", "save button");
                         this.save(cx);

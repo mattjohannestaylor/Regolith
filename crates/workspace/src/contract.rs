@@ -673,6 +673,15 @@ pub trait Session {
     /// it off detaches the service and never deletes `.git`.
     fn set_history_options(&mut self, history: HistoryOptions) -> Result<(), WorkspaceError>;
 
+    /// Use these folders for the daily notes and templates made from now on, without reopening the vault. The
+    /// same rules hold as when a vault is opened.
+    fn set_folders(
+        &mut self,
+        daily: DailySettings,
+        daily_template: Option<VaultPath>,
+        template_folder: &str,
+    ) -> Result<(), WorkspaceError>;
+
     /// Record that the user said **Not now**; the vault keeps working without history (D268).
     fn decline_history(&mut self) -> Result<(), WorkspaceError>;
 

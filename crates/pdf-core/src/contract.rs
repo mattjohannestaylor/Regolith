@@ -73,14 +73,16 @@ pub struct PageImage {
     pub rgba: Vec<u8>,
 }
 
-/// A run of text in the text layer with the box it occupies. Characters are assumed to be spread
-/// evenly along the run `[A]`.
+/// A run of text in the text layer with the box it occupies.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextRun {
     /// The text.
     pub text: String,
     /// Where it is.
     pub rect: RectF,
+    /// Where each character ends, from left to right on the page, one entry per character. Empty when the
+    /// document does not say: the characters are then taken to be equally wide.
+    pub ends: Vec<f32>,
 }
 
 /// An outline (bookmark) entry.

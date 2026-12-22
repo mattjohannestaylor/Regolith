@@ -11,9 +11,6 @@ use super::editor_image::percent_decode;
 use super::*;
 use crate::durable;
 
-/// The folder at the top of the vault that takes them.
-const FOLDER: &str = "attachments";
-
 /// Something to put into the vault.
 enum Incoming {
     Picture {
@@ -76,8 +73,13 @@ fn file_addresses(text: &str) -> Vec<Incoming> {
 
 /// Copy `item` into the vault and return its path there. A file that is in the vault already is
 /// only linked.
-fn take_in(root: &Path, item: Incoming, stamp: &str) -> std::io::Result<PathBuf> {
-    let folder = root.join(FOLDER);
+fn take_in(
+    root: &Path,
+    folder_name: &str,
+    item: Incoming,
+    stamp: &str,
+) -> std::io::Result<PathBuf> {
+    let folder = root.join(folder_name);
     let (name, bytes) = match item {
         Incoming::Picture { bytes, extension } => {
             (format!("Pasted picture {stamp}.{extension}"), bytes)
@@ -99,6 +101,17 @@ fn take_in(root: &Path, item: Incoming, stamp: &str) -> std::io::Result<PathBuf>
             (name, std::fs::read(&real)?)
         }
     };
+    // The folder may be a link, or lie behind one, that leads out of the vault.
+    let real_root = root.canonicalize()?;
+    let nearest = folder.ancestors().find(|dir| dir.exists());
+    if !nearest.is_some_and(|dir| {
+        dir.canonicalize()
+            .is_ok_and(|real| real.starts_with(&real_root))
+    }) {
+        return Err(std::io::Error::other(
+            "the folder for added files leads out of the vault",
+        ));
+    }
     std::fs::create_dir_all(&folder)?;
     let written = match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => {
@@ -111,7 +124,7 @@ fn take_in(root: &Path, item: Incoming, stamp: &str) -> std::io::Result<PathBuf>
         }
     };
     let name = written.file_name().unwrap_or_default();
-    Ok(Path::new(FOLDER).join(name))
+    Ok(Path::new(folder_name).join(name))
 }
 
 /// A file name a link can hold: `#`, `|`, `^` and brackets mean something in one.
@@ -159,11 +172,12 @@ impl RootView {
             return;
         }
         let root = self.vault_root.clone();
+        let folder = self.vault_folders.attachments().to_string();
         let stamp = jiff::Zoned::now().strftime("%Y-%m-%d %H%M%S").to_string();
         let copied = cx.background_executor().spawn(async move {
             items
                 .into_iter()
-                .map(|item| take_in(&root, item, &stamp).map_err(|e| e.to_string()))
+                .map(|item| take_in(&root, &folder, item, &stamp).map_err(|e| e.to_string()))
                 .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
@@ -217,7 +231,13 @@ impl RootView {
         }
         self.status = match failed {
             Some(reason) => self.msgf("paste.failed", &[("reason", &reason)]),
-            None => self.msgf("paste.added", &[("count", &links.len().to_string())]),
+            None => self.msgf(
+                "paste.added",
+                &[
+                    ("folder", self.vault_folders.attachments()),
+                    ("count", &links.len().to_string()),
+                ],
+            ),
         };
         cx.notify();
     }
@@ -250,13 +270,42 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn an_added_file_never_leaves_the_vault() {
+        let vault = TempDir::new("paste_link_vault").expect("temp dir");
+        let outside = TempDir::new("paste_link_outside").expect("temp dir");
+        std::os::unix::fs::symlink(outside.path(), vault.path().join("files")).expect("link");
+        let picture = || Incoming::Picture {
+            bytes: b"png".to_vec(),
+            extension: "png",
+        };
+        for folder in ["files", "files/new"] {
+            assert!(
+                take_in(vault.path(), folder, picture(), "s").is_err(),
+                "{folder}"
+            );
+        }
+        let left = std::fs::read_dir(outside.path()).expect("list").count();
+        assert_eq!(left, 0);
+        let path = take_in(vault.path(), "media/2026", picture(), "s").expect("written");
+        assert_eq!(path, Path::new("media/2026/Pasted picture s.png"));
+    }
+
     #[test]
     fn a_pasted_file_is_copied_once_and_never_replaces_another() {
         let vault = TempDir::new("paste_vault").expect("temp dir");
         let outside = TempDir::new("paste_outside").expect("temp dir");
         let source = outside.path().join("plan #1.png");
         std::fs::write(&source, b"one").expect("write");
-        let add = |path: &Path| take_in(vault.path(), Incoming::File(path.to_path_buf()), "s");
+        let add = |path: &Path| {
+            take_in(
+                vault.path(),
+                "attachments",
+                Incoming::File(path.to_path_buf()),
+                "s",
+            )
+        };
         let first = add(&source).expect("copied");
         assert_eq!(first, Path::new("attachments/plan -1.png"));
         std::fs::write(&source, b"two").expect("write");
@@ -272,7 +321,8 @@ mod tests {
             bytes: b"png".to_vec(),
             extension: "png",
         };
-        let path = take_in(vault.path(), picture, "2026-01-02 030405").expect("written");
+        let path =
+            take_in(vault.path(), "attachments", picture, "2026-01-02 030405").expect("written");
         assert_eq!(
             path,
             Path::new("attachments/Pasted picture 2026-01-02 030405.png")

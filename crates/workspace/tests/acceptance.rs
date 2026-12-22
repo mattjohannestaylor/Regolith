@@ -3791,6 +3791,33 @@ fn req_daily_3_an_external_creation_of_a_new_daily_note_merges_instead_of_strand
 }
 
 #[test]
+fn req_daily_1_folders_changed_in_an_open_vault_are_used_at_once() {
+    let mut e = env();
+    let dir = vault_with(&[("Forms/Day.md", "# {{title}}\n"), ("Forms/Other.md", "x\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let daily = DailySettings {
+        folder: "Journal".to_string(),
+        format: "YYYY/YYYY-MM-DD".to_string(),
+    };
+    s.set_folders(daily.clone(), Some(vp("Forms/Day.md")), "Forms")
+        .expect("allowed");
+    assert_eq!(s.template_folder(), "Forms");
+    assert_eq!(
+        s.templates().expect("templates"),
+        vec![vp("Forms/Day.md"), vp("Forms/Other.md")]
+    );
+    let note = s.open_daily_note(w.window, None).expect("today's note");
+    let path = s.document(note.doc).expect("document").path;
+    assert!(path.as_str().starts_with("Journal/2"), "{path:?}");
+    s.save(note.doc)
+        .expect("a folder that does not exist yet is made");
+    // A refused folder changes nothing.
+    assert!(s.set_folders(daily, None, ".obsidian/templates").is_err());
+    assert_eq!(s.template_folder(), "Forms");
+}
+
+#[test]
 fn req_daily_2_previous_and_next_cross_gaps_in_the_dates() {
     let mut e = env();
     let dir = vault_with(&[

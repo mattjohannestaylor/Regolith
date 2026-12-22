@@ -113,6 +113,20 @@ pub enum PrintError {
     Writer(PdfWriteError),
 }
 
+impl std::fmt::Display for PrintError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PrintError::Empty | PrintError::Writer(PdfWriteError::NoPages) => {
+                write!(f, "there is nothing to print")
+            }
+            PrintError::Writer(PdfWriteError::BadPageSize) => {
+                write!(f, "the page size is not valid")
+            }
+            PrintError::Writer(PdfWriteError::Backend(reason)) => write!(f, "{reason}"),
+        }
+    }
+}
+
 const BLACK: PdfRgb = PdfRgb { r: 0, g: 0, b: 0 };
 
 fn rgb(c: Color) -> PdfRgb {

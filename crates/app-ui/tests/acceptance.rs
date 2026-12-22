@@ -3318,6 +3318,7 @@ fn text_run(text: &str, x: f32, y: f32, width: f32) -> TextRun {
             width,
             height: 12.0,
         },
+        ends: Vec::new(),
     }
 }
 

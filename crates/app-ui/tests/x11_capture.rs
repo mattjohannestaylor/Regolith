@@ -93,6 +93,7 @@ const SCENARIOS: &[&str] = &[
     "overlay-click",
     "note-clicks",
     "spelling",
+    "folders",
     "keys-after-palette",
     "overlays",
     "panel-controls",
@@ -4462,6 +4463,29 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
             "saved Brand new.md",
         ],
         &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// D360: the folders of a vault, and stepping between daily notes.
+#[test]
+fn vault_folders_are_checked_saved_and_used_at_once() {
+    let _turn = take_turn();
+    run_scenario(
+        "folders",
+        &[
+            "settings folders not saved",
+            "settings key ignored ctrl-p",
+            "click    settings folders apply",
+            "settings folders saved: daily \"Daily\"",
+            "added files \"media/new\"",
+            "menu item menu.previous_daily",
+            "daily    opened Daily/2026-10-23.md",
+            "menu item menu.next_daily",
+            "daily    no note Next",
+            "daily    opened Daily/2026-12",
+            "paste    added media/new/Pasted picture",
+        ],
+        &["refused-shot.png", "saved-shot.png", "picture-shot.png"],
     );
 }
 

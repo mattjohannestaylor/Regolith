@@ -150,7 +150,7 @@ pub fn set_scale(key: &str, value: f32) -> Result<(), String> {
 
 /// `key` set to a clamped `value` in `existing`, with comments and unknown keys kept (SET-5).
 pub fn settings_with_scale(existing: &str, key: &str, value: f32) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     let value = if value.is_finite() {
         value.clamp(MIN_SCALE, MAX_SCALE)
     } else {
@@ -251,7 +251,7 @@ pub fn history_settings_in(text: &str) -> HistorySettings {
 
 /// The settings file's text with one history key set, every other setting kept.
 fn settings_with_history_value(text: &str, key: &str, value: Value) -> Result<String, String> {
-    let mut doc = parse_settings(text).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(text).map_err(|e| e.to_string())?;
     doc.set(key, value);
     Ok(doc.to_toml())
 }
@@ -371,7 +371,7 @@ pub fn ocr_settings() -> OcrSettings {
 pub fn set_ocr_settings(enabled: bool, detection: &str, recognition: &str) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
-    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
     doc.set(OCR_ENABLED_KEY, Value::Bool(enabled));
     doc.set(OCR_DETECTION_KEY, Value::Str(detection.to_string()));
     doc.set(OCR_RECOGNITION_KEY, Value::Str(recognition.to_string()));
@@ -493,7 +493,7 @@ pub fn spelling() -> String {
 pub fn set_spelling(setting: &str) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
-    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
     doc.set(crate::spelling::KEY, Value::Str(setting.to_string()));
     write_atomic(&path, &doc.to_toml())
 }
@@ -516,7 +516,7 @@ pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     let ms = ms.clamp(250, 60_000);
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
-    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
     doc.set(AUTOSAVE_KEY, Value::Int(ms as i64));
     write_atomic(&path, &doc.to_toml())
 }
@@ -576,7 +576,7 @@ pub fn settings_with_save_mode(
     autosave: bool,
     instant: bool,
 ) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     let (autosave, instant) = if instant {
         (false, true)
     } else {
@@ -608,7 +608,7 @@ pub fn prose_font_in(text: &str) -> String {
 
 /// A settings file's text with the note-text font set, every other setting kept (D253).
 pub fn settings_with_prose_font(text: &str, family: &str) -> Result<String, String> {
-    let mut doc = parse_settings(text).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(text).map_err(|e| e.to_string())?;
     doc.set(PROSE_FONT_KEY, Value::Str(family.trim().to_string()));
     Ok(doc.to_toml())
 }
@@ -651,7 +651,7 @@ pub fn set_trash_ttl_secs(secs: i64) -> Result<(), String> {
     let secs = secs.clamp(3600, 365 * 24 * 3600);
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
-    let mut doc = parse_settings(&existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
     doc.set(TRASH_TTL_KEY, Value::Int(secs));
     write_atomic(&path, &doc.to_toml())
 }
@@ -691,7 +691,7 @@ pub fn mode_text(_mode: ThemeMode) -> &'static str {
 /// The settings text with `appearance.theme` set to `mode`. Everything else is kept. Fails, and changes
 /// nothing, when the existing text does not parse.
 pub fn settings_with_theme_mode(existing: &str, mode: ThemeMode) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     doc.set(THEME_KEY, Value::Str(mode_text(mode).to_string()));
     Ok(doc.to_toml())
 }
@@ -722,7 +722,7 @@ pub fn theme_setting(existing: &str) -> Option<String> {
 /// The settings text with `appearance.theme` set to `dark` or `light`. Everything else is kept. Fails, and changes
 /// nothing, when the existing text does not parse.
 pub fn settings_with_theme(existing: &str, dark: bool) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     let value = if dark { "dark" } else { "light" };
     doc.set(THEME_KEY, Value::Str(value.to_string()));
     Ok(doc.to_toml())
@@ -777,7 +777,7 @@ pub fn saved_high_contrast() -> bool {
 
 /// The settings text with `appearance.high_contrast` set. Other keys are kept.
 pub fn settings_with_high_contrast(existing: &str, high: bool) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     doc.set(HIGH_CONTRAST_KEY, Value::Bool(high));
     Ok(doc.to_toml())
 }
@@ -806,7 +806,7 @@ pub fn theme_file_setting(existing: &str) -> Option<String> {
 
 /// Settings text with the loaded theme's path recorded, or with the key removed when there is no custom theme.
 pub fn settings_with_theme_file(existing: &str, path: Option<&str>) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     match path {
         Some(p) => doc.set(THEME_FILE_KEY, Value::Str(p.to_string())),
         None => {
@@ -888,12 +888,18 @@ pub fn load_custom_theme_at(settings: &Path) -> Result<Option<Theme>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let theme = theme_from_toml(&text).map_err(|e| format!("{}: {e:?}", path.display()))?;
+    let theme = theme_from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let problems = validate_theme(&theme);
     if !problems.is_empty() {
-        return Err(format!("{}: {problems:?}", path.display()));
+        return Err(format!("{}: {}", path.display(), problem_list(&problems)));
     }
     Ok(Some(theme))
+}
+
+/// The problems of a theme as one line of plain words.
+pub fn problem_list(problems: &[regolith_markdown_app_model::ThemeProblem]) -> String {
+    let texts: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    texts.join("; ")
 }
 
 /// Load the private custom theme from the user's state folder.
@@ -969,7 +975,7 @@ pub fn saved_accent() -> Option<Rgba> {
 /// The settings text with `appearance.accent` set, or with the key removed when `None`. Every other
 /// key is kept. An existing file that does not parse is never overwritten.
 pub fn settings_with_accent(existing: &str, accent: Option<Rgba>) -> Result<String, String> {
-    let mut doc = parse_settings(existing).map_err(|e| format!("{e:?}"))?;
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
     match accent {
         Some(color) => doc.set(ACCENT_KEY, Value::Str(hex_color(color))),
         None => {

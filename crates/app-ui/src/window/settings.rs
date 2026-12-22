@@ -152,6 +152,7 @@ impl RootView {
             return;
         }
         self.settings_open = false;
+        self.folder_inputs.clear();
         self.log.event("settings", "settings closed");
         if matches!(self.tab().view, TabView::Note | TabView::Loose) {
             self.editor().update(cx, |ed, cx| ed.focus(window, cx));
@@ -165,11 +166,14 @@ impl RootView {
     /// or dropdown can paint over the card.
     pub(super) fn settings_modal(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.settings_open {
             return None;
+        }
+        if self.settings_page == SettingsPage::Vault {
+            self.make_folder_inputs(window, cx);
         }
         let p = self.palette;
         let page = self.settings_page;
@@ -234,9 +238,9 @@ impl RootView {
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .w_full()
-                    .max_w(px(900.))
+                    .max_w(px(900. * self.metrics.ui_scale))
                     .h_full()
-                    .max_h(px(620.))
+                    .max_h(px(620. * self.metrics.ui_scale))
                     .flex()
                     .flex_row()
                     .overflow_hidden()
@@ -757,7 +761,9 @@ impl RootView {
                 cx,
             ));
         }
-        vault_section.into_any_element()
+        vault_section
+            .child(self.settings_folders(cx))
+            .into_any_element()
     }
 
     /// The Version history page (SET-6).
@@ -785,7 +791,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .max_w(px(640.))
+                    .max_w(px(640. * self.metrics.ui_scale))
                     .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(self.msg("settings.history_intro")),
@@ -953,7 +959,7 @@ impl RootView {
         history_section = history_section.child(
             div()
                 .mt(self.metrics.space(2))
-                .max_w(px(640.))
+                .max_w(px(640. * self.metrics.ui_scale))
                 .text_size(TypeRole::Body.size(&self.metrics))
                 .text_color(rgb(p.muted))
                 .child(self.msg("settings.history_retention")),
@@ -978,7 +984,7 @@ impl RootView {
             )
             .child(
                 div()
-                    .max_w(px(640.))
+                    .max_w(px(640. * self.metrics.ui_scale))
                     .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(self.msg("settings.help_intro")),
@@ -993,7 +999,7 @@ impl RootView {
         ] {
             help_section = help_section.child(
                 div()
-                    .max_w(px(640.))
+                    .max_w(px(640. * self.metrics.ui_scale))
                     .text_size(TypeRole::Body.size(&self.metrics))
                     .text_color(rgb(p.text))
                     .child(self.msg(&format!("settings.help_{key}"))),

@@ -109,6 +109,16 @@ pub(crate) fn create(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, Wo
     }))
 }
 
+pub(crate) fn check_template_folder(folder: &str) -> Result<(), WorkspaceError> {
+    if forbidden_template_folder(folder) {
+        return Err(WorkspaceError::InvalidSetting(
+            "the template folder must be a vault-relative folder and may not be inside .obsidian"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn forbidden_template_folder(folder: &str) -> bool {
     // The session joins this setting under the vault root, so it must stay a vault-relative
     // path: an absolute spelling or any `..` component would leave the vault (`Templates/../
@@ -197,12 +207,7 @@ impl WorkspaceImpl {
         options: &SessionOptions,
         window: Option<WindowId>,
     ) -> Result<OpenedWindow, WorkspaceError> {
-        if forbidden_template_folder(&options.template_folder) {
-            return Err(WorkspaceError::InvalidSetting(
-                "the template folder must be a vault-relative folder and may not be inside .obsidian"
-                    .to_string(),
-            ));
-        }
+        check_template_folder(&options.template_folder)?;
         let canonical = local_canonical_root(root)?;
         let existing = self
             .sessions

@@ -47,6 +47,37 @@ fn pdf_with_two_pages_and_a_field() -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The box of a found word covers the word's ink and nothing of its neighbours.
+#[test]
+fn req_pdf_1_a_found_word_is_marked_where_it_is_drawn() {
+    common::require();
+    let backend = PdfiumBackend::new().expect("load the PDFium library");
+    let bytes = include_bytes!("../../../test-vault/attachments/sample.pdf");
+    let doc = backend.open(bytes, None).expect("open the sample PDF");
+    let runs = doc.text_layer(0).expect("text layer");
+    let zoom = 4.0;
+    let image = doc.render(0, zoom).expect("draw");
+    let ink = |x: f32| {
+        let x = (x * zoom) as u32;
+        (0..image.height).any(|y| {
+            let at = ((y * image.width + x) * 4) as usize;
+            image.rgba[at] < 128
+        })
+    };
+    let found = regolith_markdown_pdf_core::find_in_text_layer(&runs, "test");
+    assert_eq!(found.len(), 1, "{runs:?}");
+    let rects = regolith_markdown_pdf_core::selection_rects(&runs, found[0].clone());
+    let (left, right) = (rects[0].x, rects[0].x + rects[0].width);
+    let columns: Vec<f32> = (0..((right - left) * zoom) as u32)
+        .map(|i| left + i as f32 / zoom)
+        .filter(|x| ink(*x))
+        .collect();
+    let (first, last) = (columns[0], columns[columns.len() - 1]);
+    assert!(first - left < 1.5, "starts at {left}, ink at {first}");
+    assert!(right - last < 1.5, "ends at {right}, ink to {last}");
+    assert!(!ink(left - 1.0) && !ink(right + 1.0), "touches a neighbour");
+}
+
 /// D160: every edit method takes a **1-based** page. Deleting page 2 must leave the first page's text, and
 /// deleting page 1 must leave the second page's text. The two pages of the fixture have distinct text, so an
 /// off-by-one cannot pass unnoticed.

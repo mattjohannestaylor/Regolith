@@ -727,8 +727,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.mermaid": (316, 96),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.excalidraw": (316, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.view.drawio": (316, 148),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash_move": (427, 296),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
-    "menurow.note.trash": (427, 270),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.previous_daily": (427, 261),
+    "menurow.note.next_daily": (427, 287),
+    "menurow.note.trash_move": (427, 348),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "menurow.note.trash": (427, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "menurow.note.weekly": (427, 209),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.title": (340, 132),  # tab strip under the toolbar on a note (D257)
     "tab.other": (330, 122),  # the unfocused pane's tab in a split (two-panes.png)
@@ -831,6 +833,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # SET-6: the Settings popup. Card x 190..1090, y 58..678; rail rows at x 278 with a 30 px
     # pitch from y 89, header close at the right, and the page body at x 398. Measured from the
     # 20261209-073431 capture.
+    # The Folders part of the Vault page (D360).
+    "settings.folder.daily": (737, 502),
+    "settings.folder.template": (737, 562),
+    "settings.folder.files": (737, 622),
+    "settings.folders.apply": (934, 622),
     "settings.section.editor": (278, 119),
     "settings.section.vault": (278, 149),
     "settings.section.history": (278, 179),
@@ -1278,6 +1285,8 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.view.bases": "menu.bases",
     "menurow.note.properties": "menu.properties",
     "menurow.note.monthly": "menu.monthly_note",
+    "menurow.note.previous_daily": "menu.previous_daily",
+    "menurow.note.next_daily": "menu.next_daily",
     "menurow.file.save": "menu.save",
     "menurow.file.close_tab": "menu.close_tab",
     "menurow.file.test_vault": "menu.open_test_vault",
@@ -2210,6 +2219,47 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # E23: an unknown word is underlined, replaced from its menu, and added to the dictionary; the setting turns
     # it off. The dictionary is a small one the harness writes, so the machine's own do not matter.
+    # D360: the folders of a vault are typed in Settings, checked, kept in the vault and used at once; a shortcut
+    # does nothing behind Settings; the Note menu steps between daily notes.
+    "folders": [
+        "key:ctrl+alt+s=settings-open",
+        "wait:1=settings-shown",
+        "click:@settings.section.vault=vault-page",
+        "wait:1=vault-page-shot",
+        "click:@settings.folder.daily=daily-box",
+        "type:../out=outside-typed",
+        "key:Return=outside-refused",
+        "waitlog:folders not saved|5=refused",
+        "wait:1=refused-shot",
+        "key:ctrl+a=daily-again",
+        "type:Daily=daily-typed",
+        "key:ctrl+p=shortcut-behind",
+        "waitlog:key ignored ctrl-p|5=shortcut-ignored",
+        "click:@settings.folder.template=template-box",
+        "type:Templates/Daily=template-typed",
+        "click:@settings.folder.files=files-box",
+        "type:media/new=files-typed",
+        "wait:1=typed-shot",
+        "click:@settings.folders.apply=apply",
+        "waitlog:folders saved|5=saved",
+        "wait:1=saved-shot",
+        "holds:.regolith/settings.toml|attachments = \"media/new\"=folders-on-disk",
+        "click:@settings.close=settings-closed",
+        "click:@menu.note=menu-note",
+        "click:@menurow.note.previous_daily=note-previous",
+        "waitlog:opened Daily/2026-10-23.md|5=previous-open",
+        "wait:1=previous-shot",
+        "click:@menu.note=menu-note-2",
+        "click:@menurow.note.next_daily=note-next",
+        "waitlog:no note Next|5=no-next",
+        "wait:1=no-next-shot",
+        "key:ctrl+alt+d=today",
+        "waitlog:opened Daily/2026-12|5=today-open",
+        "clip:image/png|test-vault/attachments/swatch.png=picture-copied",
+        "key:ctrl+v=picture-pasted",
+        "waitlog:paste    added media/new/Pasted picture|10=picture-added",
+        "wait:1=picture-shot",
+    ],
     "spelling": [
         "write:Start.md|# Start\\n\\nnotebok is open\\n=start-written",
         "wait:3=start-listed",

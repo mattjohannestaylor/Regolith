@@ -96,6 +96,20 @@ impl PageCache for Lru {
     }
 }
 
+/// Where the character at `index` of a run of `len` characters begins; the end of the run at `len`.
+fn edge(run: &TextRun, len: usize, index: usize) -> f32 {
+    let right = run.rect.x + run.rect.width;
+    if index == 0 {
+        run.rect.x
+    } else if index >= len {
+        right
+    } else if run.ends.len() == len {
+        run.ends[index - 1].clamp(run.rect.x, right.max(run.rect.x))
+    } else {
+        run.rect.x + run.rect.width / len as f32 * index as f32
+    }
+}
+
 pub(crate) fn selection(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
     if range.start >= range.end {
         return Vec::new();
@@ -113,11 +127,11 @@ pub(crate) fn selection(runs: &[TextRun], range: Range<usize>) -> Vec<RectF> {
         if a == s && b == e {
             out.push(run.rect);
         } else {
-            let per = run.rect.width / len as f32;
+            let left = edge(run, len, a - s);
             out.push(RectF {
-                x: run.rect.x + per * (a - s) as f32,
+                x: left,
                 y: run.rect.y,
-                width: per * (b - a) as f32,
+                width: (edge(run, len, b - s) - left).max(0.0),
                 height: run.rect.height,
             });
         }
@@ -164,12 +178,12 @@ pub(crate) fn caret_at(runs: &[TextRun], x: f32, y: f32) -> Option<usize> {
         offset += len;
     }
     let (_, _, start, run, len) = best?;
-    let per = run.rect.width / len as f32;
-    let index = if per > 0.0 {
-        ((x - run.rect.x) / per).round().clamp(0.0, len as f32) as usize
-    } else {
-        0
-    };
+    // Past a character once the point is beyond its middle.
+    let index = (0..len)
+        .take_while(|&i| {
+            run.rect.width > 0.0 && x >= (edge(run, len, i) + edge(run, len, i + 1)) / 2.0
+        })
+        .count();
     Some(start + index)
 }
 

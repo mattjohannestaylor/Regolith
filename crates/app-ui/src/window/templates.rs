@@ -20,7 +20,7 @@ impl RootView {
                     .collect()
             })
             .unwrap_or_default();
-        let rows = crate::templates::template_choices(&paths, "")
+        let rows: Vec<PanelRow> = crate::templates::template_choices(&paths, "")
             .into_iter()
             .map(|c| PanelRow {
                 label: c.name,
@@ -50,9 +50,11 @@ impl RootView {
             view: TabView::Templates,
             collapsed: BTreeSet::new(),
         });
+        // The first one is chosen, so that Enter alone is enough.
+        let selected = (!rows.is_empty()).then_some(0);
         self.templates_panel = Some(PanelState {
             rows,
-            selected: None,
+            selected,
             ..Default::default()
         });
         self.log.event("templates", "opened the template picker");
@@ -70,7 +72,7 @@ impl RootView {
     }
 
     /// Inserts the selected template at the caret of the note that was active before the picker opened.
-    pub(super) fn insert_selected_template(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn insert_selected_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (path, view) = self
             .templates_panel
             .as_ref()
@@ -88,6 +90,7 @@ impl RootView {
                 self.status = format!("Inserted the template {}", path.as_str());
                 self.log
                     .event("templates", &format!("inserted {}", path.as_str()));
+                self.leave_templates(Some(view), window, cx);
             }
             Some(Err(e)) => {
                 self.status = format!("Could not insert the template: {}", self.failure_text(&e))
@@ -95,6 +98,46 @@ impl RootView {
             None => self.status = "No vault is open".to_string(),
         }
         cx.notify();
+    }
+
+    /// Close the picker, and show the note it was opened from.
+    fn leave_templates(
+        &mut self,
+        back: Option<ViewId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let status = std::mem::take(&mut self.status);
+        self.close_active_tab(window, cx);
+        let note = self.tabs.tabs().iter().find_map(|t| {
+            let open = t.payload.open.as_ref()?;
+            (Some(open.view) == back).then_some(t.id)
+        });
+        if let Some(id) = note {
+            self.switch_tab(id, window, cx);
+        }
+        self.status = status;
+    }
+
+    /// Keys in the picker: the arrows choose, Enter inserts (or makes a note, when no note was open), Escape goes
+    /// back to the note.
+    pub(super) fn templates_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.templates_panel.as_ref() else {
+            return;
+        };
+        let (count, at) = (state.rows.len(), state.selected);
+        match key {
+            "down" if count > 0 => {
+                self.select_template(at.map_or(0, |i| (i + 1).min(count - 1)), cx);
+            }
+            "up" if count > 0 => self.select_template(at.map_or(0, |i| i.saturating_sub(1)), cx),
+            "enter" if self.template_target_view.is_some() => {
+                self.insert_selected_template(window, cx);
+            }
+            "enter" => self.new_note_from_selected_template(cx),
+            "escape" => self.leave_templates(self.template_target_view, window, cx),
+            _ => {}
+        }
     }
 
     /// Creates a new note from the selected template and opens it.
@@ -112,12 +155,14 @@ impl RootView {
         let Ok(template) = VaultPath::new(&template) else {
             return;
         };
-        let n = self
-            .with_session(|s| s.list_files().map(|fs| fs.len()).unwrap_or(0))
-            .unwrap_or(0);
-        let target = match VaultPath::new(&format!("New note {n}.md")) {
-            Ok(p) => p,
-            Err(_) => return,
+        let taken: Vec<VaultPath> = self
+            .with_session(|s| s.list_files().unwrap_or_default())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        let Some(target) = safety::untitled_path("", &taken) else {
+            return;
         };
         let result = self.with_session(|s| s.new_note_from_template(window_id, &target, &template));
         match result {
@@ -152,6 +197,7 @@ impl RootView {
                 .into_any_element();
         };
         let has_selection = state.selected.is_some();
+        let has_note = self.template_target_view.is_some();
         let header = div()
             .h(px(44. * self.metrics.ui_scale))
             .flex_none()
@@ -174,8 +220,12 @@ impl RootView {
                 Content::Label(self.msg("templates.insert")),
                 Variant::Primary,
                 Size::Sm,
-                ButtonState::disabled(!has_selection),
-                act(|this, _window, cx| this.insert_selected_template(cx)),
+                if has_note {
+                    ButtonState::disabled(!has_selection)
+                } else {
+                    ButtonState::disabled(true).tip(self.msg("menu.reason.no_note"))
+                },
+                act(|this, window, cx| this.insert_selected_template(window, cx)),
                 cx,
             ))
             .child(self.button(

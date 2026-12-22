@@ -15,9 +15,9 @@ use regolith_markdown_index::{
 };
 use regolith_markdown_media::{BatchItem, BatchOp, plan_batch, run_batch};
 use regolith_markdown_vault_core::{
-    CivilDate, CivilDateTime, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry,
-    RenamePlan, RenameReport, Resolution, SaveOutcome, Staged, Stager, TemplateContext, Vault,
-    VaultError, VaultEvent, VaultPath, daily_note_path, expand_template,
+    CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, NoteFile,
+    RecoveryEntry, RenamePlan, RenameReport, Resolution, SaveOutcome, Staged, Stager,
+    TemplateContext, Vault, VaultError, VaultEvent, VaultPath, daily_note_path, expand_template,
     merge_template_frontmatter, monthly_note_path, neighbour_daily_note, open_vault,
     path_is_ignored, weekly_note_path,
 };
@@ -1695,6 +1695,19 @@ impl Session for SessionImpl {
                     .to_string(),
             ));
         }
+        Ok(())
+    }
+
+    fn set_folders(
+        &mut self,
+        daily: DailySettings,
+        daily_template: Option<VaultPath>,
+        template_folder: &str,
+    ) -> Result<(), WorkspaceError> {
+        crate::workspace_impl::check_template_folder(template_folder)?;
+        self.options.daily = daily;
+        self.options.daily_template = daily_template;
+        self.options.template_folder = template_folder.to_string();
         Ok(())
     }
 

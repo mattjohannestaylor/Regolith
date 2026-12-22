@@ -289,7 +289,9 @@ impl CaptureRig {
         })
         .map_err(|e| format!("the workspace did not start: {e:?}"))?;
         let ws: SharedWorkspace = Rc::new(RefCell::new(workspace));
-        let opened = ws.borrow_mut().open_vault(&vault_root, &session_options());
+        let opened = ws
+            .borrow_mut()
+            .open_vault(&vault_root, &session_options(&vault_root));
         let layouts: LayoutMap = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
         let windows: WindowRegistry = Rc::new(RefCell::new(std::collections::HashMap::new()));
         let shared = Shared {
