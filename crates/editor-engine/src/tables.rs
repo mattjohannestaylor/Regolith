@@ -264,6 +264,14 @@ impl EditorState {
         Some(self.line_starts()[row] + t.cell_ranges.get(cell)?.start + in_cell)
     }
 
+    /// Whether the caret is in a fenced code block, its fences included: `**` there is text.
+    pub fn caret_in_code(&self) -> bool {
+        let (row, _) = self.row_col(self.cursor_offset());
+        let scan = self.scan_data();
+        let at = |rows: &[bool]| rows.get(row).copied().unwrap_or(false);
+        at(&scan.fence_odd) || at(&scan.fence_marks)
+    }
+
     /// Whether the caret is currently inside an editable table cell (not the
     /// separator) — so Tab navigates cells instead of indenting.
     pub fn caret_in_table(&self) -> bool {

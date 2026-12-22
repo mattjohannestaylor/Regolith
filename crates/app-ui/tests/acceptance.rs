@@ -3116,6 +3116,18 @@ fn req_blk_1_c_the_blocks_of_a_note_are_found_the_way_the_editor_asks_for_them()
 }
 
 #[test]
+fn req_blk_1_d_only_the_same_fence_closes_a_drawn_block() {
+    let note = "~~~rg-chart\ntype: bar\n```\n~~~\n````md\n```rg-svg\n<svg/>\n```\n````\n````rg-svg\n<b/>\n````\n";
+    let found = drawn_blocks_in(note);
+    assert!(
+        found.contains(&block("rg-chart", "type: bar\n```")),
+        "{found:?}"
+    );
+    assert!(found.contains(&block("rg-svg", "<b/>")), "{found:?}");
+    assert_eq!(found.len(), 2, "a block shown inside another is its text");
+}
+
+#[test]
 fn req_blk_3_c_a_closed_note_drops_only_the_cards_no_open_note_draws() {
     let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
     let shared = v.request("rg-chart", "type: bar", 600).expect("drawn");

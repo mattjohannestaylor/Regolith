@@ -86,6 +86,23 @@ POINTER_VERBS = ("click", "clickright", "drag", "drag2", "wheel", "wheelctrl", "
 ANCHOR_NAME = re.compile(r"@([a-z0-9_.-]+)")
 
 
+class FoldConstants(ast.NodeTransformer):
+    """Folds `+` and `*` between constants, so a long step can be written as `"word " * 60`.
+
+    Everything else (a name, a call) stays as it is and is refused by `literal_eval`.
+    """
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        left, right = node.left, node.right
+        if isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
+            if isinstance(node.op, ast.Add) and isinstance(left.value, str) and isinstance(right.value, str):
+                return ast.copy_location(ast.Constant(left.value + right.value), node)
+            if isinstance(node.op, ast.Mult) and isinstance(left.value, str) and isinstance(right.value, int):
+                return ast.copy_location(ast.Constant(left.value * right.value), node)
+        return node
+
+
 def harness_tables(root: pathlib.Path = ROOT) -> tuple[dict, dict]:
     """The ANCHORS table and SCENARIOS dict, read as literals from the harness source (D249)."""
     text = (root / HARNESS).read_text(encoding="utf-8")
@@ -95,7 +112,7 @@ def harness_tables(root: pathlib.Path = ROOT) -> tuple[dict, dict]:
             "ANCHORS",
             "SCENARIOS",
         ):
-            values[node.target.id] = ast.literal_eval(node.value)
+            values[node.target.id] = ast.literal_eval(FoldConstants().visit(node.value))
     return values.get("ANCHORS", {}), values.get("SCENARIOS", {})
 
 

@@ -47,6 +47,8 @@ struct BlockParser<'a> {
     collect_only: bool,
     /// Set when a block of several lines found no closing mark in the text it was given.
     unclosed: std::cell::Cell<bool>,
+    /// `(from, limit)`: no line between these places ends a `%%` comment, so nobody has to look again.
+    no_comment_end: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 /// Split the text into lines. A line break is `\n` or `\r\n`.
@@ -115,6 +117,7 @@ pub(crate) fn parse_document(
         defs: &empty,
         collect_only: true,
         unclosed: std::cell::Cell::new(false),
+        no_comment_end: std::cell::Cell::new(None),
     };
     let probe_blocks = probe.parse_blocks(&lines, 0, true);
     let mut defs = HashSet::new();
@@ -126,6 +129,7 @@ pub(crate) fn parse_document(
         defs: &defs,
         collect_only: false,
         unclosed: std::cell::Cell::new(false),
+        no_comment_end: std::cell::Cell::new(None),
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
     root.children = parser.parse_blocks(&lines, 0, true);
@@ -181,6 +185,7 @@ pub(crate) fn parse_region(
         defs,
         collect_only: false,
         unclosed: std::cell::Cell::new(false),
+        no_comment_end: std::cell::Cell::new(None),
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
     root.children = parser.parse_blocks(&lines, 0, at_start);
@@ -615,6 +620,15 @@ impl BlockParser<'_> {
         if self.text[first + 2..line_end].contains("%%") {
             return None;
         }
+        let limit = lines[lines.len() - 1].end;
+        if self
+            .no_comment_end
+            .get()
+            .is_some_and(|(from, to)| from <= first && to == limit)
+        {
+            self.unclosed.set(true);
+            return None;
+        }
         for (j, lj) in lines.iter().enumerate().skip(i + 1) {
             let e = self.trimmed_end(lj.start, lj.end);
             if e >= lj.start + 2 && self.text[lj.start..e].ends_with("%%") {
@@ -626,6 +640,7 @@ impl BlockParser<'_> {
                 return Some((n, j - i + 1));
             }
         }
+        self.no_comment_end.set(Some((first, limit)));
         self.unclosed.set(true);
         None
     }
@@ -1212,7 +1227,12 @@ impl BlockParser<'_> {
                     j += 1;
                     break;
                 }
-                if self.interrupts(f, &l) {
+                // A comment of several lines and a table need no blank line above them, as in the editor
+                // and in GitHub's rules (E16). The comment must not be missed: its text would be printed.
+                if self.interrupts(f, &l)
+                    || self.comment_block(lines, j, f).is_some()
+                    || self.table(lines, j).is_some()
+                {
                     break;
                 }
             }

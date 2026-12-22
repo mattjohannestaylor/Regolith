@@ -497,6 +497,16 @@ fn block_key(kind: &str, source: &str) -> (String, String) {
     )
 }
 
+/// The fence a line starts with: its marker, its length and the text after it. The editor's rule: only the same
+/// marker, at least as long and with nothing after it, closes a block.
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+    let line = line.trim_start();
+    let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let len = line.chars().take_while(|c| *c == marker).count();
+    let rest = &line[len..];
+    (len >= 3 && !(marker == '`' && rest.contains('`'))).then_some((marker, len, rest))
+}
+
 /// The blocks a note draws, as keys for [`BlockViews::drop_unused`]. Found the way the editor finds them when it asks
 /// the block provider: a fence whose info string is a drawn kind, with the lines between the fences joined by line
 /// breaks (REQ-BLK-1). Other fences stay code and are not returned. Reads the text only.
@@ -505,13 +515,16 @@ pub fn drawn_blocks_in(text: &str) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
     let mut i = 0;
     while i < lines.len() {
-        let Some(info) = lines[i].trim_start().strip_prefix("```") else {
+        let Some((marker, len, info)) = fence_run(lines[i]) else {
             i += 1;
             continue;
         };
         let kind = info.trim();
         let mut j = i + 1;
-        while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+        while j < lines.len()
+            && !fence_run(lines[j])
+                .is_some_and(|(m, n, rest)| m == marker && n >= len && rest.trim().is_empty())
+        {
             j += 1;
         }
         if j >= lines.len() {

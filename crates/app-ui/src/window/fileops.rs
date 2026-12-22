@@ -17,6 +17,7 @@ pub(super) enum FileAction {
     CopyLink(String),
     Trash(String),
     TrashFolder(String),
+    CollapseAll,
     CloseTab(TabId),
     CloseOtherTabs(TabId),
     CloseTabsRight(TabId),
@@ -120,9 +121,10 @@ fn folder_rows(folder: &str) -> Vec<FileRow> {
     let mut rows = vec![
         ("tree.menu.new_note", FileAction::NewNote(f()), false),
         ("tree.menu.new_folder", FileAction::NewFolder(f()), false),
+        ("tree.menu.collapse_all", FileAction::CollapseAll, false),
     ];
     if !folder.is_empty() {
-        rows[1].2 = true;
+        rows[2].2 = true;
         rows.push(("tree.menu.rename", FileAction::Rename(f()), false));
         rows.push(("tree.menu.copy_path", FileAction::CopyPath(f()), true));
         rows.push((
@@ -444,6 +446,12 @@ impl RootView {
                 self.new_note_in(&folder, window, cx);
             }
             FileAction::NewFolder(parent) => self.open_folder_prompt(&parent, window, cx),
+            FileAction::CollapseAll => {
+                let open = self.tree.expanded.len();
+                self.tree.expanded.clear();
+                self.log
+                    .event("tree", &format!("all folders closed, {open} were open"));
+            }
             FileAction::Rename(path) => {
                 if let Ok(path) = VaultPath::new(&path) {
                     self.begin_rename_of(path, window, cx);
@@ -933,9 +941,14 @@ mod tests {
         assert!(ids("a.md").contains(&"tree.menu.copy_link"));
         assert!(!ids("a.pdf").contains(&"tree.menu.copy_link"));
         assert!(!ids("a.pdf").contains(&"tree.menu.open_split"));
+        let ids: Vec<&str> = folder_rows("").iter().map(|r| r.0).collect();
         assert_eq!(
-            folder_rows("").len(),
-            2,
+            ids,
+            [
+                "tree.menu.new_note",
+                "tree.menu.new_folder",
+                "tree.menu.collapse_all"
+            ],
             "the empty part of the tree has no folder to rename"
         );
     }

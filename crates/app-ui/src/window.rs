@@ -368,23 +368,7 @@ impl RootView {
             return;
         };
         let palette = palette_of(&theme);
-        let style = syntax_style(
-            &EditorPalette {
-                background: palette.background,
-                surface: palette.surface,
-                text: palette.text,
-                muted: palette.muted,
-                accent: palette.accent,
-                border: palette.border,
-                link: palette.link,
-                error: palette.error,
-                success: palette.success,
-                warning: palette.warning,
-                info: palette.info,
-            },
-            "monospace",
-        );
-        let style = with_callout_icons(style);
+        let style = editor_style(&palette, self.font_fallbacks.clone());
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
@@ -2737,6 +2721,33 @@ impl RootView {
     }
 }
 
+/// How the editor draws a note in the window's colours. Code is in CommitMono (D181), with the note
+/// text's fallbacks. GPUI matches a family by its exact name and knows no generic ones: asked for
+/// `monospace`, it draws code in whatever proportional face it falls back to.
+fn editor_style(
+    palette: &Palette,
+    fallbacks: Option<gpui::FontFallbacks>,
+) -> regolith_markdown_editor_engine::SyntaxStyle {
+    let mut style = syntax_style(
+        &EditorPalette {
+            background: palette.background,
+            surface: palette.surface,
+            text: palette.text,
+            muted: palette.muted,
+            accent: palette.accent,
+            border: palette.border,
+            link: palette.link,
+            error: palette.error,
+            success: palette.success,
+            warning: palette.warning,
+            info: palette.info,
+        },
+        crate::fonts::BUNDLED_FONT_FAMILY,
+    );
+    style.mono.fallbacks = fallbacks;
+    with_callout_icons(style)
+}
+
 /// The callout title icons (ED-4, D259), served by [`crate::bundled::BundledAssets`] from `icons.rs`.
 fn with_callout_icons(
     mut style: regolith_markdown_editor_engine::SyntaxStyle,
@@ -2830,24 +2841,10 @@ impl RootView {
             crate::themepref::save_mode()
         };
 
-        let style = syntax_style(
-            &EditorPalette {
-                background: palette.background,
-                surface: palette.surface,
-                text: palette.text,
-                muted: palette.muted,
-                accent: palette.accent,
-                border: palette.border,
-                link: palette.link,
-                error: palette.error,
-                success: palette.success,
-                warning: palette.warning,
-                info: palette.info,
-            },
-            "monospace",
-        );
-        let style = with_callout_icons(style);
-        let markdown_style = style;
+        let fallbacks = crate::fonts::installed_fallbacks(&cx.text_system().all_font_names());
+        let font_fallbacks =
+            (!fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(fallbacks));
+        let markdown_style = editor_style(&palette, font_fallbacks.clone());
 
         // The editor asks for block views while it lays out; the first request queues the drawing and
         // the view appears on a later tick (the code shows until then).
@@ -2885,10 +2882,7 @@ impl RootView {
             picker: None,
             prose_font: String::new(),
             prose_family: crate::fonts::BUNDLED_FONT_FAMILY.into(),
-            font_fallbacks: {
-                let found = crate::fonts::installed_fallbacks(&cx.text_system().all_font_names());
-                (!found.is_empty()).then(|| gpui::FontFallbacks::from_fonts(found))
-            },
+            font_fallbacks,
             prose_font_input: None,
             vault_folders: crate::folders::Folders::default(),
             folder_inputs: Vec::new(),
@@ -6600,7 +6594,15 @@ impl RootView {
             let line_start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
             let line_end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
             (
-                crate::formatstate::format_state(&text[line_start..line_end], caret - line_start),
+                if ed.caret_in_code() {
+                    // `**` in a code block is text.
+                    crate::formatstate::FormatState::default()
+                } else {
+                    crate::formatstate::format_state(
+                        &text[line_start..line_end],
+                        caret - line_start,
+                    )
+                },
                 ed.caret_in_table(),
             )
         };
@@ -10450,6 +10452,24 @@ mod save_mode_tests {
         // An instant save does not follow the Settings choice, short or long.
         assert_eq!(autosave_delay(false, true, 250), Some(1000));
         assert_eq!(autosave_delay(false, true, 60_000), Some(1000));
+    }
+}
+
+#[cfg(test)]
+mod editor_style_tests {
+    use super::*;
+
+    /// D181: code is drawn in the bundled font. GPUI needs its exact name; a generic family is not one.
+    #[test]
+    fn code_is_drawn_in_the_bundled_font_with_the_same_fallbacks() {
+        let theme = builtin_themes().remove(0);
+        let fallbacks = gpui::FontFallbacks::from_fonts(vec!["Noto Sans CJK JP".to_string()]);
+        let style = editor_style(&palette_of(&theme), Some(fallbacks.clone()));
+        assert_eq!(
+            style.mono.family.as_ref(),
+            crate::fonts::BUNDLED_FONT_FAMILY
+        );
+        assert_eq!(style.mono.fallbacks, Some(fallbacks));
     }
 }
 

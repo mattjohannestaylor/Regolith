@@ -189,5 +189,28 @@ class CoverageTests(unittest.TestCase):
         self.assertNotIn("OFF_WINDOW portal.home", self.report())
 
 
+class ComputedSteps(unittest.TestCase):
+    """A step may repeat or join constant text; anything that has to be run is refused."""
+
+    def tables(self, step: str) -> tuple[dict, dict]:
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            path = root / cov.HARNESS
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "ANCHORS: dict = {}\nSCENARIOS: dict = {'one': [" + step + "]}\n", encoding="utf-8"
+            )
+            return cov.harness_tables(root)
+
+    def test_joined_and_repeated_text_is_read(self) -> None:
+        _, scenarios = self.tables("'write:A.md|' + 'ab ' * 3 + 'end=made'")
+        self.assertEqual(scenarios, {"one": ["write:A.md|ab ab ab end=made"]})
+
+    def test_a_name_or_a_call_is_refused(self) -> None:
+        for step in ("'a' + other", "str(1)", "'a' * count"):
+            with self.assertRaises(ValueError):
+                self.tables(step)
+
+
 if __name__ == "__main__":
     unittest.main()

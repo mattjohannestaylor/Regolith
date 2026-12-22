@@ -4422,6 +4422,7 @@ fn tree_and_tab_menus_open_and_run_their_rows() {
             "rename   README.md -> Read first.md",
             "tree folder menu notes",
             "empty space menu",
+            "tree     all folders closed, 1 were open",
             "prompt   chose ",
             "click    files new folder",
             "click    files new note",

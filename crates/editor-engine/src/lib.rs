@@ -732,13 +732,10 @@ pub fn math_sources(content: &str) -> Vec<SharedString> {
 /// reads. Skips lines inside fenced code blocks, where `$…$` is literal.
 pub fn inline_math_sources(content: &str) -> Vec<SharedString> {
     let mut out = Vec::new();
-    let mut in_fence = false;
-    for line in content.split('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let (inside, marks) = edit_keys::fence_scan(&lines);
+    for (row, line) in lines.iter().enumerate() {
+        if inside[row] || marks[row] {
             continue;
         }
         for span in markdown_syntax::inline_math_spans(line) {
@@ -1938,8 +1935,9 @@ impl EditorState {
         // Fence parity comes from the cached scan (this runs on every boundary
         // keystroke; the per-line rescan grew with the document).
         let (row, _) = self.row_col(boundary);
-        if *self.scan_data().fence_odd.get(row).unwrap_or(&false)
-            || line.trim_start().starts_with("```")
+        let scan = self.scan_data();
+        if scan.fence_odd.get(row).copied().unwrap_or(false)
+            || scan.fence_marks.get(row).copied().unwrap_or(false)
         {
             return;
         }
@@ -2340,8 +2338,9 @@ impl EditorState {
             return data.clone();
         }
         let lines: Vec<&str> = self.content.split('\n').collect();
-        let fence_odd = edit_keys::fenced_lines(&lines);
+        let (fence_odd, fence_marks) = edit_keys::fence_scan(&lines);
         let data = std::rc::Rc::new(ScanData {
+            comments: edit_keys::comment_lines(&lines, &fence_odd),
             generation: self.content_gen,
             ordered: markdown_syntax::ordered_numbers(&lines),
             tables: markdown_syntax::table_regions(&self.content),
@@ -2358,6 +2357,7 @@ impl EditorState {
             }),
             alert_folds: self.alert_fold_states(),
             fence_odd,
+            fence_marks,
         });
         *self.scan_cache.borrow_mut() = Some((self.content_gen, data.clone()));
         data
@@ -4825,11 +4825,8 @@ impl EditorState {
             .rev()
             .find(|&r| !scan.fence_odd.get(r).copied().unwrap_or(false))
             .unwrap_or(0);
-        let close = ((open + 1)..=last_row).find(|&r| {
-            self.content[starts[r]..self.line_end(r)]
-                .trim_start()
-                .starts_with("```")
-        });
+        let close =
+            ((open + 1)..=last_row).find(|&r| scan.fence_marks.get(r).copied().unwrap_or(false));
         (open, close)
     }
 
@@ -4866,7 +4863,8 @@ impl EditorState {
         // The renderer's own recognizers (task/list/heading/quote/alert), so
         // the checked kind always agrees with what WYSIWYG actually renders.
         let line = &self.content[start..self.line_end(row)];
-        if scan.fence_odd.get(row).copied().unwrap_or(false) || line.trim_start().starts_with("```")
+        if scan.fence_odd.get(row).copied().unwrap_or(false)
+            || scan.fence_marks.get(row).copied().unwrap_or(false)
         {
             return TurnKind::Code;
         }
@@ -5028,7 +5026,7 @@ impl EditorState {
             return (p.start, p.end.saturating_sub(1).max(p.start));
         }
         if scan.fence_odd.get(row).copied().unwrap_or(false)
-            || line_at(row).trim_start().starts_with("```")
+            || scan.fence_marks.get(row).copied().unwrap_or(false)
         {
             let (open, close) = self.fence_block_rows(row);
             return (open, close.unwrap_or(last_row));
@@ -5669,15 +5667,12 @@ impl EditorState {
         let starts = self.line_starts();
         let &start = starts.get(fence_row)?;
         let fence_line = &self.content[start..self.line_end(fence_row)];
-        let trimmed = fence_line.trim_start();
-        let lang = trimmed.strip_prefix("```")?.trim().to_string();
+        let lang = edit_keys::fence_run(fence_line)?.2.trim().to_string();
+        let scan = self.scan_data();
         let body_start = (self.line_end(fence_row) + 1).min(self.content.len());
         let mut body_end = self.content.len();
         for (row, &row_start) in starts.iter().enumerate().skip(fence_row + 1) {
-            if self.content[row_start..self.line_end(row)]
-                .trim_start()
-                .starts_with("```")
-            {
+            if scan.fence_marks.get(row).copied().unwrap_or(false) {
                 body_end = row_start.saturating_sub(1).max(body_start);
                 break;
             }
@@ -5708,12 +5703,16 @@ impl EditorState {
         };
         let end = self.line_end(fence_row);
         let line = &self.content[start..end];
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with("```") {
+        let Some((_, len, _)) = edit_keys::fence_run(line) else {
             return;
-        }
-        let indent = &line[..line.len() - trimmed.len()];
-        let new_line = format!("{indent}```{}", if lang == "text" { "" } else { lang });
+        };
+        // The fence keeps its own marker and length, so it still matches the closing one.
+        let fence = line.len() - line.trim_start().len() + len;
+        let new_line = format!(
+            "{}{}",
+            &line[..fence],
+            if lang == "text" { "" } else { lang }
+        );
         self.replace_range(start..end, &new_line, cx);
         // replace_range parks the caret at the fence line's end, which reveals
         // the raw ``` marker (reveal-on-caret). Step onto the body's first
@@ -6004,8 +6003,9 @@ impl EditorState {
         let line_end = self.line_end(row);
         let line = &self.content[line_start..line_end];
         // Inside a fenced code block the text is verbatim — no markers there.
-        if *self.scan_data().fence_odd.get(row).unwrap_or(&false)
-            || line.trim_start().starts_with("```")
+        let scan = self.scan_data();
+        if scan.fence_odd.get(row).copied().unwrap_or(false)
+            || scan.fence_marks.get(row).copied().unwrap_or(false)
         {
             return None;
         }
@@ -8092,6 +8092,7 @@ pub(crate) fn view_fences(
     width: Pixels,
 ) -> Vec<(std::ops::Range<usize>, gpui::AnyView, Pixels)> {
     let mut out = Vec::new();
+    let marks = edit_keys::fence_scan(lines).1;
     let mut i = 0;
     while i < lines.len() {
         // Regolith patch (D85): a `[TOC]` line is a one-line block of kind `toc`, with no source.
@@ -8102,13 +8103,13 @@ pub(crate) fn view_fences(
             i += 1;
             continue;
         }
-        let Some(info) = lines[i].trim_start().strip_prefix("```") else {
+        let Some((_, _, info)) = edit_keys::fence_run(lines[i]) else {
             i += 1;
             continue;
         };
         let kind = info.trim();
         let mut j = i + 1;
-        while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+        while j < lines.len() && !marks[j] {
             j += 1;
         }
         if j >= lines.len() {
@@ -8200,9 +8201,12 @@ pub(crate) struct ScanData {
     /// collapsed (ED-1). The state is the host's, under [`FRONTMATTER_FOLD_KEY`].
     front: Option<(Range<usize>, bool)>,
     alert_folds: Vec<(Range<usize>, bool)>,
-    /// Whether each line STARTS inside a fenced code block (odd count of ```
-    /// fences above it).
+    /// Whether each line STARTS inside a fenced code block (its closing fence does).
     fence_odd: Vec<bool>,
+    /// Whether each line is the fence that opens or closes a block.
+    fence_marks: Vec<bool>,
+    /// Whether each line belongs to a `%%` comment of several lines.
+    comments: Vec<bool>,
 }
 
 /// One frame's shaping, memoized between the measure pass and prepaint —
@@ -8331,6 +8335,25 @@ mod tests {
         assert_eq!(utf16_to_byte("かな", 2), 6);
         assert_eq!(utf16_to_byte("かな", 9), 6); // clamped
         assert_eq!(utf16_to_byte("a😀b", 3), 5); // the emoji is two UTF-16 units
+    }
+
+    #[gpui::test]
+    fn the_caret_is_in_code_between_any_pair_of_fences(cx: &mut gpui::TestAppContext) {
+        let text = "a **b**\n~~~rust\n```\n**c**\n~~~\n**d**\n";
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text(text))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, _, cx| {
+                for (at, code) in [("b*", false), ("rust", true), ("c*", true), ("d*", false)] {
+                    e.set_cursor(text.find(at).unwrap(), cx);
+                    assert_eq!(e.caret_in_code(), code, "at {at}");
+                }
+            })
+            .unwrap();
     }
 
     /// #119: Windows' IME reports the caret inside the composition relative to

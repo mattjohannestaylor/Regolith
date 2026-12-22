@@ -374,23 +374,60 @@ fn word_at(content: &str, at: usize) -> Option<Range<usize>> {
 /// least as long as it opened, and nothing after it (CommonMark 4.5), so `~~~` blocks and four
 /// backticks around three are read correctly.
 pub fn fenced_lines(lines: &[&str]) -> Vec<bool> {
+    fence_scan(lines).0
+}
+
+/// [`fenced_lines`], and whether each line is itself the fence that opens or closes a block.
+pub fn fence_scan(lines: &[&str]) -> (Vec<bool>, Vec<bool>) {
     let mut open: Option<(u8, usize)> = None;
     lines
         .iter()
         .map(|line| {
             let inside = open.is_some();
+            let mut mark = false;
             if let Some((marker, len, rest)) = fence_run(line) {
                 match open {
-                    None => open = Some((marker, len)),
+                    None => {
+                        open = Some((marker, len));
+                        mark = true;
+                    }
                     Some((m, n)) if m == marker && len >= n && rest.trim().is_empty() => {
-                        open = None
+                        open = None;
+                        mark = true;
                     }
                     Some(_) => {}
                 }
             }
-            inside
+            (inside, mark)
         })
-        .collect()
+        .unzip()
+}
+
+/// Whether each line belongs to a `%%` comment of several lines: from a line that starts with `%%` and has no
+/// second one, to the next line that ends with `%%`. Without an end it is text. The rule is `md-syntax`'s.
+pub fn comment_lines(lines: &[&str], fenced: &[bool]) -> Vec<bool> {
+    let mut out = vec![false; lines.len()];
+    let Some(last_end) = lines.iter().rposition(|l| l.trim_end().ends_with("%%")) else {
+        return out;
+    };
+    let mut row = 0;
+    while row < last_end {
+        let opens = !fenced[row]
+            && lines[row]
+                .trim_start()
+                .strip_prefix("%%")
+                .is_some_and(|rest| !rest.contains("%%"));
+        if !opens {
+            row += 1;
+            continue;
+        }
+        let end = (row + 1..=last_end)
+            .find(|&r| lines[r].trim_end().ends_with("%%"))
+            .unwrap_or(last_end);
+        out[row..=end].fill(true);
+        row = end + 1;
+    }
+    out
 }
 
 /// The fence marker a line starts with, its length and the text after it.
@@ -600,5 +637,9 @@ mod tests {
             .collect();
         assert_eq!(open, ["```", "~~~", "```", "````", "```no", "```"]);
         assert_eq!(fence_run("```a`b"), None);
+        let marks: Vec<usize> = (0..lines.len())
+            .filter(|&r| fence_scan(&lines).1[r])
+            .collect();
+        assert_eq!(marks, [0, 2, 4, 6, 8, 10], "the fences themselves");
     }
 }

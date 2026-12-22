@@ -776,11 +776,10 @@ pub fn split_heading_anchor(target: &str) -> (&str, Option<&str>) {
 pub fn find_heading_line(content: &str, heading: &str) -> Option<usize> {
     let want = heading.trim().to_lowercase();
     let mut start = 0;
-    let mut in_fence = false;
-    for line in content.split('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-        } else if !in_fence {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let (inside, marks) = crate::edit_keys::fence_scan(&lines);
+    for (row, line) in lines.iter().enumerate() {
+        if !inside[row] && !marks[row] {
             let t = line.trim_start();
             let level = t.bytes().take_while(|&b| b == b'#').count();
             if (1..=6).contains(&level)
@@ -851,20 +850,18 @@ pub fn extract_section(content: &str, heading: &str) -> Option<std::ops::Range<u
     let mut pos = content[start..]
         .find('\n')
         .map_or(content.len(), |p| start + p + 1);
-    let mut in_fence = false;
-    while pos < content.len() {
-        let line_end = content[pos..].find('\n').map_or(content.len(), |p| pos + p);
-        let line = &content[pos..line_end];
+    // The heading itself is outside code, so the fences can be counted from the line below it.
+    let lines: Vec<&str> = content[pos..].split('\n').collect();
+    let (inside, marks) = crate::edit_keys::fence_scan(&lines);
+    for (row, line) in lines.iter().enumerate() {
         let t = line.trim_start();
-        if t.starts_with("```") {
-            in_fence = !in_fence;
-        } else if !in_fence {
+        if !inside[row] && !marks[row] {
             let l = t.bytes().take_while(|&b| b == b'#').count();
             if (1..=level).contains(&l) && t[l..].starts_with(' ') {
                 return Some(start..pos.saturating_sub(1).max(start));
             }
         }
-        pos = line_end + 1;
+        pos += line.len() + 1;
     }
     Some(start..content.len())
 }
@@ -1031,17 +1028,15 @@ pub fn normalize_math_fences(source: &str) -> std::borrow::Cow<'_, str> {
     let lines: Vec<&str> = source.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut changed = false;
-    let mut in_code = false;
+    let (inside, marks) = crate::edit_keys::fence_scan(&lines);
     let mut i = 0;
     while i < lines.len() {
-        let t = lines[i].trim();
-        if t.starts_with("```") {
-            in_code = !in_code;
+        if inside[i] || marks[i] {
             out.push(lines[i].to_string());
             i += 1;
             continue;
         }
-        if !in_code && let Some((s, e)) = embedded_math(lines[i]) {
+        if let Some((s, e)) = embedded_math(lines[i]) {
             let (before, after) = (lines[i][..s].trim_end(), lines[i][e..].trim_start());
             if !before.is_empty() {
                 out.push(before.to_string());
@@ -1054,7 +1049,7 @@ pub fn normalize_math_fences(source: &str) -> std::borrow::Cow<'_, str> {
             i += 1;
             continue;
         }
-        if !in_code && math_fence_words(lines[i]) == Some(true) {
+        if math_fence_words(lines[i]) == Some(true) {
             // A closer before the next blank line pairs the fences; a blank
             // first means this was prose, not math.
             let closer = (i + 1..lines.len())
@@ -1377,6 +1372,15 @@ mod tests {
             normalize_math_fences(code),
             std::borrow::Cow::Borrowed(_)
         ));
+        for code in [
+            "~~~sh\necho $$\n$$\n~~~",
+            "````md\n```\nwer $$\nx\n$$ wer\n````",
+        ] {
+            assert!(
+                matches!(normalize_math_fences(code), std::borrow::Cow::Borrowed(_)),
+                "{code}"
+            );
+        }
         // A words-mixed complete pair splits onto its own line.
         assert_eq!(
             normalize_math_fences("What if words $$E=mc^2$$ more").as_ref(),

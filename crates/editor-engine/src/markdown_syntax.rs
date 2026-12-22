@@ -695,6 +695,24 @@ fn scan_inline(
             i += 2;
             continue;
         }
+        // `%%comment%%`: written for the author, left out of reading and print. It stays in sight, muted.
+        if c == b'%'
+            && text[i..end].starts_with("%%")
+            && let Some(len) = text[i + 2..end].find("%%")
+        {
+            let close = i + 2 + len + 2;
+            push(
+                out,
+                i..close,
+                Style {
+                    color: Some(st.quote),
+                    ..Default::default()
+                }
+                .over(base),
+            );
+            i = close;
+            continue;
+        }
         // Inline code: `code` — backticks are hideable markers, the body a
         // highlight (code color on a tint, body font) matching the reading
         // view. CommonMark run matching: an opening run of N backticks closes
@@ -1815,15 +1833,15 @@ pub(crate) fn line_scale(line: &str) -> f32 {
 /// lines between the fences, joined). Used to render the block as a diagram.
 pub(crate) fn mermaid_blocks(content: &str) -> Vec<(Range<usize>, String)> {
     let lines: Vec<&str> = content.split('\n').collect();
-    let fenced = crate::edit_keys::fenced_lines(&lines);
+    let (fenced, marks) = crate::edit_keys::fence_scan(&lines);
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        let t = lines[i].trim_start();
-        if !fenced[i] && t.starts_with("```") && t[3..].trim() == "mermaid" {
+        let info = crate::edit_keys::fence_run(lines[i]).map(|(_, _, info)| info.trim());
+        if !fenced[i] && info == Some("mermaid") {
             let start = i;
             let mut j = i + 1;
-            while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+            while j < lines.len() && !marks[j] {
                 j += 1;
             }
             let source = lines[start + 1..j].join("\n");
@@ -3706,6 +3724,48 @@ mod tests {
         let src = "* ### Notes: ^abc\n  - one\n\n  - two\n* sibling\n# After";
         let folded: std::collections::HashSet<String> = ["* ### Notes: ^abc".to_string()].into();
         assert_eq!(heading_fold_regions(src, &folded), vec![0..4]);
+    }
+
+    /// E13: a block closes only with its own kind of fence, for every reader of a fence.
+    #[test]
+    fn tilde_and_long_fences_are_fences_everywhere() {
+        let doc = "~~~\n# no\n```\n$x$\n~~~\n# Yes\n````\n```\n# Yes\n````\ntext $y$\n# Next";
+        let yes = doc.find("# Yes").unwrap();
+        assert_eq!(crate::syntax::find_heading_line(doc, "no"), None);
+        assert_eq!(crate::syntax::find_heading_line(doc, "Yes"), Some(yes));
+        let end = doc.find("\n# Next").unwrap();
+        assert_eq!(crate::syntax::extract_section(doc, "Yes"), Some(yes..end));
+        let formulas: Vec<String> = crate::inline_math_sources(doc)
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+        assert_eq!(formulas, ["y"]);
+        let blocks = mermaid_blocks("~~~mermaid\na\n```\nb\n~~~\nx");
+        assert_eq!(blocks, [(0..5, "a\n```\nb".to_string())]);
+    }
+
+    #[test]
+    fn comments_are_muted_and_their_text_is_not_styled() {
+        let st = test_style();
+        let spans = scan("a %%b **c**%% d %% e", &st);
+        assert_eq!(
+            spans.len(),
+            1,
+            "{:?}",
+            spans.iter().map(|s| &s.range).collect::<Vec<_>>()
+        );
+        assert_eq!(spans[0].range, 2..13);
+        assert_eq!(spans[0].style.color, Some(st.quote));
+
+        let rows = |text: &str| {
+            let lines: Vec<&str> = text.split('\n').collect();
+            let fenced = crate::edit_keys::fenced_lines(&lines);
+            let muted = crate::edit_keys::comment_lines(&lines, &fenced);
+            (0..lines.len()).filter(|&r| muted[r]).collect::<Vec<_>>()
+        };
+        assert_eq!(rows("a\n%%\nb\n\nc %%\nd"), [1, 2, 3, 4]);
+        assert!(rows("%% a %%\nb\n%% open\nc").is_empty());
+        assert!(rows("```\n%%\n```\nb\n%%").is_empty());
     }
 
     #[test]

@@ -30,6 +30,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("tree.menu.open_split", "Open to the right"),
     ("tree.menu.new_note", "New note here"),
     ("tree.menu.new_folder", "New folder here"),
+    ("tree.menu.collapse_all", "Close all folders"),
     ("tree.menu.rename", "Rename or move"),
     ("tree.menu.duplicate", "Make a copy"),
     ("tree.menu.copy_path", "Copy path"),

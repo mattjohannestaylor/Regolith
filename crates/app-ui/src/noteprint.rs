@@ -620,6 +620,16 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_of_several_paragraphs_is_never_printed() {
+        let text = printed("Seen.\n%%\nsecret one\n\nsecret two\n%%\nSeen again.");
+        assert!(!text.contains("secret") && !text.contains("%%"), "{text}");
+        assert!(
+            text.contains("Seen.") && text.contains("Seen again."),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn long_blocks_run_over_pages_without_losing_a_line() {
         let list: String = (0..200).map(|i| format!("- item {i}\n")).collect();
         let code: String = (0..200).map(|i| format!("line {i}\n")).collect();

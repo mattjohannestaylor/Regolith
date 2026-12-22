@@ -785,7 +785,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "treemenu.file.open_tab": (130, 428),  # rows of a right-click menu, from the click on README
     "treemenu.file.rename": (130, 550),
     "treemenu.file.copy_link": (130, 628),
-    "treemenu.folder.trash": (130, 404),  # from the click on the notes folder
+    "treemenu.folder.collapse": (130, 334),
+    "treemenu.folder.trash": (130, 430),  # from the click on the notes folder
     "files.new_note": (196, 115),
     "files.new_folder": (218, 115),
     "files.empty": (130, 640),
@@ -2189,6 +2190,11 @@ SCENARIOS: dict[str, list[str]] = {
         "type:Read first=rename-typed",
         "click:@renamebar.go=rename-done",
         "waitlog:rename   README.md -> |10=renamed",
+        "click:@tree.folder.notes=folder-opened",
+        "wait:1=folder-opened-shot",
+        "clickright:@tree.folder.notes=folder-menu-close",
+        "click:@treemenu.folder.collapse=folders-closed",
+        "waitlog:all folders closed, 1 were open|5=folders-closed-shot",
         "clickright:@tree.folder.notes=folder-menu",
         "wait:1=folder-menu-open",
         "click:@treemenu.folder.trash=folder-trash",

@@ -625,7 +625,6 @@ impl Element for EditorElement {
             .as_ref()
             .filter(|_| !editor.content.is_empty())
         {
-            let starts = editor.line_starts();
             let chip_fs = px(13.);
             let chip_h = px(20.);
             let shape = |window: &mut Window, text: &SharedString, color: Hsla| {
@@ -673,14 +672,12 @@ impl Element for EditorElement {
                     continue;
                 }
                 // The opening fence row: this row if the fence is revealed, else
-                // the nearest ``` row above (hidden fences collapse to height 0).
-                let Some(fence_row) = (0..=i).rev().find(|&r| {
-                    starts.get(r).is_some_and(|&s| {
-                        editor.content[s..editor.line_end(r)]
-                            .trim_start()
-                            .starts_with("```")
-                    })
-                }) else {
+                // the nearest fence above (hidden fences collapse to height 0).
+                let fences = editor.scan_data();
+                let Some(fence_row) = (0..=i)
+                    .rev()
+                    .find(|&r| fences.fence_marks.get(r).copied().unwrap_or(false))
+                else {
                     continue;
                 };
                 let lang = editor
@@ -2665,6 +2662,17 @@ fn row_inset(bg: Option<CodeBg>, mark: Option<LineMark>) -> Pixels {
     }
 }
 
+/// The width the language and Copy labels of a code block take, estimated from their letters (they are laid
+/// out only while the block is hovered, and its box must not change width then).
+fn chip_room(lang: &str) -> Pixels {
+    let letters = if lang.is_empty() {
+        "text".len()
+    } else {
+        lang.chars().count()
+    } + " ▾Copy".chars().count();
+    px(letters as f32 * 13. * 0.6 + 34.)
+}
+
 /// The reserved vertical gap above (`.0`) and below (`.1`) a row, from its
 /// code-block background: [`CODE_PAD`] above the block's first line and below its
 /// last. Added to the line tops + total height so the padded box has real layout
@@ -3285,22 +3293,25 @@ fn shape_document(
     let mut last_strong_rtl = false;
     let mut code_block: Vec<usize> = Vec::new();
     let mut code_w = px(0.);
+    // The language of the open block, for the room its labels take beside the first line.
+    let mut code_lang = "";
     // Token colors per code line (line index → in-line ranges), from the host
     // highlighter: each fenced block with a language tag is highlighted whole
     // (tree-sitter-style engines need full-block context), then split per line.
+    let is_mark = |row: usize| scan.fence_marks.get(row).copied().unwrap_or(false);
     let line_highlights: std::collections::HashMap<usize, Vec<(Range<usize>, HighlightStyle)>> =
         match (code_highlight, md) {
             (Some(hl), Some(_)) => {
                 let mut map = std::collections::HashMap::new();
                 let mut i = 0;
                 while i < lines.len() {
-                    let Some(lang) = lines[i].trim_start().strip_prefix("```") else {
+                    let Some((_, _, lang)) = crate::edit_keys::fence_run(lines[i]) else {
                         i += 1;
                         continue;
                     };
                     let lang = lang.trim();
                     let mut j = i + 1;
-                    while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+                    while j < lines.len() && !is_mark(j) {
                         j += 1;
                     }
                     // Mermaid blocks render as diagrams, not code.
@@ -3341,7 +3352,6 @@ fn shape_document(
             None => Vec::new(),
         };
     let mut line_start = 0;
-    let mut in_fence = false;
     // Active GitHub alert run (`> [!NOTE]` …): set by a marker line, carried
     // while blockquote lines continue, cleared by anything else — so every
     // line of the alert gets the kind's bar color.
@@ -3361,9 +3371,6 @@ fn shape_document(
         if let Some((range, _, height)) = view_blocks.iter().find(|(r, _, _)| r.contains(&idx))
             && caret_row.is_none_or(|cr| !range.contains(&cr))
         {
-            if line.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-            }
             let h = if idx == range.start { *height } else { px(0.) };
             out.push_placeholder(window, base_font_size, wrap_width, h, None, None, 1);
             line_start = line_end + 1;
@@ -3372,12 +3379,8 @@ fn shape_document(
         }
 
         // A ready mermaid block renders as its diagram (on the first line) with the
-        // rest of the block collapsed — bypassing the normal per-line handling. Its
-        // ``` fences still toggle `in_fence` so later code blocks track correctly.
+        // rest of the block collapsed — bypassing the normal per-line handling.
         if let Some((range, bi)) = mermaid.iter().find(|(r, _)| r.contains(&idx)) {
-            if line.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-            }
             let (h, widget) = if idx == range.start {
                 (bi.height, Some(Block::Image(bi.clone())))
             } else {
@@ -3402,7 +3405,7 @@ fn shape_document(
         }
 
         // A ready $$…$$ math block renders as its equation on the first line, the rest
-        // collapsed. Unlike mermaid it's not a ``` fence, so it never toggles `in_fence`.
+        // collapsed. Unlike mermaid it's not a fence, so it is never code.
         if let Some((range, bi)) = math.iter().find(|(r, _)| r.contains(&idx)) {
             let (h, widget) = if idx == range.start {
                 (bi.height, Some(Block::Image(bi.clone())))
@@ -3473,8 +3476,12 @@ fn shape_document(
         // lines + the lines between render as monospace code over a content-fit
         // background (delimiters dimmed). Code is literal — no inline scanning,
         // no heading size, no squiggles. Styling-mode only.
-        let is_fence = md.is_some() && line.trim_start().starts_with("```");
-        let is_code = md.is_some() && (in_fence || is_fence);
+        let is_fence = md.is_some() && is_mark(idx);
+        let in_block = scan.fence_odd.get(idx).copied().unwrap_or(false);
+        let is_code = md.is_some() && (is_fence || in_block);
+        if is_fence && !in_block {
+            code_lang = crate::edit_keys::fence_run(line).map_or("", |(_, _, info)| info.trim());
+        }
         // This line's alert membership: `(color, is_marker_line)`.
         let alert_line: Option<(Hsla, bool)> = if let Some(st) = md.filter(|_| !is_code) {
             match markdown_syntax::blockquote_prefix(line) {
@@ -3496,9 +3503,6 @@ fn shape_document(
             alert_run = None;
             None
         };
-        if is_fence {
-            in_fence = !in_fence;
-        }
         // A ``` fence line collapses (height 0, no text) unless the caret is in
         // its block — so a code block reads as just its boxed body (W6), with the
         // fences re-appearing while you edit inside it.
@@ -3869,7 +3873,9 @@ fn shape_document(
         let muted_line = md
             .filter(|_| !is_code && widget.is_none() && table.is_none())
             .filter(|_| {
-                markdown_syntax::footnote_def(line).is_some() || markdown_syntax::html_block(line)
+                markdown_syntax::footnote_def(line).is_some()
+                    || markdown_syntax::html_block(line)
+                    || scan.comments.get(idx).copied().unwrap_or(false)
             })
             .map(|st| st.quote);
         // A blockquote's body is muted; a list keeps the normal body color (only
@@ -4334,8 +4340,15 @@ fn shape_document(
             // Track a (visible) code line + its width so the block's box can be
             // sized to its widest line and its last line marked.
             if is_code && !collapse_fence {
+                // The language and Copy labels sit at the first line's right end: a narrow box is widened
+                // so that they do not cover its text.
+                let labels = if code_block.is_empty() {
+                    chip_room(code_lang).min((width_px - px(2. * CODE_INSET) - line_w).max(px(0.)))
+                } else {
+                    px(0.)
+                };
                 code_block.push(out.backgrounds.len() - 1);
-                code_w = code_w.max(line_w);
+                code_w = code_w.max(line_w + labels);
             }
         }
         line_start = line_end + 1; // skip the '\n'

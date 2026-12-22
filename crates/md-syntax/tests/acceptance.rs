@@ -1262,3 +1262,38 @@ fn req_blk_11_hostile_yaml_never_panics_and_finishes_quickly() {
     let _ = parse_yaml(&wide);
     assert!(started.elapsed().as_secs() < 20, "bounded time");
 }
+
+/// E16: a comment of several lines hides its text wherever it starts, and a table needs no blank line above it.
+#[test]
+fn req_md_12_comments_and_tables_start_right_under_text() {
+    let kinds = |text: &str| {
+        let snap = tree(text);
+        all_nodes(snap.as_ref())
+            .into_iter()
+            .filter(|node| node.parent == Some(snap.root()))
+            .map(|node| (node.kind, text[node.range.clone()].to_string()))
+            .collect::<Vec<_>>()
+    };
+    let text = "Seen.\n%%\nsecret\n\nmore\n%%\nSeen again.";
+    assert_eq!(
+        kinds(text),
+        [
+            (NodeKind::Paragraph, "Seen.".to_string()),
+            (NodeKind::Comment, "%%\nsecret\n\nmore\n%%".to_string()),
+            (NodeKind::Paragraph, "Seen again.".to_string()),
+        ]
+    );
+    let text = "Prices:\n| a | b |\n| - | - |\n| 1 | 2 |\n\na | b\nno table";
+    assert_eq!(
+        kinds(text)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect::<Vec<_>>(),
+        [NodeKind::Paragraph, NodeKind::Table, NodeKind::Paragraph]
+    );
+    // Many openers without an end stay fast.
+    let many = "text\n%% open\n".repeat(20_000);
+    let started = std::time::Instant::now();
+    parse(&many, &ParseOptions::default());
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
