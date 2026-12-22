@@ -424,6 +424,17 @@ fn req_dgm_6_change_edge_label_round_trips() {
 }
 
 #[test]
+fn req_dgm_6_an_added_line_keeps_the_line_endings_of_the_source() {
+    let source = "pie\r\n  Dogs: 10\r\n";
+    let title = Edit::SetTitle {
+        title: "Pets".into(),
+    };
+    let edited = apply(source, title).source;
+    assert!(edited.contains("title Pets\r\n"), "{edited:?}");
+    assert_eq!(edited.matches('\n').count(), edited.matches("\r\n").count());
+}
+
+#[test]
 fn req_dgm_6_set_direction_and_title_round_trip() {
     assert_round_trip(
         FLOW,

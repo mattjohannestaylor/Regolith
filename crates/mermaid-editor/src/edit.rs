@@ -760,6 +760,16 @@ fn edit_at(at: usize, replacement: String) -> SourceEdit {
 }
 
 fn insert_text(source: &str, at: usize, text: &str) -> String {
+    let inserted = insert_lines(source, at, text);
+    // The new line ends the way the others in this source do.
+    if source.contains("\r\n") {
+        inserted.replace('\n', "\r\n")
+    } else {
+        inserted
+    }
+}
+
+fn insert_lines(source: &str, at: usize, text: &str) -> String {
     if at > 0
         && source
             .get(..at)

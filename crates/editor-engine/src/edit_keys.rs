@@ -81,9 +81,16 @@ pub(crate) fn indent_lines(content: &str, sel: &Range<usize>, spaces: usize) -> 
     let pad = " ".repeat(spaces);
     rewrite_lines(content, sel, |line| {
         if line.trim().is_empty() {
-            (0, String::new())
-        } else {
-            (0, pad.clone())
+            return (0, String::new());
+        }
+        // Spaces before a quote's marker would make it code. A list in the quote moves in after the marker; any
+        // other line goes one quote deeper.
+        match blockquote_prefix(line) {
+            Some(quote) if list_prefix(&line[quote..]).is_some() => {
+                (quote, format!("{}{pad}", &line[..quote]))
+            }
+            Some(_) => (0, "> ".to_string()),
+            None => (0, pad.clone()),
         }
     })
 }
@@ -91,6 +98,16 @@ pub(crate) fn indent_lines(content: &str, sel: &Range<usize>, spaces: usize) -> 
 /// Shift+Tab: every selected line loses one leading tab or up to `spaces` leading spaces.
 pub(crate) fn outdent_lines(content: &str, sel: &Range<usize>, spaces: usize) -> Option<KeyEdit> {
     rewrite_lines(content, sel, |line| {
+        if let Some(quote) = blockquote_prefix(line) {
+            let body = &line[quote..];
+            let spaces = body.bytes().take(spaces).take_while(|b| *b == b' ').count();
+            if spaces > 0 && list_prefix(body).is_some() {
+                return (quote + spaces, line[..quote].to_string());
+            }
+            if line[..quote].matches('>').count() > 1 {
+                return (1 + usize::from(line[1..].starts_with(' ')), String::new());
+            }
+        }
         let dropped = if line.starts_with('\t') {
             1
         } else {
@@ -410,6 +427,21 @@ mod tests {
         let (out, selected) = apply(doc, indent_lines(doc, &(1..3), 4));
         assert_eq!(out, "    first\n\nsecond\nthird\n");
         assert_eq!(selected, "ir", "a selection inside one line keeps its text");
+    }
+
+    #[test]
+    fn tab_in_a_quote_goes_one_level_deeper_and_shift_tab_comes_back() {
+        for (before, after) in [
+            ("> words", "> > words"),
+            ("> - item", ">     - item"),
+            ("> > deep", "> > > deep"),
+            ("> 1. one", ">     1. one"),
+        ] {
+            let (text, _) = apply(before, indent_lines(before, &(3..3), 4));
+            assert_eq!(text, after);
+            let (text, _) = apply(after, outdent_lines(after, &(3..3), 4));
+            assert_eq!(text, before);
+        }
     }
 
     #[test]

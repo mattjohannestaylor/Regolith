@@ -30,8 +30,9 @@ pub fn require() {
              REGOLITH_PDFIUM, put it in the repository root or target/debug/, or in ../tmp/lib/."
         );
     };
-    // SAFETY: the PDFium library is loaded lazily on the first backend; this sets the same value
-    // for every test in this process before any of them creates one. A data race here would only
-    // write the same path twice, and the environment API requires the unsafe block since Rust 2024.
-    unsafe { std::env::set_var("REGOLITH_PDFIUM", &path) };
+    static SET: std::sync::Once = std::sync::Once::new();
+    // SAFETY: changing the environment while another thread reads it is not sound. `call_once` lets one test
+    // change it and holds every other test here until that is done; only after it does any of them load PDFium,
+    // whose C code is what could read the environment without a lock.
+    SET.call_once(|| unsafe { std::env::set_var("REGOLITH_PDFIUM", &path) });
 }

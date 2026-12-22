@@ -77,9 +77,14 @@ impl<'a> Tokenizer<'a> {
     /// tags of the same name. If the end tag never comes, the rest of the input is dropped.
     pub(crate) fn skip_content(&mut self, name: &str) {
         if self.mode == Mode::Html && (name == "script" || name == "style") {
-            let lower = self.rest().to_ascii_lowercase();
+            // Compared in place: a lower-case copy of the rest for every tag makes many tags slow.
             let needle = format!("</{name}");
-            match lower.find(&needle) {
+            let found = self
+                .rest()
+                .as_bytes()
+                .windows(needle.len())
+                .position(|w| w.eq_ignore_ascii_case(needle.as_bytes()));
+            match found {
                 Some(i) => {
                     self.pos += i + needle.len();
                     self.skip_past_gt();

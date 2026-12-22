@@ -534,7 +534,8 @@ fn sort_key(v: Value) -> Value {
 fn order(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Text(x), Value::Text(y)) => x.cmp(y),
-        (Value::Num(x), Value::Num(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        // `total_cmp` for "nan", which would otherwise equal every number and break the sort.
+        (Value::Num(x), Value::Num(y)) => x.partial_cmp(y).unwrap_or_else(|| x.total_cmp(y)),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Date(x), Value::Date(y)) => x.cmp(y),
         (Value::Time(x), Value::Time(y)) => x.cmp(y),

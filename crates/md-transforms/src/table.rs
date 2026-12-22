@@ -425,7 +425,11 @@ pub(crate) fn command(
             let cmp = |a: &Vec<String>, b: &Vec<String>| {
                 if all_numbers {
                     let (x, y) = (numeric(&a[c]), numeric(&b[c]));
-                    x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+                    match (x, y) {
+                        // A total order: "nan" reads as a number and compares with nothing else.
+                        (Some(x), Some(y)) => x.total_cmp(&y),
+                        _ => x.is_some().cmp(&y.is_some()),
+                    }
                 } else {
                     a[c].to_lowercase().cmp(&b[c].to_lowercase())
                 }

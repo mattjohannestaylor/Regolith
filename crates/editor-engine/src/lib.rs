@@ -3354,8 +3354,13 @@ impl EditorState {
             .find('\n')
             .map_or(self.content.len(), |i| line_start + i);
         let line = &self.content[line_start..line_end];
+        if markdown_syntax::blockquote_prefix(line).is_some() {
+            let edit = edit_keys::indent_lines(&self.content, &(cursor..cursor), self.tab_indent);
+            self.apply_key_edit(edit, cx);
+            return;
+        }
         let item = markdown_syntax::list_prefix(line);
-        let is_item = item.is_some() || markdown_syntax::blockquote_prefix(line).is_some();
+        let is_item = item.is_some();
         let indent = " ".repeat(self.tab_indent);
         if !is_item {
             self.replace_text_in_range(None, &indent, window, cx);

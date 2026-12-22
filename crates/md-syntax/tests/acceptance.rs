@@ -515,6 +515,98 @@ fn req_md_12_incremental_update_equals_a_full_reparse() {
     }
 }
 
+#[test]
+fn req_md_12_edits_that_open_or_close_blocks_equal_a_full_reparse() {
+    // The corpus script edits ordinary text. These edits type and delete the marks that open and close blocks,
+    // whose other half can stand far away.
+    const LINES: &[&str] = &[
+        "$$",
+        "%%",
+        "```",
+        "~~~",
+        "<!--",
+        "-->",
+        "---",
+        "",
+        "",
+        "",
+        "text",
+        "a $$ b",
+        "x %% y",
+        "- item",
+        "  more",
+        "> quote",
+        "> [!note] T",
+        "# Head",
+        "| a | b |",
+        "|---|---|",
+        "<div>",
+        "</div>",
+        "[^1]: foot",
+        "[a]: /b",
+        "1. one",
+        "    code",
+        "    $$",
+        "- $$",
+        "> $$",
+        "===",
+    ];
+    const PIECES: &[&str] = &[
+        "$", "$$", "%", "%%", "`", "```", "~~~", "<!--", "-->", "-", "---", "\n", "\n\n", "> ",
+        "- ", "    ", "|", "#", "x", " ", "<div>", "\n$$\n", "\n%%\n",
+    ];
+    let mut state = DEFAULT_SEED;
+    let mut random = move |n: usize| {
+        // xorshift64*, enough for picking lines.
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n.max(1)
+    };
+    for document in 0..2000 {
+        let count = 4 + random(24);
+        let text = (0..count)
+            .map(|_| LINES[random(LINES.len())])
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut buffer = open(text.as_bytes()).expect("open");
+        let mut service = parse(&text, &ParseOptions::default());
+        for edit in 0..25 {
+            let before = text_of(&*buffer);
+            let start = random(before.len() + 1);
+            let end = (start + if random(2) == 0 { random(4) } else { 0 }).min(before.len());
+            let piece = if random(4) == 0 {
+                ""
+            } else {
+                PIECES[random(PIECES.len())]
+            };
+            let applied = buffer
+                .apply(Transaction::single(
+                    start..end,
+                    piece,
+                    Selection::caret(start),
+                    Origin::Command,
+                ))
+                .expect("valid operation");
+            service.apply(buffer.as_source(), &applied);
+            let current = text_of(&*buffer);
+            let fresh = tree(&current);
+            let updated = service.snapshot();
+            let same = updated.node_count() == fresh.node_count()
+                && (0..fresh.node_count())
+                    .all(|n| updated.node(NodeId(n as u32)) == fresh.node(NodeId(n as u32)));
+            assert!(
+                same,
+                "document {document}, edit {edit}: {start}..{end} -> {piece:?}\nbefore: {before:?}\nafter: {current:?}\nfirst difference: {:?}",
+                (0..fresh.node_count().min(updated.node_count()))
+                    .map(|n| NodeId(n as u32))
+                    .find(|n| updated.node(*n) != fresh.node(*n))
+                    .map(|n| (updated.node(n), fresh.node(n)))
+            );
+        }
+    }
+}
+
 // ---- Appendix A.9: constructs inside code, math, comments and HTML are not recognized ----------
 
 #[test]

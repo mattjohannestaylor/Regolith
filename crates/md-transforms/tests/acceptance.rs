@@ -698,6 +698,32 @@ fn req_tbl_4_sort_by_column() {
 }
 
 #[test]
+fn req_tbl_4_a_column_with_nan_and_empty_cells_sorts_the_same_way_every_time() {
+    // "NaN" reads as a number that compares with nothing; the order must still be one order.
+    let mut text = String::from("| N |\n|---|\n");
+    for i in 0..60 {
+        let cell = match i % 4 {
+            0 => "NaN".to_string(),
+            1 => String::new(),
+            _ => ((i * 37) % 60).to_string(),
+        };
+        text.push_str(&format!("| {cell} |\n"));
+    }
+    let at = caret_in_cell(&text, 1, 0);
+    let sorted = table_cmd(&text, at, TableCommand::SortByColumn { descending: false }).0;
+    let numbers: Vec<f64> = grid(&sorted)
+        .iter()
+        .filter_map(|row| row[0].trim().parse::<f64>().ok())
+        .collect();
+    assert_eq!(numbers.len(), 45);
+    assert!(
+        numbers[..30].windows(2).all(|pair| pair[0] <= pair[1]),
+        "{numbers:?}"
+    );
+    assert!(numbers[30..].iter().all(|n| n.is_nan()), "{numbers:?}");
+}
+
+#[test]
 fn req_tbl_4_inverse_commands_restore_the_grid() {
     let at = caret_in_cell(T, 1, 0);
     let (with_row, row_sel) = table_cmd(T, at, TableCommand::InsertRow { below: true });

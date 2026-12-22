@@ -277,10 +277,14 @@ impl Service {
             return None;
         }
         // The block holding the edit, with one neighbour on each side: an edit can merge or split
-        // blocks at either boundary.
+        // blocks at either boundary. A block's range leaves out the spaces that end its last line, so the edit is
+        // looked up by the start of its line.
+        let edited_line = text
+            .line_range(text.line_of_offset(delta_info.range.start))
+            .start;
         let i = kids
             .iter()
-            .position(|&c| self.snapshot.nodes[c.0 as usize].range.end >= delta_info.range.start)
+            .position(|&c| self.snapshot.nodes[c.0 as usize].range.end >= edited_line)
             .unwrap_or(kids.len() - 1);
         let first = i.saturating_sub(1);
         let last = (i + 1).min(kids.len() - 1);
@@ -305,6 +309,25 @@ impl Service {
         let first_id = kids[first].0 as usize;
 
         let region = text.slice(start..end);
+        // A line that now ends in `$$` or `%%` can close a block opened anywhere above, and `---` or `...` the
+        // frontmatter. Plain characters typed into
+        // a line cannot make one, so typing inside a formula stays cheap.
+        let from = delta_info.range.start - start;
+        let to = (from + delta_info.new_len).min(region.len());
+        if removed > 0 || region[from..to].contains(['$', '%', '-', '.', '\n']) {
+            let first = region[..from].rfind('\n').map_or(0, |i| i + 1);
+            let last = region[to..].find('\n').map_or(region.len(), |i| to + i);
+            let starts_with_rule = text.slice(text.line_range(0)).trim_end() == "---";
+            let closes = |line: &str| {
+                let line = line.trim_end();
+                line.ends_with("$$")
+                    || line.ends_with("%%")
+                    || (starts_with_rule && (line == "---" || line == "..."))
+            };
+            if region[first..last].lines().any(closes) {
+                return None;
+            }
+        }
         // A new definition line inside the span would change the document's definitions.
         // An edited fence line can also change them: definitions are only the lines block
         // parse recognises, so opening or closing a fence reclassifies the
@@ -337,13 +360,33 @@ impl Service {
         {
             return None;
         }
+        let (root, unclosed) =
+            crate::blocks::parse_region(&region, &self.options, &self.snapshot.defs, start == 0);
+        // `$$`, `%%`, `<!--` or a fence without its partner in here can pair with one after the span and take in
+        // the blocks between.
+        if unclosed && end < len {
+            return None;
+        }
         let mut region_nodes = Vec::new();
-        flatten_into(
-            crate::blocks::parse_region(&region, &self.options, &self.snapshot.defs),
-            None,
-            &mut region_nodes,
-        );
+        flatten_into(root, None, &mut region_nodes);
         let new_nodes = &region_nodes[1..];
+        // The last block must be the one that was there, moved as a whole. Otherwise lines after the span could
+        // belong to it now, and only the whole note shows where it ends.
+        if last + 1 < kids.len() {
+            let old = &self.snapshot.nodes[kids[last].0 as usize];
+            let new = new_nodes
+                .iter()
+                .rev()
+                .find(|node| node.parent == Some(NodeId(0)))?;
+            let moved = |at: usize| at as isize + delta - start as isize;
+            if delta_info.range.end > old.range.start
+                || old.kind != new.kind
+                || moved(old.range.start) != new.range.start as isize
+                || moved(old.range.end) != new.range.end as isize
+            {
+                return None;
+            }
+        }
 
         // Shape equality: the same pre-order sequence of kinds and depths means the same tree with
         // the same node ids, so the new ranges can replace the old ones in place.

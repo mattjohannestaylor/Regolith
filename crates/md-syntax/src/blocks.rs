@@ -45,6 +45,8 @@ struct BlockParser<'a> {
     /// Pass 1 of `parse_document`: block structure only, no inline children. Block decisions
     /// never depend on inline results or on `defs`, so the probe sees the same blocks.
     collect_only: bool,
+    /// Set when a block of several lines found no closing mark in the text it was given.
+    unclosed: std::cell::Cell<bool>,
 }
 
 /// Split the text into lines. A line break is `\n` or `\r\n`.
@@ -112,6 +114,7 @@ pub(crate) fn parse_document(
         bytes: text.as_bytes(),
         defs: &empty,
         collect_only: true,
+        unclosed: std::cell::Cell::new(false),
     };
     let probe_blocks = probe.parse_blocks(&lines, 0, true);
     let mut defs = HashSet::new();
@@ -122,6 +125,7 @@ pub(crate) fn parse_document(
         bytes: text.as_bytes(),
         defs: &defs,
         collect_only: false,
+        unclosed: std::cell::Cell::new(false),
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
     root.children = parser.parse_blocks(&lines, 0, true);
@@ -159,17 +163,28 @@ fn collect_defs(
 /// Parse one slice of a document as a run of top-level blocks, resolving reference links against
 /// the whole document's definitions. The caller must have checked that the slice holds no
 /// definition line of its own, so `defs` is both complete and unchanged.
-pub(crate) fn parse_region(text: &str, _options: &ParseOptions, defs: &HashSet<String>) -> TNode {
+///
+/// Only a slice at the start of the note (`at_start`) can open with frontmatter; elsewhere `---` is a rule.
+///
+/// The flag is true when a block in the slice looked for its closing mark and did not find it: more text after
+/// the slice could close it, and the tree would be another one.
+pub(crate) fn parse_region(
+    text: &str,
+    _options: &ParseOptions,
+    defs: &HashSet<String>,
+    at_start: bool,
+) -> (TNode, bool) {
     let lines = split_lines(text, 0);
     let parser = BlockParser {
         text,
         bytes: text.as_bytes(),
         defs,
         collect_only: false,
+        unclosed: std::cell::Cell::new(false),
     };
     let mut root = TNode::new(NodeKind::Document, 0..text.len());
-    root.children = parser.parse_blocks(&lines, 0, true);
-    root
+    root.children = parser.parse_blocks(&lines, 0, at_start);
+    (root, parser.unclosed.get())
 }
 
 impl BlockParser<'_> {
@@ -348,6 +363,7 @@ impl BlockParser<'_> {
                 return Some((n, j + 1));
             }
         }
+        self.unclosed.set(true);
         None
     }
 
@@ -498,6 +514,9 @@ impl BlockParser<'_> {
                 break;
             }
         }
+        if close.is_none() {
+            self.unclosed.set(true);
+        }
         let open_end = self.trimmed_end(first, line.end);
         let last = close.unwrap_or(lines.len() - 1);
         let last_line = lines[last];
@@ -582,6 +601,7 @@ impl BlockParser<'_> {
                 return Some((n, j - i + 1));
             }
         }
+        self.unclosed.set(true);
         None
     }
 
@@ -606,6 +626,7 @@ impl BlockParser<'_> {
                 return Some((n, j - i + 1));
             }
         }
+        self.unclosed.set(true);
         None
     }
 
@@ -620,6 +641,7 @@ impl BlockParser<'_> {
                     return Some((TNode::new(NodeKind::HtmlBlock, first..end), j - i + 1));
                 }
             }
+            self.unclosed.set(true);
             let last = lines.len() - 1;
             let end = self
                 .trimmed_end(lines[last].start, lines[last].end)
