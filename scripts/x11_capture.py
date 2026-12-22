@@ -810,8 +810,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.forward": (316, 444),
     "menurow.find.replace": (220, 148),
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
-    "side.tasks.row": (520, 154),  # first Tasks row, past its checkbox, non-note tab (D260)
-    "side.tasks.toggle": (285, 154),  # the first Tasks row's checkbox (D260)
+    # The Tasks view lists by urgency: four overdue tasks, then "Open the test vault" (Daily/2026-10-23.md),
+    # the first task without a date.
+    "side.tasks.row": (520, 383),
+    "side.tasks.toggle": (285, 383),
+    "side.tasks.open": (893, 112),
+    "side.tasks.done": (940, 112),
+    "side.tasks.all": (983, 112),
+    "side.tasks.filter": (753, 112),
+    "graph.zoom.out": (287, 671),
+    "graph.zoom.in": (320, 671),
+    "graph.zoom.fit": (361, 671),
     "tree.chevron": (14, 178),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.folder": (60, 183),  # tree row, note view (tree starts 52 px higher, D257)
     "side.outline.chevron": (1030, 170),  # under the 28 px sidebar tab row (D260)
@@ -870,7 +879,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.filter.folder": (774, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.tags": (864, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.view.map": (292, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "graph.node.point": (637, 449),  # the Welcome node after Orphans off, Filters and Map
+    "graph.node.point": (647, 389),  # the Welcome node after Orphans off, Filters and Map
     "graph.scope.local": (398, 120),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "ovl.search.row": (640, 178),  # first result row in the 640 px overlay panel (D258)
     "ovl.palette.row": (640, 172),  # first row of the 640 px overlay panel (D258)
@@ -1782,6 +1791,14 @@ SCENARIOS: dict[str, list[str]] = {
         # toggles that task where it is.
         "key:ctrl+alt+j=tasks-open",
         "wait:1=tasks-settled",
+        "click:@side.tasks.done=tasks-done",
+        "click:@side.tasks.all=tasks-all",
+        "click:@side.tasks.open=tasks-open-again",
+        # Escape empties the filter, so the row below is back in its place.
+        "click:@side.tasks.filter=tasks-filter",
+        "type:release",
+        "wait:1=tasks-filtered",
+        "key:Escape=tasks-unfiltered",
         "click:@side.tasks.row=tasks-row",
         "wait:1=task-note-opened",
         "key:ctrl+alt+j=tasks-again",
@@ -1945,6 +1962,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@graph.filter.tags=filters",
         "wait:1=filter-row",
         "click:@graph.view.map=map-view",
+        "click:@graph.zoom.in=zoomed-in",
+        "click:@graph.zoom.out=zoomed-out",
+        "click:@graph.zoom.fit=fitted",
         # Opening a node closes the graph tab; do this last in this scenario.
         "drag:@graph.node.point>@graph.node.point=node-press",
         "wait:1=note-opened",
@@ -2180,6 +2200,18 @@ SCENARIOS: dict[str, list[str]] = {
         "waitlog:saved Brand new.md|10=new-note-saved",
         "holds:Brand new.md|zebra=text-on-disk",
         "holds:Start.md|[[Brand new]]=link-untouched",
+    ],
+    # D360: a palette command that opens nothing must not leave the window without the keyboard.
+    "keys-after-palette": [
+        "click:@menu.graph=graph-menu",
+        "click:@menurow.graph=graph-open",
+        "wait:2=graph-canvas",
+        "key:ctrl+shift+p=palette",
+        "type:whole vault=palette-typed",
+        "key:Return=command-run",
+        "wait:1=command-done",
+        "key:ctrl+p=switcher",
+        "waitlog:overlay  opened Switch|5=switcher-open",
     ],
     # D360: a picture and a file on the clipboard go into the vault and are linked.
     "paste-files": [

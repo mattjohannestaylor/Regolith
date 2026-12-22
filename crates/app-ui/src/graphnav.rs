@@ -238,9 +238,13 @@ pub fn node_description(template: &str, label: &str, degree: usize) -> String {
     format_message(template, &[("name", label), ("n", n.as_str())])
 }
 
+/// Raise this when the layout's forces change.
+const LAYOUT_RULES: u8 = 2;
+
 /// A key for the cached layout of a graph (REQ-GRPH-7): 16 lowercase hex digits of an FNV-1a hash of the
 /// sorted node ids and edges. The same graph gives the same key whatever order it was built in, and any
-/// change to the nodes or edges gives a new one. Labels and tags are not part of it: the cache holds
+/// change to the nodes or edges gives a new one. `LAYOUT_RULES` is part of it, so a layout made by older rules
+/// is not used again. Labels and tags are not part of it: the cache holds
 /// positions, which they do not change.
 pub fn layout_cache_key(data: &GraphData) -> String {
     let mut ids: Vec<&str> = data.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -258,6 +262,7 @@ pub fn layout_cache_key(data: &GraphData) -> String {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
+    feed(&[LAYOUT_RULES, 0x1c]);
     for id in &ids {
         feed(id.as_bytes());
         feed(&[0x1e]);

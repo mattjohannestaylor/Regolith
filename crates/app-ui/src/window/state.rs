@@ -1277,6 +1277,8 @@ pub(super) struct PanelRow {
     pub(super) detail: String,
     pub(super) path: String,
     pub(super) line: usize,
+    /// The heading a task stands under; `None` in the other panels.
+    pub(super) group: Option<crate::surfaces::TaskGroup>,
 }
 
 /// The active annotation tool of the image editor (item 18). Each variant maps to a `media::Annotation`.
@@ -4525,6 +4527,10 @@ pub(super) struct PanelState {
     pub(super) selected: Option<usize>,
     /// The tag the Tags panel is narrowed to, when it was opened from a sidebar tag row.
     pub(super) tag_filter: Option<String>,
+    /// The box that narrows the list.
+    pub(super) filter: Option<Entity<TextBox>>,
+    /// Which tasks the Tasks view lists.
+    pub(super) tasks_shown: crate::surfaces::TaskShow,
     /// D260: the Bases surface as a table, and its sort (`None` column = the Note column; `true` = ascending).
     pub(super) table: Option<crate::surfaces::BasesTable>,
     pub(super) sort: Option<(Option<usize>, bool)>,

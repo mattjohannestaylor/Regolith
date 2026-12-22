@@ -27,6 +27,7 @@ impl RootView {
                 detail: c.path.clone(),
                 path: c.path,
                 line: 0,
+                group: None,
             })
             .collect();
         self.stash_active_tab();

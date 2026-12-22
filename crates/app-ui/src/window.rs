@@ -219,6 +219,7 @@ impl RootView {
     /// Moves the map, or the dragged node, to the pointer (REQ-GRPH-6). When the left button is no longer down,
     /// the drag ends instead. A moved node is pinned where it lands.
     fn drag_move(&mut self, at: (f32, f32), pressed: bool, cx: &mut Context<Self>) {
+        let ui_scale = self.metrics.ui_scale;
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -240,7 +241,7 @@ impl RootView {
             }
             GraphDrag::Node { id, last, moved } => {
                 let (map_w, map_h) = g.map_size.get();
-                let fit = graphview::fit(&g.positions, map_w, map_h, MAP_MARGIN);
+                let fit = graph::graph_fit(&g.positions, map_w, map_h, ui_scale);
                 let scale = fit.scale() * g.viewport.zoom;
                 let (dx, dy) = ((at.0 - last.0) / scale, (at.1 - last.1) / scale);
                 if let Some(slot) = g.positions.iter_mut().find(|(i, _)| *i == id) {
@@ -3115,6 +3116,19 @@ impl RootView {
             // and asks Git to keep it excluded, so doing it per event blocked the UI for seconds.
             // Coalesce the burst and save once with the final geometry.
             this.schedule_layout_save(cx);
+        })
+        .detach();
+        // A box that had the keyboard is gone and nothing took over. Without a focused element no key reaches
+        // the window at all, so the tab takes the keyboard back.
+        cx.on_focus_lost(window, |this, window, cx| {
+            this.log
+                .event("focus", "nothing had the keyboard; the tab took it back");
+            if matches!(this.tab().view, TabView::Note | TabView::Loose) {
+                let editor = this.editor();
+                editor.update(cx, |ed, cx| ed.focus(window, cx));
+            } else {
+                this.focus.focus(window, cx);
+            }
         })
         .detach();
         cx.observe_window_activation(window, |this, window, _cx| {

@@ -5,7 +5,7 @@
 //! keeping them here, over `&dyn Session`, lets the acceptance tests check the exclusion on a real session.
 
 use regolith_markdown_index::{NoteInfo, PropertyRow};
-use regolith_markdown_tasks::{IndexedTask, tasks_from_rows};
+use regolith_markdown_tasks::{Date, IndexedTask, Task, tasks_from_rows};
 use regolith_markdown_vault_core::VaultPath;
 use regolith_markdown_workspace::Session;
 
@@ -21,6 +21,72 @@ pub fn vault_tasks(session: &dyn Session) -> Vec<IndexedTask> {
         .into_iter()
         .filter(|t| !is_template(session, &t.path))
         .collect()
+}
+
+/// Which tasks the Tasks view lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskShow {
+    /// Neither done nor cancelled.
+    #[default]
+    Open,
+    /// Done or cancelled.
+    Done,
+    /// Every task.
+    All,
+}
+
+/// The heading a task stands under in the Tasks view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TaskGroup {
+    Overdue,
+    Today,
+    Later,
+    NoDate,
+    Done,
+}
+
+/// Whether nothing is left to do: done, or cancelled (`-`).
+pub fn task_is_closed(task: &Task) -> bool {
+    task.is_done() || task.status == '-'
+}
+
+/// The day a task asks for attention: when it is due, or when it is planned.
+pub fn task_day(task: &Task) -> Option<Date> {
+    task.due.or(task.scheduled)
+}
+
+/// The tasks to list, most urgent first: by group, then by day, then as they stand in the vault. Finished
+/// tasks come last, the newest first.
+pub fn listed_tasks(
+    tasks: Vec<IndexedTask>,
+    show: TaskShow,
+    today: Date,
+) -> Vec<(TaskGroup, IndexedTask)> {
+    let mut out: Vec<(TaskGroup, IndexedTask)> = tasks
+        .into_iter()
+        .filter(|t| match show {
+            TaskShow::Open => !task_is_closed(&t.task),
+            TaskShow::Done => task_is_closed(&t.task),
+            TaskShow::All => true,
+        })
+        .map(|t| {
+            let group = match task_day(&t.task) {
+                _ if task_is_closed(&t.task) => TaskGroup::Done,
+                Some(day) if day < today => TaskGroup::Overdue,
+                Some(day) if day == today => TaskGroup::Today,
+                Some(_) => TaskGroup::Later,
+                None => TaskGroup::NoDate,
+            };
+            (group, t)
+        })
+        .collect();
+    out.sort_by(|(a, x), (b, y)| {
+        a.cmp(b).then_with(|| match a {
+            TaskGroup::Done => y.task.done.cmp(&x.task.done),
+            _ => task_day(&x.task).cmp(&task_day(&y.task)),
+        })
+    });
+    out
 }
 
 /// Every note of the vault with its typed frontmatter properties, without the template folder's notes.
@@ -141,6 +207,37 @@ pub fn bases_table(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> BasesTable {
     BasesTable { columns, rows }
 }
 
+/// The most rows a panel draws at once. The filter reaches the rest.
+pub const PANEL_ROWS: usize = 500;
+
+/// The places of the rows with every word of `filter` in one of their texts, whatever the case, and how many
+/// there are in all. At most [`PANEL_ROWS`] places come back.
+pub fn matching_rows<'a, T, I>(
+    rows: &'a [T],
+    filter: &str,
+    texts: impl Fn(&'a T) -> I,
+) -> (Vec<usize>, usize)
+where
+    I: Iterator<Item = &'a str>,
+{
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    let mut found = Vec::new();
+    let mut total = 0;
+    for (i, row) in rows.iter().enumerate() {
+        let hit = words.is_empty() || {
+            let texts: Vec<String> = texts(row).map(str::to_lowercase).collect();
+            words.iter().all(|w| texts.iter().any(|t| t.contains(w)))
+        };
+        if hit {
+            total += 1;
+            if found.len() < PANEL_ROWS {
+                found.push(i);
+            }
+        }
+    }
+    (found, total)
+}
+
 /// Sort the rows by a column: `None` is the `Note` column, `Some(i)` a property column. Text compares without case;
 /// empty cells go last either way.
 pub fn sort_bases(table: &mut BasesTable, column: Option<usize>, ascending: bool) {
@@ -164,6 +261,63 @@ pub fn sort_bases(table: &mut BasesTable, column: Option<usize>, ascending: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_filter_needs_every_word_and_says_how_many_rows_match() {
+        let rows = [["Plan", "projects/alpha"], ["Plan", "notes"], ["Café", ""]];
+        let find = |filter| matching_rows(&rows, filter, |r| r.iter().copied());
+        assert_eq!(find(""), (vec![0, 1, 2], 3));
+        assert_eq!(find("ALPHA plan"), (vec![0], 1));
+        assert_eq!(find("CAFÉ"), (vec![2], 1));
+        assert_eq!(find("plan beta"), (vec![], 0));
+        let many = vec!["x"; PANEL_ROWS + 7];
+        let (found, total) = matching_rows(&many, "x", |r| std::iter::once(*r));
+        assert_eq!((found.len(), total), (PANEL_ROWS, PANEL_ROWS + 7));
+    }
+
+    #[test]
+    fn tasks_are_listed_by_urgency_and_finished_ones_apart() {
+        let rows: Vec<regolith_markdown_index::TaskRow> = [
+            "- [ ] plain",
+            "- [ ] later 📅 2026-12-30",
+            "- [x] old ✅ 2026-12-01",
+            "- [ ] late 📅 2026-12-20",
+            "- [-] dropped",
+            "- [/] today ⏳ 2026-12-22",
+            "- [x] new ✅ 2026-12-21",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(line, text)| regolith_markdown_index::TaskRow {
+            path: "a.md".into(),
+            line,
+            line_start: 0,
+            text: text.to_string(),
+        })
+        .collect();
+        let today = Date {
+            year: 2026,
+            month: 12,
+            day: 22,
+        };
+        let names = |show| -> Vec<(TaskGroup, String)> {
+            listed_tasks(tasks_from_rows(&rows), show, today)
+                .into_iter()
+                .map(|(group, t)| (group, t.task.description.trim().to_string()))
+                .collect()
+        };
+        let open = [
+            (TaskGroup::Overdue, "late".to_string()),
+            (TaskGroup::Today, "today".to_string()),
+            (TaskGroup::Later, "later".to_string()),
+            (TaskGroup::NoDate, "plain".to_string()),
+        ];
+        assert_eq!(names(TaskShow::Open), open);
+        let done = names(TaskShow::Done);
+        assert_eq!(done[0], (TaskGroup::Done, "new".to_string()));
+        assert_eq!(done.len(), 3);
+        assert_eq!(names(TaskShow::All), [open.to_vec(), done].concat());
+    }
     use regolith_markdown_syntax::PropertyValue;
 
     fn note(path: &str, props: &[(&str, &str)]) -> (NoteInfo, Vec<PropertyRow>) {

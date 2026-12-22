@@ -92,6 +92,7 @@ const SCENARIOS: &[&str] = &[
     "ocr",
     "overlay-click",
     "note-clicks",
+    "keys-after-palette",
     "overlays",
     "panel-controls",
     "panels",
@@ -2707,7 +2708,12 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
         "panel-controls",
         &[
             "sidebar  row opens Welcome.md",
-            "panel    selected row 0 in Tasks",
+            "tasks    showing Done",
+            "tasks    showing All",
+            "tasks    showing Open",
+            "panel    filter changed",
+            // The list is by urgency; this task has no date, so it stands after the four overdue ones.
+            "panel    selected row 4 in Tasks",
             "opened Daily/2026-10-23.md from a row",
             "Tasks tab became a note",
             "tasks    toggled a task in Daily/",
@@ -3239,6 +3245,9 @@ fn graph_controls_are_clickable_and_logged() {
             "folder filter",
             "filters toggled",
             "map view",
+            "graph    zoom 1.25",
+            "graph    zoom 0.8",
+            "graph    fit",
             "node pressed",
         ],
         &["graph-canvas.png", "filter-row.png", "node-press.png"],
@@ -4438,6 +4447,21 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
             "saved Brand new.md",
         ],
         &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// D360: a command that opens nothing, run from the palette on a tab without a note, left no element with
+/// the keyboard, and every shortcut was dead until the next click.
+#[test]
+fn keys_work_after_a_palette_command_that_opens_nothing() {
+    let _turn = take_turn();
+    run_scenario(
+        "keys-after-palette",
+        &[
+            "focus    nothing had the keyboard; the tab took it back",
+            "overlay  opened Switch",
+        ],
+        &["switcher-open.png"],
     );
 }
 

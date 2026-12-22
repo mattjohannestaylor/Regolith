@@ -413,6 +413,44 @@ impl RootView {
             }))
     }
 
+    /// [`Self::row_text`] for something finished: struck through and quiet.
+    pub(super) fn done_text(&self, primary: String, secondary: String) -> Div {
+        let p = self.palette;
+        let line = |text: String| {
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(text)
+        };
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .text_color(rgb(p.muted))
+            .child(line(primary).line_through())
+            .child(line(secondary).text_size(TypeRole::Caption.size(&self.metrics)))
+    }
+
+    /// A one-line box that narrows a list or the graph.
+    pub(super) fn filter_box(&self, input: &Entity<TextBox>, cx: &App) -> Div {
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        div()
+            .w(px(220. * unit))
+            .h(px(26. * unit))
+            .px(px(6. * unit))
+            .py(px(2. * unit))
+            .border_1()
+            .border_color(rgb(p.border))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .line_height(px(20. * unit))
+            .track_focus(&input.read(cx).focus_handle(cx))
+            .focus(|s| s.border_color(rgb(p.focus)))
+            .child(input.clone())
+    }
+
     /// A radio or checkbox row (D255, plan §4.5): a 14 px box with a strong 1 px outline, visible
     /// when off; a radio's on state is an 8 px accent dot, a checkbox's a filled box with a check.
     /// The whole row is the hit area.

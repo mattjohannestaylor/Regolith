@@ -4,6 +4,17 @@
 
 use super::*;
 
+/// The scale and shift that show every node. The strip at the bottom is kept for the zoom buttons.
+pub(super) fn graph_fit(
+    positions: &Positions,
+    map_w: f32,
+    map_h: f32,
+    ui_scale: f32,
+) -> graphview::Fit {
+    let height = (map_h - 36. * ui_scale).max(1.);
+    graphview::fit(positions, map_w, height, MAP_MARGIN)
+}
+
 impl RootView {
     /// Opens the graph on the whole vault in its own tab (REQ-GRPH-1, A1). The tab keeps its own map state, so a
     /// note, a graph and a PDF can be open at the same time (owner order 2026-11-23).
@@ -293,11 +304,9 @@ impl RootView {
     }
 
     /// Switches the graph between the whole vault and the neighbourhood of the open note (REQ-GRPH-2).
-    pub(super) fn toggle_local(&mut self, cx: &mut Context<Self>) {
-        // REQ-GRPH-2: the graph tab itself has no open note, so fall back to the note tab it replaced.
-        // Without this, clicking Local from the graph only logged a toggle and changed nothing.
-        let centre = self
-            .open_ref()
+    /// The note a local graph is drawn around: the open one, or the last tab's when this tab has none.
+    fn graph_centre(&self) -> Option<String> {
+        self.open_ref()
             .or_else(|| {
                 self.tabs
                     .tabs()
@@ -305,7 +314,13 @@ impl RootView {
                     .rev()
                     .find_map(|tab| tab.payload.open.as_ref())
             })
-            .map(|open| open.path.as_str().to_string());
+            .map(|open| open.path.as_str().to_string())
+    }
+
+    pub(super) fn toggle_local(&mut self, cx: &mut Context<Self>) {
+        // REQ-GRPH-2: the graph tab itself has no open note, so fall back to the note tab it replaced.
+        // Without this, clicking Local from the graph only logged a toggle and changed nothing.
+        let centre = self.graph_centre();
         let Some(g) = self.graph.as_mut() else {
             return;
         };
@@ -320,12 +335,15 @@ impl RootView {
                 },
                 None => {
                     self.log.event("graph", "local scope needs an open note");
+                    self.status = self.msg("graph.local_needs_note");
+                    cx.notify();
                     return;
                 }
             },
         };
         let whole = matches!(next, graphview::Scope::Global);
         g.scope = next;
+        self.status.clear();
         self.log.event(
             "graph",
             if whole {
@@ -519,7 +537,7 @@ impl RootView {
 
     /// Runs the local-graph command through the registry (REQ-CMD-1). It is enabled while a note is open.
     pub(super) fn run_graph_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let flags: &[&str] = if self.open_ref().is_some() {
+        let flags: &[&str] = if self.graph_centre().is_some() {
             &["note.open"]
         } else {
             &[]
@@ -533,6 +551,8 @@ impl RootView {
         {
             self.log
                 .event("command", "the local graph needs an open note");
+            self.status = self.msg("graph.local_needs_note");
+            cx.notify();
             return;
         }
         if self.graph_requests.load(Ordering::SeqCst) != before {
@@ -790,6 +810,37 @@ impl RootView {
             }),
             cx,
         );
+        let mut zoom_button = |id: &'static str, content, tip: &str, action| {
+            let state = ButtonState::default().tip(self.msg(tip));
+            self.button(id, content, Variant::Ghost, Size::Md, state, action, cx)
+                .into_any_element()
+        };
+        let zoom_buttons = [
+            zoom_button(
+                "graph-zoom-out",
+                Content::Label("−".to_string()),
+                "graph.zoom_out",
+                act(|this, _window, cx| this.graph_zoom(0.8, cx)),
+            ),
+            zoom_button(
+                "graph-zoom-in",
+                Content::Label("+".to_string()),
+                "graph.zoom_in",
+                act(|this, _window, cx| this.graph_zoom(1.25, cx)),
+            ),
+            zoom_button(
+                "graph-fit",
+                Content::Label(self.msg("graph.fit")),
+                "graph.fit_tip",
+                act(|this, _window, cx| {
+                    this.log.event("graph", "fit");
+                    if let Some(graph) = this.graph.as_mut() {
+                        graph.viewport = Viewport::default();
+                    }
+                    cx.notify();
+                }),
+            ),
+        ];
         let header = div()
             .flex()
             .flex_row()
@@ -829,31 +880,8 @@ impl RootView {
                 .py(px(4.))
                 .border_b_1()
                 .border_color(rgb(p.border));
-            if let Some(text) = &filter_boxes.0 {
-                row = row.child(
-                    div()
-                        .w(px(200. * self.metrics.ui_scale))
-                        .h(px(26. * self.metrics.ui_scale))
-                        .px(px(6. * self.metrics.ui_scale))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .track_focus(&text.read(cx).focus_handle(cx))
-                        .focus(|s| s.border_color(rgb(p.focus)))
-                        .child(text.clone()),
-                );
-            }
-            if let Some(tags) = &filter_boxes.1 {
-                row = row.child(
-                    div()
-                        .w(px(200. * self.metrics.ui_scale))
-                        .h(px(26. * self.metrics.ui_scale))
-                        .px(px(6. * self.metrics.ui_scale))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .track_focus(&tags.read(cx).focus_handle(cx))
-                        .focus(|s| s.border_color(rgb(p.focus)))
-                        .child(tags.clone()),
-                );
+            for filter in [&filter_boxes.0, &filter_boxes.1].into_iter().flatten() {
+                row = row.child(self.filter_box(filter, cx));
             }
             Some(row)
         } else {
@@ -869,16 +897,51 @@ impl RootView {
             .as_ref()
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
-        // The preview must not move the canvas when hover sets it: otherwise the node slides out from
-        // under the pointer and the click lands on empty space (found by the graph XTEST). It belongs
-        // to the map only; in list view it was an empty 88 px band above the first row.
-        let preview_row = (!list).then(|| {
+        // The preview lies over the map and must not move it: otherwise the node slides out from under the
+        // pointer and the click lands on empty space (found by the graph XTEST).
+        let unit = self.metrics.ui_scale;
+        let preview = (!list && !preview_text.is_empty()).then(|| {
             div()
-                .h(px(88.))
+                .absolute()
+                .top(px(8. * unit))
+                .left(px(8. * unit))
+                .max_w(px(420. * unit))
+                .max_h(px(100. * unit))
                 .overflow_hidden()
-                .px(px(12.))
-                .py(px(4.))
+                .px(px(12. * unit))
+                .py(px(8. * unit))
+                .border_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.surface))
                 .child(preview_text)
+        });
+        let lone = view.data.nodes.len() == 1 && view.data.edges.is_empty();
+        let message = if view.data.nodes.is_empty() {
+            Some("graph.nothing")
+        } else {
+            (local && lone).then_some("graph.no_links")
+        };
+        let alone = message.filter(|_| !list).map(|text| {
+            div()
+                .absolute()
+                .top(px(24. * unit))
+                .w_full()
+                .flex()
+                .justify_center()
+                .text_color(rgb(p.muted))
+                .child(self.msg(text))
+        });
+        let zoom = (!list).then(|| {
+            div()
+                .absolute()
+                .bottom(px(12. * unit))
+                .left(px(12. * unit))
+                .occlude()
+                .flex()
+                .flex_row()
+                .gap(px(4. * unit))
+                .bg(rgb(p.background))
+                .children(zoom_buttons)
         });
         div()
             .flex_1()
@@ -890,8 +953,18 @@ impl RootView {
             .text_color(rgb(p.text))
             .child(header)
             .children(filter_row)
-            .children(preview_row)
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .children(alone)
+                    .children(preview)
+                    .children(zoom),
+            )
             .into_any_element()
     }
 
@@ -911,7 +984,7 @@ impl RootView {
             .iter()
             .map(|(id, pt)| (id.as_str(), *pt))
             .collect();
-        let fit = graphview::fit(positions, map_w, map_h, MAP_MARGIN);
+        let fit = graph_fit(positions, map_w, map_h, self.metrics.ui_scale);
         let vp = view.viewport;
         // Where every node is on the map, after the pan and zoom (REQ-GRPH-6). None for a node with no position.
         let mut screen: Vec<Option<(f32, f32)>> = data
@@ -1051,7 +1124,7 @@ impl RootView {
             lines.push((a.0, a.1, b.0, b.1, if lit { p.accent } else { p.border }));
         }
         let links = canvas(
-            move |bounds, _window, cx| {
+            move |bounds, window, _cx| {
                 // SURF-5: the surface fills the pane. Nodes are placed in the size measured here
                 // on the previous frame; when it changes, render the view again so both agree.
                 let measured = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
@@ -1061,7 +1134,8 @@ impl RootView {
                     && ((measured.0 - known.0).abs() > 0.5 || (measured.1 - known.1).abs() > 0.5)
                 {
                     map_size.set(measured);
-                    cx.notify(me);
+                    // A notice sent while the window draws is dropped, so it goes out after the frame.
+                    window.on_next_frame(move |_window, cx| cx.notify(me));
                 }
             },
             move |bounds, _state, window, _cx| {

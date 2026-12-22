@@ -13,6 +13,9 @@ use crate::contract::{
 
 const COOLING: f32 = 0.98;
 const GRAVITY: f32 = 0.02;
+/// The pull on a node without links. Nothing else holds it, so with the common pull such nodes form a wide
+/// ring, and the linked notes in the middle shrink to a knot when the whole graph is shown (U32).
+const LOOSE_GRAVITY: f32 = 0.1;
 /// Graphs up to this size use exact pairwise repulsion.
 const EXACT_LIMIT: usize = 200;
 
@@ -185,9 +188,15 @@ impl LayoutImpl {
             f[b].1 += uy * mag;
         }
         // A weak pull to the middle.
+        let mut linked = vec![false; n];
+        for &(a, b) in &self.edges {
+            linked[a] = true;
+            linked[b] = true;
+        }
         for (i, fi) in f.iter_mut().enumerate() {
-            fi.0 -= self.pos[i].x * GRAVITY;
-            fi.1 -= self.pos[i].y * GRAVITY;
+            let pull = if linked[i] { GRAVITY } else { LOOSE_GRAVITY };
+            fi.0 -= self.pos[i].x * pull;
+            fi.1 -= self.pos[i].y * pull;
         }
         f
     }

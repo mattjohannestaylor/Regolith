@@ -4,6 +4,7 @@
 //! four lists cannot invent different open behaviour.
 
 use super::*;
+use crate::surfaces::{TaskGroup, TaskShow};
 
 impl RootView {
     /// Opens one of the navigation-panel tabs (backlinks, tags, tasks), building its rows from the index.
@@ -58,7 +59,26 @@ impl RootView {
             view,
             collapsed: BTreeSet::new(),
         });
+        let placeholder = self.msg("panel.filter");
+        let filter = cx.new(|cx| TextBox::new(placeholder, window, cx));
+        cx.subscribe(
+            &filter,
+            |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                match event {
+                    // The control, never the typed text.
+                    TextBoxEvent::Changed => this.log.event("panel", "filter changed"),
+                    TextBoxEvent::Cancel if source.read(cx).text(cx).is_empty() => {
+                        this.note_find_refocus = true;
+                    }
+                    TextBoxEvent::Cancel => source.update(cx, |text, cx| text.set_text("", cx)),
+                    _ => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
         let state = PanelState {
+            filter: Some(filter),
             rows,
             selected: None,
             table: (view == TabView::Bases).then(|| self.bases_table()),
@@ -89,6 +109,7 @@ impl RootView {
                     detail: b.snippet,
                     path: b.source,
                     line: 0,
+                    group: None,
                 })
                 .collect()
         })
@@ -114,6 +135,7 @@ impl RootView {
                         detail: format!("{} notes", tag.notes),
                         path: first,
                         line: 0,
+                        group: None,
                     }
                 })
                 .collect()
@@ -133,6 +155,7 @@ impl RootView {
                     detail: n.path.as_str().to_string(),
                     path: n.path.as_str().to_string(),
                     line: 0,
+                    group: None,
                 })
                 .collect()
         })
@@ -180,6 +203,7 @@ impl RootView {
                         detail,
                         path: note.path,
                         line: 0,
+                        group: None,
                     }
                 })
                 .collect()
@@ -189,32 +213,110 @@ impl RootView {
 
     /// All tasks in the vault, from the index's task rows through the tasks engine (item 25).
     pub(super) fn task_rows(&self) -> Vec<PanelRow> {
-        self.with_session(|s| {
-            // D260: the template folder's tasks are left out.
-            crate::surfaces::vault_tasks(&*s)
-                .into_iter()
-                .map(|t| PanelRow {
+        let show = self
+            .tasks
+            .as_ref()
+            .map(|s| s.tasks_shown)
+            .unwrap_or_default();
+        let now = jiff::Zoned::now().date();
+        let today = regolith_markdown_tasks::Date {
+            year: i32::from(now.year()),
+            month: now.month() as u8,
+            day: now.day() as u8,
+        };
+        // D260: the template folder's tasks are left out.
+        let tasks = self
+            .with_session(|s| crate::surfaces::vault_tasks(&*s))
+            .unwrap_or_default();
+        crate::surfaces::listed_tasks(tasks, show, today)
+            .into_iter()
+            .map(|(group, t)| {
+                // D260: `note title · line N`.
+                let mut detail = format!(
+                    "{} · line {}",
+                    t.path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&t.path)
+                        .trim_end_matches(".md"),
+                    t.line + 1
+                );
+                let day = |d: regolith_markdown_tasks::Date| {
+                    format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
+                };
+                let done = t.task.done.filter(|_| group == TaskGroup::Done);
+                let date = done
+                    .map(|d| ("tasks.done_on", d))
+                    .or(t.task.due.map(|d| ("tasks.due", d)))
+                    .or(t.task.scheduled.map(|d| ("tasks.scheduled", d)));
+                if let Some((message, date)) = date {
+                    detail = format!("{} · {detail}", self.msgf(message, &[("date", &day(date))]));
+                }
+                PanelRow {
                     label: format!(
                         "{} {}",
                         if t.task.is_done() { "[x]" } else { "[ ]" },
                         t.task.description
                     ),
-                    // D260: `note title · line N`.
-                    detail: format!(
-                        "{} · line {}",
-                        t.path
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or(&t.path)
-                            .trim_end_matches(".md"),
-                        t.line + 1
-                    ),
+                    detail,
                     path: t.path,
                     line: t.line,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+                    group: Some(group),
+                }
+            })
+            .collect()
+    }
+
+    /// Open, Done or All in the Tasks view.
+    fn show_tasks(&mut self, show: TaskShow, cx: &mut Context<Self>) {
+        if let Some(state) = self.tasks.as_mut() {
+            state.tasks_shown = show;
+            state.selected = None;
+        }
+        self.log.event("tasks", &format!("showing {show:?}"));
+        let rows = self.task_rows();
+        if let Some(state) = self.tasks.as_mut() {
+            state.rows = rows;
+        }
+        cx.notify();
+    }
+
+    fn task_buttons(&self, shown: TaskShow, cx: &mut Context<Self>) -> Div {
+        let show = |show| act(move |this: &mut Self, _window, cx| this.show_tasks(show, cx));
+        let (look, size) = (Variant::Toggle, Size::Sm);
+        let on = |show| ButtonState::on(shown == show);
+        let label = |text| Content::Label(self.msg(text));
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(4.))
+            .child(self.button(
+                "tasks-open",
+                label("tasks.open"),
+                look,
+                size,
+                on(TaskShow::Open),
+                show(TaskShow::Open),
+                cx,
+            ))
+            .child(self.button(
+                "tasks-done",
+                label("tasks.done"),
+                look,
+                size,
+                on(TaskShow::Done),
+                show(TaskShow::Done),
+                cx,
+            ))
+            .child(self.button(
+                "tasks-all",
+                label("tasks.all"),
+                look,
+                size,
+                on(TaskShow::All),
+                show(TaskShow::All),
+                cx,
+            ))
     }
 
     /// The panel state belongs to the tab, not to the window: taking and putting it back on tab change keeps
@@ -395,7 +497,40 @@ impl RootView {
             .border_color(rgb(p.border_subtle))
             .text_size(TypeRole::PageTitle.size(&self.metrics))
             .font_weight(TypeRole::PageTitle.weight())
-            .child(title.to_uppercase());
+            .child(title.to_uppercase())
+            .child(div().flex_1())
+            .gap(px(8. * self.metrics.ui_scale))
+            .children(
+                state
+                    .filter
+                    .as_ref()
+                    .map(|filter| self.filter_box(filter, cx)),
+            )
+            .when(view == TabView::Tasks, |header| {
+                header.child(self.task_buttons(state.tasks_shown, cx))
+            });
+        let filter = state
+            .filter
+            .as_ref()
+            .map(|filter| filter.read(cx).text(cx))
+            .unwrap_or_default();
+        let (shown, total) = match state.table.as_ref() {
+            Some(table) => crate::surfaces::matching_rows(&table.rows, &filter, |row| {
+                std::iter::once(row.title.as_str())
+                    .chain(std::iter::once(row.path.as_str()))
+                    .chain(row.cells.iter().map(String::as_str))
+            }),
+            None => crate::surfaces::matching_rows(&state.rows, &filter, |row| {
+                [row.label.as_str(), row.detail.as_str(), row.path.as_str()].into_iter()
+            }),
+        };
+        let quiet = |text: String| {
+            div()
+                .px(px(16.))
+                .py(px(8.))
+                .text_color(rgb(p.muted))
+                .child(text)
+        };
         let mut list = div()
             .id(("panel-list", view as u32))
             .flex_1()
@@ -405,19 +540,39 @@ impl RootView {
         if view == TabView::Bases
             && let Some(table) = state.table.as_ref()
         {
-            list = list.child(self.bases_grid(table, state.sort, cx));
-        } else if state.rows.is_empty() {
-            list = list.child(
-                div()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .text_color(rgb(p.muted))
-                    .child(self.msg("panel.empty")),
-            );
+            list = list.child(self.bases_grid(table, &shown, state.sort, cx));
+        }
+        if shown.is_empty() {
+            let text = if filter.trim().is_empty() {
+                "panel.empty"
+            } else {
+                "panel.no_match"
+            };
+            list = list.child(quiet(self.msg(text)));
         }
         if view != TabView::Bases {
-            for (i, row) in state.rows.iter().enumerate() {
+            let mut group = None;
+            for (i, row) in shown.iter().map(|&i| (i, &state.rows[i])) {
                 let chosen = state.selected == Some(i);
+                if row.group.is_some() && row.group != group {
+                    group = row.group;
+                    let (text, colour) = match row.group {
+                        Some(TaskGroup::Overdue) => ("tasks.group_overdue", p.error),
+                        Some(TaskGroup::Today) => ("tasks.group_today", p.text),
+                        Some(TaskGroup::Later) => ("tasks.group_later", p.muted),
+                        Some(TaskGroup::Done) => ("tasks.group_done", p.muted),
+                        _ => ("tasks.group_no_date", p.muted),
+                    };
+                    list = list.child(
+                        div()
+                            .px(px(16. * self.metrics.ui_scale))
+                            .pt(px(12. * self.metrics.ui_scale))
+                            .pb(px(4. * self.metrics.ui_scale))
+                            .text_size(TypeRole::PanelTitle.size(&self.metrics))
+                            .text_color(rgb(colour))
+                            .child(self.msg(text).to_uppercase()),
+                    );
+                }
                 let (done, label) = match view {
                     TabView::Tasks => match (
                         row.label.strip_prefix("[x] "),
@@ -442,7 +597,11 @@ impl RootView {
                     .role(Role::ListItem)
                     .aria_label(label.clone())
                     .aria_selected(chosen)
-                    .child(self.row_text(label.clone(), Some(detail)));
+                    .child(if row.group == Some(TaskGroup::Done) {
+                        self.done_text(label.clone(), detail)
+                    } else {
+                        self.row_text(label.clone(), Some(detail))
+                    });
                 let line = match done {
                     Some(done) => div()
                         .flex()
@@ -465,6 +624,14 @@ impl RootView {
                 list = list.child(line);
             }
         }
+        if total > shown.len() {
+            let numbers = [
+                ("shown", shown.len().to_string()),
+                ("total", total.to_string()),
+            ];
+            let numbers = numbers.each_ref().map(|(name, n)| (*name, n.as_str()));
+            list = list.child(quiet(self.msgf("panel.more", &numbers)));
+        }
         div()
             .id(("panel-pane", view as u32))
             .flex_1()
@@ -481,6 +648,7 @@ impl RootView {
     fn bases_grid(
         &self,
         table: &crate::surfaces::BasesTable,
+        shown: &[usize],
         sort: Option<(Option<usize>, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -521,7 +689,7 @@ impl RootView {
             head = head.child(head_cell(c + 1, Some(c), name.clone(), COL_W));
         }
         let mut grid = div().flex().flex_col().px(px(8.)).child(head);
-        for (i, row) in table.rows.iter().enumerate() {
+        for (i, row) in shown.iter().map(|&i| (i, &table.rows[i])) {
             let path = row.path.clone();
             let mut line = self
                 .clickable(
