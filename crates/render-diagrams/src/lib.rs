@@ -13,6 +13,8 @@ pub mod contract;
 mod display;
 pub mod html;
 mod inter_widths;
+#[cfg(feature = "math")]
+mod math_backend;
 #[cfg(feature = "mermaid")]
 mod mermaid_backend;
 mod service;
@@ -24,5 +26,7 @@ pub use html::{
     glyph_em,
 };
 
+#[cfg(feature = "math")]
+pub use math_backend::{MATH_EM, MATH_PAD_EM, MathBackend};
 #[cfg(feature = "mermaid")]
 pub use mermaid_backend::MermaidBackend;

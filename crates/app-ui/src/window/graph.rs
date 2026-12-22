@@ -937,6 +937,8 @@ impl RootView {
                 .bottom(px(12. * unit))
                 .left(px(12. * unit))
                 .occlude()
+                // D234: the map under it does not get these presses, so they are logged here.
+                .capture_any_mouse_down(cx.listener(|this, ev, _, _| this.note_press(ev)))
                 .flex()
                 .flex_row()
                 .gap(px(4. * unit))

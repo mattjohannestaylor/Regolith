@@ -252,7 +252,23 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A vault that is a git repository with one commit holding `files`.
+/// A vault with a repository of its own, in which the person has said yes to version history (owner, 2026-12-22, D360:
+/// without that answer Regolith does not use a repository that was there).
 fn git_vault(files: &[(&str, &str)]) -> TempDir {
+    let dir = unanswered_git_vault(files);
+    answer_yes(&dir);
+    dir
+}
+
+fn answer_yes(dir: &TempDir) {
+    dir.write(
+        ".regolith/history.toml",
+        b"asked = true\ndeclined = false\nlast_thinned_secs = 0\n",
+    )
+    .expect("the answer");
+}
+
+fn unanswered_git_vault(files: &[(&str, &str)]) -> TempDir {
     let dir = vault_with(files);
     git(dir.path(), &["init", "-q"]);
     git(dir.path(), &["config", "user.name", "Test User"]);
@@ -2728,6 +2744,7 @@ fn req_off_1_restore_refuses_non_utf8_bytes_without_changing_the_note() {
     std::fs::write(dir.path().join("a.md"), b"clean\n").expect("text version");
     git(dir.path(), &["add", "-A"]);
     git(dir.path(), &["commit", "-q", "-m", "text"]);
+    answer_yes(&dir);
 
     let w = open(&mut e, &dir);
     let s = sess(&mut *e.ws, w.session);
@@ -3369,6 +3386,78 @@ fn req_git_1_the_ask_is_remembered_and_turning_on_creates_the_vaults_own_reposit
         git(dir.path(), &["log", "-1", "--format=%s"]),
         "Version — vault created"
     );
+}
+
+/// Owner, 2026-12-22 (D360): a repository that was there before Regolith gets no commit until the person says yes. The
+/// question is asked once, and no is remembered.
+#[test]
+fn req_git_1_a_repository_that_was_there_is_used_only_after_a_yes() {
+    use regolith_markdown_workspace::HistoryState;
+    let mut e = env();
+    let dir = unanswered_git_vault(&[("a.md", "one\n")]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    dir.write("a.md", b"two\n")
+        .expect("a change of the person's own");
+    {
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        assert!(!s.has_vcs());
+        assert_eq!(s.history_state(), HistoryState::NeedsAsk);
+        assert!(s.pin_version(None).is_err(), "nothing can be pinned yet");
+        s.decline_history().expect("not now");
+        assert_eq!(s.history_state(), HistoryState::Declined);
+    }
+    let mut e2 = env();
+    let w2 = open(&mut e2, &dir);
+    let s2 = sess(&mut *e2.ws, w2.session);
+    assert_eq!(s2.history_state(), HistoryState::Declined, "asked once");
+    assert!(!s2.has_vcs());
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
+
+    s2.enable_history().expect("yes");
+    assert_eq!(s2.history_state(), HistoryState::On);
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD~1"]),
+        head,
+        "the first version follows the person's own commits"
+    );
+    assert_ne!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Version — vault created",
+        "the vault was there before"
+    );
+    let mut e3 = env();
+    let w3 = open(&mut e3, &dir);
+    let s3 = sess(&mut *e3.ws, w3.session);
+    assert_eq!(s3.history_state(), HistoryState::On, "yes is remembered");
+}
+
+/// D360: a second launch with version history switched on is not an answer either.
+#[test]
+fn req_git_1_a_second_launch_does_not_answer_for_a_repository_that_was_there() {
+    use regolith_markdown_workspace::HistoryState;
+    let mut e = env();
+    let dir = unanswered_git_vault(&[("a.md", "one\n")]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let off = SessionOptions {
+        history: HistoryOptions {
+            enabled: false,
+            ..HistoryOptions::default()
+        },
+        ..SessionOptions::default()
+    };
+    let w = open_with(&mut e, &dir, &off);
+    assert_eq!(
+        sess(&mut *e.ws, w.session).history_state(),
+        HistoryState::Off
+    );
+    dir.write("a.md", b"two\n").expect("write");
+    let again = open(&mut e, &dir);
+    assert!(!again.created_session);
+    let s = sess(&mut *e.ws, w.session);
+    assert_eq!(s.history_state(), HistoryState::NeedsAsk);
+    assert!(!s.has_vcs());
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
 }
 
 /// D268 §6.4: switching Version history off detaches the service and never deletes `.git`.
@@ -5189,8 +5278,12 @@ fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
 #[test]
 fn req_ocr_2_extract_cache_is_pruned_to_the_cap_at_open() {
     // Media 2: opening a vault prunes its extract cache to the session cap, oldest first.
+    // Owner, 2026-12-22 (D360): the cache is in the state folder and not in the vault.
     let dir = vault_with(&[("note.md", "# Note\n\nordinary searchable prose\n")]);
-    let cache_dir = dir.path().join(".regolith/cache/extract");
+    let mut e = env();
+    let root = std::fs::canonicalize(dir.path()).expect("canonical path");
+    let cache_dir = regolith_markdown_workspace::extract_cache_dir(e.state.path(), &root);
+    assert!(!cache_dir.starts_with(&root));
     std::fs::create_dir_all(&cache_dir).expect("cache dir");
     for (i, name) in ["a.txt", "b.txt", "c.txt"].iter().enumerate() {
         let path = cache_dir.join(name);
@@ -5211,7 +5304,6 @@ fn req_ocr_2_extract_cache_is_pruned_to_the_cap_at_open() {
         },
         ..SessionOptions::default()
     };
-    let mut e = env();
     let opened = open_with(&mut e, &dir, &options);
     let _session = sess(&mut *e.ws, opened.session);
     assert!(

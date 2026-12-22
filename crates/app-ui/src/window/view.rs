@@ -120,6 +120,8 @@ impl Render for RootView {
             return self.picker_root(window, cx);
         }
         let frame_started = Instant::now();
+        self.device_scale = window.scale_factor().max(0.1);
+        self.code_inks.set(codecolors::inks(&self.palette));
         let input_wait = self
             .input_at
             .take()
@@ -147,6 +149,10 @@ impl Render for RootView {
                 Deferred::OpenTag(tag) => self.open_tag_panel(&tag, window, cx),
                 Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
+                Deferred::Formula => self.open_formula(window, cx),
+                Deferred::FormulaAt(editor, range, latex, block) => {
+                    self.formula_dialog(editor, range, Some((latex, block)), window, cx);
+                }
                 Deferred::OpenFile(path) => self.click_file(path.as_str(), window, cx),
                 // C4: a picked file card (centre placement) and the just-created board
                 // (file-backed open), drained here beside `OpenFile` where the window is.
@@ -668,7 +674,10 @@ impl Render for RootView {
             outline_children.insert(0, spacer(outline_view.start));
             outline_children.push(spacer(outline_total - outline_view.end));
         }
-        let outline_panel = self.sidebar_panel(outline_children, outline_px, cx);
+        // Owner, 2026-12-22 (D360): a page that has no note has no panel about one (D260 left it there, empty).
+        let about_note = self.tab().view.has_note_panel();
+        let outline_panel =
+            about_note.then(|| self.sidebar_panel(outline_children, outline_px, cx));
 
         // D261: the status bar — 24 px, Caption role; this tab's message on the left, a dot and a word on a tab
         // that can be saved, the tab's context on the right.
@@ -782,7 +791,7 @@ impl Render for RootView {
         let middle = self.note_columns(window, focused, cx);
         let files_handle =
             (!self.files_collapsed).then(|| self.panel_handle(PanelSide::Files, files_px, cx));
-        let outline_handle = (!self.outline_collapsed)
+        let outline_handle = (about_note && !self.outline_collapsed)
             .then(|| self.panel_handle(PanelSide::Outline, outline_px, cx));
         // D277: while a handle is dragged, a transparent layer over the row catches the moves above the editor.
         let drag_layer = self.panel_drag.map(|_| self.pane_drag_layer(cx));
@@ -897,6 +906,10 @@ impl Render for RootView {
                             cx.notify();
                         }
                     }
+                    return;
+                }
+                // The formula editor has every key while it is open (`formula_key`).
+                if this.formula.is_some() {
                     return;
                 }
                 // SET-6: the Settings popup owns the keyboard while it is up. The Custom font box
@@ -1255,6 +1268,10 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &CalloutOpen, _window, cx| {
                 this.set_callout_default(false, cx);
             }))
+            .on_action(cx.listener(|this, _: &FormulaEditor, window, cx| {
+                this.log.event("action", "FormulaEditor");
+                this.open_formula(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowLocalGraph, window, cx| {
                 this.log.event("action", "ShowLocalGraph");
                 this.run_graph_command(window, cx);
@@ -1265,7 +1282,7 @@ impl Render for RootView {
             .flex_col()
             // D253 (VIS-1): CommitMono is the window's font; hand-built divs inherit it.
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
-            .font_weight(gpui::FontWeight::BOLD)
+            .font_weight(TypeRole::Row.weight())
             .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
                 root.text_style().font_fallbacks = Some(fallbacks);
                 root
@@ -1295,7 +1312,7 @@ impl Render for RootView {
                     )
                     .child(sidebar)
                     .child(middle)
-                    .child(outline_panel)
+                    .children(outline_panel)
                     .children(files_handle)
                     .children(outline_handle)
                     .children(drag_layer),
@@ -1310,6 +1327,7 @@ impl Render for RootView {
             // panes and the overlay, below only the Settings modal that always paints last.
             .children(self.canvas_tree_drag_layer(cx))
             .children(self.history_ask_card(cx))
+            .children(self.formula_modal(cx))
             // SET-6: the Settings popup is the last surface, so nothing can paint over its card.
             .children(self.settings_modal(window, cx))
             // D360: a question about losing text is over everything else.

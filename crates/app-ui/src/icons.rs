@@ -368,6 +368,11 @@ pub const ICONS: &[Icon] = &[
         glyph: "$",
     },
     Icon {
+        name: "formula",
+        path: "M 1 9 L 3 8 L 5 14 L 8 2 H 15 M 9 7 L 14 13 M 14 7 L 9 13",
+        glyph: "\u{221a}x",
+    },
+    Icon {
         name: "math-block",
         path: "M 1 1 H 15 V 15 H 1 Z M 12 4 H 4 L 8 8 L 4 12 H 12",
         glyph: "$$",

@@ -4,17 +4,38 @@
 
 use regolith_markdown_blocks::layout_html;
 use regolith_markdown_blocks::sanitize::sanitize_html;
-use regolith_markdown_render_diagrams::html::{BASE_SIZE, HtmlDocument, HtmlElement, HtmlNode};
+use std::cell::RefCell;
+
+use regolith_markdown_pdf_core::PdfOp;
+use regolith_markdown_render_diagrams::html::{
+    BASE_SIZE, HtmlDocument, HtmlElement, HtmlNode, placed,
+};
 use regolith_markdown_render_diagrams::{DrawOp, HtmlLayout, HtmlRenderer, OwnLayout, Theme};
 use regolith_markdown_syntax::{
     Alignment, Attrs, Node, NodeId, NodeKind, ParseOptions, SyntaxSnapshot, parse,
 };
 
 use crate::print::PrintKind;
-use crate::printing::{BODY_SIZE, PrintInput, html_ops, input_of_block};
+use crate::printing::{BODY_SIZE, PrintInput, html_ops, input_of_block, map_op};
 
 /// Draws the block of a fence, `None` when `kind` is not drawn.
 pub type Draw<'a> = &'a dyn Fn(&str, &str, f32) -> Option<regolith_markdown_blocks::BlockOutput>;
+
+/// A typeset formula. All sizes are in em, from its top left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Formula {
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+    /// From the top to the baseline; a formula on its own line has none.
+    pub baseline: Option<f32>,
+    /// The operations.
+    pub ops: Vec<PdfOp>,
+}
+
+/// Typesets LaTeX, on its own line when the second argument is true. `None` when it cannot: it then prints as LaTeX.
+pub type Typeset<'a> = &'a dyn Fn(&str, bool) -> Option<Formula>;
 
 struct Page<'a> {
     text: &'a str,
@@ -23,10 +44,18 @@ struct Page<'a> {
     /// The width in layout units.
     width: f32,
     draw: Draw<'a>,
+    typeset: Typeset<'a>,
+    /// The formulas in lines of text so far; the layout knows them by their place here.
+    formulas: RefCell<Vec<Formula>>,
 }
 
 /// What `text` prints as on a page `width` points wide.
-pub fn note_inputs(text: &str, width: f32, draw: Draw<'_>) -> Vec<PrintInput> {
+pub fn note_inputs(
+    text: &str,
+    width: f32,
+    draw: Draw<'_>,
+    typeset: Typeset<'_>,
+) -> Vec<PrintInput> {
     let tree = parse(text, &ParseOptions::default()).snapshot();
     let page = Page {
         text,
@@ -38,6 +67,8 @@ pub fn note_inputs(text: &str, width: f32, draw: Draw<'_>) -> Vec<PrintInput> {
         },
         width: width / SCALE,
         draw,
+        typeset,
+        formulas: RefCell::default(),
     };
     let mut out = Vec::new();
     for node in page.children(tree.root()) {
@@ -98,10 +129,31 @@ impl<'a> Page<'a> {
                 }
                 PrintKind::Code
             }
+            NodeKind::MathBlock => {
+                let latex = self.slice(&node.content_range).trim();
+                if let Some(formula) = (self.typeset)(latex, true) {
+                    // In the middle of the page, as in the note.
+                    let wide = formula.width * BODY_SIZE;
+                    let left = ((self.width * SCALE - wide) / 2.0).max(0.0);
+                    let to_place = |x: f32, y: f32| (left + x * BODY_SIZE, y * BODY_SIZE);
+                    out.push(PrintInput::Drawing {
+                        width: wide + 2.0 * left,
+                        height: formula.height * BODY_SIZE,
+                        ops: formula
+                            .ops
+                            .iter()
+                            .map(|op| map_op(op, to_place, BODY_SIZE))
+                            .collect(),
+                        unsupported: 0,
+                    });
+                    return;
+                }
+                PrintKind::Code
+            }
             NodeKind::HtmlBlock => {
                 if let Ok(html) = sanitize_html(self.slice(&node.range)) {
                     let layout = layout_html(&html, self.width, &self.theme);
-                    out.push(rows(&layout, PrintKind::Paragraph));
+                    out.push(rows(&layout, PrintKind::Paragraph, &[]));
                 }
                 return;
             }
@@ -113,8 +165,24 @@ impl<'a> Page<'a> {
         };
         if !doc.nodes.is_empty() {
             let layout = OwnLayout.layout(&doc, self.width, &self.theme);
-            out.push(rows(&layout, kind));
+            out.push(rows(&layout, kind, &self.formulas.borrow()));
         }
+    }
+
+    /// The room for a formula in a line, in a list or in a table.
+    fn formula(&self, latex: &str, block: bool) -> Option<HtmlNode> {
+        /// The height of the middle of a formula over the baseline, in em.
+        const AXIS: f32 = 0.25;
+        let formula = (self.typeset)(latex, block)?;
+        let up = formula.baseline.unwrap_or(formula.height / 2.0 + AXIS);
+        let down = (formula.height - up).max(0.0);
+        let mut formulas = self.formulas.borrow_mut();
+        let node = placed(formulas.len(), formula.width, up, down);
+        formulas.push(Formula {
+            baseline: Some(up),
+            ..formula
+        });
+        Some(node)
     }
 
     fn drawing(&self, node: &Node) -> Option<PrintInput> {
@@ -193,8 +261,11 @@ impl<'a> Page<'a> {
             NodeKind::List => vec![self.list(node)],
             NodeKind::CodeBlock => vec![element("pre", vec![words(self.code(node))])],
             NodeKind::MathBlock => {
-                let formula = self.slice(&node.content_range).trim();
-                vec![element("pre", vec![words(formula)])]
+                let latex = self.slice(&node.content_range).trim();
+                match self.formula(latex, true) {
+                    Some(formula) => vec![element("p", vec![formula])],
+                    None => vec![element("pre", vec![words(latex)])],
+                }
             }
             NodeKind::HtmlBlock => vec![element("p", vec![words(self.slice(&node.range))])],
             NodeKind::Table => vec![self.table(node)],
@@ -354,7 +425,10 @@ impl<'a> Page<'a> {
             NodeKind::Link => out.push(styled("a")),
             NodeKind::InlineCode | NodeKind::InlineMath => {
                 let code = self.slice(&node.content_range).trim();
-                out.push(element("code", vec![words(code)]));
+                let formula = (node.kind == NodeKind::InlineMath)
+                    .then(|| self.formula(code, false))
+                    .flatten();
+                out.push(formula.unwrap_or_else(|| element("code", vec![words(code)])));
             }
             NodeKind::Autolink => {
                 let link = self.slice(&node.range).trim_matches(['<', '>']);
@@ -457,12 +531,13 @@ fn entity(text: &str) -> String {
 
 /// Cut a layout into rows a page may end after: never through a line of text. Backgrounds and
 /// table lines are cut with the rows.
-fn rows(layout: &HtmlLayout, kind: PrintKind) -> PrintInput {
+fn rows(layout: &HtmlLayout, kind: PrintKind, formulas: &[Formula]) -> PrintInput {
     let mut spans: Vec<(f32, f32)> = layout
         .ops
         .iter()
         .filter_map(|op| match op {
             DrawOp::Text { y, size, .. } => Some((y - size, y + size * 0.35)),
+            DrawOp::Placed { y, up, down, .. } => Some((y - up, y + down)),
             _ => None,
         })
         .collect();
@@ -481,7 +556,7 @@ fn rows(layout: &HtmlLayout, kind: PrintKind) -> PrintInput {
     let mut parts: Vec<Vec<DrawOp>> = vec![Vec::new(); cuts.len() - 1];
     for op in &layout.ops {
         let (top, bottom) = match op {
-            DrawOp::Text { y, .. } => (*y, *y),
+            DrawOp::Text { y, .. } | DrawOp::Placed { y, .. } => (*y, *y),
             DrawOp::Rect { y, h, .. } => (*y, y + h),
             DrawOp::Line { y1, y2, .. } => (y1.min(*y2), y1.max(*y2)),
         };
@@ -504,7 +579,19 @@ fn rows(layout: &HtmlLayout, kind: PrintKind) -> PrintInput {
                 ops,
                 truncated: false,
             };
-            let ops = html_ops(&layout)
+            let mut ops = html_ops(&layout);
+            for op in &layout.ops {
+                let DrawOp::Placed { id, x, y, size, .. } = op else {
+                    continue;
+                };
+                let Some(formula) = formulas.get(*id) else {
+                    continue;
+                };
+                let top = y - formula.baseline.unwrap_or(formula.height) * size;
+                let to_place = |a: f32, b: f32| (x + a * size, top + b * size);
+                ops.extend(formula.ops.iter().map(|op| map_op(op, to_place, *size)));
+            }
+            let ops = ops
                 .iter()
                 .map(|op| crate::printing::scaled(op, SCALE))
                 .collect();
@@ -523,7 +610,7 @@ fn cut_op(op: &DrawOp, from: f32, to: f32) -> DrawOp {
     let inside = |v: f32| v.clamp(from, to) - from;
     let mut op = op.clone();
     match &mut op {
-        DrawOp::Text { y, .. } => *y -= from,
+        DrawOp::Text { y, .. } | DrawOp::Placed { y, .. } => *y -= from,
         DrawOp::Rect { y, h, .. } => {
             let bottom = inside(*y + *h);
             *y = inside(*y);
@@ -547,7 +634,7 @@ mod tests {
     fn pages(text: &str) -> Vec<Vec<(String, PdfFont, f32)>> {
         let options = PrintOptions::a4("t");
         let width = options.page_width - 2.0 * options.margin;
-        let items = note_inputs(text, width, &|_, _, _| None);
+        let items = note_inputs(text, width, &|_, _, _| None, &|_, _| None);
         let printed = print_document(&items, &options, &MinimalPdfWriter).expect("printed");
         for page in &printed.pages {
             for op in &page.ops {
@@ -647,13 +734,78 @@ mod tests {
         }
     }
 
+    /// D360 (X5): a formula prints as its picture, on the baseline of its line and in the size of the text around it;
+    /// one that cannot be typeset prints as its LaTeX.
+    #[test]
+    fn a_formula_prints_as_its_picture() {
+        use regolith_markdown_pdf_core::{PathSeg, PdfRgb};
+        let typeset = |latex: &str, block: bool| {
+            (latex != "bad").then(|| Formula {
+                width: 2.0,
+                height: 1.5,
+                baseline: (!block).then_some(1.0),
+                ops: vec![PdfOp::Path {
+                    segs: vec![PathSeg::Move(0.0, 1.0), PathSeg::Line(2.0, 1.0)],
+                    fill: None,
+                    stroke: Some((PdfRgb { r: 0, g: 0, b: 0 }, 0.1)),
+                }],
+            })
+        };
+        let lines = |input: &PrintInput| -> Vec<(f32, f32, f32)> {
+            let ops: Vec<PdfOp> = match input {
+                PrintInput::Rows { rows, .. } => rows.iter().flat_map(|r| r.1.clone()).collect(),
+                PrintInput::Drawing { ops, .. } => ops.clone(),
+                PrintInput::Paragraph { .. } => Vec::new(),
+            };
+            ops.iter()
+                .filter_map(|op| match op {
+                    PdfOp::Path {
+                        segs,
+                        stroke: Some(_),
+                        ..
+                    } => match segs[..] {
+                        [PathSeg::Move(x, y), PathSeg::Line(to, _)] => Some((x, y, to - x)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        let note = "a $x$ b\n\n# $x$\n\n$$\ny\n$$\n\n- $$\n  z\n  $$\n\n$bad$\n";
+        let items = note_inputs(note, 480.0, &|_, _, _| None, &typeset);
+        assert_eq!(items.len(), 5, "{items:?}");
+        let PrintInput::Rows { rows, .. } = &items[0] else {
+            panic!("{items:?}");
+        };
+        let baseline = rows[0].1.iter().find_map(|op| match op {
+            PdfOp::Text { y, .. } => Some(*y),
+            _ => None,
+        });
+        let drawn = lines(&items[0]);
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(Some(drawn[0].1), baseline, "on the baseline of the words");
+        assert!((drawn[0].2 - 2.0 * BODY_SIZE).abs() < 0.01, "{drawn:?}");
+        assert!(
+            lines(&items[1])[0].2 > drawn[0].2 * 1.2,
+            "larger in a heading"
+        );
+        let PrintInput::Drawing { width, height, .. } = &items[2] else {
+            panic!("{items:?}");
+        };
+        assert!((width - 480.0).abs() < 0.01 && *height == 1.5 * BODY_SIZE);
+        let block = lines(&items[2])[0];
+        assert!((block.0 + block.2 / 2.0 - 240.0).abs() < 0.01, "{block:?}");
+        assert_eq!(lines(&items[3]).len(), 1, "in a list too");
+        assert!(lines(&items[4]).is_empty());
+    }
+
     #[test]
     fn a_drawn_fence_prints_its_drawing() {
         let draw = |kind: &str, source: &str, width: f32| {
             crate::blockviews::draw_block(kind, source, width as u32, None)
         };
         let note = "```mermaid\ngraph TD\n  Alpha --> Beta\n```\n\n```text\nplain\n```\n";
-        let items = note_inputs(note, 480.0, &draw);
+        let items = note_inputs(note, 480.0, &draw, &|_, _| None);
         assert!(matches!(items[0], PrintInput::Drawing { .. }), "{items:?}");
         assert!(matches!(items[1], PrintInput::Rows { .. }));
     }

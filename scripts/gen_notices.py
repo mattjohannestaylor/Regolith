@@ -68,6 +68,12 @@ BUNDLED = (
         "https://github.com/excalidraw/virgil",
         "third_party/gpui-excalidraw-0.1.9-regolith/assets/fonts/LICENSE-Virgil.txt",
     ),
+    (
+        "KaTeX fonts (embedded for formulas, from the crate ratex-katex-fonts)",
+        "SIL Open Font License 1.1",
+        "https://github.com/KaTeX/katex-fonts",
+        "crates/render-diagrams/licenses/LICENSE-KaTeX-fonts.txt",
+    ),
 )
 EXPRESSION_WORDS = {"OR", "AND", "WITH"}
 WORKERS = 12  # crates looked up at the same time

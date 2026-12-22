@@ -100,6 +100,19 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
         })
 }
 
+/// The folder for previews and texts made from the files of the vault at `root` (owner, 2026-12-22, D360). It is in the
+/// state folder and not in the vault, so a vault from somebody else cannot bring its own. Without a state folder it
+/// is the vault, as before.
+pub(crate) fn vault_cache_dir(root: &Path) -> PathBuf {
+    let Some(state) = user_settings_path().and_then(|p| p.parent().map(Path::to_path_buf)) else {
+        return root.to_path_buf();
+    };
+    let dir = regolith_markdown_workspace::vault_cache_dir(&state, root);
+    // The caches below check each folder they make; the first one has to be there.
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// The user's settings file (REQ-SET-1): `settings.toml` in the state folder. `None` when there is no state folder.
 pub fn user_settings_path() -> Option<PathBuf> {
     state_dir().map(|d| d.join("settings.toml"))

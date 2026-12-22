@@ -1950,8 +1950,11 @@ fn req_cmd_6_b_nothing_to_print_is_an_error_and_the_portal_says_it_is_not_wired(
         print_document(&[], &PrintOptions::a4("x"), &MinimalPdfWriter),
         Err(PrintError::Empty)
     );
-    let err = PortalSink.deliver(b"%PDF", "x").expect_err("not wired");
-    assert!(err.contains("not in this build"), "{err}");
+    // Owner, 2026-12-22: with the portal built in, this line would open the real print window.
+    if cfg!(not(feature = "print-portal")) {
+        let err = PortalSink.deliver(b"%PDF", "x").expect_err("not wired");
+        assert!(err.contains("not in this build"), "{err}");
+    }
 }
 
 #[test]

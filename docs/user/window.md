@@ -41,6 +41,7 @@ recent files; the **command palette** is `Ctrl+Shift+P`.
 | Move note to trash | `Ctrl+Alt+Del` |
 | New / weekly / monthly note | `Ctrl+Alt+D` / `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+M` |
 | Mermaid / Excalidraw / draw.io editor | `Ctrl+Alt+Shift+V` / `Ctrl+Alt+Shift+E` / `Ctrl+Alt+Shift+X` |
+| Formula editor | `Ctrl+Alt+F` |
 | Formatting bar / slash menu | `Ctrl+Alt+B` / `Ctrl+Alt+I` |
 | Find in PDF / copy PDF selection | `Ctrl+F` / `Ctrl+C` |
 | Cycle editor mode | `Ctrl+Alt+M` |

@@ -22,4 +22,4 @@ mod workspace_impl;
 pub use contract::*;
 pub use extract_wire::build_extractor;
 pub use regolith_markdown_extract::{Extractor, JobOutcome, Priority, SourceKind};
-pub use session::{ExtractFinished, FsSource};
+pub use session::{ExtractFinished, FsSource, extract_cache_dir, vault_cache_dir};

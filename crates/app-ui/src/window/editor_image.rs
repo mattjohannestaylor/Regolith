@@ -188,7 +188,7 @@ fn produce_editor_image(cache: &ThumbnailCache, disk: &Path) -> Result<Raster, S
 /// `page_picture` shape (`window/pdf.rs`): the raster is RGBA and GPUI draws
 /// BGRA, so red and blue swap. No dark inversion — editor pictures show the
 /// file as written, theme-neutral like a cached thumbnail.
-fn render_image_from_raster(raster: &Raster) -> Option<Arc<RenderImage>> {
+pub(super) fn render_image_from_raster(raster: &Raster) -> Option<Arc<RenderImage>> {
     let mut pixels = raster.rgba.clone();
     for px in pixels.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
@@ -415,7 +415,7 @@ impl RootView {
             self.editor_image_inflight.insert(canonical.clone());
             self.editor_image_waiting.insert(canonical.clone(), waiters);
             let disk = self.vault_root.join(&canonical.0);
-            let cache = ThumbnailCache::new(&self.vault_root);
+            let cache = ThumbnailCache::new(&crate::applog::vault_cache_dir(&self.vault_root));
             let task = cx.background_executor().spawn(async move {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     produce_editor_image(&cache, &disk)

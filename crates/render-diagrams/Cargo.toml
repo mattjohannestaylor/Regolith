@@ -12,12 +12,23 @@ publish = false
 # tests with a fake backend stay free of it; the window build turns it on.
 default = []
 mermaid = ["dep:mermaid-rs-renderer"]
+# Typeset formulas (REQ-DGM-4, D360), off by default for the same reason.
+math = ["dep:ratex-font", "dep:ratex-katex-fonts", "dep:ratex-layout", "dep:ratex-parser", "dep:ratex-types", "dep:ttf-parser"]
 
 [dependencies]
 # The picture a diagram is shown as (REQ-DGM-1, D31, D57): the SVG rasterized in memory at its shown size.
 regolith-markdown-media = { path = "../media" }
 # MIT. Without its default features: no command line, no bitmap output (REQ-DGM-1: SVG only).
 mermaid-rs-renderer = { version = "0.3", default-features = false, optional = true }
+# MIT, pure Rust: a TeX parser and layout with KaTeX's metrics. The fonts crate carries the KaTeX fonts (OFL 1.1).
+# Its SVG and font-loading crates are left out: they look up the computer's fonts.
+ratex-font = { version = "0.1.16", optional = true }
+ratex-katex-fonts = { version = "0.1.16", optional = true }
+ratex-layout = { version = "0.1.16", optional = true }
+ratex-parser = { version = "0.1.16", optional = true }
+ratex-types = { version = "0.1.16", optional = true }
+# MIT or Apache-2.0; in the tree already, through resvg.
+ttf-parser = { version = "0.25", optional = true }
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }

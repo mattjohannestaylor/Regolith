@@ -92,6 +92,7 @@ const SCENARIOS: &[&str] = &[
     "ocr",
     "overlay-click",
     "note-clicks",
+    "formula",
     "spelling",
     "folders",
     "folding",
@@ -4466,6 +4467,32 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
             "saved Brand new.md",
         ],
         &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// D360: a formula in a note is drawn, a click opens it in the formula editor, what is typed there is written as
+/// LaTeX, and Cancel writes nothing.
+#[test]
+fn formulas_are_drawn_edited_and_made_in_the_formula_editor() {
+    let _turn = take_turn();
+    run_scenario(
+        "formula",
+        &[
+            "math     drawn 1 formulas",
+            "formula  opened existing inline visual",
+            "formula  written inline E = mc^2 + 1",
+            "formula  opened new",
+            "formula  kind inline",
+            "formula  kind block",
+            "formula  written block",
+            "formula  cancelled",
+        ],
+        &[
+            "drawn-shot.png",
+            "opened-shot.png",
+            "new-shot.png",
+            "end-shot.png",
+        ],
     );
 }
 

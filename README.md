@@ -7,7 +7,7 @@ A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` 
 ## Layout
 
 ```
-ARCHITECTURE_AND_DESIGN.md   the specification
+docs/contributor/            the specification: one contract per crate in interfaces/, and invariants-and-acceptance.md
 CHANGELOG.md                 release notes with decisions attached to each change
 PROGRESS.md                  open work only; finished work and measurements are in CHANGELOG.md
 AGENTS.md                    context file for people and coding tools

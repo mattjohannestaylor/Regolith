@@ -39,8 +39,11 @@ impl ThumbnailManager {
     /// A vault's manager: construct its cache and prune the cache tree to the saved cap, once —
     /// never per thumbnail (the extract cache's construction-time placement).
     fn open(root: PathBuf) -> ThumbnailManager {
-        let cache = ThumbnailCache::new(&root);
-        if !root.as_os_str().is_empty() {
+        if root.as_os_str().is_empty() {
+            return ThumbnailManager::empty();
+        }
+        let cache = ThumbnailCache::new(&crate::applog::vault_cache_dir(&root));
+        {
             cache.prune_to_cap(crate::themepref::thumbnails_cache_max_bytes());
         }
         ThumbnailManager {

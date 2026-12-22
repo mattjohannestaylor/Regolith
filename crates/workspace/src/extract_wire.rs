@@ -189,7 +189,7 @@ pub(crate) fn source_kind(path: &str) -> Option<SourceKind> {
 }
 
 /// Build the production extractor for one vault: the queue over the real backends, with
-/// its cache inside the vault. OCR loads only when the settings enable it and both model
+/// its cache in `cache_dir`. OCR loads only when the settings enable it and both model
 /// paths are present; a failed load substitutes [`UnavailableOcr`] and forces OCR off,
 /// so PDF text layers keep working on a model-less install. `None` only if the queue
 /// itself refuses construction, which it does not today.
@@ -216,13 +216,19 @@ pub fn build_extractor(
         },
         _ => Arc::new(UnavailableOcr) as Arc<dyn OcrEngine>,
     };
+    // A cache folder that is a link would send the size prune into somebody else's files (D360): in the vault no part
+    // of its path may be one, and in the state folder, which the person's own links may lead to, not the folder itself.
+    // Without a folder the queue keeps its results in memory.
+    let base = if cache_dir.starts_with(root) {
+        root
+    } else {
+        cache_dir.parent().unwrap_or(cache_dir)
+    };
     let options = ExtractOptions {
         ocr_enabled,
         languages,
         concurrency: 1,
-        // A cache folder that is a link would send the size prune into somebody else's files
-        // (D360). Without a folder the queue keeps its results in memory.
-        cache_dir: stays_inside(root, cache_dir).then(|| cache_dir.to_path_buf()),
+        cache_dir: stays_inside(base, cache_dir).then(|| cache_dir.to_path_buf()),
         render_dpi: 200,
         cache_max_bytes: settings.cache_max_bytes,
     };

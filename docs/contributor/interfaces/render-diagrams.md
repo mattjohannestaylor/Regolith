@@ -20,13 +20,14 @@ allowed (REQ-DGM-1, HC-9).
 - **`theme_changed`** re-requests each distinct source asked for so far, in first-request order.
 - **A failure is never cached as a success**; a timeout is `ErrorKind::Timeout` and leaves the service usable.
 - **Inline math has a baseline**; display math has none. Glyph color follows the theme (REQ-DGM-4).
+- **The math backend** (`math_backend.rs`, feature `math`, D360) is RaTeX 0.1.16, a TeX parser and layout in plain Rust with KaTeX's metrics and fonts. It writes a formula as one SVG of filled paths, so no font is looked up where it is drawn. The source is capped at 20,000 bytes, a letter without a glyph is an error, and an error has the line and column of the source. `MATH_EM` is the size of one em in a `Rendered` formula and `MATH_PAD_EM` the room around it.
 - **The palette** (REQ-DGM-3) has eleven starters in a fixed order: flowchart, sequence, class, state,
   entity-relationship, gantt, pie, user journey, git graph, mindmap, timeline.
 
 ## What the tests exercise
 
 Non-blocking request; cache by content and theme; cache surviving a restart and holding SVG only;
-theme change; timeout; error with position and source; math baseline and color; cache keys; palette.
+theme change; timeout; error with position and source; math baseline and color; cache keys; palette. `tests/math_backend.rs` draws real formulas with the math backend.
 
 ## Not covered
 

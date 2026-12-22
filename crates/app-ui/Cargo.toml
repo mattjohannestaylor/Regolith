@@ -46,6 +46,8 @@ gpui_platform = { version = "=0.3.9", package = "gpui-pre-platform", optional = 
 # Only needed by the window, so it stays behind that feature (D55).
 gpui-excalidraw = { version = "=0.1.9", path = "../../third_party/gpui-excalidraw-0.1.9-regolith", optional = true }
 # D161: gpui-kit is the layer gpui-excalidraw is built on; its init call is needed before a window opens.
+# Owner, 2026-12-22 (D360): the visual formula editor. MIT; the local copy and its changes are in its REGOLITH.md.
+ratex-gpui = { version = "=0.4.2", path = "../../third_party/ratex-gpui-0.4.2-regolith", optional = true }
 gpui-kit = { version = "0.7", default-features = false, features = ["component", "assets"], optional = true }
 # The editor engine (D68, D77, D101), hard-forked into this workspace (D102).
 regolith-markdown-editor-engine = { path = "../editor-engine", optional = true }
@@ -59,7 +61,7 @@ jiff = "0.2"
 [features]
 print-portal = ["dep:ashpd", "dep:futures-lite"]
 default = []
-window = ["dep:gpui", "dep:gpui_platform", "dep:gpui-excalidraw", "dep:gpui-kit", "dep:regolith-markdown-editor-engine", "dep:notify", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
+window = ["dep:gpui", "dep:gpui_platform", "dep:gpui-excalidraw", "dep:gpui-kit", "dep:ratex-gpui", "dep:regolith-markdown-editor-engine", "dep:notify", "regolith-markdown-editor-ui/window", "regolith-markdown-render-diagrams/mermaid", "regolith-markdown-render-diagrams/math", "regolith-markdown-pdf-core/pdfium", "regolith-markdown-pdf-core/krilla"]
 # Screenshots of the vault pages, drawn headless (the test is crates/app-ui/tests/screenshots.rs). Needs gpui's test support.
 screenshots = ["window", "gpui/test-support", "gpui_platform/test-support"]
 # Drive the real window in a headless sway compositor and capture it with grim (tests/wayland_capture.rs).

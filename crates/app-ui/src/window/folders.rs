@@ -82,12 +82,17 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.prompt.is_none() && !self.settings_open {
+        if self.prompt.is_none() && !self.settings_open && self.formula.is_none() {
+            return;
+        }
+        let formula = self.prompt.is_none() && !self.settings_open;
+        if formula && self.formula_key(key, window, cx) {
+            cx.stop_propagation();
             return;
         }
         let m = &key.modifiers;
         let name = key.key.as_str();
-        let in_box = self.settings_open && self.settings_box_focused(window, cx);
+        let in_box = formula || (self.settings_open && self.settings_box_focused(window, cx));
         if self.prompt.is_none() && in_box {
             let edits = (m.control || m.platform) && !m.alt && EDIT_KEYS.contains(&name);
             if edits {
@@ -96,7 +101,7 @@ impl RootView {
             match name {
                 // The box's own command for the key must not run; the window's key handler still sees the
                 // key and leaves the box (`leave_settings_box`).
-                "escape" | "up" | "down" => {
+                "escape" | "up" | "down" if !formula => {
                     cx.stop_propagation();
                     return;
                 }
@@ -108,7 +113,8 @@ impl RootView {
             && name[1..].chars().all(|c| c.is_ascii_digit());
         let shortcut = m.control || m.platform || m.alt || function;
         // The Settings shortcut itself says in the log that the page is open already.
-        let opens_settings = self.prompt.is_none() && m.control && m.alt && name == "s";
+        let opens_settings =
+            self.settings_open && self.prompt.is_none() && m.control && m.alt && name == "s";
         if shortcut && !opens_settings {
             let shown = describe_key(
                 name,
@@ -120,6 +126,8 @@ impl RootView {
             );
             let place = if self.prompt.is_some() {
                 "prompt"
+            } else if formula {
+                "formula"
             } else {
                 "settings"
             };

@@ -1,0 +1,5 @@
+# The toolchain Regolith is built and checked with (owner, 2026-12-22, D360). rustup installs it on the first cargo
+# command. The oldest compiler that can build it is `rust-version` in Cargo.toml.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

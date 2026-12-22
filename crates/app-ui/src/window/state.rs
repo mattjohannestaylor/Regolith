@@ -500,11 +500,19 @@ impl TypeRole {
         }
     }
 
-    /// The role's weight. CommitMono ships only the 400 and 700 static cuts, and GPUI resolves
-    /// `MEDIUM` to 400 (CSS-3 matching checks 400 first for 450–500), so the interface takes the
-    /// bold cut (VIS-8). A true 500 needs a Medium face next to the four bundled ones.
+    /// The role's weight: titles are bold, everything else is regular (owner, 2026-12-22, D360; it replaces the
+    /// bold interface of D272). CommitMono ships only the 400 and 700 cuts, so there is nothing between.
     pub(super) fn weight(self) -> gpui::FontWeight {
-        gpui::FontWeight::BOLD
+        match self {
+            TypeRole::PanelTitle | TypeRole::SectionTitle | TypeRole::PageTitle => {
+                gpui::FontWeight::BOLD
+            }
+            TypeRole::Caption
+            | TypeRole::ToolbarLabel
+            | TypeRole::Row
+            | TypeRole::Body
+            | TypeRole::Editor => gpui::FontWeight::NORMAL,
+        }
     }
 }
 
@@ -1154,6 +1162,10 @@ pub(super) enum Deferred {
         path: PathBuf,
     },
     Command(String),
+    /// The formula editor (`window/formula.rs`), on the formula at the caret or for a new one.
+    Formula,
+    /// The formula editor on a clicked formula: its editor and place, its LaTeX, and whether it is a block.
+    FormulaAt(Entity<EditorState>, std::ops::Range<usize>, String, bool),
     /// A file chosen in an "Open…" picker (MENU-2 item 1), opened through the tree's own dispatch.
     OpenFile(VaultPath),
     /// A file chosen in the Add-file-card picker (C4), placed on the active board on the next
@@ -4705,6 +4717,21 @@ pub(super) enum TabView {
     /// strip, never saved in the layout and never closable. It exists so the window keeps one
     /// active tab for the editor accessors and draws the "No note open" start surface.
     Start,
+}
+
+impl TabView {
+    /// Whether the panel on the right, which is about the note in front, is drawn beside this page.
+    pub(super) fn has_note_panel(self) -> bool {
+        !matches!(
+            self,
+            TabView::Graph
+                | TabView::Tasks
+                | TabView::Bases
+                | TabView::Pdf
+                | TabView::Trash
+                | TabView::History
+        )
+    }
 }
 
 /// SET-6: one page of the Settings popup. Each settings section is a page of its own; the rail on

@@ -14,3 +14,4 @@ unicode-bidi = { version = "0.3", default-features = false, features = ["hardcod
 
 [dev-dependencies]
 gpui = { version = "=0.3.9", package = "gpui-pre", features = ["test-support"] }
+image = { version = "0.25", default-features = false }   # pictures for the formula tests (D360); the version gpui uses

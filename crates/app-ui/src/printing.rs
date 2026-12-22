@@ -171,6 +171,8 @@ pub fn html_ops(layout: &HtmlLayout) -> Vec<PdfOp> {
     let mut out = Vec::new();
     for op in &layout.ops {
         match op {
+            // Drawn by whoever placed it.
+            DrawOp::Placed { .. } => {}
             DrawOp::Rect { x, y, w, h, fill } => {
                 out.push(PdfOp::Path {
                     segs: rect_segs(*x, *y, *w, *h),
@@ -244,7 +246,7 @@ pub(crate) fn scaled(op: &PdfOp, k: f32) -> PdfOp {
 }
 
 /// Move or scale an operation: `f` maps each point, `k` scales sizes and stroke widths.
-fn map_op(op: &PdfOp, f: impl Fn(f32, f32) -> (f32, f32), k: f32) -> PdfOp {
+pub(crate) fn map_op(op: &PdfOp, f: impl Fn(f32, f32) -> (f32, f32), k: f32) -> PdfOp {
     match op {
         PdfOp::Path { segs, fill, stroke } => PdfOp::Path {
             segs: segs
@@ -393,7 +395,7 @@ fn parse_path(d: &str) -> Option<Vec<PathSeg>> {
             let c = t.chars().next()?;
             i += 1;
             match c {
-                'M' | 'L' | 'H' | 'V' | 'C' => cmd = Some(c),
+                'M' | 'L' | 'H' | 'V' | 'C' | 'Q' => cmd = Some(c),
                 'Z' => {
                     out.push(PathSeg::Close);
                     cur = start;
@@ -437,6 +439,22 @@ fn parse_path(d: &str) -> Option<Vec<PathSeg>> {
                 i += 6;
                 out.push(PathSeg::Curve(v[0], v[1], v[2], v[3], v[4], v[5]));
                 cur = (v[4], v[5]);
+            }
+            // PDF has cubic curves only.
+            'Q' => {
+                let (x1, y1) = (num_at(i)?, num_at(i + 1)?);
+                let (x, y) = (num_at(i + 2)?, num_at(i + 3)?);
+                i += 4;
+                let toward = |from: f32, to: f32| from + (to - from) * 2.0 / 3.0;
+                out.push(PathSeg::Curve(
+                    toward(cur.0, x1),
+                    toward(cur.1, y1),
+                    toward(x, x1),
+                    toward(y, y1),
+                    x,
+                    y,
+                ));
+                cur = (x, y);
             }
             _ => return None,
         }

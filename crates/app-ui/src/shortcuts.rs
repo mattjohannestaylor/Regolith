@@ -82,6 +82,7 @@ pub fn menu_shortcut(row: &str) -> Option<&'static str> {
         "menu.new_vault" => NEW_VAULT_KEY,
         "menu.close_vault" => "ctrl-alt-q",
         "menu.settings_page" => "ctrl-alt-s",
+        "format.formula" => "ctrl-alt-f",
         _ => return None,
     })
 }
@@ -177,6 +178,7 @@ mod tests {
             "menu.open_vault",
             "menu.close_vault",
             "menu.settings_page",
+            "format.formula",
         ] {
             let key = menu_shortcut(row).expect(row);
             let literal = format!("\"{}\"", key.replace('\\', "\\\\"));

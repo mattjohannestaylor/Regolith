@@ -122,6 +122,7 @@ actions!(
     [
         SaveNote,
         ShowLocalGraph,
+        FormulaEditor,
         CycleEditorMode,
         FindInPdf,
         FindNext,
@@ -185,6 +186,28 @@ actions!(
     ]
 );
 
+#[cfg(test)]
+mod print_tests {
+    /// The whole way of a note with formulas onto paper. `REGOLITH_PRINT_OUT` keeps the file, to look at it.
+    #[test]
+    fn a_note_with_formulas_is_printed_with_their_drawings() {
+        let scratch = regolith_markdown_testkit::tempdir::TempDir::new("print").expect("a folder");
+        let dir = std::env::var_os("REGOLITH_PRINT_OUT")
+            .map_or_else(|| scratch.path().to_path_buf(), std::path::PathBuf::from);
+        let note = "# Sums and $\\sqrt{x}$\n\nEnergy $E = mc^2$ in a line, a tall one $\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$ beside words, and $\\frac{a}{b}$, that is $a/b$. This line is long enough to go on below the matrix, so that the lines under it are seen to make room for what stands in them.\n\n$$\n\\int_0^1 x^2 \\, dx = \\tfrac{1}{3}\n$$\n\n- an item with $\\sum_{i=1}^n i = \\frac{n(n+1)}{2}$\n- one that cannot be drawn: $\\nosuch{x}$\n\n| Name | Formula |\n|---|---|\n| Euler | $e^{i\\pi} + 1 = 0$ |\n\nThe end.\n";
+        let (path, left_out) = super::write_note_pdf(
+            note,
+            "Formulas",
+            super::PrintOptions::a4("Formulas"),
+            dir,
+            None,
+        )
+        .expect("a PDF");
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert!(std::fs::metadata(path).expect("the file").len() > 5_000);
+    }
+}
+
 /// Lay out a note for paper and write it into `dir`. Returns the file and what was left out.
 fn write_note_pdf(
     text: &str,
@@ -201,7 +224,7 @@ fn write_note_pdf(
         crate::blockviews::draw_block(kind, source, width as u32, queries)
     };
     let width = options.page_width - 2.0 * options.margin;
-    let items = crate::noteprint::note_inputs(text, width, &draw);
+    let items = crate::noteprint::note_inputs(text, width, &draw, &crate::mathtext::for_paper);
     let writer = crate::bundled::print_writer();
     let printed = print_document(&items, &options, writer.as_ref()).map_err(|e| e.to_string())?;
     let path = FileSink { dir }.deliver(&printed.bytes, title)?;
@@ -1016,6 +1039,15 @@ struct RootView {
     /// The inline-image requests the editors' providers recorded (`window/editor_image.rs`,
     /// D353), drained by `tick_editor_images` into decoded pictures.
     editor_image_pending: Rc<RefCell<Vec<editor_image::EditorImageRequest>>>,
+    /// The drawn formulas (`window/mathviews.rs`) and the color and size they were drawn for.
+    math: Rc<RefCell<mathviews::MathStore>>,
+    math_look: Option<mathviews::MathLook>,
+    /// The colors of code blocks, set from the theme at every frame (`window/codecolors.rs`).
+    code_inks: Rc<std::cell::Cell<codecolors::Inks>>,
+    /// The open formula editor (`window/formula.rs`).
+    formula: Option<formula::FormulaDialog>,
+    /// Screen pixels per layout unit, as of the last frame.
+    device_scale: f32,
     /// Decoded editor pictures, by provider key (read by the editors' image providers).
     editor_image_cache:
         Rc<RefCell<HashMap<editor_image::EditorImageProviderKey, Arc<RenderImage>>>>,
@@ -1919,6 +1951,8 @@ impl RootView {
         // D353 (slice 8): the inline-image provider, so a note's `![](src)` pictures draw
         // in the editor (standalone lines and mid-text alike) instead of showing raw source.
         self.install_editor_image_provider(&editor, embed::EmbedHost::Tab, cx);
+        self.install_math_provider(&editor, embed::EmbedHost::Tab, cx);
+        self.install_code_colors(&editor, cx);
         self.install_spelling(&editor, cx);
         cx.subscribe(
             &editor,
@@ -1948,6 +1982,20 @@ impl RootView {
                     EditorEvent::Rendered(fact) => this.log.event("editor", fact.as_ref()),
                     EditorEvent::OpenLink(url) => this.follow_link_url(url.as_ref(), cx),
                     EditorEvent::LearnWord(word) => this.learn_word(word.as_ref(), cx),
+                    EditorEvent::EditMath {
+                        range,
+                        source: latex,
+                        inline,
+                        ..
+                    } => {
+                        this.deferred.push(Deferred::FormulaAt(
+                            source.clone(),
+                            range.clone(),
+                            latex.to_string(),
+                            !inline,
+                        ));
+                        cx.notify();
+                    }
                     _ => {}
                 }
             },
@@ -3060,6 +3108,11 @@ impl RootView {
             embed_open_requests: Rc::new(RefCell::new(Vec::new())),
             embed_url_requests: Rc::new(RefCell::new(Vec::new())),
             editor_image_pending: Rc::new(RefCell::new(Vec::new())),
+            math: Rc::default(),
+            math_look: None,
+            code_inks: Rc::default(),
+            formula: None,
+            device_scale: 1.0,
             editor_image_cache: Rc::new(RefCell::new(HashMap::new())),
             editor_image_requested: Rc::new(RefCell::new(HashSet::new())),
             editor_image_ready: HashMap::new(),
@@ -3898,6 +3951,7 @@ impl RootView {
         self.tick_canvas_embeds(cx);
         // D353 (slice 8): decode the inline images the editors asked for, beside the embeds.
         self.tick_editor_images(cx);
+        self.tick_math(cx);
         let new = self.blocks.borrow_mut().take_new_requests();
         let new_ids: Vec<String> = new.iter().map(|req| req.id.clone()).collect();
         let refreshing_label = lookup(&self.catalog, "blocks.refreshing")
@@ -6179,6 +6233,10 @@ impl RootView {
             "format.redo" => {
                 let editor = self.editor();
                 self.host_undo_redo(&editor, true, cx);
+            }
+            "format.formula" => {
+                self.deferred.push(Deferred::Formula);
+                cx.notify();
             }
             "format.underline" => self.format_selection_pair("<u>", "</u>", cx),
             "format.date" => {
@@ -9147,6 +9205,23 @@ impl RootView {
             TabView::Start if self.session_id.is_some() => {
                 self.count_text("status.files_one", "status.files_many", self.files.len())
             }
+            TabView::Graph => self.graph.as_ref().map_or_else(String::new, |g| {
+                self.count_text("status.graph_one", "status.graph_many", g.data.nodes.len())
+            }),
+            TabView::Bases | TabView::Tasks | TabView::Tags => {
+                let (state, one, many) = match self.tab().view {
+                    TabView::Tasks => (&self.tasks, "status.tasks_one", "status.tasks_many"),
+                    TabView::Tags if self.tags.as_ref().is_none_or(|s| s.tag_filter.is_none()) => {
+                        (&self.tags, "status.tags_one", "status.tags_many")
+                    }
+                    TabView::Tags => (&self.tags, "status.notes_one", "status.notes_many"),
+                    _ => (&self.bases, "status.notes_one", "status.notes_many"),
+                };
+                state.as_ref().map_or_else(String::new, |s| {
+                    let rows = s.table.as_ref().map_or(s.rows.len(), |t| t.rows.len());
+                    self.count_text(one, many, rows)
+                })
+            }
             _ => String::new(),
         }
     }
@@ -9829,6 +9904,7 @@ pub fn run_window(
                 KeyBinding::new("ctrl-s", SaveNote, None),
                 KeyBinding::new("cmd-s", SaveNote, None),
                 KeyBinding::new("ctrl-alt-g", ShowLocalGraph, None),
+                KeyBinding::new("ctrl-alt-f", FormulaEditor, None),
                 KeyBinding::new("cmd-alt-g", ShowLocalGraph, None),
             ]);
             // A board's undo and redo (ticket §19 Q9, C2). These have to be registered *before* the
@@ -10022,6 +10098,7 @@ pub fn run_window(
 
 #[cfg(feature = "screenshots")]
 mod capture;
+mod codecolors;
 mod components;
 use components::*;
 mod diagram;
@@ -10030,10 +10107,12 @@ mod embed;
 mod fileops;
 mod find;
 mod folders;
+mod formula;
 mod graph;
 mod group_background;
 mod history;
 mod loose;
+mod mathviews;
 mod media;
 mod menus;
 mod panels;

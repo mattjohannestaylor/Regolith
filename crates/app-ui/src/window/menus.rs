@@ -231,6 +231,7 @@ static INSERT_BLOCKS: &[MenuRow] = insert_rows!(
     "block.svg",
     "block.html",
     "format.date",
+    "format.formula",
 );
 static INSERT_TABLE: &[MenuRow] = insert_rows!(
     "format.table_row_above",

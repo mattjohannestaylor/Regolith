@@ -53,7 +53,7 @@ impl GroupBackgroundManager {
     /// fresh request state.
     fn open(root: PathBuf) -> GroupBackgroundManager {
         GroupBackgroundManager {
-            cache: ThumbnailCache::new(&root),
+            cache: ThumbnailCache::new(&crate::applog::vault_cache_dir(&root)),
             root,
             model: crate::thumbnail::ThumbnailModel::new(),
         }

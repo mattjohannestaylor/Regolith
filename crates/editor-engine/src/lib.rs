@@ -684,7 +684,23 @@ type BlockMermaidFn = Box<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>;
 /// from texture pixels ÷ window scale factor renders 2× too large on a 1× display
 /// (the Linux/X11 bug — the division only cancels on a 2× "Retina" screen). Set
 /// via [`EditorState::set_block_math_provider`]; pre-render with [`math_sources`].
-type BlockMathFn = Box<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>;
+///
+/// The second argument is `true` for a formula in a line of text, which is typeset smaller than a block and has a
+/// baseline. Sizes are at the em given to [`EditorState::set_block_math_em`].
+type BlockMathFn = Box<dyn Fn(&str, bool) -> Option<MathPicture>>;
+
+/// A typeset formula (see [`EditorState::set_block_math_provider`]).
+#[derive(Clone)]
+pub struct MathPicture {
+    /// The picture, at any density.
+    pub image: Arc<RenderImage>,
+    /// Width in layout units.
+    pub width: f32,
+    /// Height in layout units.
+    pub height: f32,
+    /// From the top to the line the letters stand on; `None` centres the picture on the row.
+    pub baseline: Option<f32>,
+}
 
 /// Colors a fenced code block's tokens in WYSIWYG: `(language tag, block
 /// text) → sorted, non-overlapping styled ranges` (byte offsets into the
@@ -1880,7 +1896,7 @@ impl EditorState {
 
     pub fn set_block_math_provider(
         &mut self,
-        provider: impl Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)> + 'static,
+        provider: impl Fn(&str, bool) -> Option<MathPicture> + 'static,
     ) {
         self.block_math = Some(Box::new(provider));
     }
@@ -2626,22 +2642,12 @@ impl EditorState {
             return;
         }
         let off = self.horizontal_step(false);
-        if let Some((range, source)) = self.inline_math_span_at(off) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: true,
-                inline: true,
-            });
+        if let Some((range, source)) = self.drawn_inline_math(off) {
+            self.open_math_source(range, &source, true, cx);
             return;
         }
-        if let Some((range, source)) = self.math_block_at(self.row_col(off).0) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: true,
-                inline: false,
-            });
+        if let Some((range, source)) = self.drawn_math_block(self.row_col(off).0) {
+            self.open_math_source(range, &source, true, cx);
             return;
         }
         // Left into a property panel opens its editor at the last field.
@@ -2675,22 +2681,12 @@ impl EditorState {
             return;
         }
         let off = self.horizontal_step(true);
-        if let Some((range, source)) = self.inline_math_span_at(off) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: false,
-                inline: true,
-            });
+        if let Some((range, source)) = self.drawn_inline_math(off) {
+            self.open_math_source(range, &source, false, cx);
             return;
         }
-        if let Some((range, source)) = self.math_block_at(self.row_col(off).0) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: false,
-                inline: false,
-            });
+        if let Some((range, source)) = self.drawn_math_block(self.row_col(off).0) {
+            self.open_math_source(range, &source, false, cx);
             return;
         }
         // Right into a property panel opens its editor at the first field.
@@ -2716,22 +2712,12 @@ impl EditorState {
             return;
         }
         let off = self.move_vertical(-1);
-        if let Some((range, source)) = self.inline_math_span_at(off) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: true,
-                inline: true,
-            });
+        if let Some((range, source)) = self.drawn_inline_math(off) {
+            self.open_math_source(range, &source, true, cx);
             return;
         }
-        if let Some((range, source)) = self.math_block_at(self.row_col(off).0) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: true,
-                inline: false,
-            });
+        if let Some((range, source)) = self.drawn_math_block(self.row_col(off).0) {
+            self.open_math_source(range, &source, true, cx);
             return;
         }
         // Arrowing UP into a property panel opens its editor at the LAST field
@@ -2760,22 +2746,12 @@ impl EditorState {
             return;
         }
         let off = self.move_vertical(1);
-        if let Some((range, source)) = self.inline_math_span_at(off) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: false,
-                inline: true,
-            });
+        if let Some((range, source)) = self.drawn_inline_math(off) {
+            self.open_math_source(range, &source, false, cx);
             return;
         }
-        if let Some((range, source)) = self.math_block_at(self.row_col(off).0) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end: false,
-                inline: false,
-            });
+        if let Some((range, source)) = self.drawn_math_block(self.row_col(off).0) {
+            self.open_math_source(range, &source, false, cx);
             return;
         }
         // Arrowing DOWN into a property panel opens its editor at the FIRST field.
@@ -3765,6 +3741,21 @@ impl EditorState {
         // live-preview mode). In raw-markdown mode the user edits `$$…$$` as plain text, so
         // report no math block here — clicks / arrows / `/math` stay in the text editor.
         self.markdown_style.as_ref()?;
+        self.math_block_on(row)
+    }
+
+    /// The formula at byte `off` in any mode, the source mode too: its range with the signs around it, the LaTeX,
+    /// and whether it stands in a line of text. For a host command that edits the formula at the caret.
+    pub fn formula_at(&self, off: usize) -> Option<(Range<usize>, SharedString, bool)> {
+        self.inline_math_on(off, true)
+            .map(|(range, source)| (range, source, true))
+            .or_else(|| {
+                self.math_block_on(self.row_col(off).0)
+                    .map(|(range, source)| (range, source, false))
+            })
+    }
+
+    fn math_block_on(&self, row: usize) -> Option<(Range<usize>, SharedString)> {
         let starts = self.line_starts();
         let blocks = markdown_syntax::math_blocks(&self.content);
         blocks
@@ -3808,23 +3799,13 @@ impl EditorState {
     /// seating a raw caret (which would reveal hidden source). Returns true
     /// when handled — word-jumps (⌥←/→) stop there.
     fn enter_construct_at(&mut self, off: usize, at_end: bool, cx: &mut Context<Self>) -> bool {
-        if let Some((range, source)) = self.inline_math_span_at(off) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end,
-                inline: true,
-            });
+        if let Some((range, source)) = self.drawn_inline_math(off) {
+            self.open_math_source(range, &source, at_end, cx);
             return true;
         }
         let (row, _) = self.row_col(off);
-        if let Some((range, source)) = self.math_block_at(row) {
-            cx.emit(EditorEvent::EditMath {
-                range,
-                source,
-                at_end,
-                inline: false,
-            });
+        if let Some((range, source)) = self.drawn_math_block(row) {
+            self.open_math_source(range, &source, at_end, cx);
             return true;
         }
         if let Some((range, source)) = self.property_block_at(row) {
@@ -3876,19 +3857,69 @@ impl EditorState {
     /// structural editor instead of landing in (and revealing) the raw source. WYSIWYG-only.
     fn inline_math_span_at(&self, off: usize) -> Option<(Range<usize>, SharedString)> {
         self.markdown_style.as_ref()?;
+        self.inline_math_on(off, false)
+    }
+
+    /// The `$…$` span around `off`; with `edges` also when `off` is right before or after it.
+    fn inline_math_on(&self, off: usize, edges: bool) -> Option<(Range<usize>, SharedString)> {
         let (row, _) = self.row_col(off);
         let line_start = *self.line_starts().get(row)?;
         let line = self.line_str(row);
         let col = off.saturating_sub(line_start);
         markdown_syntax::inline_math_spans(line)
             .into_iter()
-            .find(|s| s.start < col && col < s.end)
+            .find(|s| (s.start < col && col < s.end) || (edges && (s.start == col || s.end == col)))
             .map(|s| {
                 (
                     line_start + s.start..line_start + s.end,
                     SharedString::from(markdown_syntax::inline_math_latex(line, &s).to_string()),
                 )
             })
+    }
+
+    /// Whether the provider has a picture of this formula, so the note shows it and not its source.
+    fn math_is_drawn(&self, source: &str, inline: bool) -> bool {
+        self.block_math
+            .as_ref()
+            .is_some_and(|f| f(source, inline).is_some())
+    }
+
+    /// The drawn inline formula that holds `off`. `None` when its source shows: the caret is in it already, or
+    /// it could not be drawn; there the caret moves as in any text.
+    fn drawn_inline_math(&self, off: usize) -> Option<(Range<usize>, SharedString)> {
+        if self.read_only {
+            return None;
+        }
+        let caret = self.cursor_offset();
+        self.inline_math_span_at(off)
+            .filter(|(r, _)| !(r.start < caret && caret < r.end))
+            .filter(|(_, source)| self.math_is_drawn(source, true))
+    }
+
+    /// The drawn `$$` block on `row`; `None` when its source shows (see [`Self::drawn_inline_math`]).
+    fn drawn_math_block(&self, row: usize) -> Option<(Range<usize>, SharedString)> {
+        if self.read_only {
+            return None;
+        }
+        let caret = self.cursor_offset();
+        self.math_block_at(row)
+            .filter(|(r, _)| !(r.start..=r.end).contains(&caret))
+            .filter(|(_, source)| self.math_is_drawn(source, false))
+    }
+
+    /// Put the caret into a formula's source, which then shows in place of the picture: at the end of the source
+    /// when it is entered from below, from the right or by a click, else at its start.
+    pub fn open_math_source(
+        &mut self,
+        range: Range<usize>,
+        source: &str,
+        at_end: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let text = &self.content[range.clone()];
+        let start = text.find(source).unwrap_or(0);
+        let at = range.start + start + if at_end { source.len() } else { 0 };
+        self.move_to(at, cx);
     }
 
     /// If the caret sits inside a `$$…$$` block, ask the host to open the structural editor
@@ -4302,7 +4333,7 @@ impl EditorState {
                 // context menu instead. Shift-click still extends the selection.
                 if !event.modifiers.shift {
                     let (row, _) = self.row_col(offset);
-                    if let Some((range, source)) = self.math_block_at(row) {
+                    if let Some((range, source)) = self.drawn_math_block(row) {
                         if event.modifiers.control {
                             self.focus(window, cx);
                             cx.emit(EditorEvent::MathMenu {
@@ -7466,6 +7497,8 @@ struct InlineMath {
     img: Arc<RenderImage>,
     width: Pixels,
     height: Pixels,
+    /// How far below the row's middle the picture's middle is, so a formula stands on the text's baseline.
+    drop: Pixels,
 }
 
 /// A line rendered as a block widget instead of its source text: a standalone
@@ -8704,6 +8737,152 @@ mod tests {
                 e.copy(&super::Copy, window, cx);
                 let copied = cx.read_from_clipboard().and_then(|i| i.text());
                 assert_eq!(copied.as_deref(), Some(year), "INV-ED-3");
+            })
+            .unwrap();
+    }
+
+    /// An editor in live preview whose provider draws every formula but `broken`, 40 by 20.
+    fn editor_with_formulas(
+        cx: &mut gpui::TestAppContext,
+        text: &'static str,
+    ) -> gpui::WindowHandle<EditorState> {
+        cx.update(super::bind_keys);
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text(text))
+            })
+            .unwrap()
+        });
+        window
+            .update(cx, |e, window, cx| {
+                e.set_markdown_style(super::markdown_syntax::tests::test_style(), cx);
+                e.set_block_math_em(16.);
+                let frame = image::Frame::new(image::RgbaImage::new(40, 20));
+                let picture = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
+                e.set_block_math_provider(move |latex, _inline| {
+                    (latex != "broken").then(|| super::MathPicture {
+                        image: picture.clone(),
+                        width: 40.,
+                        height: 20.,
+                        baseline: Some(15.),
+                    })
+                });
+                e.focus(window, cx);
+            })
+            .unwrap();
+        window
+    }
+
+    /// D360: the arrow keys go into the source of a drawn formula, at the side they come from, and out of it again;
+    /// a formula that is not drawn is text like any other. Nothing opens and nothing is written.
+    #[gpui::test]
+    fn arrow_keys_go_into_the_source_of_a_drawn_formula(cx: &mut gpui::TestAppContext) {
+        let text = "a $x^2$ b\n\n$$\ny\n$$\n\nc $broken$ d";
+        let window = editor_with_formulas(cx, text);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = opened.clone();
+        let editor = window.root(cx).unwrap();
+        cx.update(|cx| {
+            cx.subscribe(&editor, move |_, event: &super::EditorEvent, _| {
+                if matches!(event, super::EditorEvent::EditMath { .. }) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let at = |s: &str| text.find(s).unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut walk = |from: usize, key: &str| {
+            window
+                .update(&mut cx, |e, _, cx| e.set_cursor(from, cx))
+                .unwrap();
+            cx.simulate_keystrokes(key);
+            window
+                .update(&mut cx, |e, _, _| {
+                    assert_eq!(e.content, text);
+                    e.cursor_offset()
+                })
+                .unwrap()
+        };
+        let (start, end) = (at("$x"), at("$ b"));
+        assert_eq!(walk(start, "right"), start + 1, "in at its start");
+        assert_eq!(walk(end + 1, "left"), end, "in at its end");
+        assert_eq!(walk(start + 1, "right"), start + 2, "one letter inside");
+        assert_eq!(walk(start + 1, "left"), start, "and out");
+        let y = at("y\n");
+        assert_eq!(walk(at("$$\ny") - 1, "down"), y, "a block from above");
+        assert_eq!(walk(at("c $"), "left"), at("\n\nc") + 1);
+        assert_eq!(walk(at("\n\nc") + 1, "up"), y + 1, "a block from below");
+        let broken = at("$broken");
+        assert_eq!(walk(broken + 1, "right"), broken + 2);
+        assert_eq!(walk(broken + 9, "left"), broken + 8);
+        assert_eq!(opened.get(), 0, "no key opens the formula editor");
+    }
+
+    /// D360: a click on a drawn formula asks for the formula editor with its place and its LaTeX.
+    #[gpui::test]
+    fn a_click_on_a_drawn_formula_asks_for_the_formula_editor(cx: &mut gpui::TestAppContext) {
+        let text = "a $x^2$ b $broken$";
+        let window = editor_with_formulas(cx, text);
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        let editor = window.root(cx).unwrap();
+        cx.update(|cx| {
+            cx.subscribe(&editor, move |_, event: &super::EditorEvent, _| {
+                if let super::EditorEvent::EditMath {
+                    range,
+                    source,
+                    inline,
+                    ..
+                } = event
+                {
+                    seen.borrow_mut()
+                        .push((range.clone(), source.to_string(), *inline));
+                }
+            })
+            .detach();
+        });
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let rects = window
+            .update(&mut cx, |e, _, _| e.inline_math_rects.clone())
+            .unwrap();
+        assert_eq!(rects.len(), 1, "the broken one is text");
+        cx.simulate_click(rects[0].2.center(), gpui::Modifiers::default());
+        assert_eq!(*asked.borrow(), [(2..7, "x^2".to_string(), true)]);
+    }
+
+    /// D360: the command finds the formula at the caret in live preview and in the source mode, at its edges too.
+    #[gpui::test]
+    fn formula_at_finds_the_formula_in_every_mode(cx: &mut gpui::TestAppContext) {
+        let text = "a $x^2$ b\n\n$$\ny\n$$\n";
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text(text))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, _, cx| {
+                for _ in 0..2 {
+                    let found = |at: usize| {
+                        e.formula_at(at)
+                            .map(|(range, latex, line)| (range, latex.to_string(), line))
+                    };
+                    let inline = Some((2..7, "x^2".to_string(), true));
+                    assert_eq!(found(1), None);
+                    for at in [2, 4, 7] {
+                        assert_eq!(found(at), inline, "at {at}");
+                    }
+                    assert_eq!(found(8), None);
+                    let (range, latex, line) = found(text.find('y').unwrap()).unwrap();
+                    assert_eq!(text[range].trim_end(), "$$\ny\n$$");
+                    assert_eq!((latex.trim(), line), ("y", false));
+                    e.set_markdown_style(super::markdown_syntax::tests::test_style(), cx);
+                }
             })
             .unwrap();
     }

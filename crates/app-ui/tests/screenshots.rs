@@ -406,3 +406,39 @@ fn surfaces_and_pages_render_at_ui_scale_125() {
         );
     }
 }
+
+/// D360: a code block with a language is drawn in the colours of the theme, and the same code without a language in
+/// one colour. The two pictures differ in nothing else.
+#[test]
+fn a_code_block_with_a_language_is_drawn_in_colours() {
+    let _turn = take_turn();
+    let out = screenshot_folder();
+    let code = "// a comment\nfn main() {\n    let answer = 42;\n    println!(\"hello\");\n}\n";
+    let strong_colours = |name: &str, language: &str| {
+        let vault = regolith_markdown_testkit::tempdir::TempDir::new(name).expect("a vault");
+        let note = format!("# Code\n\n```{language}\n{code}```\n");
+        std::fs::write(vault.path().join("Code.md"), note).expect("the note");
+        let shots = regolith_markdown_app_ui::capture_vault_pages(vault.path(), &out.join(name))
+            .expect("a picture");
+        let png = std::fs::read(&shots[0].path).expect("the picture");
+        let raster = regolith_markdown_media::decode_picture(&png).expect("a PNG");
+        let mut count = std::collections::BTreeMap::<[u8; 3], usize>::new();
+        for pixel in raster.rgba.as_chunks::<4>().0 {
+            let (low, high) = pixel[..3]
+                .iter()
+                .fold((255, 0), |(low, high), c| (low.min(*c), high.max(*c)));
+            if high - low > 50 {
+                *count.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
+            }
+        }
+        count.retain(|_, pixels| *pixels >= 8);
+        count
+    };
+    let plain = strong_colours("code-plain", "");
+    let mut coloured = strong_colours("code-rust", "rust");
+    coloured.retain(|colour, _| !plain.contains_key(colour));
+    assert!(
+        coloured.len() >= 3,
+        "text, number, keyword and name have colours of their own, got {coloured:?}"
+    );
+}

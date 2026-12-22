@@ -174,6 +174,13 @@ impl RootView {
         self.sidebar_edit = None;
         self.log.event("sidebar", &format!("tab {}", tab.name()));
         self.schedule_layout_save(cx);
+        if !self.tab().view.has_note_panel() {
+            // The key or menu row did something that cannot be seen from here.
+            self.status = self.msgf(
+                "sidebar.beside_a_note",
+                &[("panel", &self.msg(tab.title_key()))],
+            );
+        }
         cx.notify();
     }
 

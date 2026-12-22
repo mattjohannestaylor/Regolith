@@ -604,7 +604,7 @@ pub enum HistoryState {
     On,
     /// Version history is switched off.
     Off,
-    /// No repository and the user has not been asked yet.
+    /// The user has not been asked yet: there is no repository, or there is one that Regolith did not make.
     NeedsAsk,
     /// The user said **Not now** for this vault.
     Declined,

@@ -643,6 +643,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tb.block.svg": (1061, 84),  # D256 toolbar under the 32 px top row
     "tb.block.html": (1089, 84),  # D256 toolbar under the 32 px top row
     "tb.date": (1117, 84),  # D256 toolbar under the 32 px top row
+    "tb.formula": (1145, 84),
+    # D360: the formula editor, a card in the middle of the window.
+    "formula.inline": (757, 138),
+    "formula.block": (871, 138),
+    "formula.latex": (640, 497),
+    "formula.cancel": (829, 604),
+    "formula.write": (904, 604),
+    "note.formula": (390, 172),
     "tb.in_table.row_above": (654, 84),  # D256 toolbar under the 32 px top row
     "tb.in_table.row_below": (682, 84),  # D256 toolbar under the 32 px top row
     "tb.in_table.col_left": (710, 84),  # D256 toolbar under the 32 px top row
@@ -1401,6 +1409,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@tb.block.svg=block-svg",
         "click:@tb.block.html=block-html",
         "click:@tb.date=format-date",
+        "click:@tb.formula=format-formula",
+        "wait:1=formula-dialog",
+        "key:Escape=formula-dialog-closed",
         # Insert table leaves the caret in the new table: the Table group appears and the blocks
         # and lists groups move into the overflow at 1280 px (D256). The 17 table buttons follow,
         # the destructive ones last.
@@ -2226,6 +2237,45 @@ SCENARIOS: dict[str, list[str]] = {
         "waitlog:saved Brand new.md|10=new-note-saved",
         "holds:Brand new.md|zebra=text-on-disk",
         "holds:Start.md|[[Brand new]]=link-untouched",
+    ],
+    # D360: a drawn formula is clicked and changed in the formula editor; a new one is made with the toolbar button,
+    # half of it in the LaTeX box; and Cancel leaves the note as it was.
+    "formula": [
+        "write:Sums.md|Energy $E=mc^2$ here.\\n\\n=sums-written",
+        "key:ctrl+p=switcher",
+        "type:Sums=sums-typed",
+        "key:Return=sums-open",
+        "waitlog:math     drawn 1 formulas|10=formula-drawn",
+        "wait:1=drawn-shot",
+        "click:@note.formula=formula-clicked",
+        "waitlog:opened existing inline visual|5=formula-opened",
+        "wait:1=opened-shot",
+        "key:End=formula-end",
+        "type:+1=formula-typed",
+        "key:Return=formula-submitted",
+        "waitlog:formula  written inline|5=formula-changed",
+        "waitlog:saved Sums.md|10=change-saved",
+        "holds:Sums.md|Energy $E = mc^2 + 1$ here.=change-on-disk",
+        "key:ctrl+End=note-end",
+        "click:@tb.formula=new-formula",
+        "waitlog:opened new|5=new-opened",
+        "type:a/b=fraction-typed",
+        "click:@formula.inline=kind-inline",
+        "click:@formula.block=kind-block",
+        "click:@formula.latex=latex-box",
+        "key:ctrl+End=latex-end",
+        "type:-c=latex-typed",
+        "wait:1=new-shot",
+        "click:@formula.write=new-written",
+        "waitlog:formula  written block|5=new-in-note",
+        "wait:3=new-saved",
+        "holds:Sums.md|\\frac{a}{b}-c=new-on-disk",
+        "key:ctrl+alt+f=third-formula",
+        "wait:1=third-shown",
+        "type:zebra=third-typed",
+        "click:@formula.cancel=third-cancelled",
+        "waitlog:formula  cancelled|5=third-closed",
+        "wait:1=end-shot",
     ],
     # E23: an unknown word is underlined, replaced from its menu, and added to the dictionary; the setting turns
     # it off. The dictionary is a small one the harness writes, so the machine's own do not matter.
@@ -4057,6 +4107,10 @@ def run_capture_locked(args) -> dict:
                     )
 
                 git("init", "-q")
+                # D360: a repository that was there is used after a yes; here it was given earlier.
+                (work_vault / ".regolith" / "history.toml").write_text(
+                    "asked = true\ndeclined = false\nlast_thinned_secs = 0\n", encoding="utf-8"
+                )
                 (work_vault / "Welcome.md").write_text("# Welcome\n\nFirst version.\n", encoding="utf-8")
                 git("add", "Welcome.md")
                 git("commit", "-q", "-m", "first version")
@@ -4891,7 +4945,7 @@ def run_capture_locked(args) -> dict:
                             elif verb == "type":
                                 _, name, text = action
                                 seen = log_count(app_log, "resolved ")
-                                run([xdotool, "type", "--delay", "60", text])
+                                run([xdotool, "type", "--delay", "60", "--", text])
                                 if in_portal:
                                     # The portal's entry field is not in the app log.
                                     settle_app(app_log)

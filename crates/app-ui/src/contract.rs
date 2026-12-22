@@ -341,6 +341,12 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         group: "blocks",
     },
     FormatButton {
+        id: "format.formula",
+        icon: "formula",
+        label_key: "format.formula",
+        group: "blocks",
+    },
+    FormatButton {
         id: "format.table_row_above",
         icon: "row-above",
         label_key: "format.table_row_above",

@@ -796,6 +796,14 @@ impl RootView {
             return None;
         }
         let p = self.palette;
+        // A repository that was there before Regolith is the person's: say what will be put in it.
+        let theirs = self.vault_root.join(".git").exists();
+        let (title, body) = if theirs {
+            ("history.use_title", "history.use_body")
+        } else {
+            ("history.turn_on_title", "history.turn_on_body")
+        };
+        let (title, body) = (self.msg(title), self.msg(body));
         Some(
             div()
                 .absolute()
@@ -824,13 +832,13 @@ impl RootView {
                         .child(
                             div()
                                 .text_size(TypeRole::Editor.size(&self.metrics))
-                                .child(self.msg("history.turn_on_title")),
+                                .child(title),
                         )
                         .child(
                             div()
                                 .text_size(TypeRole::Row.size(&self.metrics))
                                 .text_color(rgb(p.muted))
-                                .child(self.msg("history.turn_on_body")),
+                                .child(body),
                         )
                         .child(
                             div()

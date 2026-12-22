@@ -200,7 +200,7 @@ impl RootView {
             cache_max_bytes,
         };
         let vault_root = self.vault_root.clone();
-        let cache_dir = self.vault_root.join(".regolith/cache/extract");
+        let cache_dir = crate::applog::vault_cache_dir(&self.vault_root).join("extract");
         let path = path.clone();
         let job_path = path.clone();
         let completion_key = key.clone();

@@ -254,14 +254,14 @@ impl WorkspaceImpl {
     }
 
     /// Apply the caller's global Version history preferences to a session that is already open
-    /// (Settings-handler semantics: `set_history_options`). An off→on application can create a
+    /// (Settings-handler semantics, except that a repository that was there still waits for a yes). An off→on application can create a
     /// repository through `enable_history`; such a failure is already published as a session
     /// event by the session's error path, and it must not block opening or focusing the vault —
     /// a primary open likewise opens the vault when git cannot be used (D186) — so the launch
     /// proceeds either way and the result is not propagated from here.
     fn apply_launch_history(&mut self, sid: SessionId, history: &HistoryOptions) {
         if let Some(session) = self.sessions.get_mut(&sid) {
-            let _ = session.set_history_options(*history);
+            let _ = session.join_history_options(*history);
         }
     }
 

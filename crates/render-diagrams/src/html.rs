@@ -230,6 +230,41 @@ pub enum DrawOp {
         /// Stroke color.
         color: Color,
     },
+    /// The place of something the caller draws itself (see [`placed`]).
+    Placed {
+        /// What was given to [`placed`].
+        id: usize,
+        /// Left edge.
+        x: f32,
+        /// Baseline.
+        y: f32,
+        /// The size of one em there.
+        size: f32,
+        /// Its height above the baseline.
+        up: f32,
+        /// Its depth below the baseline.
+        down: f32,
+    },
+}
+
+/// The tag of [`placed`]. No HTML has it: the sanitizer lets only known tags through.
+const PLACED: &str = "rg-placed";
+
+/// An element that keeps room in a line for something the caller draws, such as a formula. The sizes are in em of the
+/// text it stands in; the layout answers with a [`DrawOp::Placed`]. What is wider than the line is made smaller.
+pub fn placed(id: usize, width: f32, up: f32, down: f32) -> HtmlNode {
+    let attr = |name: &str, value: String| (name.to_string(), value);
+    HtmlNode::Element(HtmlElement {
+        tag: PLACED.to_string(),
+        attrs: vec![
+            attr("id", id.to_string()),
+            attr("width", width.to_string()),
+            attr("up", up.to_string()),
+            attr("down", down.to_string()),
+        ],
+        style: String::new(),
+        children: Vec::new(),
+    })
 }
 
 /// The laid-out block: its size and what to draw.
@@ -258,6 +293,7 @@ impl HtmlLayout {
         );
         for op in &self.ops {
             match op {
+                DrawOp::Placed { .. } => {}
                 DrawOp::Rect { x, y, w, h, fill } => out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
                     n(*x),
@@ -496,6 +532,7 @@ fn is_inline(tag: &str) -> bool {
             | "a"
             | "img"
             | "br"
+            | PLACED
     )
 }
 
@@ -659,8 +696,20 @@ enum Piece {
         text: String,
         style: Style,
         space: bool,
+        thing: Option<Thing>,
     },
     Break,
+}
+
+/// Something of the caller's in a line, in layout units.
+#[derive(Clone, Copy, Debug)]
+struct Thing {
+    id: usize,
+    width: f32,
+    up: f32,
+    down: f32,
+    /// How much of its size is left after it was made to fit.
+    scale: f32,
 }
 
 /// Collects inline pieces. `pending` is whether whitespace ended the last text, so the next word
@@ -686,6 +735,7 @@ impl Collector {
                         text: std::mem::take(&mut word),
                         style,
                         space,
+                        thing: None,
                     });
                 }
                 space = true;
@@ -698,6 +748,7 @@ impl Collector {
                 text: word,
                 style,
                 space,
+                thing: None,
             });
             space = false;
         }
@@ -731,7 +782,34 @@ impl Collector {
             text: text.to_string(),
             style,
             space: false,
+            thing: None,
         });
+    }
+
+    fn thing(&mut self, e: &HtmlElement, style: Style) {
+        let em = |name: &str| {
+            e.attr(name)
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+        };
+        let id = e.attr("id").and_then(|v| v.parse().ok());
+        let (Some(id), Some(width), Some(up), Some(down)) = (id, em("width"), em("up"), em("down"))
+        else {
+            return;
+        };
+        self.pieces.push(Piece::Chunk {
+            text: String::new(),
+            style,
+            space: self.pending,
+            thing: Some(Thing {
+                id,
+                width: width * style.size,
+                up: up * style.size,
+                down: down * style.size,
+                scale: 1.0,
+            }),
+        });
+        self.pending = false;
     }
 
     fn brk(&mut self) {
@@ -757,6 +835,7 @@ fn collect(node: &HtmlNode, style: Style, col: &mut Collector, depth: usize) {
         HtmlNode::Text(t) => col.text(t, style),
         HtmlNode::Element(e) => match e.tag.as_str() {
             "br" => col.brk(),
+            PLACED => col.thing(e, style),
             "img" => {
                 let alt = e
                     .attr("alt")
@@ -783,55 +862,79 @@ struct Line {
     size: f32,
 }
 
+impl Line {
+    fn new(size: f32) -> Line {
+        Line {
+            size,
+            ..Line::default()
+        }
+    }
+
+    /// The baseline below the top of the line, and the line's height. Something tall makes room for itself.
+    fn rise(&self) -> (f32, f32) {
+        let things = || self.items.iter().filter_map(|item| item.thing);
+        if things().next().is_none() {
+            return (self.size, self.size * LINE_GAP);
+        }
+        let up = things().fold(self.size, |up, t| up.max(t.up));
+        let down = things().fold(self.size * (LINE_GAP - 1.0), |down, t| down.max(t.down));
+        (up, up + down)
+    }
+}
+
 struct Placed {
     text: String,
     style: Style,
     x: f32,
+    thing: Option<Thing>,
+}
+
+impl Placed {
+    fn end(&self) -> f32 {
+        self.x
+            + self
+                .thing
+                .map_or_else(|| self.style.text_w(&self.text), |t| t.width)
+    }
 }
 
 /// Greedy word wrap of `pieces` within `w`, drawn from `(x, y)`. Returns the height used.
 fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style) -> f32 {
     let mut lines: Vec<Line> = Vec::new();
-    let mut cur = Line {
-        items: Vec::new(),
-        width: 0.0,
-        size: style.size,
-    };
+    let mut cur = Line::new(style.size);
     for p in pieces {
         match p {
-            Piece::Break => lines.push(std::mem::replace(
-                &mut cur,
-                Line {
-                    items: Vec::new(),
-                    width: 0.0,
-                    size: style.size,
-                },
-            )),
+            Piece::Break => lines.push(std::mem::replace(&mut cur, Line::new(style.size))),
             Piece::Chunk {
                 text,
                 style: s,
                 space,
+                thing,
             } => {
-                let tw = s.text_w(&text);
+                let thing = thing.map(|t| {
+                    let k = (w / t.width.max(1e-3)).min(1.0);
+                    Thing {
+                        id: t.id,
+                        width: t.width * k,
+                        up: t.up * k,
+                        down: t.down * k,
+                        scale: k,
+                    }
+                });
+                let tw = thing.map_or_else(|| s.text_w(&text), |t| t.width);
                 let sp = if space && !cur.items.is_empty() {
                     s.space_w()
                 } else {
                     0.0
                 };
                 if !cur.items.is_empty() && cur.width + sp + tw > w {
-                    lines.push(std::mem::replace(
-                        &mut cur,
-                        Line {
-                            items: Vec::new(),
-                            width: 0.0,
-                            size: style.size,
-                        },
-                    ));
+                    lines.push(std::mem::replace(&mut cur, Line::new(style.size)));
                     cur.size = cur.size.max(s.size);
                     cur.items.push(Placed {
                         text,
                         style: s,
                         x: 0.0,
+                        thing,
                     });
                     cur.width = tw;
                 } else {
@@ -841,6 +944,7 @@ fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style)
                         text,
                         style: s,
                         x: x0,
+                        thing,
                     });
                     cur.width = x0 + tw;
                 }
@@ -857,13 +961,31 @@ fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style)
             Align::Center => ((w - line.width) / 2.0).max(0.0),
             Align::Right => (w - line.width).max(0.0),
         };
-        let baseline = cy + line.size;
+        let (up, height) = line.rise();
+        let baseline = cy + up;
         // ED-5: words of one style join into one run with their spaces. At a style
         // boundary the space goes to the side without an underline or strike line,
         // so it is drawn but never decorated.
         let mut runs: Vec<(f32, Style, String, f32)> = Vec::new();
+        let mut after_thing = false;
         for it in line.items {
-            let end = it.x + it.style.text_w(&it.text);
+            let end = it.end();
+            if let Some(t) = it.thing {
+                ctx.push(DrawOp::Placed {
+                    id: t.id,
+                    x: x + shift + it.x,
+                    y: baseline,
+                    size: it.style.size * t.scale,
+                    up: t.up,
+                    down: t.down,
+                });
+                after_thing = true;
+                continue;
+            }
+            if std::mem::take(&mut after_thing) {
+                runs.push((it.x, it.style, it.text, end));
+                continue;
+            }
             let gap = runs.last().is_some_and(|r| it.x > r.3 + 0.001);
             match runs.last_mut() {
                 Some(r) if r.1.same_run(&it.style) => {
@@ -897,7 +1019,7 @@ fn flow(ctx: &mut Ctx, pieces: Vec<Piece>, x: f32, y: f32, w: f32, style: Style)
                 strike: s.strike,
             });
         }
-        cy += line.size * LINE_GAP;
+        cy += height;
     }
     cy - y
 }
@@ -1467,6 +1589,49 @@ mod tests {
             lines, 7,
             "three lines per cell for two cells, and one right edge"
         );
+    }
+
+    /// D360: a formula of the caller has its place in the line, on the baseline of the words, a tall one makes the line
+    /// higher, and a wide one is made to fit.
+    #[test]
+    fn a_placed_thing_stands_on_the_baseline_and_makes_room() {
+        let line = |width: f32, up: f32| {
+            let doc = HtmlDocument {
+                nodes: vec![el(
+                    "p",
+                    "",
+                    vec![txt("a "), placed(7, width, up, 0.5), txt(", b")],
+                )],
+            };
+            OwnLayout.layout(&doc, 200.0, &theme())
+        };
+        let ops = |l: &HtmlLayout| {
+            let mut texts = Vec::new();
+            let mut thing = None;
+            for op in &l.ops {
+                match op {
+                    DrawOp::Text { x, y, text, .. } => texts.push((*x, *y, text.clone())),
+                    DrawOp::Placed { id, x, y, size, .. } => thing = Some((*id, *x, *y, *size)),
+                    _ => {}
+                }
+            }
+            (texts, thing.expect("placed"))
+        };
+        let low = line(2.0, 0.5);
+        let (texts, (id, x, y, size)) = ops(&low);
+        let advance = COMMIT_EM * BASE_SIZE;
+        assert_eq!((id, size), (7, BASE_SIZE));
+        assert_eq!(texts.len(), 2);
+        assert!((x - 2.0 * advance).abs() < 0.01, "after `a `: {x}");
+        assert!(texts.iter().all(|t| t.1 == y), "one baseline");
+        assert_eq!(texts[1].2, ", b");
+        assert!((texts[1].0 - (x + 2.0 * BASE_SIZE)).abs() < 0.01);
+        let high = line(2.0, 4.0);
+        assert!((ops(&high).1.2 - y - 3.0 * BASE_SIZE).abs() < 0.01);
+        assert!((high.height - low.height - 3.0 * BASE_SIZE).abs() < 0.01);
+        let (_, (_, x, _, size)) = ops(&line(40.0, 1.0));
+        assert_eq!(x, 0.0, "on a line of its own");
+        assert!((size * 40.0 - 200.0).abs() < 0.01, "as wide as the page");
     }
 
     #[test]

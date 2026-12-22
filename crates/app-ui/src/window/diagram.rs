@@ -2449,6 +2449,25 @@ impl RootView {
         self.install_canvas_embed_provider(&editor, super::embed::EmbedHost::CardEditor, 1, cx);
         // D353 (slice 8): inline images in a card editor draw exactly as in a note.
         self.install_editor_image_provider(&editor, super::embed::EmbedHost::CardEditor, cx);
+        self.install_math_provider(&editor, super::embed::EmbedHost::CardEditor, cx);
+        self.install_code_colors(&editor, cx);
+        cx.subscribe_in(
+            &editor,
+            window,
+            |this: &mut RootView, source, event: &EditorEvent, window, cx| {
+                if let EditorEvent::EditMath {
+                    range,
+                    source: latex,
+                    inline,
+                    ..
+                } = event
+                {
+                    let old = Some((latex.to_string(), !inline));
+                    this.formula_dialog(source.clone(), range.clone(), old, window, cx);
+                }
+            },
+        )
+        .detach();
         editor.update(cx, |ed, cx| {
             // Load the card's raw Markdown as it stands in the document: there is no session
             // document behind a card, so no `sync::editor_text` conversion applies, and untouched
@@ -2458,7 +2477,7 @@ impl RootView {
             let _ = ed.take_edits();
             ed.focus(window, cx);
         });
-        // No event subscription: with commit-on-close, `Changed` needs no handler, and link clicks
+        // No other event is heard: with commit-on-close, `Changed` needs no handler, and link clicks
         // inside a card editor are dropped in this slice (§2.2).
         if let Some(state) = self.canvas.as_mut() {
             state.editing = Some(CanvasCardEdit {
@@ -3567,6 +3586,12 @@ impl RootView {
                         super::embed::EmbedHost::Face(id.clone()),
                         cx,
                     );
+                    self.install_math_provider(
+                        &editor,
+                        super::embed::EmbedHost::Face(id.clone()),
+                        cx,
+                    );
+                    self.install_code_colors(&editor, cx);
                     editor.update(cx, |ed, cx| {
                         ed.set_host_history(false);
                         ed.set_normalize_math_on_edit(false);

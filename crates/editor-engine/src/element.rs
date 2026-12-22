@@ -2166,7 +2166,7 @@ impl Element for EditorElement {
                     if let Some((x, row_y)) = seat {
                         let x = origin.x + x;
                         // Center the formula in the (grown-to-fit) wrap row.
-                        let y = origin.y + row_y + (*lh - im.height) / 2.0;
+                        let y = origin.y + row_y + (*lh - im.height) / 2.0 + im.drop;
                         let b = Bounds::new(point(x, y), size(im.width, im.height));
                         inline_math_rects.push((im.source.clone(), im.latex.clone(), b));
                         if editing_inline.as_ref() != Some(&im.source) {
@@ -2837,7 +2837,12 @@ fn shape_inline_math(
     let space_w = f32::from(measure_width(window, " ", base_font, fs)).max(1.);
     let scale = f32::from(fs) / em;
     let mut formulas: Vec<(Range<usize>, usize)> = Vec::new();
-    let mut imgs: Vec<(Arc<RenderImage>, Pixels, Pixels, SharedString)> = Vec::new();
+    let mut imgs: Vec<(Arc<RenderImage>, Pixels, Pixels, SharedString, Pixels)> = Vec::new();
+    // How far the text's baseline lies below the middle of its row.
+    let text_system = window.text_system();
+    let font_id = text_system.resolve_font(base_font);
+    let base_below =
+        (text_system.ascent(font_id, fs) - text_system.descent(font_id, fs).abs()) / 2.;
     for span in spans {
         // A caret STRICTLY inside the span keeps it raw (a fallback — normally arrowing/clicking
         // into a formula opens its structural editor before the caret lands here). A caret AT a
@@ -2847,7 +2852,13 @@ fn shape_inline_math(
             continue;
         }
         let latex = markdown_syntax::inline_math_latex(line, &span);
-        let Some((img, lw, lh)) = block_math(latex) else {
+        let Some(MathPicture {
+            image: img,
+            width: lw,
+            height: lh,
+            baseline,
+        }) = block_math(latex, true)
+        else {
             continue; // not yet rasterized — leave the raw source until it lands
         };
         if lw <= 0. || lh <= 0. {
@@ -2859,7 +2870,9 @@ fn shape_inline_math(
         let n = ((w / space_w).ceil() as usize).max(1);
         let latex: SharedString = latex.to_string().into();
         formulas.push((span, n));
-        imgs.push((img, px(w), px(h), latex));
+        // From the row's middle to the picture's: a baseline in the picture lies on the text's.
+        let drop = baseline.map_or(px(0.), |b| base_below + px(h / 2. - b * scale));
+        imgs.push((img, px(w), px(h), latex, drop));
     }
     if formulas.is_empty() {
         return (disp, runs, map, Vec::new());
@@ -2878,7 +2891,8 @@ fn shape_inline_math(
     let inline = places
         .into_iter()
         .zip(imgs)
-        .map(|(p, (img, width, height, latex))| InlineMath {
+        .map(|(p, (img, width, height, latex, drop))| InlineMath {
+            drop,
             display_off: p.display_off,
             len: p.len,
             // Absolute byte range in the document, for hit-test / seating / commit.
@@ -2958,6 +2972,7 @@ fn shape_inline_images(
         .into_iter()
         .zip(imgs)
         .map(|(p, (img, width, height))| InlineMath {
+            drop: px(0.),
             display_off: p.display_off,
             len: p.len,
             source: line_start + p.source.start..line_start + p.source.end,
@@ -3096,7 +3111,10 @@ fn shape_document(
                 // Sized by the provider's logical dimensions — NOT texture pixels
                 // ÷ window scale factor (see [`BlockMathFn`]: the raster's density
                 // is fixed, so that division is only correct on a 2× display).
-                let (img, lw, lh) = f(&r.source)?;
+                let picture = f(&r.source, false)?;
+                // The provider's sizes are at its em; a block is as large as the note's text.
+                let k = block_math_em.map_or(1., |em| f32::from(base_font_size) / em);
+                let (img, lw, lh) = (picture.image, picture.width * k, picture.height * k);
                 if lw <= 0. || lh <= 0. {
                     return None;
                 }
@@ -3321,8 +3339,12 @@ fn shape_document(
                         let mut start = 0;
                         for (k, l) in lines[i + 1..j].iter().enumerate() {
                             let end = start + l.len();
-                            let in_line: Vec<(Range<usize>, HighlightStyle)> = ranges
+                            // The ranges are sorted: only those that touch this line are looked at, so a long
+                            // block costs its length and not its length times its lines (D360).
+                            let first = ranges.partition_point(|(r, _)| r.end <= start);
+                            let in_line: Vec<(Range<usize>, HighlightStyle)> = ranges[first..]
                                 .iter()
+                                .take_while(|(r, _)| r.start < end)
                                 .filter_map(|(r, style)| {
                                     let (a, b) = (r.start.max(start), r.end.min(end));
                                     // `then` (lazy), not `then_some`: the arg is

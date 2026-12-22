@@ -14,6 +14,8 @@ pub mod blockviews;
 mod catalog;
 pub mod clock;
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
+#[cfg(any(feature = "window", test))]
+mod codecolor;
 mod completion;
 pub mod contract;
 pub mod crossvault;
@@ -30,6 +32,8 @@ pub mod graphfilter;
 pub mod humandate;
 mod i18nscan;
 mod icons;
+#[cfg(feature = "window")]
+mod mathtext;
 mod motion;
 pub mod noteprint;
 mod outline;

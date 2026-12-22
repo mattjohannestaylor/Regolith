@@ -188,7 +188,7 @@ MENU_NOT_RUN: dict[str, str] = {
         "format.numbered", "format.task", "format.quote", "format.callout", "format.indent",
         "format.outdent",
         "format.math_block", "format.divider", "format.table", "format.convert_table",
-        "block.chart", "block.query", "block.svg", "block.html", "format.date",
+        "block.chart", "block.query", "block.svg", "block.html", "format.date", "format.formula",
         "format.table_row_below", "format.table_col_left", "format.table_col_right",
         "format.table_delete_row", "format.table_delete_col", "format.table_move_row_up",
         "format.table_move_row_down", "format.table_move_col_left", "format.table_move_col_right",

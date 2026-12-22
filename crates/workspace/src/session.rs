@@ -423,6 +423,8 @@ pub(crate) struct SessionImpl {
     history_asked: bool,
     /// Whether the user said **Not now** for this vault.
     history_declined: bool,
+    /// The vault has a git repository of its own that Regolith may use and does not, for want of a yes.
+    repository_waits: bool,
     /// The extract worker's finished list (D352), shared with the `FsSource` inside the
     /// index: the pump paths drain it — a `Done` triggers one reconcile, a `Failed`
     /// becomes one `OperationFailed` event. Empty forever when the vault has no extractor.
@@ -539,6 +541,47 @@ const PRIVATE_FILES: [&str; 5] = [
 ];
 
 impl SessionImpl {
+    /// Take over the history settings of a launch that joins this session. A launch is not an answer to the question
+    /// about a repository that was there before: until there is one, the vault keeps asking (owner, D360).
+    pub(crate) fn join_history_options(
+        &mut self,
+        history: HistoryOptions,
+    ) -> Result<(), WorkspaceError> {
+        let unanswered = !self.history_asked || self.history_declined;
+        if self.vcs.is_none()
+            && self.vcs_disabled_reason.is_none()
+            && unanswered
+            && self.root.join(".git").exists()
+        {
+            self.repository_waits = true;
+            self.options.history = history;
+            return Ok(());
+        }
+        self.set_history_options(history)
+    }
+}
+
+/// A name for the vault at `root` in the state folder.
+fn vault_key(root: &Path) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in root.to_string_lossy().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Where the texts read out of the PDFs and pictures of the vault at `root` are kept.
+pub fn extract_cache_dir(state_dir: &Path, root: &Path) -> PathBuf {
+    vault_cache_dir(state_dir, root).join("extract")
+}
+
+/// The folder in the state folder for what can be made again from the files of the vault at `root`.
+pub fn vault_cache_dir(state_dir: &Path, root: &Path) -> PathBuf {
+    state_dir.join("vault-caches").join(vault_key(root))
+}
+
+impl SessionImpl {
     pub(crate) fn open(
         id: SessionId,
         root: PathBuf,
@@ -548,20 +591,12 @@ impl SessionImpl {
         vcs_options: &regolith_markdown_vcs::VcsOptions,
     ) -> Result<SessionImpl, WorkspaceError> {
         let vault = open_vault(&root, &options.vault).map_err(WorkspaceError::Vault)?;
-        let key = {
-            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-            for b in root.to_string_lossy().bytes() {
-                h ^= u64::from(b);
-                h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-            format!("{h:016x}")
-        };
-        // The extract queue reads PDFs and images for the index (Media-8), with its
-        // cache inside the vault beside the thumbnails; the session's ignore rules
-        // already keep that tree out of the walk, so cache writes cannot re-enter it.
+        let key = vault_key(&root);
+        // The extract queue reads PDFs and images for the index (Media-8). Its cache is in the state folder,
+        // not in the vault (owner, D360): a vault from somebody else could bring a cache with false text.
         let extractor = crate::extract_wire::build_extractor(
             &root,
-            &root.join(".regolith/cache/extract"),
+            &extract_cache_dir(state_dir, &root),
             &options.extract,
         );
         let source = FsSource::new(root.clone(), options.vault.ignore_globs.clone(), extractor);
@@ -579,6 +614,7 @@ impl SessionImpl {
             .reconcile()
             .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;
         // D268 §7: "Don't use git" means no repository is adopted, even one already at the root.
+        // Owner, 2026-12-22 (D360): one that was there before is used only after the person has said so, once.
         let (history_asked, history_declined) = read_history_flags(&root);
         let (vcs, detection_error) =
             if options.history.enabled && options.history.repository == RepositoryChoice::Create {
@@ -591,6 +627,8 @@ impl SessionImpl {
             } else {
                 (None, None)
             };
+        let repository_waits = vcs.is_some() && (!history_asked || history_declined);
+        let vcs = vcs.filter(|_| !repository_waits);
         let mut session = SessionImpl {
             id,
             root,
@@ -620,6 +658,7 @@ impl SessionImpl {
             vcs_options: vcs_options.clone(),
             history_asked,
             history_declined,
+            repository_waits,
             extract_finished,
             extract_enqueued,
             left_behind: BTreeSet::new(),
@@ -1601,6 +1640,13 @@ impl Session for SessionImpl {
         if self.vcs.is_some() {
             return HistoryState::On;
         }
+        if self.repository_waits {
+            return if self.history_declined {
+                HistoryState::Declined
+            } else {
+                HistoryState::NeedsAsk
+            };
+        }
         // A repository is there but the service is not using it (an unsafe configuration, a broken
         // repository, a missing binary). The card must not offer to create a second one; the
         // History pane reports the real reason (D186).
@@ -1630,10 +1676,13 @@ impl Session for SessionImpl {
         }
         let mut first_version_refused = false;
         if self.vcs.is_none() {
+            // In a repository that was there, the first version is named after the notes in it, as any other.
+            let title = (!self.root.join(".git").exists()).then_some("Version — vault created");
             match regolith_markdown_vcs::init(&self.root, &self.vcs_options) {
                 Ok(vcs) => {
                     self.vcs = Some(vcs);
                     self.vcs_disabled_reason = None;
+                    self.repository_waits = false;
                 }
                 Err(error) => {
                     if let Err(e) = write_history_flags(&self.root, true, false) {
@@ -1651,9 +1700,7 @@ impl Session for SessionImpl {
             // success announcement below must not mask either in the same batch (D4). The
             // quiet nothing-new case (an empty vault) still announces: history did turn on.
             // A hard failure is also reported through note_failure (QC-1).
-            match self
-                .make_version_detailed(VersionTrigger::Pinned, Some("Version — vault created"))
-            {
+            match self.make_version_detailed(VersionTrigger::Pinned, title) {
                 Ok(VersionAttempt::Made(_))
                 | Ok(VersionAttempt::Skipped(VersionSkipped::NothingNew)) => {}
                 Ok(VersionAttempt::Skipped(_)) => {

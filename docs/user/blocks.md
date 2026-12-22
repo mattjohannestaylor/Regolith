@@ -86,10 +86,27 @@ Click a row to open its note; tick a task to complete it, which changes exactly 
 
 When something is wrong the block shows the message with the line and column and your text, so you can fix it.
 
+## Formulas
+
+A formula between single dollar signs (`$E = mc^2$`) is drawn in its line, and one between double dollar signs (`$$…$$`) as a block of its own, in the colour and size of the text around it. The note keeps the LaTeX as you typed it. A formula that cannot be read stays visible as its LaTeX, so nothing disappears.
+
+Click a formula to change it, or press `Ctrl+Alt+F` (also in **Insert → Blocks**, the formatting bar and the command palette) to make a new one. The formula editor shows the formula to type in, buttons for symbols, and the LaTeX below; a change in one shows in the other.
+
+- `/` puts what is before it over a line: `a/b` becomes a fraction.
+- `\` starts a name, such as `\alpha` or `\sqrt`, and offers the names that fit.
+- **In a line** and **On its own line** choose between `$…$` and `$$…$$`.
+- `Enter` writes the formula into the note as one step for undo. `Escape` or **Cancel** leaves the note as it was.
+
+Some LaTeX, for example `aligned`, cannot be shown in the visual part without changing it. It is edited as LaTeX, with the drawn formula above it. To change the LaTeX in the note itself, move the caret into the formula with the arrow keys.
+
+## Colours in code
+
+A fenced code block with a language after the backticks (for example ` ```rust `) shows comments, strings, numbers and keywords in the colours of the theme. Without a language, or with one Regolith does not know, the code is shown in one colour.
+
 ## Printing
 
 Print (`Mod+Alt+P`) lays the note out on A4 pages with 56 pt margins. Charts and SVG are printed as vector drawings;
-formatted text (`rg-html`) is printed as text with its styles. A query block prints its text description, not its
+formatted text (`rg-html`) is printed as text with its styles. Formulas are printed as they are drawn in the note. A query block prints its text description, not its
 table. A block wider than the page is scaled to the text width; a block is never split between two pages. Anything
 that cannot be drawn in print is left out and reported after printing (for example, an SVG effect such as a
 gradient or a transform on a group).
