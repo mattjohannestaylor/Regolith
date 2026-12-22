@@ -375,7 +375,7 @@ impl RootView {
                 return;
             }
         };
-        let raster = match decode_png(&bytes) {
+        let raster = match regolith_markdown_media::decode_picture(&bytes) {
             Ok(r) => r,
             Err(e) => {
                 self.report_failure("image.unreadable", path.as_str(), &media_reason(&e));
@@ -546,12 +546,48 @@ impl RootView {
                 // waits for the completion line below (D233).
                 self.log
                     .event("image", &format!("replacing {}", path.as_str()));
-                let bytes = encode_png(ed.session.current());
+                let disk = self.vault_root.join(path.as_str());
+                let new = read_regular(&disk, MAX_ATTACHMENT_BYTES)
+                    .map_err(|e| e.to_string())
+                    .and_then(|old| {
+                        let new = regolith_markdown_media::encode_like(&old, ed.session.current())
+                            .map_err(|e| media_reason(&e))?;
+                        // Version history may be off, so the old picture goes to the trash first, under
+                        // a name that is free: it can then be restored beside the new one.
+                        let name = path.as_str();
+                        let kept = match name.rsplit_once('.') {
+                            Some((stem, ext)) => format!("{stem} before edit.{ext}"),
+                            None => format!("{name} before edit"),
+                        };
+                        crate::trash::trash_file(&self.vault_root, &kept, &old, now_secs())
+                            .map_err(|e| e.to_string())?;
+                        self.log
+                            .event("trash", &format!("kept the old picture as {kept}"));
+                        Ok(new)
+                    });
+                let bytes = match new {
+                    Ok(bytes) => bytes,
+                    Err(reason) => {
+                        self.log
+                            .event("image", &format!("replace refused: {reason}"));
+                        self.status = format!("Could not replace {}: {reason}", path.as_str());
+                        cx.notify();
+                        return;
+                    }
+                };
+                let revision = ed.session.revision();
                 match self.with_session(|s| s.replace_image(&path, &bytes)) {
                     Some(Ok(())) => {
+                        if let Some(ed) = self.image_editor.as_mut() {
+                            ed.saved_revision = revision;
+                        }
+                        self.refresh_trash_state();
                         self.log
                             .event("image", &format!("replaced {}", path.as_str()));
-                        self.status = format!("Replaced {}", path.as_str());
+                        self.status = format!(
+                            "Replaced {}; the old picture is in the trash",
+                            path.as_str()
+                        );
                     }
                     Some(Err(e)) => {
                         let reason = self.failure_text(&e);

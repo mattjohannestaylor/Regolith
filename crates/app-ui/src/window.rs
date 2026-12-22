@@ -95,7 +95,7 @@ use regolith_markdown_graph::{
 // Item 18: the pixel operations and undo/redo history live in `media`; the window only drives them.
 use regolith_markdown_media::{
     Annotation as ImageAnnotation, Axis, EditSession, Pixel as ImagePixel, Raster,
-    Rect as ImageRect, decode_png, encode_jpegxl, encode_png,
+    Rect as ImageRect, encode_jpegxl, encode_png,
 };
 use regolith_markdown_pdf_core::{
     Annotation, FitMode, NewPdfAnnotation, OutlineItem, PageImage, PageLink, PdfAnnotationKind,
@@ -3684,6 +3684,7 @@ impl RootView {
                 "task",
                 "toggle refused: the note has unsaved edits; save it, then toggle again",
             );
+            self.status = self.msg("tasks.save_first");
             return false;
         }
         let Some(window_id) = self.window_id else {
@@ -3702,6 +3703,7 @@ impl RootView {
         }) else {
             self.log
                 .event("task", "toggle refused: the note could not be opened");
+            self.status = self.msgf("tasks.not_changed", &[("note", &task.path)]);
             return false;
         };
         let old_text = self
@@ -3714,6 +3716,7 @@ impl RootView {
                 .and_then(|new_text| sync::diff_change(&old_text, &new_text)),
             Err(msg) => {
                 self.log.event("task", &msg);
+                self.status = self.msgf("tasks.not_changed", &[("note", &task.path)]);
                 self.release_view(view);
                 return false;
             }
@@ -3752,8 +3755,12 @@ impl RootView {
                     "toggle not written: the note changed on disk; refresh and try again",
                 );
                 self.show_applied(doc, applied, Some(view), cx);
+                self.status = self.msgf("tasks.not_changed", &[("note", &task.path)]);
             }
-            _ => self.log.event("task", "toggle not written"),
+            _ => {
+                self.log.event("task", "toggle not written");
+                self.status = self.msgf("tasks.not_changed", &[("note", &task.path)]);
+            }
         }
         self.release_view(view);
         false

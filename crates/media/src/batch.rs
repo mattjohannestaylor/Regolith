@@ -103,6 +103,30 @@ fn encode(raster: &Raster, target: RasterFormat, quality: u8) -> Result<Vec<u8>,
     }
 }
 
+/// A PNG, JPEG, WebP or JPEG XL file as pixels, by its content and not its name.
+pub fn decode_picture(bytes: &[u8]) -> Result<Raster, MediaError> {
+    match sniff(bytes) {
+        Some(_) => decode(bytes),
+        None => Err(MediaError::Unsupported(
+            "only PNG, JPEG, WebP and JPEG XL pictures can be edited".into(),
+        )),
+    }
+}
+
+/// `raster` in the format of `original`, so a file replaced under its old name still holds what the name says.
+/// JPEG is refused: it is not written at all (D148).
+pub fn encode_like(original: &[u8], raster: &Raster) -> Result<Vec<u8>, MediaError> {
+    match sniff(original) {
+        Some(RasterFormat::Jpeg) => Err(MediaError::Unsupported(
+            "JPEG files are not written; save a copy instead".into(),
+        )),
+        Some(format) => encode(raster, format, CONVERT_QUALITY),
+        None => Err(MediaError::Unsupported(
+            "the file is no longer a picture".into(),
+        )),
+    }
+}
+
 /// One step of the batch on the bytes of one file.
 fn convert_step(op: &BatchOp, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     match *op {
@@ -181,6 +205,26 @@ mod tests {
         let codestream = bytes.starts_with(&[0xFF, 0x0A]);
         let container = bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ']);
         assert!(codestream || container, "not a JPEG XL file");
+    }
+
+    #[test]
+    fn a_replaced_picture_keeps_its_format() {
+        let raster = Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![9, 8, 7, 255],
+        };
+        for original in [
+            crate::png::encode(&raster),
+            encode_webp_lossless(&raster).expect("encodes"),
+        ] {
+            let out = encode_like(&original, &raster).expect("encodes");
+            assert_eq!(sniff(&out), sniff(&original));
+            assert_eq!(decode_picture(&out).expect("decodes").rgba, raster.rgba);
+        }
+        assert!(encode_like(&[0xFF, 0xD8, 0xFF], &raster).is_err());
+        assert!(encode_like(b"text", &raster).is_err());
+        assert!(decode_picture(b"text").is_err());
     }
 
     #[test]

@@ -327,7 +327,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("tasks.group_no_date", "No date"),
     ("tasks.group_overdue", "Overdue"),
     ("tasks.group_today", "Today"),
+    (
+        "tasks.not_changed",
+        "The task was not changed: {note} could not be updated.",
+    ),
     ("tasks.open", "Open"),
+    (
+        "tasks.save_first",
+        "Save this note first, then tick the task.",
+    ),
     ("tasks.scheduled", "planned {date}"),
     ("graph.fit", "Fit"),
     ("graph.fit_tip", "Show the whole graph"),
@@ -790,6 +798,22 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     ("history.none_open", "No history is open"),
     ("history.restore", "Restore this version"),
+    (
+        "history.restored",
+        "Restored the version from {time}. Undo in the note takes it back.",
+    ),
+    ("history.changes", "Show changes"),
+    (
+        "history.changes_tip",
+        "Compare this version with the note as it is now",
+    ),
+    (
+        "history.changes_key",
+        "+ comes back when you restore this version, − goes",
+    ),
+    ("history.same", "This version is the same as the note now."),
+    ("history.skipped", "{n} unchanged lines"),
+    ("history.more_changes", "{n} more lines are not shown"),
     ("history.show_saves", "Show recent saves"),
     (
         "history.show_saves_tip",

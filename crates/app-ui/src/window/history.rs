@@ -77,6 +77,8 @@ impl RootView {
             load_error,
             selected: None,
             preview: None,
+            show_changes: false,
+            compared: None,
             preview_error: None,
         });
         self.log.event("history", "opened the version history");
@@ -165,9 +167,14 @@ impl RootView {
         let result = self.with_session(|s| s.restore(view, &commit));
         match result {
             Some(Ok(_)) => {
-                self.status = format!("Restored the version from {}", entry.time);
+                self.status = self.msgf(
+                    "history.restored",
+                    &[("time", &crate::humandate::human_date_local(entry.time))],
+                );
                 self.log
                     .event("history", "restored a version in one undoable step");
+                // The note is not the open tab here, and nothing else would write it to its file (D21).
+                self.schedule_autosave(cx);
             }
             Some(Err(error)) => {
                 self.status = history_read_error("restore", &error);
@@ -200,6 +207,7 @@ impl RootView {
         if timeline_shown {
             self.ensure_timeline_diffs();
         }
+        self.compare_history();
         let p = self.palette;
         let Some(history) = self.history.as_ref() else {
             return div()
@@ -440,6 +448,11 @@ impl RootView {
         let selected = history.selected.is_some()
             && history.preview_error.is_none()
             && history.load_error.is_none();
+        let comparison = history
+            .compared
+            .as_ref()
+            .filter(|_| selected && history.show_changes)
+            .map(|(_, rows)| rows.as_slice());
         let detail = div()
             .id("history-detail")
             .flex_1()
@@ -456,26 +469,42 @@ impl RootView {
                     .child(title),
             )
             .children(selected.then(|| {
-                div().flex().flex_row().child(self.button(
-                    "history-restore",
-                    Content::Label(self.msg("history.restore")),
-                    Variant::Primary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(|this, _window, cx| this.restore_history(cx)),
-                    cx,
-                ))
-            }))
-            .child(
                 div()
-                    .p_3()
-                    .min_w(px(0.))
-                    .border_1()
-                    .border_color(rgb(if preview_failed { p.error } else { p.border }))
-                    .text_color(rgb(if preview_failed { p.error } else { p.text }))
-                    .whitespace_normal()
-                    .child(preview),
-            );
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(self.button(
+                        "history-restore",
+                        Content::Label(self.msg("history.restore")),
+                        Variant::Primary,
+                        Size::Md,
+                        ButtonState::default(),
+                        act(|this, _window, cx| this.restore_history(cx)),
+                        cx,
+                    ))
+                    .child(self.button(
+                        "history-changes",
+                        Content::Label(self.msg("history.changes")),
+                        Variant::Toggle,
+                        Size::Md,
+                        ButtonState::on(history.show_changes).tip(self.msg("history.changes_tip")),
+                        act(|this, _window, cx| this.toggle_history_changes(cx)),
+                        cx,
+                    ))
+            }))
+            .children(comparison.map(|rows| self.comparison(rows)))
+            .when(comparison.is_none(), |detail| {
+                detail.child(
+                    div()
+                        .p_3()
+                        .min_w(px(0.))
+                        .border_1()
+                        .border_color(rgb(if preview_failed { p.error } else { p.border }))
+                        .text_color(rgb(if preview_failed { p.error } else { p.text }))
+                        .whitespace_normal()
+                        .child(preview),
+                )
+            });
         div()
             .id("history-pane")
             .flex_1()
@@ -485,6 +514,109 @@ impl RootView {
             .child(list)
             .child(detail)
             .into_any_element()
+    }
+
+    /// Compare the chosen version with the note as it is now, once for each version and each text.
+    fn compare_history(&mut self) {
+        let Some(history) = self.history.as_ref().filter(|h| h.show_changes) else {
+            return;
+        };
+        let (view, known) = (history.source_view, history.compared.as_ref().map(|c| c.0));
+        let (Some(index), Some(then)) = (history.selected, history.preview.clone()) else {
+            return;
+        };
+        let now = self
+            .with_session(|s| {
+                let editor = s.editor(s.document_of(view)?)?;
+                let key = (index, editor.version());
+                Some((key, (known != Some(key)).then(|| editor.text())))
+            })
+            .flatten();
+        let compared = match now {
+            Some((_, None)) => return,
+            Some((key, Some(now))) => Some((
+                key,
+                regolith_markdown_workspace::compare_lines(&now, &then, 3),
+            )),
+            // The note is closed: there is no text to compare with, so the whole version is shown.
+            None => None,
+        };
+        if let Some(history) = self.history.as_mut() {
+            history.compared = compared;
+        }
+    }
+
+    fn toggle_history_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(history) = self.history.as_mut() else {
+            return;
+        };
+        history.show_changes = !history.show_changes;
+        let text = if history.show_changes {
+            "showing the changes"
+        } else {
+            "showing the whole version"
+        };
+        self.log.event("history", text);
+        cx.notify();
+    }
+
+    /// What Restore would do: a `+` line comes back, a `−` line goes.
+    fn comparison(&self, rows: &[regolith_markdown_workspace::CompareRow]) -> Div {
+        use regolith_markdown_workspace::CompareRow;
+        const MOST: usize = 2000;
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        let frame = div()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(rgb(p.border))
+            .py(px(8. * unit));
+        let note = |text: String| {
+            div()
+                .px(px(12. * unit))
+                .py(px(4. * unit))
+                .text_size(TypeRole::Caption.size(&self.metrics))
+                .text_color(rgb(p.muted))
+                .child(text)
+        };
+        if rows.is_empty() {
+            return frame.child(note(self.msg("history.same")));
+        }
+        let line =
+            |mark: &'static str, text: &str, colour: u32, tint: Option<u32>| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .px(px(12. * unit))
+                    .text_color(rgb(colour))
+                    .when_some(tint, |line, tint| line.bg(gpui::rgba((tint << 8) | 0x22)))
+                    .child(div().w(px(18. * unit)).flex_none().child(mark))
+                    .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(
+                        if text.is_empty() {
+                            " ".to_string()
+                        } else {
+                            text.to_string()
+                        },
+                    ))
+            };
+        let mut frame = frame.child(note(self.msg("history.changes_key")));
+        for row in rows.iter().take(MOST) {
+            frame = frame.child(match row {
+                CompareRow::Same(text) => line(" ", text, p.muted, None),
+                CompareRow::OnlyNow(text) => line("−", text, p.text, Some(p.error)),
+                CompareRow::OnlyThen(text) => line("+", text, p.text, Some(p.success)),
+                CompareRow::Skipped(n) => {
+                    note(self.msgf("history.skipped", &[("n", &n.to_string())]))
+                }
+            });
+        }
+        if rows.len() > MOST {
+            let more = (rows.len() - MOST).to_string();
+            frame = frame.child(note(self.msgf("history.more_changes", &[("n", &more)])));
+        }
+        frame
     }
 
     /// Show or hide the automatic saves in the history list (D268).

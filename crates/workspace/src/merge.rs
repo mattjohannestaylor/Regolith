@@ -84,6 +84,58 @@ fn diff<'a>(base: &[&'a str], other: &[&'a str]) -> Vec<Hunk<'a>> {
     hunks
 }
 
+/// One row of [`compare_lines`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompareRow {
+    /// A line both texts have.
+    Same(String),
+    /// A line only `now` has.
+    OnlyNow(String),
+    /// A line only `then` has.
+    OnlyThen(String),
+    /// This many lines, the same in both, are left out here.
+    Skipped(usize),
+}
+
+/// How `then` differs from `now`, line by line, with `context` unchanged lines around each change. Equal texts
+/// give no rows. Line endings are not compared.
+pub fn compare_lines(now: &str, then: &str, context: usize) -> Vec<CompareRow> {
+    let (now, then): (Vec<&str>, Vec<&str>) = (now.lines().collect(), then.lines().collect());
+    let hunks = diff(&now, &then);
+    let mut rows = Vec::new();
+    let mut at = 0;
+    for (i, hunk) in hunks.iter().enumerate() {
+        let same = &now[at..hunk.start];
+        let before = if i == 0 { 0 } else { context };
+        push_same(&mut rows, same, before, context);
+        let gone = now[hunk.start..hunk.end].iter();
+        rows.extend(gone.map(|l| CompareRow::OnlyNow(l.to_string())));
+        rows.extend(
+            hunk.lines
+                .iter()
+                .map(|l| CompareRow::OnlyThen(l.to_string())),
+        );
+        at = hunk.end;
+    }
+    if !hunks.is_empty() {
+        push_same(&mut rows, &now[at..], context, 0);
+    }
+    rows
+}
+
+/// The first `head` and last `tail` of `lines`, and how many lie between.
+fn push_same(rows: &mut Vec<CompareRow>, lines: &[&str], head: usize, tail: usize) {
+    let same = |l: &&str| CompareRow::Same(l.to_string());
+    // A gap of one line takes as much room as the line.
+    if lines.len() <= head + tail + 1 {
+        rows.extend(lines.iter().map(same));
+        return;
+    }
+    rows.extend(lines[..head].iter().map(same));
+    rows.push(CompareRow::Skipped(lines.len() - head - tail));
+    rows.extend(lines[lines.len() - tail..].iter().map(same));
+}
+
 fn lines_of(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
@@ -148,6 +200,37 @@ pub(crate) fn merge(base: &str, mine: &str, theirs: &str) -> Merge3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comparison_marks_changes_and_leaves_out_what_is_far_from_them() {
+        let now = "a\nb\nc\nd\ne\nf\ng\nnew\n";
+        let then = "a\nb\nc\nd\ne\nf\ng\nold\nolder\n";
+        assert_eq!(
+            compare_lines(now, then, 2),
+            [
+                CompareRow::Skipped(5),
+                CompareRow::Same("f".into()),
+                CompareRow::Same("g".into()),
+                CompareRow::OnlyNow("new".into()),
+                CompareRow::OnlyThen("old".into()),
+                CompareRow::OnlyThen("older".into()),
+            ]
+        );
+        assert_eq!(compare_lines(now, now, 2), []);
+        assert_eq!(compare_lines("a\r\nb", "a\nb\n", 2), []);
+        let two = compare_lines("1\nx\n2\n3\n4\n5\n6\ny", "1\n2\n3\n4\n5\n6", 1);
+        assert_eq!(
+            two,
+            [
+                CompareRow::Same("1".into()),
+                CompareRow::OnlyNow("x".into()),
+                CompareRow::Same("2".into()),
+                CompareRow::Skipped(3),
+                CompareRow::Same("6".into()),
+                CompareRow::OnlyNow("y".into()),
+            ]
+        );
+    }
 
     const BASE: &str = "a\nb\nc\nd\ne\n";
 

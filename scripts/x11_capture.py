@@ -919,6 +919,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "editor.conflict.take_theirs": (757, 181),  # conflict bar under the note tab strip (D257)
     "editor.conflict.save_copy": (929, 181),  # conflict bar under the note tab strip (D257)
     "menurow.file.print": (94, 122),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
+    "side.history.oldest": (420, 296),  # the third version
+    "side.history.changes": (884, 167),
     "side.history.row": (420, 208),  # first row under the two-row pane header (D268, D280)
     "side.history.restore": (729, 167),  # Restore this version under the history title
     # D268: the pane header. Measured from the 1280x720 capture; re-check with the history scenario.
@@ -2558,6 +2560,14 @@ SCENARIOS: dict[str, list[str]] = {
         # Restore the selected version into the note (the button is at x 646..787, y 214..280).
         "click:@side.history.restore=history-restore",
         "waitlog:history  restored a version in one undoable step|30=restored",
+        # D360: an older version, how it differs, and its text in the file without another edit.
+        "click:@side.history.oldest=oldest-version",
+        "click:@side.history.changes=changes-shown",
+        "wait:1=changes-drawn",
+        "click:@side.history.restore=oldest-restored",
+        "waitlog:saved Welcome.md|15=restored-saved",
+        "holds:Welcome.md|First version=restored-on-disk",
+        "holds:Welcome.md|!Third version=newer-text-gone",
         # D268 §8.5: the same versions on the timeline. The click logs the view switch, and the
         # frame is captured so the axis and its day band can be looked at.
         "click:@side.history.timeline=timeline-shown",

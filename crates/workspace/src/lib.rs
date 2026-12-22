@@ -15,6 +15,7 @@ mod extract_wire;
 mod instance;
 mod layout;
 mod merge;
+pub use merge::{CompareRow, compare_lines};
 mod session;
 mod workspace_impl;
 

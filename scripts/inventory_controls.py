@@ -145,6 +145,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "history-entry": ("history", "previewed version 0"),
     "history-restore": ("history", "restored a version"),
     "history-show-saves": ("history", "showing recent saves"),
+    "history-changes": ("history", "history  showing the changes"),
     "history-timeline": ("history", "showing the timeline"),
     "history-pin": ("history", "pinned a version"),
     "note-scroll": ("note-clicks", "beside the text"),

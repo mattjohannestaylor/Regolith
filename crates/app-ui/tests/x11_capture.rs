@@ -1003,6 +1003,7 @@ fn image_editor_applies_real_pixel_operations() {
         "image    text size 24",
         "image    text colour white",
         "image    text colour yellow",
+        "trash    kept the old picture as attachments/swatch before edit.png",
         "image    replaced attachments/swatch.png",
         "image    applied redo",
         "image    saved a copy",
@@ -1785,6 +1786,10 @@ fn note_history_lists_previews_and_restores_versions() {
         "history  pinned a version",
         "history  previewed version 0",
         "history  restored a version in one undoable step",
+        "history  previewed version 2",
+        "history  showing the changes",
+        // The scenario itself checks that the file then holds the old text (D21).
+        "saved Welcome.md",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),

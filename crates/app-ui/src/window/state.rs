@@ -4572,6 +4572,13 @@ pub(super) struct HistoryState {
     pub(super) load_error: Option<String>,
     pub(super) selected: Option<usize>,
     pub(super) preview: Option<String>,
+    /// Show how the version differs from the note now, not its whole text.
+    pub(super) show_changes: bool,
+    /// The comparison, and the version and note text it was made for.
+    pub(super) compared: Option<(
+        (usize, regolith_markdown_editor_core::Version),
+        Vec<regolith_markdown_workspace::CompareRow>,
+    )>,
     /// A failed preview read is not a version with no text.
     pub(super) preview_error: Option<String>,
 }
