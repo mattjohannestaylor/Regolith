@@ -186,6 +186,19 @@ pub trait RecoveryStore {
         base: Option<Fingerprint>,
     ) -> Result<(), VaultError>;
 
+    /// The same snapshot in two steps, so that the slow one can run on another thread: write these bytes with
+    /// the [`crate::Stager`], offer the result to the vault, then call [`snapshot`](Self::snapshot) with the
+    /// same arguments, which only moves the finished file into place. `None` when that is not possible.
+    fn stage(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<Fingerprint>,
+    ) -> Option<(crate::Stager, Vec<u8>)> {
+        let _ = (path, bytes, base);
+        None
+    }
+
     /// Snapshots left by a previous run, with their relation to disk. Unreadable ones are listed too and never deleted.
     fn pending(&self) -> Result<Vec<RecoveryEntry>, VaultError>;
 

@@ -887,6 +887,10 @@ struct RootView {
     group_backgrounds: group_background::GroupBackgroundManager,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
+    /// The rows of the right panel.
+    outline_scroll: ScrollHandle,
+    /// The outline row the caret was under at the last frame.
+    outline_current: Option<usize>,
     /// SET-6: the Settings popup. Each page has its own scroll handle so switching a page keeps
     /// the other pages' positions.
     settings_open: bool,
@@ -2980,6 +2984,8 @@ impl RootView {
             thumbnails: thumbnail::ThumbnailManager::empty(),
             group_backgrounds: group_background::GroupBackgroundManager::empty(),
             tree_scroll: ScrollHandle::new(),
+            outline_scroll: ScrollHandle::new(),
+            outline_current: None,
             settings_open: false,
             settings_page: SettingsPage::default(),
             settings_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
@@ -3860,7 +3866,7 @@ impl RootView {
     fn tick_blocks(&mut self, cx: &mut Context<Self>) {
         let tick_started = Instant::now();
         self.pump_session(cx);
-        self.tick_recovery();
+        self.tick_recovery(cx);
         if self.recovery_offer_due && self.prompt.is_none() {
             self.recovery_offer_due = false;
             self.offer_recovery(cx);

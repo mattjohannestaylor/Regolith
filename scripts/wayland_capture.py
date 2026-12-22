@@ -320,6 +320,8 @@ def run_capture(args) -> dict:
         # preferences (D137). D213 is dark only, so no theme value is written.
         settings = scratch_dir / "state" / "regolith" / "settings.toml"
         settings.parent.mkdir(parents=True, exist_ok=True)
+        # Underlines depend on the dictionaries of the machine (E23).
+        settings.write_text('spelling = "off"\n', encoding="utf-8")
         app_log = out / "app-log"
         app_log.mkdir(parents=True, exist_ok=True)
         with HeadlessSway(sway_bin, runtime, out) as sway:

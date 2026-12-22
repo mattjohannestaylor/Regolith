@@ -463,7 +463,14 @@ impl IndexImpl {
         self.incoming = incoming;
     }
 
-    fn index_file(&mut self, path: &str, size: u64, mtime_ns: i128) -> Result<usize, IndexError> {
+    /// Read and index one file, unless the note's text is the one the index has. Gives the number of files read
+    /// and whether the index changed.
+    fn index_file(
+        &mut self,
+        path: &str,
+        size: u64,
+        mtime_ns: i128,
+    ) -> Result<(usize, bool), IndexError> {
         let kind = Kind::of(path);
         let (doc, postings, reads) = if kind == Kind::Note {
             // One note that cannot be read must not keep the whole vault from opening (D360). It is
@@ -471,6 +478,21 @@ impl IndexImpl {
             match self.source.read(path) {
                 Ok(bytes) => {
                     let text = String::from_utf8_lossy(&bytes).into_owned();
+                    // The watcher reports the app's own saves too, a moment after the save itself updated the
+                    // index; and a sync can touch files without changing them.
+                    let known = self.by_path.get(path).copied();
+                    if let Some(doc) = known
+                        .and_then(|id| self.docs.get_mut(id as usize))
+                        .and_then(Option::as_mut)
+                        .filter(|doc| doc.mtime_ns != UNREAD_MTIME && doc.text == text)
+                    {
+                        let size = bytes.len() as u64;
+                        if (doc.mtime_ns, doc.size) != (mtime_ns, size) {
+                            (doc.mtime_ns, doc.size) = (mtime_ns, size);
+                            self.unsaved += 1;
+                        }
+                        return Ok((1, false));
+                    }
                     let (d, p) = analyze(path, bytes.len() as u64, mtime_ns, Some(text), None);
                     (d, p, 1)
                 }
@@ -485,7 +507,7 @@ impl IndexImpl {
             (d, p, 0)
         };
         self.add_doc(doc, postings);
-        Ok(reads)
+        Ok((reads, true))
     }
 
     fn stored(&self) -> Stored {
@@ -795,7 +817,12 @@ impl Index for IndexImpl {
                             .get(path)
                             .and_then(|&id| self.doc(id))
                             .map(|d| d.aliases.clone());
-                        report.files_read += self.index_file(path, file.size, file.mtime_ns)?;
+                        let (read, changed) = self.index_file(path, file.size, file.mtime_ns)?;
+                        report.files_read += read;
+                        if !changed {
+                            report.files_unchanged += 1;
+                            continue;
+                        }
                         report.files_indexed += 1;
                         let new_aliases = self
                             .by_path
@@ -873,8 +900,13 @@ impl Index for IndexImpl {
                 }
             };
             if stale {
-                report.files_read += self.index_file(&f.path, f.size, f.mtime_ns)?;
-                report.files_indexed += 1;
+                let (read, changed) = self.index_file(&f.path, f.size, f.mtime_ns)?;
+                report.files_read += read;
+                if changed {
+                    report.files_indexed += 1;
+                } else {
+                    report.files_unchanged += 1;
+                }
             } else {
                 report.files_unchanged += 1;
             }

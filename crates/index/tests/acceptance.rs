@@ -869,6 +869,42 @@ fn req_vlt_10_a_cache_written_while_notes_change_holds_the_last_change_after_a_c
 }
 
 #[test]
+fn req_vlt_10_a_file_touched_without_a_change_is_not_indexed_again() {
+    let source = MemorySource::new(NOTES);
+    let mut index =
+        open_index(Box::new(source.clone()), &IndexOptions { cache_dir: None }).expect("open");
+    index.reconcile().expect("fill");
+    let text = "# Cooking\n\nsaffron [[Physics]]\n";
+    let upsert = [Change::Upsert("Notes/Cooking.md".to_string())];
+    source.set("Notes/Cooking.md", text);
+    let first = index.update(&upsert).expect("update");
+    assert_eq!((first.files_indexed, first.files_unchanged), (1, 0));
+    // Written again with the same text, as the watcher reports the app's own save.
+    source.set("Notes/Cooking.md", text);
+    let again = index.update(&upsert).expect("update");
+    assert_eq!((again.files_indexed, again.files_unchanged), (0, 1));
+    assert!(!find(index.as_ref(), "saffron").is_empty());
+    let report = index.reconcile().expect("reconcile");
+    assert_eq!(report.files_read, 0, "its new time is known");
+}
+
+#[test]
+fn req_vlt_10_a_note_with_thousands_of_links_is_indexed_in_one_pass() {
+    // Every line searched all links of the note: this took seconds.
+    let text: String = (0..20_000)
+        .map(|n| format!("# Head {n}\n\nwords [[Note {n}]] and `code`\n\n"))
+        .collect();
+    let source = MemorySource::new(&[("Long.md", text.as_str())]);
+    let mut index =
+        open_index(Box::new(source.clone()), &IndexOptions { cache_dir: None }).expect("open");
+    let began = std::time::Instant::now();
+    index.reconcile().expect("fill");
+    let took = began.elapsed();
+    println!("20,000 links indexed in {took:?}");
+    assert!(took.as_millis() < 2_500, "{took:?}");
+}
+
+#[test]
 fn req_vlt_10_an_unreadable_cache_is_discarded_and_rebuilt() {
     let cache = TempDir::new("index-corrupt").expect("temp dir");
     let source = MemorySource::new(NOTES);

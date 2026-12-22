@@ -1495,6 +1495,58 @@ fn req_win_3_recovery_snapshots_are_per_document_and_survive_closing_a_window() 
 }
 
 #[test]
+fn req_vlt_6_a_copy_written_on_another_thread_is_kept_only_while_the_note_is_unsaved() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    let written = |s: &mut dyn Session| {
+        let mut copies = s.stage_recovery().expect("stage");
+        assert_eq!(copies.len(), 1);
+        let mut copy = copies.remove(0);
+        let (stager, bytes) = copy.work.take().expect("work for the thread");
+        let staged = std::thread::spawn(move || stager.write(bytes))
+            .join()
+            .expect("the thread")
+            .expect("written");
+        (copy, staged)
+    };
+    assert!(
+        s.stage_recovery().expect("stage").is_empty(),
+        "nothing is unsaved"
+    );
+    // Kept, although more was typed meanwhile: a copy a moment old is better than none.
+    insert(s, v, 0, "one ");
+    let (copy, staged) = written(s);
+    insert(s, v, 0, "two ");
+    assert_eq!(s.keep_recovery(copy, staged), Ok(true));
+    let pending = s.pending_recovery().expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].bytes, b"one alpha\n");
+    // Saved meanwhile: the copy must not come back at the next start.
+    let (copy, staged) = written(s);
+    s.save(doc).expect("save");
+    assert_eq!(s.keep_recovery(copy, staged), Ok(false));
+    assert!(s.pending_recovery().expect("pending").is_empty());
+    // Saved and edited again: the copy is older than the file.
+    insert(s, v, 0, "three ");
+    let (copy, staged) = written(s);
+    s.save(doc).expect("save");
+    insert(s, v, 0, "four ");
+    assert_eq!(s.keep_recovery(copy, staged), Ok(false));
+    assert!(s.pending_recovery().expect("pending").is_empty());
+    let left: Vec<_> = dir
+        .list()
+        .expect("list")
+        .into_iter()
+        .filter(|p| p.contains("recovery/"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new(), "and no temporary file is left");
+}
+
+#[test]
 fn req_vlt_6_a_snapshot_from_an_earlier_run_waits_for_the_user() {
     let dir = vault_with(&[("a.md", "alpha\n"), ("b.md", "beta\n")]);
     {

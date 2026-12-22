@@ -44,12 +44,13 @@ fn file_name(id: u64) -> String {
     format!("{id:016x}.snap")
 }
 
-pub(crate) fn snapshot(
-    vault: &mut VaultImpl,
+/// The file a snapshot goes to and its whole content. Makes the folder.
+fn file_of(
+    vault: &VaultImpl,
     path: &VaultPath,
     bytes: &[u8],
     base: Option<Fingerprint>,
-) -> Result<(), VaultError> {
+) -> Result<(std::path::PathBuf, Vec<u8>), VaultError> {
     // The id is per run as well as per note (D360): a snapshot from a run that crashed is never
     // overwritten by the next run before the user has decided about it.
     let id = hash_bytes(format!("{}\n{}", vault.run_stamp(), path.as_str()).as_bytes());
@@ -64,7 +65,26 @@ pub(crate) fn snapshot(
     let mut content =
         format!("{MAGIC}\npath {}\n{base_line}\ndata\n", hex(path.as_str())).into_bytes();
     content.extend_from_slice(bytes);
-    let target = dir.join(file_name(id));
+    Ok((dir.join(file_name(id)), content))
+}
+
+pub(crate) fn stage(
+    vault: &VaultImpl,
+    path: &VaultPath,
+    bytes: &[u8],
+    base: Option<Fingerprint>,
+) -> Option<(crate::Stager, Vec<u8>)> {
+    let (target, content) = file_of(vault, path, bytes, base).ok()?;
+    Some((vault.stager_for(&target)?, content))
+}
+
+pub(crate) fn snapshot(
+    vault: &mut VaultImpl,
+    path: &VaultPath,
+    bytes: &[u8],
+    base: Option<Fingerprint>,
+) -> Result<(), VaultError> {
+    let (target, content) = file_of(vault, path, bytes, base)?;
     vault
         .write_atomic(&target, &content, None, crate::vault_impl::Over::Anything)
         .map(|_| ())

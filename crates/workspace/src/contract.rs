@@ -462,6 +462,16 @@ pub struct ConflictView {
     pub theirs: String,
 }
 
+/// A recovery snapshot on its way to the disk ([`Session::stage_recovery`]).
+pub struct RecoveryCopy {
+    pub(crate) doc: DocumentId,
+    pub(crate) path: VaultPath,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) base: Option<Fingerprint>,
+    /// What to write, and with what. Taken by the thread that writes it.
+    pub work: Option<(Stager, Vec<u8>)>,
+}
+
 /// How the user resolves a conflict (REQ-VLT-5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictChoice {
@@ -780,6 +790,16 @@ pub trait Session {
     /// Write a recovery snapshot of every dirty document (REQ-VLT-6). Per document: which window is
     /// closed makes no difference (REQ-WIN-3). Returns how many were written.
     fn flush_recovery(&mut self) -> Result<usize, WorkspaceError>;
+
+    /// [`flush_recovery`](Self::flush_recovery) without waiting for the disk: what another thread has to write.
+    /// Hand each result to [`keep_recovery`](Self::keep_recovery). A document whose copy cannot be written that
+    /// way is written here.
+    fn stage_recovery(&mut self) -> Result<Vec<RecoveryCopy>, WorkspaceError>;
+
+    /// Move a finished copy into place. `Ok(false)`, and nothing is kept, when the document was saved, undone or
+    /// closed while the copy was being written.
+    fn keep_recovery(&mut self, copy: RecoveryCopy, staged: Staged)
+    -> Result<bool, WorkspaceError>;
 
     /// Recovery snapshots waiting for the user.
     fn pending_recovery(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError>;

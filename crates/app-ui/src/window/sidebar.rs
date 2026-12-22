@@ -604,7 +604,7 @@ impl RootView {
             .w(px(width))
             .h_full()
             .flex_none()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .border_l_1()
             .border_color(rgb(p.border_subtle))
             .bg(rgb(p.surface))
@@ -626,8 +626,38 @@ impl RootView {
                     .into_any_element(),
                 ],
             ))
-            .children(body)
+            // The tabs and the title stay; only the rows scroll.
+            .child(
+                div()
+                    .id("sidebar-body")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.outline_scroll)
+                    .flex()
+                    .flex_col()
+                    .children(body),
+            )
             .into_any_element()
+    }
+
+    /// Bring the heading the caret is under into view when it changed. Scrolling by hand is left alone.
+    pub(super) fn outline_follow(&mut self, current: Option<usize>, row_h: f32) {
+        if self.outline_current == current || self.sidebar_tab != SidebarTab::Outline {
+            return;
+        }
+        self.outline_current = current;
+        let shown = f32::from(self.outline_scroll.bounds().size.height);
+        let Some(row) = current.filter(|_| shown > 0.) else {
+            return;
+        };
+        let mut offset = self.outline_scroll.offset();
+        let top = f32::from(-offset.y);
+        let at = row as f32 * row_h;
+        if at < top || at + row_h > top + shown {
+            offset.y = px(-(at - (shown - row_h) / 2.).max(0.));
+            self.outline_scroll.set_offset(offset);
+        }
     }
 
     /// Under the properties: the button that adds one, or the box a new one is typed in.

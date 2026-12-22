@@ -202,12 +202,15 @@ impl Render for RootView {
         // virtualized offsets stay exact at any UI scale (and unchanged at scale 1, where the
         // real-window assertions click at fixed row coordinates, D188).
         let tree_row_h = 30.0 * self.metrics.ui_scale;
-        let viewport = self.tree_scroll.bounds();
-        let top = (f32::from(-self.tree_scroll.offset().y) / tree_row_h).max(0.0) as usize;
-        let visible = (f32::from(viewport.size.height) / tree_row_h).ceil() as usize;
-        let overscan = 8usize;
-        let first = top.saturating_sub(overscan);
-        let last = (top + visible + overscan + 1).min(tree_rows.len());
+        let std::ops::Range {
+            start: first,
+            end: last,
+        } = rows_in_view(
+            f32::from(-self.tree_scroll.offset().y),
+            f32::from(self.tree_scroll.bounds().size.height),
+            tree_row_h,
+            tree_rows.len(),
+        );
         let before_px = first as f32 * tree_row_h;
         let after_px = (tree_rows.len() - last) as f32 * tree_row_h;
         // REQ-IMG-5: the pictures the visible file rows draw, asked for before any element is
@@ -521,12 +524,42 @@ impl Render for RootView {
 
         // D254 (VIS-5): the right column is 260 px on every tab, the graph and diagrams included.
         // D260: it is the sidebar; the outline rows are its Outline tab.
-        let outline_children: Vec<AnyElement> = if outline_rows.is_empty() {
+        // Only the rows in view are built, as in the file tree: a note with thousands of headings took half a
+        // second for each key.
+        let outline_row_h = 26. * self.metrics.ui_scale;
+        let outline_total = outline_rows.len();
+        self.outline_follow(
+            outline_rows.iter().position(|row| row.current),
+            outline_row_h,
+        );
+        let outline_view = {
+            let shown = f32::from(self.outline_scroll.bounds().size.height);
+            rows_in_view(
+                f32::from(-self.outline_scroll.offset().y),
+                // Not laid out yet: the window's height covers it.
+                if shown > 0. {
+                    shown
+                } else {
+                    f32::from(window.viewport_size().height)
+                },
+                outline_row_h,
+                outline_total,
+            )
+        };
+        let spacer = |rows: usize| {
+            div()
+                .flex_none()
+                .h(px(rows as f32 * outline_row_h))
+                .into_any_element()
+        };
+        let mut outline_children: Vec<AnyElement> = if outline_rows.is_empty() {
             Vec::new()
         } else {
             outline_rows
                 .into_iter()
                 .enumerate()
+                .skip(outline_view.start)
+                .take(outline_view.len())
                 .map(|(i, row)| {
                     let path = row.path.clone();
                     let fold_path = path.clone();
@@ -550,7 +583,8 @@ impl Render for RootView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .h(px(26. * self.metrics.ui_scale))
+                            .flex_none()
+                            .h(px(outline_row_h))
                             .pl(px((6. + 12. * row.depth as f32) * self.metrics.ui_scale))
                             .text_size(TypeRole::Row.size(&self.metrics)),
                         current,
@@ -630,6 +664,10 @@ impl Render for RootView {
                 })
                 .collect()
         };
+        if outline_total > 0 {
+            outline_children.insert(0, spacer(outline_view.start));
+            outline_children.push(spacer(outline_total - outline_view.end));
+        }
         let outline_panel = self.sidebar_panel(outline_children, outline_px, cx);
 
         // D261: the status bar — 24 px, Caption role; this tab's message on the left, a dot and a word on a tab

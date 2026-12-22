@@ -453,7 +453,7 @@ pub(crate) fn analyze(
         let mut body = String::new();
         let mut code = String::new();
         let mut task_text = String::new();
-        let link_segments: Vec<(Range<usize>, Option<String>)> = scanned
+        let mut link_segments: Vec<(Range<usize>, Option<String>)> = scanned
             .links
             .iter()
             .filter(|l| !l.in_frontmatter && l.range.start >= fm_end)
@@ -470,6 +470,10 @@ pub(crate) fn analyze(
         for (range, _) in &link_segments {
             doc.masks.push(range.clone());
         }
+        link_segments.sort_by_key(|(range, _)| range.start);
+        // The links before this one ended above the current line, so a note with thousands of links is not
+        // searched from its first link for every line.
+        let mut first_link = 0usize;
         let first_line = text[..fm_end.min(text.len())].matches('\n').count();
         let mut offset = fm_end.min(text.len());
         let mut fence: Option<(char, usize)> = None;
@@ -514,8 +518,17 @@ pub(crate) fn analyze(
                 let inner = (g.start + ticks)..(g.end.saturating_sub(ticks)).max(g.start + ticks);
                 segs.push((g, Mask::Code(inner)));
             }
-            for (range, display) in &link_segments {
-                if range.start < line_end && range.end > line_start {
+            while link_segments
+                .get(first_link)
+                .is_some_and(|(range, _)| range.end <= line_start)
+            {
+                first_link += 1;
+            }
+            for (range, display) in link_segments[first_link..]
+                .iter()
+                .take_while(|(range, _)| range.start < line_end)
+            {
+                if range.end > line_start {
                     segs.push((range.clone(), Mask::Link(display.clone())));
                 }
             }

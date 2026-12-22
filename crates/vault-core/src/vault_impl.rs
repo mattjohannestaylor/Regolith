@@ -318,6 +318,16 @@ impl VaultImpl {
         self.fs.as_ref()
     }
 
+    /// Writes a file that [`Self::write_atomic`] can then move to `target`.
+    pub(crate) fn stager_for(&self, target: &Path) -> Option<Stager> {
+        let stem = target.file_name()?.to_string_lossy().into_owned();
+        Some(Stager::new(
+            self.fs.clone(),
+            target.parent()?.to_path_buf(),
+            stem,
+        ))
+    }
+
     fn candidates(&self) -> Result<Vec<LinkCandidate>, VaultError> {
         let entries = self.walk()?;
         let mut out = Vec::new();
@@ -633,12 +643,7 @@ impl Vault for VaultImpl {
     fn stager(&self, path: &VaultPath) -> Option<Stager> {
         self.ensure_intermediate_contained(path).ok()?;
         let (target, _) = self.target_of(path).ok()?;
-        let stem = target.file_name()?.to_string_lossy().into_owned();
-        Some(Stager::new(
-            self.fs.clone(),
-            target.parent()?.to_path_buf(),
-            stem,
-        ))
+        self.stager_for(&target)
     }
 
     fn offer_staged(&mut self, staged: Staged) {
@@ -778,6 +783,15 @@ impl RecoveryStore for VaultImpl {
         base: Option<Fingerprint>,
     ) -> Result<(), VaultError> {
         crate::recovery::snapshot(self, path, bytes, base)
+    }
+
+    fn stage(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<Fingerprint>,
+    ) -> Option<(Stager, Vec<u8>)> {
+        crate::recovery::stage(self, path, bytes, base)
     }
 
     fn pending(&self) -> Result<Vec<RecoveryEntry>, VaultError> {

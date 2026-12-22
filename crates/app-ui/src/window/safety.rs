@@ -320,20 +320,68 @@ impl RootView {
 
     /// Copy unsaved text to the recovery folder now and then (REQ-VLT-6), so a crash or a power cut
     /// costs seconds even with autosave off. Runs on the UI tick; it does nothing without new edits.
-    pub(super) fn tick_recovery(&mut self) {
+    pub(super) fn tick_recovery(&mut self, cx: &mut Context<Self>) {
         if self.recovery_seq == self.edit_seq || self.recovery_at.elapsed() < RECOVERY_EVERY {
             return;
         }
         self.recovery_at = Instant::now();
         self.recovery_seq = self.edit_seq;
-        match self.with_session(|s| s.flush_recovery()) {
-            Some(Ok(0)) | None => {}
-            Some(Ok(count)) => self
-                .log
-                .event("recovery", &format!("kept a copy of {count} unsaved notes")),
-            Some(Err(error)) => self
-                .log
-                .event("error", &format!("recovery copy failed: {error:?}")),
+        let mut copies = match self.with_session(|s| s.stage_recovery()) {
+            Some(Ok(copies)) if !copies.is_empty() => copies,
+            Some(Err(error)) => {
+                self.log
+                    .event("error", &format!("recovery copy failed: {error:?}"));
+                return;
+            }
+            _ => return,
+        };
+        // A disk can take a second for one synced write, and this runs while the user types.
+        let written = cx.background_executor().spawn(async move {
+            copies
+                .iter_mut()
+                .filter_map(|copy| copy.work.take())
+                .map(|(stager, bytes)| stager.write(bytes))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .zip(copies)
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            let _ = this.update(cx, |this, _| this.keep_recovery(written));
+        })
+        .detach();
+    }
+
+    fn keep_recovery(
+        &mut self,
+        written: Vec<(
+            Result<regolith_markdown_vault_core::Staged, regolith_markdown_vault_core::VaultError>,
+            regolith_markdown_workspace::RecoveryCopy,
+        )>,
+    ) {
+        let mut kept = 0;
+        for (staged, copy) in written {
+            let done = match staged {
+                Ok(staged) => self.with_session(|s| s.keep_recovery(copy, staged)),
+                Err(error) => Some(Err(regolith_markdown_workspace::WorkspaceError::Vault(
+                    error,
+                ))),
+            };
+            match done {
+                Some(Ok(true)) => kept += 1,
+                Some(Err(error)) => {
+                    // Tried again with the next tick, not only after the next edit.
+                    self.recovery_seq = self.edit_seq.wrapping_sub(1);
+                    self.log
+                        .event("error", &format!("recovery copy failed: {error:?}"));
+                }
+                Some(Ok(false)) | None => {}
+            }
+        }
+        if kept > 0 {
+            self.log
+                .event("recovery", &format!("kept a copy of {kept} unsaved notes"));
         }
     }
 

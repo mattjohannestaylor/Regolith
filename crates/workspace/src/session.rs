@@ -343,6 +343,13 @@ struct DocEntry {
     conflict: Option<ConflictView>,
 }
 
+impl DocEntry {
+    /// The file state a recovery snapshot of this document starts from.
+    fn recovery_base(&self) -> Option<Fingerprint> {
+        self.fingerprint.filter(|_| !self.unsaved_new)
+    }
+}
+
 struct ViewEntry {
     doc: DocumentId,
     window: WindowId,
@@ -2115,13 +2122,7 @@ impl Session for SessionImpl {
             .docs
             .values()
             .filter(|d| d.editor.is_dirty())
-            .map(|d| {
-                (
-                    d.path.clone(),
-                    d.editor.to_bytes(),
-                    if d.unsaved_new { None } else { d.fingerprint },
-                )
-            })
+            .map(|d| (d.path.clone(), d.editor.to_bytes(), d.recovery_base()))
             .collect();
         if dirty.is_empty() {
             return Ok(0);
@@ -2138,6 +2139,62 @@ impl Session for SessionImpl {
             self.snapped.insert(path);
         }
         Ok(n)
+    }
+
+    fn stage_recovery(&mut self) -> Result<Vec<RecoveryCopy>, WorkspaceError> {
+        self.sweep_recovery();
+        let mut copies: Vec<RecoveryCopy> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| d.editor.is_dirty())
+            .map(|(id, d)| RecoveryCopy {
+                doc: *id,
+                path: d.path.clone(),
+                bytes: d.editor.to_bytes(),
+                base: d.recovery_base(),
+                work: None,
+            })
+            .collect();
+        if copies.is_empty() {
+            return Ok(copies);
+        }
+        // As in `flush_recovery`.
+        let _ = self.ensure_excluded(&PRIVATE_FILES);
+        for copy in &mut copies {
+            copy.work = self
+                .vault
+                .recovery()
+                .stage(&copy.path, &copy.bytes, copy.base);
+            if copy.work.is_none() {
+                self.vault
+                    .recovery()
+                    .snapshot(&copy.path, &copy.bytes, copy.base)
+                    .map_err(WorkspaceError::Vault)?;
+                self.snapped.insert(copy.path.clone());
+            }
+        }
+        copies.retain(|copy| copy.work.is_some());
+        Ok(copies)
+    }
+
+    fn keep_recovery(
+        &mut self,
+        copy: RecoveryCopy,
+        staged: Staged,
+    ) -> Result<bool, WorkspaceError> {
+        let wanted = self.docs.get(&copy.doc).is_some_and(|d| {
+            d.editor.is_dirty() && d.path == copy.path && d.recovery_base() == copy.base
+        });
+        if !wanted {
+            return Ok(false);
+        }
+        self.vault.offer_staged(staged);
+        self.vault
+            .recovery()
+            .snapshot(&copy.path, &copy.bytes, copy.base)
+            .map_err(WorkspaceError::Vault)?;
+        self.snapped.insert(copy.path);
+        Ok(true)
     }
 
     fn pending_recovery(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError> {

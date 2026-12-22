@@ -1241,6 +1241,20 @@ pub(super) struct ContextTarget {
     pub(super) row: Vec<usize>,
 }
 
+/// The rows of a list with rows of one height that are in view, and a few on each side.
+pub(super) fn rows_in_view(
+    scrolled: f32,
+    height: f32,
+    row_h: f32,
+    count: usize,
+) -> std::ops::Range<usize> {
+    const MORE: usize = 8;
+    let top = (scrolled / row_h).max(0.) as usize;
+    let visible = (height / row_h).ceil() as usize;
+    let last = (top + visible + MORE + 1).min(count);
+    top.saturating_sub(MORE).min(last)..last
+}
+
 /// The note whose conflict shows its differences, and the lines with the buffer version they were made for.
 pub(super) type ConflictShown = (
     regolith_markdown_workspace::DocumentId,
@@ -5000,6 +5014,16 @@ mod tests {
 
     /// C1: a `.canvas` file opens one board per tab, the pane draws the document's own frames, and
     /// the board's edits act on those nodes and ids, not on an index into a window-wide list.
+    #[test]
+    fn only_the_rows_in_view_are_built() {
+        assert_eq!(rows_in_view(0., 260., 26., 5), 0..5);
+        assert_eq!(rows_in_view(0., 260., 26., 9000), 0..19);
+        assert_eq!(rows_in_view(2600., 260., 26., 9000), 92..119);
+        // Scrolled further than the list is long, after rows were folded away.
+        assert_eq!(rows_in_view(2600., 260., 26., 10), 10..10);
+        assert_eq!(rows_in_view(0., 0., 26., 0), 0..0);
+    }
+
     #[test]
     fn req_canvas_1_a_board_opens_per_tab_and_draws_its_nodes() {
         let mut first = board(
