@@ -570,6 +570,7 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view: TabView::Canvas,
             collapsed: BTreeSet::new(),
         });
@@ -605,9 +606,6 @@ impl RootView {
             DiagramDoc::Excalidraw => TabView::Excalidraw,
             DiagramDoc::Drawio => TabView::Drawio,
         };
-        if self.tab().view == view {
-            return;
-        }
         // D180 audit: opening the same diagram twice focuses the tab instead of stacking copies.
         let existing = self
             .tabs
@@ -631,15 +629,15 @@ impl RootView {
             );
             return;
         }
-        self.stash_active_tab();
-        let editor = self.new_tab_editor(window, cx);
         // D161: the standalone Excalidraw tab is the real gpui-excalidraw editor. Other kinds keep
         // using the pure-Rust model in diagram-view.
         let excalidraw_editor = if doc == DiagramDoc::Excalidraw {
             let mut scene = gpui_excalidraw::Editor::new();
             if let Err(error) = scene.load_scene_json(&source) {
-                self.log
-                    .event("diagram", &format!("could not read the scene: {error}"));
+                // An empty editor over a file that could not be read would save an empty scene over it.
+                self.report_failure("diagram.unreadable", "excalidraw scene", &error);
+                cx.notify();
+                return;
             }
             // D358: Regolith is dark only; the standalone editor follows the app theme instead
             // of its upstream light default.
@@ -648,6 +646,8 @@ impl RootView {
         } else {
             None
         };
+        self.stash_active_tab();
+        let editor = self.new_tab_editor(window, cx);
         let id = self.tabs.open(NoteTab {
             open: None,
             editor,
@@ -662,13 +662,22 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view,
             collapsed: BTreeSet::new(),
         });
+        let on_disk = path.as_ref().map(|_| source.clone().into_bytes());
+        let mut state = DiagramState::new(doc, source);
         if let Some(scene) = excalidraw_editor {
+            // The editor writes the scene its own way, so its first output is what later ones are
+            // compared with, not the file.
+            if let Ok(json) = scene.read(cx).scene_json() {
+                state.kept = json.clone();
+                state.source = json;
+            }
             self.excalidraw_editors.insert(id, scene);
         }
-        let mut state = DiagramState::new(doc, source);
+        state.on_disk = on_disk;
         state.path = path.map(|path| path.as_str().to_string());
         self.diagram = Some(state);
         self.log
@@ -704,7 +713,10 @@ impl RootView {
                 .as_ref()
                 .map(|s| s.source.clone())
                 .unwrap_or_default();
-            input.update(cx, |box_, cx| box_.set_text(&source, cx));
+            // Setting the text moves the caret, so only when it is different.
+            if input.read(cx).text(cx) != source {
+                input.update(cx, |box_, cx| box_.set_text(&source, cx));
+            }
         }
         cx.notify();
     }
@@ -847,22 +859,33 @@ impl RootView {
         }
     }
 
-    /// Save the live gpui-excalidraw scene as a real `.excalidraw` file in the vault (D161).
-    /// A fresh file for a new diagram. Never overwrite an unrelated file with a fixed name (INV-NOWRITE,
-    /// D179 audit); a scene opened from a vault path is written back to that path instead.
-    pub(super) fn diagram_output_path(&self, stem: &str, extension: &str) -> PathBuf {
-        let candidate = |name: String| self.vault_root.join(name);
-        let name = format!("{stem}.{extension}");
-        if !candidate(name.clone()).exists() {
-            return candidate(name);
-        }
-        for n in 2..1000 {
-            let name = format!("{stem}-{n}.{extension}");
-            if !candidate(name.clone()).exists() {
-                return candidate(name);
+    /// Bring every Excalidraw tab's source up to what its editor shows, in front or not.
+    pub(super) fn sync_all_excalidraw_sources(&mut self, cx: &mut Context<Self>) {
+        self.sync_excalidraw_source(cx);
+        let active = self.tabs.active().map(|t| t.id);
+        let scenes: Vec<(TabId, String)> = self
+            .excalidraw_editors
+            .iter()
+            .filter(|(id, _)| Some(**id) != active)
+            .filter_map(|(id, editor)| Some((*id, editor.read(cx).scene_json().ok()?)))
+            .collect();
+        for (id, json) in scenes {
+            let payload = match self.tabs.get_mut(id) {
+                Some(payload) => Some(payload),
+                None => self.other.as_mut().and_then(|o| o.tabs.get_mut(id)),
+            };
+            if let Some(state) = payload.and_then(|p| p.diagram.as_mut()) {
+                state.source = json;
             }
         }
-        candidate(name)
+    }
+
+    /// The diagram of a tab: the one in front keeps it on the window.
+    pub(super) fn diagram_of<'a>(&'a self, tab: &'a NoteTab) -> Option<&'a DiagramState> {
+        match self.tabs.active() {
+            Some(active) if std::ptr::eq(&active.payload, tab) => self.diagram.as_ref(),
+            _ => tab.diagram.as_ref(),
+        }
     }
 
     /// Where a diagram's source came from, or the default stem when it was created in the app.
@@ -932,15 +955,37 @@ impl RootView {
                 return;
             }
         };
-        // D179 audit: save back to the file this scene was opened from; a new scene gets a fresh name.
-        let path = self
-            .diagram
-            .as_ref()
-            .and_then(|state| state.path.as_deref())
-            .map(|source| self.vault_root.join(source))
-            .unwrap_or_else(|| self.diagram_output_path("scene", "excalidraw"));
-        match std::fs::write(&path, json.as_bytes()) {
-            Ok(()) => {
+        // D179 audit: save back to the file this scene was opened from; a new scene gets a fresh
+        // name. When the file changed since it was read, both versions are kept (D7).
+        let opened = self.diagram.as_ref().and_then(|state| {
+            let path = self.vault_root.join(state.path.as_deref()?);
+            Some((path, state.on_disk.clone()))
+        });
+        let bytes = json.into_bytes();
+        let saved = match opened {
+            Some((path, seen)) => match (std::fs::read(&path), seen) {
+                (Ok(now), Some(seen)) if now != seen => {
+                    let stem = format!("{} (my copy)", self.diagram_stem());
+                    let dir = path.parent().unwrap_or(&self.vault_root).to_path_buf();
+                    self.log
+                        .event("diagram", "the file changed on disk; saving a copy");
+                    crate::durable::write_beside(&dir, &stem, "excalidraw", &bytes)
+                }
+                _ => crate::durable::replace(&path, &bytes).map(|()| path),
+            },
+            None => crate::durable::write_beside(&self.vault_root, "scene", "excalidraw", &bytes),
+        };
+        match saved {
+            Ok(path) => {
+                if let Some(state) = self.diagram.as_mut() {
+                    // Later saves go to the file this one wrote.
+                    state.path = path
+                        .strip_prefix(&self.vault_root)
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned());
+                    state.on_disk = Some(bytes);
+                    state.kept = state.source.clone();
+                }
                 let message = format!("saved {}", path.display());
                 self.diagram_message(message.clone(), cx);
                 self.log.event("diagram", &message);
@@ -1007,9 +1052,9 @@ impl RootView {
         // D179 audit: export beside the scene's own file with its stem, never a fixed name that
         // could overwrite an unrelated file.
         let extension = name.rsplit('.').next().unwrap_or("svg");
-        let path = self.diagram_output_path(&self.diagram_stem(), extension);
-        match std::fs::write(&path, &bytes) {
-            Ok(()) => {
+        let stem = self.diagram_stem();
+        match crate::durable::write_beside(&self.vault_root, &stem, extension, &bytes) {
+            Ok(path) => {
                 let message = format!("exported {}", path.display());
                 self.diagram_message(message.clone(), cx);
                 self.log.event("diagram", &message);
@@ -1046,12 +1091,14 @@ impl RootView {
             .as_ref()
             .map(|s| s.source.clone())
             .unwrap_or_default();
-        let input = cx.new(|cx| TextBox::new("Mermaid source", window, cx));
+        let input = cx.new(|cx| TextBox::many_lines("Mermaid source", window, cx));
         input.update(cx, |box_, cx| box_.set_text(&source, cx));
         cx.subscribe(
             &input,
             move |this: &mut RootView, _source, event: &TextBoxEvent, cx| {
-                if matches!(event, TextBoxEvent::Submit) {
+                // The picture follows the typing; a source that does not parse yet keeps the box and
+                // says why (U59).
+                if matches!(event, TextBoxEvent::Changed) {
                     this.diagram_set_source(cx);
                 }
             },
@@ -1479,14 +1526,28 @@ impl RootView {
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
+                    .flex_none()
+                    .items_end()
                     .gap(self.metrics.space(2))
                     .px(px(12.))
                     .py(px(3.))
                     .border_t_1()
                     .border_color(rgb(p.border))
                     .child(self.msg("diagram.source"))
-                    .child(input)
+                    .child(
+                        div()
+                            .id("diagram-source-box")
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h(px(160. * self.metrics.ui_scale))
+                            .p(px(6.))
+                            .border_1()
+                            .rounded(self.metrics.radius())
+                            .border_color(rgb(p.border_subtle))
+                            .overflow_y_scroll()
+                            // The box itself fills its parent and would clip; let it grow instead.
+                            .child(div().w_full().child(input)),
+                    )
                     .child(self.button(
                         "diagram-source-apply",
                         Content::Label(self.msg("diagram.apply_source").to_string()),
@@ -3021,18 +3082,8 @@ impl RootView {
             cx.notify();
             return;
         };
-        let mut dest = dir.join(format!("{stem}.png"));
-        if dest.exists() {
-            for n in 2..1000 {
-                let candidate = dir.join(format!("{stem}-{n}.png"));
-                if !candidate.exists() {
-                    dest = candidate;
-                    break;
-                }
-            }
-        }
-        match std::fs::write(&dest, png) {
-            Ok(()) => {
+        match crate::durable::write_beside(&dir, &stem, "png", &png) {
+            Ok(dest) => {
                 self.log
                     .event("canvas", &format!("exported {}", dest.display()));
             }
@@ -3369,6 +3420,12 @@ impl RootView {
                 self.log
                     .event("canvas", &format!("card face followed wiki-link {target}"));
                 self.follow_wiki_link(&target, cx);
+            }
+            Some(PresentationHit::Tag(tag)) => {
+                cx.stop_propagation();
+                self.log
+                    .event("canvas", &format!("card face followed tag {tag}"));
+                self.follow_tag(tag, cx);
             }
             Some(PresentationHit::UrlLink(url)) => {
                 cx.stop_propagation();

@@ -121,6 +121,38 @@ fn parse_html_table(html: &str) -> Option<Vec<Vec<String>>> {
     if rows.is_empty() { None } else { Some(rows) }
 }
 
+/// Whether an HTML fragment has words outside its first table. Pasting only the table would drop them.
+fn has_text_around_table(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let Some(start) = lower.find("<table") else {
+        return false;
+    };
+    let end = lower[start..]
+        .find("</table")
+        .and_then(|e| lower[start + e..].find('>').map(|gt| start + e + gt + 1))
+        .unwrap_or(html.len());
+    let words = |part: &str| {
+        let mut part = part.to_string();
+        // What a browser or a spreadsheet adds around the copied cells.
+        for (open, close) in [
+            ("<!--", "-->"),
+            ("<style", "</style>"),
+            ("<head", "</head>"),
+            ("<script", "</script>"),
+            ("<", ">"),
+        ] {
+            while let Some(at) = part.to_ascii_lowercase().find(open) {
+                let after = part.to_ascii_lowercase()[at..]
+                    .find(close)
+                    .map_or(part.len(), |c| at + c + close.len());
+                part.replace_range(at..after, "");
+            }
+        }
+        !decode_entities(&part).trim().is_empty()
+    };
+    words(&html[..start]) || words(&html[end..])
+}
+
 fn clean_html_cell(html: &str) -> String {
     let mut out = String::new();
     let mut rest = html;
@@ -219,12 +251,15 @@ pub(crate) fn convert(
         if plain.contains('\t') {
             let rows = parse_tsv(plain);
             let cols = rows.first().map_or(0, Vec::len);
-            if rows.len() >= 2 && cols >= 2 && rows.iter().all(|r| r.len() == cols) {
+            // An empty first column is indentation: tab-indented code, not a spreadsheet (E17).
+            let indented = rows.iter().all(|r| r[0].is_empty());
+            if rows.len() >= 2 && cols >= 2 && !indented && rows.iter().all(|r| r.len() == cols) {
                 return finish(rows, options);
             }
         }
     }
     if let Some(html) = &payload.html
+        && !has_text_around_table(html)
         && let Some(rows) = parse_html_table(html)
     {
         let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -270,6 +305,33 @@ mod tests {
         )
         .expect("rows");
         assert_eq!(rows, vec![vec!["A", "B"], vec!["1", "2&3"]]);
+    }
+
+    #[test]
+    fn code_and_mixed_html_are_not_turned_into_a_table() {
+        let paste = |plain: Option<&str>, html: Option<&str>| {
+            convert(
+                &ClipboardPayload {
+                    plain: plain.map(str::to_string),
+                    html: html.map(str::to_string),
+                },
+                "",
+                &PasteOptions::default(),
+            )
+        };
+        assert_eq!(
+            paste(Some("\tlet a;\n\tlet b;\n"), None),
+            PasteOutcome::Plain
+        );
+        let table = "<table><tr><td>1</td><td>2</td></tr></table>";
+        let wrapped =
+            format!("<html><head><style>td {{}}</style></head><body><!--x-->{table}</body>");
+        assert!(matches!(
+            paste(None, Some(&wrapped)),
+            PasteOutcome::Converted(_)
+        ));
+        let mixed = format!("<p>Before</p>{table}");
+        assert_eq!(paste(None, Some(&mixed)), PasteOutcome::Plain);
     }
 
     #[test]

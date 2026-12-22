@@ -114,7 +114,8 @@ impl TempDir {
         #[cfg(unix)]
         {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let tmp = full.with_extension(format!("etxtbsy-{n}"));
+            // Not longer than the file's own name, which may be the longest the disk takes.
+            let tmp = full.with_file_name(format!(".etxtbsy-{n}"));
             std::fs::write(&tmp, bytes)?;
             std::fs::rename(&tmp, &full)?;
         }

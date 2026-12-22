@@ -296,9 +296,9 @@ fn analyze(line: &str) -> Option<Analysis> {
             } else if c == REPEAT {
                 let ws = body[j..].len() - body[j..].trim_start().len();
                 let ts = j + ws;
-                // The rule runs to the next metadata emoji or inline field.
-                let mut te = body.len();
-                for (k, ch) in body[ts..].char_indices() {
+                // The rule runs to the next metadata emoji, inline field or block id.
+                let mut te = split_block_id(body).0.len().max(ts);
+                for (k, ch) in body[ts..te].char_indices() {
                     let k = ts + k;
                     if is_marker_emoji(ch) || (ch == '[' && body[k..].contains("::")) {
                         te = k;
@@ -525,6 +525,19 @@ fn remove_span(line: &str, range: &Range<usize>) -> String {
     format!("{}{}", &line[..start], &line[end..])
 }
 
+/// A line and its block id: `task ^id` is `("task", " ^id")`. The second part is empty without one.
+fn split_block_id(line: &str) -> (&str, &str) {
+    let trimmed = line.trim_end();
+    let at = trimmed.rfind(" ^").filter(|at| {
+        let id = &trimmed[at + 2..];
+        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    match at {
+        Some(at) => (&line[..at], &trimmed[at..]),
+        None => (line, ""),
+    }
+}
+
 pub(crate) fn set_meta(
     line: &str,
     change: &MetadataChange,
@@ -557,7 +570,9 @@ pub(crate) fn set_meta(
         (None, false) => {
             let text = render_slot(writer == WriterFormat::InlineFields, None, change)
                 .ok_or(TaskError::NotATask)?;
-            Ok(format!("{} {text}", line.trim_end()))
+            // A block id only counts at the end of its line, and links point at it (E10).
+            let (body, id) = split_block_id(line);
+            Ok(format!("{} {text}{id}", body.trim_end()))
         }
     }
 }
@@ -643,6 +658,8 @@ fn next_occurrence_line(
         &MetadataChange::Date(DateField::Done, None),
         options.writer,
     )?;
+    // Links to the block mean the task that was done, and an id names one block (E10).
+    out = split_block_id(&out).0.trim_end().to_string();
     // Nor is it the completed occurrence: it must not claim the same 🆔 id (the completed line
     // above keeps it, so stripping the spawn loses nothing and two live lines never claim one
     // id). A created date it carries is refreshed to the toggle day, as `quick_add` stamps a

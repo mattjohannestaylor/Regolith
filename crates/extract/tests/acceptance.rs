@@ -788,3 +788,26 @@ fn req_ocr_3_fake_backend_queue_throughput_is_measured_without_a_budget() {
     assert_eq!(engine_calls, JOBS);
     assert!(jobs_per_s.is_finite() && jobs_per_s > 0.0);
 }
+
+#[cfg(unix)]
+#[test]
+fn req_ocr_2_the_extract_cache_never_prunes_through_a_link_or_other_peoples_files() {
+    let dir = TempDir::new("extract-link").expect("temp dir");
+    let mine = dir.path().join("mine");
+    std::fs::create_dir_all(&mine).expect("folder");
+    std::fs::write(mine.join("letter.txt"), vec![b'x'; 100]).expect("a file");
+    let link = dir.path().join("cache");
+    std::os::unix::fs::symlink(&mine, &link).expect("the planted link");
+    let capped = |folder: &std::path::Path| ExtractOptions {
+        cache_dir: Some(folder.to_path_buf()),
+        cache_max_bytes: 1,
+        ..on()
+    };
+    let (b, _calls) = backends(&[], "alpha", false);
+    let _x = new_extractor(capped(&link), b).expect("extractor");
+    assert!(mine.join("letter.txt").exists(), "deleted through the link");
+    std::fs::write(mine.join("photo.jpg"), vec![b'x'; 100]).expect("a file");
+    let (b, _calls) = backends(&[], "alpha", false);
+    let _y = new_extractor(capped(&mine), b).expect("extractor");
+    assert!(mine.join("photo.jpg").exists(), "not a cache file");
+}

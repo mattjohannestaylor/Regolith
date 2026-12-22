@@ -54,6 +54,7 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view,
             collapsed: BTreeSet::new(),
         });
@@ -126,7 +127,7 @@ impl RootView {
             s.index()
                 .notes()
                 .into_iter()
-                .filter(|n| n.tags.iter().any(|t| t == tag))
+                .filter(|n| n.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
                 .map(|n| PanelRow {
                     label: n.title.clone(),
                     detail: n.path.as_str().to_string(),

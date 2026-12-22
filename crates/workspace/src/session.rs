@@ -16,9 +16,10 @@ use regolith_markdown_index::{
 use regolith_markdown_media::{BatchItem, BatchOp, plan_batch, run_batch};
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DayDirection, FileEntry, Fingerprint, NoteFile, RecoveryEntry,
-    RenamePlan, RenameReport, Resolution, SaveOutcome, TemplateContext, Vault, VaultError,
-    VaultEvent, VaultPath, daily_note_path, expand_template, merge_template_frontmatter,
-    monthly_note_path, neighbour_daily_note, open_vault, path_is_ignored, weekly_note_path,
+    RenamePlan, RenameReport, Resolution, SaveOutcome, Staged, Stager, TemplateContext, Vault,
+    VaultError, VaultEvent, VaultPath, daily_note_path, expand_template,
+    merge_template_frontmatter, monthly_note_path, neighbour_daily_note, open_vault,
+    path_is_ignored, weekly_note_path,
 };
 use regolith_markdown_vcs::{CommitId, SnapshotRequest, SnapshotTrigger, Vcs, VcsError, detect};
 
@@ -197,7 +198,10 @@ impl IndexSource for FsSource {
                 Err(_) => continue,
             };
             for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
+                // A name that is not text has no vault path, so nothing could open it.
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
                 let rel = if dir.is_empty() {
                     name
                 } else {
@@ -421,6 +425,11 @@ pub(crate) struct SessionImpl {
     /// next index ask to re-read and re-enqueue — a same-size edit with a preserved
     /// mtime included.
     extract_enqueued: Option<ExtractFingerprints>,
+    /// Recovery snapshots that were already there when the vault opened: the text of a run that
+    /// ended before it saved (REQ-VLT-6). They stay until the user restores or discards them.
+    left_behind: BTreeSet<u64>,
+    /// The notes this session has a snapshot of, so a note that is no longer dirty loses its own.
+    snapped: BTreeSet<VaultPath>,
 }
 
 fn io_err(e: std::io::Error) -> WorkspaceError {
@@ -512,6 +521,16 @@ fn frontmatter_end(text: &str) -> Option<usize> {
     None
 }
 
+/// What the application keeps in a vault for itself, which must never enter the version history.
+/// Trashed notes are in it: a deleted note was committed again as its copy in the trash (D15).
+const PRIVATE_FILES: [&str; 5] = [
+    "**/.regolith/cache/",
+    "**/.regolith/recovery/",
+    "**/.regolith/trash/",
+    "**/.regolith/state.toml",
+    "**/.regolith/history.toml",
+];
+
 impl SessionImpl {
     pub(crate) fn open(
         id: SessionId,
@@ -596,7 +615,13 @@ impl SessionImpl {
             history_declined,
             extract_finished,
             extract_enqueued,
+            left_behind: BTreeSet::new(),
+            snapped: BTreeSet::new(),
         };
+        match session.vault.recovery().pending() {
+            Ok(entries) => session.left_behind = entries.iter().map(|e| e.id).collect(),
+            Err(error) => session.note_failure("recovery list", &error),
+        }
         if let Some(error) = detection_error {
             let _ = session.vcs_error(error);
         }
@@ -775,10 +800,37 @@ impl SessionImpl {
         }
     }
 
+    /// Drop this session's snapshots of notes that have nothing unsaved any more: an edit that was
+    /// undone, or a note closed without saving (D360). They must not come back at the next start.
+    fn sweep_recovery(&mut self) {
+        let settled: Vec<VaultPath> = self
+            .snapped
+            .iter()
+            .filter(|p| {
+                !self
+                    .docs
+                    .values()
+                    .any(|d| &d.path == *p && d.editor.is_dirty())
+            })
+            .cloned()
+            .collect();
+        for path in settled {
+            self.discard_recovery_of(&path);
+        }
+    }
+
     fn discard_recovery_of(&mut self, path: &VaultPath) {
+        self.snapped.remove(path);
         if let Ok(entries) = self.vault.recovery().pending() {
-            for e in entries.into_iter().filter(|e| &e.path == path) {
-                if let Err(error) = self.vault.recovery().discard(e.id) {
+            // A snapshot an earlier run left is the user's to decide about (D360): only the ones
+            // this session wrote go with a save.
+            let mine: Vec<_> = entries
+                .into_iter()
+                .filter(|e| &e.path == path && !self.left_behind.contains(&e.id))
+                .map(|e| e.id)
+                .collect();
+            for id in mine {
+                if let Err(error) = self.vault.recovery().discard(id) {
                     self.note_failure("recovery discard", &error);
                 }
             }
@@ -800,6 +852,7 @@ impl SessionImpl {
         self.event_cursors.remove(&window);
         self.focused.remove(&window);
         self.focus_order.retain(|w| *w != window);
+        self.sweep_recovery();
         if self.focused.is_empty() && self.blur_since.is_none() {
             // Nothing to fire: closing a window is not a blur of the vault.
         }
@@ -1010,19 +1063,30 @@ impl SessionImpl {
                 self.finish_save(id, fp);
                 Ok(SaveResult::Saved)
             }
-            Ok(SaveOutcome::Conflict { on_disk }) => self.merge_and_save(id, &path, on_disk),
+            Ok(SaveOutcome::Conflict { .. }) => self.merge_and_save(id, &path),
             // An unsaved-new buffer (a dated note filled from its template) whose path another
             // device or app has since created: not a hard error stranding the edits, but the
             // ordinary conflict flow against the template base — a clean three-way merge
-            // applies, anything else becomes the conflict view. The file that appeared is read
-            // for its fingerprint, which the merge then saves against.
+            // applies, anything else becomes the conflict view.
             Err(VaultError::AlreadyExists(existing)) if unsaved_new && existing == path => {
-                let on_disk = self
+                self.merge_and_save(id, &path)
+            }
+            // The file is gone (deleted or moved outside the app) while the user was still writing.
+            // Their text is the only copy left, so it is written back at the path the note has
+            // (D360). A vault folder that is itself gone is a real failure: writing there would
+            // fill an unmounted drive's mount point.
+            Err(VaultError::NotFound(gone)) if gone == path && self.root.is_dir() => {
+                match self
                     .vault
-                    .read(&path)
+                    .save(&path, &bytes, None)
                     .map_err(WorkspaceError::Vault)?
-                    .fingerprint;
-                self.merge_and_save(id, &path, on_disk)
+                {
+                    SaveOutcome::Saved(fp) => {
+                        self.finish_save(id, fp);
+                        Ok(SaveResult::Saved)
+                    }
+                    SaveOutcome::Conflict { .. } => self.merge_and_save(id, &path),
+                }
             }
             Err(error) => Err(WorkspaceError::Vault(error)),
         }
@@ -1032,9 +1096,7 @@ impl SessionImpl {
         &mut self,
         id: DocumentId,
         path: &VaultPath,
-        on_disk: Fingerprint,
     ) -> Result<SaveResult, WorkspaceError> {
-        let theirs_bytes = self.vault.read(path).map_err(WorkspaceError::Vault)?.bytes;
         let (base, mine) = {
             let d = self
                 .docs
@@ -1042,6 +1104,8 @@ impl SessionImpl {
                 .ok_or_else(|| WorkspaceError::Unknown("no such document".to_string()))?;
             (d.base_text.clone(), d.editor.text())
         };
+        let settled = self.read_settled(path, &base)?;
+        let (theirs_bytes, on_disk) = (settled.bytes, settled.fingerprint);
         let theirs = match String::from_utf8(theirs_bytes) {
             Ok(text) => text,
             Err(error) => {
@@ -1089,6 +1153,35 @@ impl SessionImpl {
             }
             crate::contract::Merge3::Conflict { .. } => self.mark_conflict(id, base, mine, theirs),
         }
+    }
+
+    /// The file as it is once nobody seems to be writing it. Many programs empty a file and then fill
+    /// it; merging the half that is there would delete the rest of the note (D10).
+    fn read_settled(
+        &self,
+        path: &VaultPath,
+        base: &str,
+    ) -> Result<regolith_markdown_vault_core::NoteFile, WorkspaceError> {
+        let read = || self.vault.read(path).map_err(WorkspaceError::Vault);
+        let mut note = read()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as i128);
+        if now - note.fingerprint.mtime_ns > 2_000_000_000 {
+            return Ok(note);
+        }
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let again = read()?;
+            let same = again.fingerprint == note.fingerprint;
+            note = again;
+            let cut_short =
+                note.bytes.len() < base.len() && base.as_bytes().starts_with(&note.bytes);
+            if same && !cut_short {
+                break;
+            }
+        }
+        Ok(note)
     }
 
     fn mark_conflict(
@@ -1227,12 +1320,7 @@ impl SessionImpl {
     ) -> Result<VersionAttempt, WorkspaceError> {
         // Application state must never enter the user's version history, including in a repository
         // the user already had. Exclusion is best-effort, as everywhere else.
-        let _ = self.ensure_excluded(&[
-            "**/.regolith/cache/",
-            "**/.regolith/recovery/",
-            "**/.regolith/state.toml",
-            "**/.regolith/history.toml",
-        ]);
+        let _ = self.ensure_excluded(&PRIVATE_FILES);
         // Gather the preconditions while holding the service borrow, then drop it before emitting.
         let checked: Result<
             (bool, bool, Option<Vec<regolith_markdown_vcs::FileStatus>>),
@@ -1541,12 +1629,7 @@ impl Session for SessionImpl {
                     return Err(self.vcs_error(error));
                 }
             }
-            let _ = self.ensure_excluded(&[
-                "**/.regolith/cache/",
-                "**/.regolith/recovery/",
-                "**/.regolith/state.toml",
-                "**/.regolith/history.toml",
-            ]);
+            let _ = self.ensure_excluded(&PRIVATE_FILES);
             // One version so the branch exists and the vault's files are tracked from the start.
             // A refusal here (staged, detached, or conflicted — or the existing repository the
             // init adopted is in one of those states) has already been announced as a notice,
@@ -2018,6 +2101,7 @@ impl Session for SessionImpl {
     }
 
     fn flush_recovery(&mut self) -> Result<usize, WorkspaceError> {
+        self.sweep_recovery();
         let dirty: Vec<(VaultPath, Vec<u8>, Option<Fingerprint>)> = self
             .docs
             .values()
@@ -2035,18 +2119,14 @@ impl Session for SessionImpl {
         }
         // Exclusion is best-effort: a refusal disables Git and is published by the session, but it must
         // never prevent the local state from being written.
-        let _ = self.ensure_excluded(&[
-            "**/.regolith/cache/",
-            "**/.regolith/recovery/",
-            "**/.regolith/state.toml",
-            "**/.regolith/history.toml",
-        ]);
+        let _ = self.ensure_excluded(&PRIVATE_FILES);
         let n = dirty.len();
         for (path, bytes, base) in dirty {
             self.vault
                 .recovery()
                 .snapshot(&path, &bytes, base)
                 .map_err(WorkspaceError::Vault)?;
+            self.snapped.insert(path);
         }
         Ok(n)
     }
@@ -2056,6 +2136,98 @@ impl Session for SessionImpl {
             .recovery()
             .pending()
             .map_err(WorkspaceError::Vault)
+    }
+
+    fn left_behind(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError> {
+        let mut left = self.pending_recovery()?;
+        left.retain(|e| self.left_behind.contains(&e.id));
+        // A snapshot equal to the file is a save that finished just before the run ended.
+        let mut same = Vec::new();
+        left.retain(|e| {
+            let saved = self.vault.read(&e.path).is_ok_and(|n| n.bytes == e.bytes);
+            if saved {
+                same.push(e.id);
+            }
+            !saved
+        });
+        for id in same {
+            self.discard_recovery(id)?;
+        }
+        Ok(left)
+    }
+
+    fn discard_recovery(&mut self, id: u64) -> Result<(), WorkspaceError> {
+        self.vault
+            .recovery()
+            .discard(id)
+            .map_err(WorkspaceError::Vault)?;
+        self.left_behind.remove(&id);
+        Ok(())
+    }
+
+    fn save_text_beside(
+        &mut self,
+        path: &VaultPath,
+        label: &str,
+        bytes: &[u8],
+    ) -> Result<VaultPath, WorkspaceError> {
+        let (stem, extension) = match path.as_str().rsplit_once('.') {
+            Some((stem, ext)) if !ext.contains('/') => (stem, format!(".{ext}")),
+            _ => (path.as_str(), String::new()),
+        };
+        for n in 1..1000 {
+            let suffix = if n == 1 {
+                format!(" ({label})")
+            } else {
+                format!(" ({label} {n})")
+            };
+            let copy = VaultPath::new(&format!("{stem}{suffix}{extension}"))
+                .map_err(WorkspaceError::Vault)?;
+            match self.vault.save(&copy, bytes, None) {
+                Ok(_) => {
+                    if let Err(error) = self
+                        .index
+                        .update(&[IndexChange::Upsert(copy.as_str().to_string())])
+                    {
+                        self.note_failure("index update", &error);
+                    }
+                    return Ok(copy);
+                }
+                Err(VaultError::AlreadyExists(_)) => {}
+                Err(error) => return Err(WorkspaceError::Vault(error)),
+            }
+        }
+        Err(WorkspaceError::Unknown(format!(
+            "no free name beside {}",
+            path.as_str()
+        )))
+    }
+
+    fn dirty_documents(&self) -> Vec<DocumentId> {
+        self.docs
+            .iter()
+            .filter(|(_, d)| d.editor.is_dirty())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn new_note(
+        &mut self,
+        window: WindowId,
+        path: &VaultPath,
+        text: &str,
+    ) -> Result<OpenedNote, WorkspaceError> {
+        self.vault
+            .save(path, text.as_bytes(), None)
+            .map_err(WorkspaceError::Vault)?;
+        if let Err(error) = self
+            .index
+            .update(&[IndexChange::Upsert(path.as_str().to_string())])
+        {
+            self.note_failure("index update", &error);
+        }
+        let id = self.load_doc(path)?;
+        self.open_view_of(window, id, path.clone())
     }
 
     fn plan_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<RenamePlan, WorkspaceError> {
@@ -2525,17 +2697,7 @@ impl Session for SessionImpl {
                 now: self.clock.now(),
             },
         );
-        self.vault
-            .save(path, text.as_bytes(), None)
-            .map_err(WorkspaceError::Vault)?;
-        if let Err(error) = self
-            .index
-            .update(&[IndexChange::Upsert(path.as_str().to_string())])
-        {
-            self.note_failure("index update", &error);
-        }
-        let id = self.load_doc(path)?;
-        self.open_view_of(window, id, path.clone())
+        self.new_note(window, path, &text)
     }
 
     fn index(&self) -> &dyn Index {
@@ -2663,12 +2825,7 @@ impl Session for SessionImpl {
         let expected = self.vault.read(&path).ok().map(|n| n.fingerprint);
         // Exclusion is best-effort: a refusal disables Git and is published by the session, but it must
         // never prevent the local state from being written.
-        let _ = self.ensure_excluded(&[
-            "**/.regolith/cache/",
-            "**/.regolith/recovery/",
-            "**/.regolith/state.toml",
-            "**/.regolith/history.toml",
-        ]);
+        let _ = self.ensure_excluded(&PRIVATE_FILES);
         match self
             .vault
             .save(&path, text.as_bytes(), expected.as_ref())
@@ -2679,6 +2836,24 @@ impl Session for SessionImpl {
                 "the layout file changed while it was being written".to_string(),
             )),
         }
+    }
+
+    fn stage_document(&self, doc: DocumentId) -> Option<(Stager, Vec<u8>)> {
+        let doc = self.docs.get(&doc)?;
+        if !doc.editor.is_dirty() || doc.unsaved_new {
+            return None;
+        }
+        Some((self.vault.stager(&doc.path)?, doc.editor.to_bytes()))
+    }
+
+    fn stage_layout(&self, layout: &VaultLayout) -> Option<(Stager, Vec<u8>)> {
+        let path = VaultPath::new(".regolith/state.toml").ok()?;
+        let bytes = crate::layout::to_toml(layout).into_bytes();
+        Some((self.vault.stager(&path)?, bytes))
+    }
+
+    fn offer_staged(&mut self, staged: Staged) {
+        self.vault.offer_staged(staged);
     }
 
     fn load_layout(&self) -> Result<Option<VaultLayout>, WorkspaceError> {

@@ -13,6 +13,15 @@ impl Render for RootView {
             self.canvas_refocus_root = false;
             self.focus.focus(window, cx);
         }
+        if let Some(scroll) = self.place_scroll.take() {
+            self.follow_caret = false;
+            self.scroll().set_offset(point(px(0.), px(-scroll)));
+        }
+        if self.follow_caret && matches!(self.tab().view, TabView::Note | TabView::Loose) {
+            self.follow_caret = false;
+            // The editor learns the caret's place while it paints this frame.
+            cx.on_next_frame(window, |this, window, cx| this.show_caret(window, cx));
+        }
         // C4: cancelling the creation prompt hands focus back to the tab it sat over (its note
         // editor, or the root on a non-note tab) on the first frame that can focus.
         if self.canvas_create_refocus {
@@ -65,6 +74,15 @@ impl Render for RootView {
                 input.update(cx, |b, cx| b.focus(window, cx));
             }
         }
+        // The new-folder box, the same way.
+        if let Some(input) = self
+            .folder_create
+            .as_mut()
+            .and_then(|state| std::mem::take(&mut state.focus_pending).then(|| state.input.clone()))
+            && !input.read(cx).is_focused(window, cx)
+        {
+            input.update(cx, |b, cx| b.focus(window, cx));
+        }
         // C6 link cards (D337 belt): the just-opened link prompt's box gets the same
         // one-frame refocus the creation prompt's box gets (the menu-row unmount race).
         if self
@@ -83,6 +101,19 @@ impl Render for RootView {
             if !input.read(cx).is_focused(window, cx) {
                 input.update(cx, |b, cx| b.focus(window, cx));
             }
+        }
+        if let Some(state) = self.rename.as_mut()
+            && std::mem::take(&mut state.focus_pending)
+        {
+            let input = state.input.clone();
+            if !input.read(cx).is_focused(window, cx) {
+                input.update(cx, |b, cx| b.focus(window, cx));
+            }
+        }
+        if let Some(state) = self.prompt.as_mut()
+            && std::mem::take(&mut state.focus_pending)
+        {
+            state.focus.focus(window, cx);
         }
         // D251: with no vault (or during Switch vault) the window is the picker, nothing else.
         if self.picker_active() {
@@ -104,9 +135,16 @@ impl Render for RootView {
                 Deferred::OpenNote(path, offset) => {
                     self.open_note(&path, cx);
                     if let Some(offset) = offset {
-                        self.jump_to(offset, window, cx);
+                        self.jump_after_open(offset, window, cx);
+                    }
+                    // The list that chose the note had the keyboard; the note takes it (U73).
+                    if self.tab().view == TabView::Note {
+                        let editor = self.editor();
+                        editor.update(cx, |ed, cx| ed.focus(window, cx));
                     }
                 }
+                Deferred::OpenAnchor(path, anchor) => self.open_anchor(&path, &anchor, window, cx),
+                Deferred::OpenTag(tag) => self.open_tag_panel(&tag, window, cx),
                 Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
                 Deferred::OpenFile(path) => self.click_file(path.as_str(), window, cx),
@@ -215,6 +253,34 @@ impl Render for RootView {
                 cx,
             )
             .into_any_element();
+        let files_new_note: AnyElement = self
+            .button(
+                "files-new-note",
+                Content::Icon("file-plus"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("menu.new_note")),
+                act(|this, window, cx| {
+                    this.log.event("click", "files new note");
+                    this.new_note(window, cx)
+                }),
+                cx,
+            )
+            .into_any_element();
+        let files_new_folder: AnyElement = self
+            .button(
+                "files-new-folder",
+                Content::Icon("folder-plus"),
+                Variant::Icon,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("menu.new_folder")),
+                act(|this, window, cx| {
+                    this.log.event("click", "files new folder");
+                    this.new_folder(window, cx)
+                }),
+                cx,
+            )
+            .into_any_element();
         let sidebar = if self.files_collapsed {
             self.panel_rail(PanelSide::Files, cx)
         } else {
@@ -223,149 +289,184 @@ impl Render for RootView {
                 .w(px(files_px))
                 .h_full()
                 .flex_none()
-                .track_scroll(&tree_scroll)
-                .overflow_y_scroll()
                 .border_r_1()
                 .border_color(rgb(p.border_subtle))
                 .bg(rgb(p.surface))
                 .flex()
                 .flex_col()
                 // D257: the vault's name moved to the top row; this panel is "FILES" again.
-                .child(self.panel_header(&self.msg("sidebar.files"), vec![files_collapse]))
-                .child(div().h(px(before_px)).flex_none())
-                .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
-                    let i = first + j;
-                    let indent = px((8. + 14. * row.depth as f32) * self.metrics.ui_scale);
-                    let path = row.path.clone();
-                    let selected_file = matches!(row.kind, RowKind::File)
-                        && self
-                            .open_ref()
-                            .is_some_and(|o| o.path.as_str() == path.as_str());
-                    let line = self
-                        .selected_look(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .pl(indent)
-                                .h(px(tree_row_h))
-                                .flex_none(),
-                            selected_file,
-                        )
-                        .text_size(TypeRole::Row.size(&self.metrics));
-                    match &row.kind {
-                        RowKind::Folder { expanded, .. } => {
-                            let chev_path = path.clone();
-                            let name_path = path.clone();
-                            let folder_name = row.name.clone();
-                            let chevron_label = if *expanded {
-                                self.msgf("tree.collapse", &[("name", &folder_name)])
-                            } else {
-                                self.msgf("tree.expand", &[("name", &folder_name)])
-                            };
-                            line.child(self.disclosure(
-                                ("tree-chevron", i),
-                                *expanded,
-                                true,
-                                chevron_label,
-                                act(move |this, _window, cx| {
-                                    this.log.event("click", &format!("chevron {chev_path}"));
-                                    this.tree.click_chevron(&chev_path);
-                                    cx.notify();
-                                }),
-                                cx,
-                            ))
-                            .child(
-                                self.clickable(
-                                    ("tree-folder", i),
-                                    act(move |this, window, cx| {
-                                        this.log.event("click", &format!("folder {name_path}"));
-                                        this.click_folder(&name_path, window, cx);
-                                    }),
-                                    cx,
-                                )
-                                .role(Role::TreeItem)
-                                .aria_label(folder_name.clone())
-                                .aria_level(row.depth + 1)
-                                .flex_1()
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .cursor_pointer()
-                                .child(folder_name),
-                            )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                        if this.session_id.is_some() {
+                            this.open_folder_menu("", ev.position, cx);
                         }
-                        // The spacer is the disclosure's 22 px, so a file's name starts under a
-                        // folder's name at the same depth instead of 6 px to its left.
-                        RowKind::File => {
-                            // C4 (ticket §7): a file row is also a drag source onto the canvas
-                            // board. The press records the pending drag (path and basename
-                            // captured here, so a virtualized row unmounting mid-drag strands
-                            // nothing) and the click stays the row's own below the 8 px
-                            // threshold — `tree_file_clicked` sorts the two out at release.
-                            // Folder rows above get no press: they never arm a drag.
-                            let drag_path = path.clone();
-                            let drag_name = row.name.clone();
-                            // The spacer's slot, filled with the picture when one is ready
-                            // (REQ-IMG-5): the same 22 px at UI scale, name text untouched.
-                            let slot: AnyElement = match tree_pictures.get(&i) {
-                                Some(bytes) => div()
-                                    .w(px(22. * self.metrics.ui_scale))
-                                    .h(px(22. * self.metrics.ui_scale))
-                                    .flex_none()
+                    }),
+                )
+                .child(self.panel_header(
+                    &self.msg("sidebar.files"),
+                    vec![files_new_note, files_new_folder, files_collapse],
+                ))
+                // The header stays while the rows under it scroll (U44).
+                .child(
+                    div()
+                        .id("files-tree")
+                        .flex_1()
+                        .min_h(px(0.))
+                        .track_scroll(&tree_scroll)
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .child(div().h(px(before_px)).flex_none())
+                        .children(tree_rows[first..last].iter().enumerate().map(|(j, row)| {
+                            let i = first + j;
+                            let indent = px((8. + 14. * row.depth as f32) * self.metrics.ui_scale);
+                            let path = row.path.clone();
+                            let selected_file = matches!(row.kind, RowKind::File)
+                                && self
+                                    .open_ref()
+                                    .is_some_and(|o| o.path.as_str() == path.as_str());
+                            let line = self
+                                .selected_look(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .pl(indent)
+                                        .h(px(tree_row_h))
+                                        .flex_none(),
+                                    selected_file,
+                                )
+                                .text_size(TypeRole::Row.size(&self.metrics))
+                                .on_mouse_down(MouseButton::Right, {
+                                    let path = path.clone();
+                                    let folder = matches!(row.kind, RowKind::Folder { .. });
+                                    cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                        // The row under the pointer answers, not the panel behind it.
+                                        cx.stop_propagation();
+                                        if folder {
+                                            this.open_folder_menu(&path, ev.position, cx);
+                                        } else {
+                                            this.open_file_menu(&path, ev.position, cx);
+                                        }
+                                    })
+                                });
+                            match &row.kind {
+                                RowKind::Folder { expanded, .. } => {
+                                    let chev_path = path.clone();
+                                    let name_path = path.clone();
+                                    let folder_name = row.name.clone();
+                                    let chevron_label = if *expanded {
+                                        self.msgf("tree.collapse", &[("name", &folder_name)])
+                                    } else {
+                                        self.msgf("tree.expand", &[("name", &folder_name)])
+                                    };
+                                    line.child(self.disclosure(
+                                        ("tree-chevron", i),
+                                        *expanded,
+                                        true,
+                                        chevron_label,
+                                        act(move |this, _window, cx| {
+                                            this.log
+                                                .event("click", &format!("chevron {chev_path}"));
+                                            this.tree.click_chevron(&chev_path);
+                                            cx.notify();
+                                        }),
+                                        cx,
+                                    ))
                                     .child(
-                                        img(Arc::new(Image::from_bytes(
-                                            ImageFormat::Png,
-                                            (**bytes).clone(),
-                                        )))
-                                        .w_full()
-                                        .h_full()
-                                        .object_fit(ObjectFit::Contain),
+                                        self.clickable(
+                                            ("tree-folder", i),
+                                            act(move |this, window, cx| {
+                                                this.log
+                                                    .event("click", &format!("folder {name_path}"));
+                                                this.click_folder(&name_path, window, cx);
+                                            }),
+                                            cx,
+                                        )
+                                        .role(Role::TreeItem)
+                                        .aria_label(folder_name.clone())
+                                        .aria_level(row.depth + 1)
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .cursor_pointer()
+                                        .child(folder_name),
                                     )
-                                    .into_any_element(),
-                                None => div().w(px(22. * self.metrics.ui_scale)).into_any_element(),
-                            };
-                            line.child(slot).child(
-                                self.clickable(
-                                    ("tree-file", i),
-                                    act(move |this, window, cx| {
-                                        this.tree_file_clicked(&path, window, cx);
-                                    }),
-                                    cx,
-                                )
-                                .role(Role::TreeItem)
-                                .aria_label(row.name.clone())
-                                .aria_level(row.depth + 1)
-                                .aria_selected(selected_file)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _window, _cx| {
-                                        this.tree_press(&drag_path, &drag_name, ev)
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(
-                                    |this, ev: &MouseMoveEvent, _window, cx| {
-                                        this.tree_drag_move(window_point(ev.position), cx)
-                                    },
-                                ))
-                                .flex_1()
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .cursor_pointer()
-                                .text_color(rgb(if row.path.ends_with(".md") {
-                                    p.text
-                                } else {
-                                    p.muted
-                                }))
-                                .child(row.name.clone()),
-                            )
-                        }
-                    }
-                }))
-                .child(div().h(px(after_px)).flex_none())
+                                }
+                                // The spacer is the disclosure's 22 px, so a file's name starts under a
+                                // folder's name at the same depth instead of 6 px to its left.
+                                RowKind::File => {
+                                    // C4 (ticket §7): a file row is also a drag source onto the canvas
+                                    // board. The press records the pending drag (path and basename
+                                    // captured here, so a virtualized row unmounting mid-drag strands
+                                    // nothing) and the click stays the row's own below the 8 px
+                                    // threshold — `tree_file_clicked` sorts the two out at release.
+                                    // Folder rows above get no press: they never arm a drag.
+                                    let drag_path = path.clone();
+                                    let drag_name = row.name.clone();
+                                    // The spacer's slot, filled with the picture when one is ready
+                                    // (REQ-IMG-5): the same 22 px at UI scale, name text untouched.
+                                    let slot: AnyElement = match tree_pictures.get(&i) {
+                                        Some(bytes) => div()
+                                            .w(px(22. * self.metrics.ui_scale))
+                                            .h(px(22. * self.metrics.ui_scale))
+                                            .flex_none()
+                                            .child(
+                                                img(Arc::new(Image::from_bytes(
+                                                    ImageFormat::Png,
+                                                    (**bytes).clone(),
+                                                )))
+                                                .w_full()
+                                                .h_full()
+                                                .object_fit(ObjectFit::Contain),
+                                            )
+                                            .into_any_element(),
+                                        None => div()
+                                            .w(px(22. * self.metrics.ui_scale))
+                                            .into_any_element(),
+                                    };
+                                    line.child(slot).child(
+                                        self.clickable(
+                                            ("tree-file", i),
+                                            act(move |this, window, cx| {
+                                                this.tree_file_clicked(&path, window, cx);
+                                            }),
+                                            cx,
+                                        )
+                                        .role(Role::TreeItem)
+                                        .aria_label(row.name.clone())
+                                        .aria_level(row.depth + 1)
+                                        .aria_selected(selected_file)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(
+                                                move |this, ev: &MouseDownEvent, _window, _cx| {
+                                                    this.tree_press(&drag_path, &drag_name, ev)
+                                                },
+                                            ),
+                                        )
+                                        .on_mouse_move(cx.listener(
+                                            |this, ev: &MouseMoveEvent, _window, cx| {
+                                                this.tree_drag_move(window_point(ev.position), cx)
+                                            },
+                                        ))
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .cursor_pointer()
+                                        .text_color(rgb(p.text))
+                                        .child(row.name.clone()),
+                                    )
+                                }
+                            }
+                        }))
+                        .child(div().h(px(after_px)).flex_none()),
+                )
                 .into_any_element()
         };
 
@@ -373,12 +474,24 @@ impl Render for RootView {
         let tab_bar = self.tab_bar(cx);
         let center = div()
             .id("note-scroll")
+            // The page is the note's: a press below or beside the text writes there. It used to take
+            // the keyboard away, and what was typed next was lost (U72).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    let editor = this.editor();
+                    if editor.update(cx, |ed, cx| ed.press_beside(ev.position, window, cx)) {
+                        window.prevent_default();
+                        this.log.event("click", "beside the text");
+                    }
+                }),
+            )
             .track_scroll(&scroll)
             .flex_1()
             .h_full()
             .overflow_y_scroll()
             .child(
-                div()
+                self.takes_files(self.completion_keys(div(), cx), cx)
                     .max_w(px(760.))
                     .mx_auto()
                     .px(px(24.))
@@ -604,7 +717,8 @@ impl Render for RootView {
                 .flex_col()
                 .child(tab_bar)
                 .children(self.conflict_bar(cx))
-                .children(self.rename_bar())
+                .children(self.rename_bar(cx))
+                .children(self.folder_create_bar(cx))
                 // C4: the creation prompt bar, the rename bar's mount and error-slot shape.
                 .children(self.canvas_create_bar(cx))
                 // C6 link cards (D337): the address prompt bar, same mount and shape.
@@ -673,40 +787,45 @@ impl Render for RootView {
                     .event("key", &format!("{shown} held {}", ev.is_held));
                 if k.key.as_str() == "escape"
                     && (this.context_menu.is_some()
+                        || this.file_menu.is_some()
                         || this.open_menu.is_some()
                         || this.pdf_tool_menu.is_some()
                         || this.format_overflow_open)
                 {
                     this.context_menu = None;
+                    this.file_menu = None;
                     this.close_menu();
                     this.pdf_tool_menu = None;
                     this.format_overflow_open = false;
                     cx.notify();
                     return;
                 }
-                // The rename bar takes the keys while it is open.
-                if this.rename.is_some() && !(m.control || m.platform || m.alt) {
+                // A question about losing text has the keyboard until it is answered (D360). Tab still
+                // moves between its buttons, and Enter on a focused button presses that button.
+                if this.prompt.is_some() {
                     match k.key.as_str() {
-                        "enter" => this.step_rename(cx),
-                        "escape" => this.cancel_rename(cx),
-                        "backspace" => {
-                            if let Some(state) = this.rename.as_mut() {
-                                state.text.pop();
-                                state.plan = None;
-                                state.error = None;
-                            }
-                            cx.notify();
+                        "escape" => {
+                            this.run_prompt(PromptAction::Dismiss, window, cx);
+                            cx.stop_propagation();
                         }
-                        _ => {
-                            if let (Some(state), Some(text)) =
-                                (this.rename.as_mut(), k.key_char.as_ref())
-                            {
-                                state.text.extend(text.chars().filter(|c| !c.is_control()));
-                                state.plan = None;
-                                state.error = None;
+                        "enter"
+                            if this
+                                .prompt
+                                .as_ref()
+                                .is_some_and(|s| s.focus.is_focused(window)) =>
+                        {
+                            let first = this
+                                .prompt
+                                .as_ref()
+                                .and_then(|s| s.buttons.first())
+                                .map(|(_, _, action)| action.clone());
+                            if let Some(action) = first {
+                                this.run_prompt(action, window, cx);
                             }
-                            cx.notify();
+                            cx.stop_propagation();
                         }
+                        "tab" | "enter" | "space" => {}
+                        _ => cx.stop_propagation(),
                     }
                     return;
                 }
@@ -907,6 +1026,35 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &CanvasZoomOut, _window, cx| this.canvas_zoom_out(cx)))
             .on_action(cx.listener(|this, _: &CanvasZoomFit, _window, cx| this.canvas_zoom_fit(cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &GoBack, window, cx| this.travel(Way::Back, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &GoForward, window, cx| {
+                    this.travel(Way::Forward, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, tab: &ShowTab, window, cx| {
+                this.show_tab_number(tab.0, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui::NavigationDirection::Back),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.travel(Way::Back, window, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.travel(Way::Forward, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split_active(SplitDirection::Horizontal, None, window, cx)
             }))
@@ -918,7 +1066,9 @@ impl Render for RootView {
             .on_action(
                 cx.listener(|this, _: &NewWindow, _window, cx| this.open_new_window(None, cx)),
             )
-            .on_action(cx.listener(|this, _: &RenameNote, _window, cx| this.begin_rename(cx)))
+            .on_action(
+                cx.listener(|this, _: &RenameNote, window, cx| this.begin_rename(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenVaultHere, window, cx| {
                 this.choose_vault(true, window, cx)
             }))
@@ -949,6 +1099,9 @@ impl Render for RootView {
                 } else {
                     this.toggle_note_find(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &ReplaceInNote, window, cx| {
+                this.toggle_note_replace(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FindNext, window, cx| {
                 this.step_note_find(true, window, cx);
@@ -1100,6 +1253,8 @@ impl Render for RootView {
             .child(status_bar)
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.context_menu_overlay(window, cx))
+            .children(self.file_menu_overlay(window, cx))
+            .children(self.completion_overlay(window, cx))
             .children(self.overlay_layer(window, cx))
             // C4: the armed tree-drag layer (move/up capture plus the ghost label), above the
             // panes and the overlay, below only the Settings modal that always paints last.
@@ -1107,7 +1262,9 @@ impl Render for RootView {
             .children(self.history_ask_card(cx))
             .children(self.pdf_tool_dropdown(cx))
             // SET-6: the Settings popup is the last surface, so nothing can paint over its card.
-            .children(self.settings_modal(window, cx));
+            .children(self.settings_modal(window, cx))
+            // D360: a question about losing text is over everything else.
+            .children(self.prompt_modal(cx));
         let build = frame_started.elapsed();
         let info = self.perf.end(frame, build, input_wait);
         self.record_frame(info, frame_started, note_len);
@@ -1252,6 +1409,40 @@ impl RootView {
         }
     }
 
+    /// One action of the start page: its button, with the key that does the same beside it.
+    fn start_action(
+        &self,
+        id: &'static str,
+        label: &str,
+        menu_row: &str,
+        variant: Variant,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let key = crate::shortcuts::menu_shortcut(menu_row).map(crate::shortcuts::display_key);
+        div()
+            .w(px(300. * self.metrics.ui_scale))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(self.button(
+                id,
+                Content::Label(self.msg(label)),
+                variant,
+                Size::Sm,
+                ButtonState::default(),
+                on_click,
+                cx,
+            ))
+            .children(key.map(|key| {
+                div()
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(self.palette.muted))
+                    .child(key)
+            }))
+    }
+
     /// The start surface (TABS-1): shown when the last tab has closed. The tab strip has no row for
     /// the standing start tab, so this is the only content in the centre.
     pub(super) fn start_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1278,15 +1469,47 @@ impl RootView {
                     .text_color(rgb(p.muted))
                     .child(self.msg("start.hint")),
             )
-            .child(self.button(
+            .child(self.start_action(
                 "start-new-note",
-                Content::Label(self.msg("start.new_note")),
+                "start.new_note",
+                "menu.new_note",
                 Variant::Primary,
-                Size::Sm,
-                ButtonState::default(),
                 act(|this, window, cx| {
                     this.log.event("start", "new note button");
-                    this.new_tab(window, cx);
+                    this.new_note(window, cx);
+                }),
+                cx,
+            ))
+            .child(self.start_action(
+                "start-open-note",
+                "menu.quick_open",
+                "menu.quick_open",
+                Variant::Secondary,
+                act(|this, window, cx| {
+                    this.log.event("start", "open note button");
+                    this.open_overlay(OverlayKind::Switch, window, cx);
+                }),
+                cx,
+            ))
+            .child(self.start_action(
+                "start-today",
+                "menu.daily_note",
+                "menu.daily_note",
+                Variant::Secondary,
+                act(|this, window, cx| {
+                    this.log.event("start", "today's note button");
+                    this.open_dated_note(window, cx, DatedNote::Daily);
+                }),
+                cx,
+            ))
+            .child(self.start_action(
+                "start-search",
+                "menu.search",
+                "menu.search",
+                Variant::Secondary,
+                act(|this, window, cx| {
+                    this.log.event("start", "search button");
+                    this.open_overlay(OverlayKind::Search, window, cx);
                 }),
                 cx,
             ))

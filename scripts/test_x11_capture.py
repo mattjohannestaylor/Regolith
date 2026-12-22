@@ -3,10 +3,14 @@
     python3 -m unittest scripts.test_x11_capture
 """
 
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import x11_capture as x  # noqa: E402
@@ -16,6 +20,35 @@ class Result:
     def __init__(self, stdout="", returncode=0):
         self.stdout = stdout
         self.returncode = returncode
+
+
+class FoldersOfOthersTests(unittest.TestCase):
+    def test_a_reference_update_leaves_the_folder_around_the_captures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "report.md").write_text("mine", encoding="utf-8")
+            old = root / "x11-screenshots-reference-main"
+            old.mkdir()
+            (old / "main.png").write_text("old", encoding="utf-8")
+            args = types.SimpleNamespace(out=str(root / "captures"))
+            with mock.patch.object(x, "run_all"), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(x.update_references(args), 1, "no capture was made")
+            self.assertEqual((root / "report.md").read_text(encoding="utf-8"), "mine")
+            self.assertFalse(old.exists())
+
+    def test_a_destination_with_files_of_others_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mine = pathlib.Path(tmp) / "Documents"
+            x.sweep_dest(mine)
+            (mine / "letter.txt").write_text("mine", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                x.sweep_dest(mine)
+            self.assertTrue((mine / "letter.txt").is_file())
+            own = pathlib.Path(tmp) / "print-dest"
+            own.mkdir()
+            (own / "old.pdf").write_text("old", encoding="utf-8")
+            x.sweep_dest(own)
+            self.assertEqual(list(own.iterdir()), [])
 
 
 class X11CaptureTests(unittest.TestCase):
@@ -76,18 +109,30 @@ class X11CaptureTests(unittest.TestCase):
                     self.assertTrue(0 <= px < width and 0 <= py < height,
                                     f"{name} at {px},{py} is outside {width}x{height}")
 
-    def test_the_display_is_the_candidate_with_the_headless_geometry(self):
-        seen = []
+    def test_the_display_is_the_one_this_sway_names(self):
+        class Sway:
+            env = {}
 
-        def run(args, env=None):
-            seen.append(env["DISPLAY"])
-            return Result("1280 720" if env["DISPLAY"] == ":2" else "1920 1080")
+            def __init__(self, runtime, named, size):
+                self.runtime, self.named, self.size = runtime, named, size
+                self.probed = []
 
-        self.assertEqual(x.xwayland_display(run, "xdotool"), ":2")
-        self.assertEqual(seen, [":0", ":1", ":2"])
+            def run(self, args, env=None):
+                if args[0] == "xdotool":
+                    self.probed.append(env["DISPLAY"])
+                    return Result(self.size)
+                (self.runtime / "display").write_text(self.named, encoding="utf-8")
+                return Result("")
 
-    def test_the_display_reports_failure_when_no_candidate_matches(self):
-        self.assertIsNone(x.xwayland_display(lambda args, env=None: Result("1 1"), "xdotool"))
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            sway = Sway(pathlib.Path(tmp), ":7", x.SIZE)
+            self.assertEqual(x.session_display(sway, "xdotool", timeout=2), ":7")
+            # Nothing else is touched: :0 can be the desktop of whoever runs this.
+            self.assertEqual(sway.probed, [":7"])
+            with self.assertRaises(RuntimeError):
+                x.session_display(Sway(pathlib.Path(tmp), "", x.SIZE), "xdotool", timeout=0.3)
+            with self.assertRaises(RuntimeError):
+                x.session_display(Sway(pathlib.Path(tmp), ":7", "1 1"), "xdotool", timeout=0.3)
 
     def test_the_app_uses_the_x11_backend_in_a_private_state_dir(self):
         with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
@@ -137,11 +182,16 @@ class X11CaptureTests(unittest.TestCase):
                             "waitlog",
                             "waitwin",
                             "write",
+                            "holds",
+                            "clip",
                             "move",
                             "doubleclick",
                             "launch",
                         },
                     )
+
+    def test_holds_names_the_file_and_the_text(self):
+        self.assertEqual(x.parse_action("holds:a/b.md|!x = y=gone"), ("holds", "gone", "a/b.md", "!x = y"))
 
     def test_launch_names_the_files_and_the_capture(self):
         # D279: `launch:PATH|PATH=NAME` runs the app binary again so the running instance gets
@@ -280,31 +330,6 @@ class X11CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.shard_names(["a"], 2, -1)
         self.assertEqual(x.shard_names(["a", "b"], 4, 3), [])
-
-    def test_a_shard_takes_only_a_display_it_has_not_seen_or_claimed(self):
-        # :0 was answering before this shard started, :1 is another live shard's; only :2 is ours.
-        answered = {":0", ":1", ":2"}
-
-        def run(args, env=None):
-            return Result(x.SIZE if env and env.get("DISPLAY") in answered else "1 1")
-
-        self.assertEqual(x.claim_display(run, "xdotool", [":0"], [":1"], timeout=0.3), ":2")
-
-    def test_a_display_that_never_answers_fails_with_what_was_taken(self):
-        def run(args, env=None):
-            return Result("1 1")
-
-        with self.assertRaises(RuntimeError) as caught:
-            x.claim_display(run, "xdotool", [":0"], [":1"], timeout=0.2)
-        self.assertIn(":0", str(caught.exception))
-        self.assertIn(":1", str(caught.exception))
-
-    def test_claims_round_trip_and_are_deduplicated(self):
-        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
-            path = pathlib.Path(tmp) / "claims"
-            self.assertEqual(x.read_claimed_displays(path), [])
-            x.write_claimed_displays(path, [":3", ":1", ":3"])
-            self.assertEqual(x.read_claimed_displays(path), [":1", ":3"])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ pub enum OverlayRow {
     Search {
         path: String,
         snippet: String,
+        /// Where the words that matched are in `snippet`, in bytes.
+        marks: Vec<Range<usize>>,
         range: Range<usize>,
     },
     /// A quick-switcher hit (REQ-SRCH-10).
@@ -32,6 +34,7 @@ impl OverlayRow {
     /// The text shown in the row.
     pub fn label(&self) -> &str {
         match self {
+            OverlayRow::Search { path, snippet, .. } if snippet.is_empty() => path,
             OverlayRow::Search { snippet, .. } => snippet,
             OverlayRow::Switch { path } => path,
             OverlayRow::Command { label, .. } => label,
@@ -86,15 +89,30 @@ fn files_matching(files: &[String], query: &str, keep: impl Fn(&str) -> bool) ->
 pub fn search_rows(hits: &[SearchHit]) -> Vec<OverlayRow> {
     hits.iter()
         .map(|hit| {
-            let (snippet, range) = hit
-                .snippets
-                .first()
-                .map(|s| (s.text.clone(), s.range.clone()))
-                .unwrap_or_else(|| (hit.path.clone(), 0..0));
+            let Some(s) = hit.snippets.first() else {
+                return OverlayRow::Search {
+                    path: hit.path.clone(),
+                    snippet: String::new(),
+                    marks: Vec::new(),
+                    range: 0..0,
+                };
+            };
+            // The line's heading, list or quote marker says nothing about the match.
+            let text = s
+                .text
+                .trim_start_matches(|c: char| c.is_whitespace() || "#>-*+".contains(c));
+            let cut = s.text.len() - text.len();
             OverlayRow::Search {
                 path: hit.path.clone(),
-                snippet,
-                range,
+                snippet: text.to_string(),
+                marks: s
+                    .highlights
+                    .iter()
+                    .filter(|r| r.start >= cut && r.end > r.start)
+                    .map(|r| r.start - cut..r.end - cut)
+                    .filter(|r| text.get(r.clone()).is_some())
+                    .collect(),
+                range: s.range.clone(),
             }
         })
         .collect()
@@ -166,9 +184,71 @@ pub fn fuzzy_positions(text: &str, query: &str) -> Vec<usize> {
     }
 }
 
+/// How well a command's label answers what was typed, best first: it begins with it, a word in it
+/// does, it contains it, its letters occur in order. `None` when it does not match.
+pub fn command_rank(label: &str, query: &str) -> Option<u8> {
+    let (label, query) = (label.to_lowercase(), query.trim().to_lowercase());
+    if query.is_empty() || label.starts_with(&query) {
+        return Some(0);
+    }
+    if label.contains(&format!(" {query}")) {
+        return Some(1);
+    }
+    if label.contains(&query) {
+        return Some(2);
+    }
+    (!fuzzy_positions(&label, &query).is_empty()).then_some(3)
+}
+
+/// `text` cut into runs, each marked or not. Marks that overlap or run backwards are skipped.
+pub fn marked_runs(text: &str, marks: &[Range<usize>]) -> Vec<(String, bool)> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for mark in marks {
+        let (Some(before), Some(marked)) = (text.get(at..mark.start), text.get(mark.clone()))
+        else {
+            continue;
+        };
+        if !before.is_empty() {
+            runs.push((before.to_string(), false));
+        }
+        runs.push((marked.to_string(), true));
+        at = mark.end;
+    }
+    if at < text.len() {
+        runs.push((text[at..].to_string(), false));
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snippet_is_cut_where_it_matched() {
+        let runs = marked_runs("a café here", &[2..7, 3..4]);
+        assert_eq!(
+            runs,
+            [
+                ("a ".to_string(), false),
+                ("café".to_string(), true),
+                (" here".to_string(), false)
+            ]
+        );
+        assert_eq!(marked_runs("", &[]), []);
+    }
+
+    #[test]
+    fn the_command_that_begins_with_the_query_comes_first() {
+        let rank = |label: &str| command_rank(label, "ne");
+        assert_eq!(rank("New note"), Some(0));
+        assert_eq!(rank("Find next"), Some(1));
+        assert_eq!(rank("Settings"), None);
+        assert_eq!(rank("Insert line"), Some(2));
+        assert_eq!(rank("Navigate"), Some(3));
+        assert_eq!(command_rank("Anything", " "), Some(0));
+    }
 
     #[test]
     fn a_search_row_keeps_where_the_jump_lands() {
@@ -194,6 +274,7 @@ mod tests {
             OverlayRow::Search {
                 path: "notes/a.md".to_string(),
                 snippet: "a matching line".to_string(),
+                marks: std::iter::once(2..10).collect(),
                 range: 120..128,
             }
         );

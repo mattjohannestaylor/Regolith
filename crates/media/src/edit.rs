@@ -511,6 +511,8 @@ pub struct EditSession {
     current: Raster,
     undo: Vec<Raster>,
     redo: Vec<Raster>,
+    /// Counts every change, undo and redo, so a caller can tell whether a saved copy is still current.
+    revision: u64,
 }
 
 impl EditSession {
@@ -520,12 +522,18 @@ impl EditSession {
             current: raster,
             undo: Vec::new(),
             redo: Vec::new(),
+            revision: 0,
         }
     }
 
     /// The image as it is now.
     pub fn current(&self) -> &Raster {
         &self.current
+    }
+
+    /// A number that differs after every change, undo and redo.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// True when there is a step to undo.
@@ -543,6 +551,7 @@ impl EditSession {
         let previous = std::mem::replace(&mut self.current, next);
         self.undo.push(previous);
         self.redo.clear();
+        self.revision += 1;
     }
 
     /// Apply a transform as one step. The transform gets the current image and returns the new one.
@@ -567,6 +576,7 @@ impl EditSession {
     pub fn amend_last(&mut self, next: Raster) {
         self.current = next;
         self.redo.clear();
+        self.revision += 1;
     }
 
     /// Rotate freely by `degrees` as one step.
@@ -590,6 +600,7 @@ impl EditSession {
             Some(previous) => {
                 let now = std::mem::replace(&mut self.current, previous);
                 self.redo.push(now);
+                self.revision += 1;
                 true
             }
             None => false,
@@ -602,6 +613,7 @@ impl EditSession {
             Some(next) => {
                 let now = std::mem::replace(&mut self.current, next);
                 self.undo.push(now);
+                self.revision += 1;
                 true
             }
             None => false,
@@ -644,6 +656,11 @@ mod tests {
             "undo returns to the image before the label"
         );
         assert!(!session.undo(), "dragging added no second step");
+        assert_eq!(
+            session.revision(),
+            3,
+            "the label, the drag and the undo each count; the undo that did nothing does not"
+        );
     }
 
     /// The white pixels of a marker's digits, for a marker at the centre of a black 100 by 100 raster.

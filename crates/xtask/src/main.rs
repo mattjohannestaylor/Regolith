@@ -239,6 +239,7 @@ fn run_logged(cmd: &[String]) -> ExitCode {
             "REGOLITH_LOG_DIR".to_string(),
             log_dir.to_string_lossy().into_owned(),
         )],
+        &[],
     ) {
         Ok(started) => started,
         Err(e) => {
@@ -277,7 +278,7 @@ fn run_logged(cmd: &[String]) -> ExitCode {
 /// were spliced into a test binary's output in a different place in every run. Returns the child and the read end.
 #[cfg(test)]
 fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
-    spawn_with_env(cmd, &[])
+    spawn_with_env(cmd, &[], &[])
 }
 
 /// [`spawn`] with extra environment variables, used by `cargo xtask verify` to keep every child in
@@ -285,12 +286,16 @@ fn spawn(cmd: &[String]) -> io::Result<(Child, io::PipeReader)> {
 fn spawn_with_env(
     cmd: &[String],
     envs: &[(String, String)],
+    without: &[&str],
 ) -> io::Result<(Child, io::PipeReader)> {
     let backtrace = std::env::var("RUST_BACKTRACE").unwrap_or_else(|_| "1".to_string());
     let (reader, writer) = io::pipe()?;
     let mut command = Command::new(&cmd[0]);
+    command.args(&cmd[1..]);
+    for name in without {
+        command.env_remove(name);
+    }
     command
-        .args(&cmd[1..])
         .env("CARGO_TERM_COLOR", "never")
         .env("RUST_BACKTRACE", backtrace)
         .envs(envs.iter().map(|(key, value)| (key, value)))

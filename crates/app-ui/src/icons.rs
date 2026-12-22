@@ -69,6 +69,16 @@ pub const ICONS: &[Icon] = &[
         glyph: "\u{b7}",
     },
     Icon {
+        name: "file-plus",
+        path: "M 12 8 V 4.5 L 9.5 2 H 4 V 14 H 8 M 12 10 V 15 M 9.5 12.5 H 14.5",
+        glyph: "+",
+    },
+    Icon {
+        name: "folder-plus",
+        path: "M 14 9 V 6 H 8 L 6.5 4 H 2 V 13 H 8 M 12 10 V 15 M 9.5 12.5 H 14.5",
+        glyph: "+",
+    },
+    Icon {
         name: "graph",
         path: "M 4 4 L 12 6 L 8 12 Z",
         glyph: "\u{25c7}",

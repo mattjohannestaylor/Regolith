@@ -32,7 +32,7 @@ use regolith_markdown_blocks::query::{
     Budget, Cell, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
 };
 #[cfg(feature = "window")]
-use regolith_markdown_blocks::sanitize::sanitize_svg;
+use regolith_markdown_blocks::sanitize::sanitize_generated_svg;
 use regolith_markdown_blocks::{
     BlockError, BlockFailure, BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan,
     RenderContext, TocEntry, content_hash, layout_html, render_block, toc_depth, toc_key,
@@ -73,7 +73,7 @@ fn diagram_fence_output(kind: &str, source: &str) -> BlockOutput {
         "embedded.drawio"
     };
     match detect(name, source.as_bytes()).and_then(|diagram| to_svg(&diagram)) {
-        Ok(svg) => match sanitize_svg(&svg) {
+        Ok(svg) => match sanitize_generated_svg(&svg) {
             Ok(clean) => BlockOutput::Svg {
                 svg: clean.svg,
                 report: clean.report,
@@ -93,6 +93,34 @@ fn diagram_fence_output(kind: &str, source: &str) -> BlockOutput {
     }
 }
 
+/// Draw a fence in ink on white, for paper; `None` when `kind` is not a drawn kind (D360).
+pub fn draw_block(
+    kind: &str,
+    source: &str,
+    width: u32,
+    queries: Option<(&dyn QueryData, usize)>,
+) -> Option<BlockOutput> {
+    let colors = BlockColors::builtin("light");
+    match kind {
+        "mermaid" => Some(mermaid_output(source, &colors.page_theme())),
+        #[cfg(feature = "window")]
+        "excalidraw" | "drawio" => Some(diagram_fence_output(kind, source)),
+        "rg-chart" | "rg-svg" | "rg-html" | "rg-query" => {
+            let ctx = RenderContext {
+                query_limit_default: queries.map_or(1, |(_, limit)| limit),
+                theme: &colors.chart_theme(),
+                width,
+                data: queries.map(|(data, _)| data),
+                clock: query_clock(jiff::Timestamp::now().as_second()),
+                budget: Budget::scan_only(10_000),
+                cancel: &AtomicBool::new(false),
+            };
+            Some(render_block(kind, source, &ctx))
+        }
+        _ => None,
+    }
+}
+
 /// Render a `mermaid` fence as a sanitized SVG card (item 20). The backend is pure Rust and returns a vector
 /// document; it is sanitized like any other SVG block before the window draws it, so scripts and external links
 /// cannot reach the view. The text alternative names the diagram so a screen reader has something to announce.
@@ -100,7 +128,7 @@ fn mermaid_output(source: &str, theme: &Theme) -> BlockOutput {
     #[cfg(feature = "window")]
     {
         match MermaidBackend.render_mermaid(source, theme) {
-            Ok(rendered) => match sanitize_svg(&rendered.svg) {
+            Ok(rendered) => match sanitize_generated_svg(&rendered.svg) {
                 Ok(clean) => {
                     let headline = source.lines().next().unwrap_or("diagram").trim();
                     BlockOutput::Svg {
@@ -965,6 +993,11 @@ impl BlockViews {
     }
 
     /// The version of the index copy queries read, or `None` when there is none yet.
+    /// The rows and the row limit that query blocks read now.
+    pub fn query_source(&self) -> Option<(Arc<MemoryData>, usize)> {
+        self.data.clone().map(|data| (data, self.query_limit))
+    }
+
     pub fn data_version(&self) -> Option<u64> {
         self.data.as_ref().map(|d| d.version())
     }

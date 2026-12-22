@@ -13,9 +13,11 @@ use regolith_markdown_extract::{
     Backends, ExtractError, ExtractOptions, Extractor, FileSource, ImageDecoder, OcrEngine,
     OcrImage, OcrsEngine, PdfReader, SourceKind, new_extractor,
 };
-use regolith_markdown_media::{Raster, decode_jpeg_raster, decode_jpegxl, decode_png, is_jxl};
+use regolith_markdown_media::{
+    Raster, decode_jpeg_raster, decode_jpegxl, decode_png, is_jxl, stays_inside,
+};
 use regolith_markdown_pdf_core::{PdfBackend, PdfDocument, PdfiumBackend};
-use regolith_markdown_vault_core::VaultPath;
+use regolith_markdown_vault_core::{MAX_ATTACHMENT_BYTES, VaultPath, read_regular};
 
 use crate::contract::ExtractSettings;
 
@@ -28,7 +30,7 @@ struct RootFileSource {
 
 impl FileSource for RootFileSource {
     fn read(&self, path: &VaultPath) -> Result<Vec<u8>, ExtractError> {
-        std::fs::read(self.root.join(path.as_str()))
+        read_regular(&self.root.join(path.as_str()), MAX_ATTACHMENT_BYTES)
             .map_err(|e| ExtractError::Io(format!("{}: {e}", path.as_str())))
     }
 }
@@ -218,7 +220,9 @@ pub fn build_extractor(
         ocr_enabled,
         languages,
         concurrency: 1,
-        cache_dir: Some(cache_dir.to_path_buf()),
+        // A cache folder that is a link would send the size prune into somebody else's files
+        // (D360). Without a folder the queue keeps its results in memory.
+        cache_dir: stays_inside(root, cache_dir).then(|| cache_dir.to_path_buf()),
         render_dpi: 200,
         cache_max_bytes: settings.cache_max_bytes,
     };

@@ -63,6 +63,10 @@ struct Finished {
 /// recomputes; one that could not be deleted is retried next construction). Runs at queue
 /// construction — once per vault open in production wiring.
 fn prune_cache(dir: &Path, cap: u64) {
+    // Never through a link: it would delete files the cache did not write (D360).
+    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -71,7 +75,11 @@ fn prune_cache(dir: &Path, cap: u64) {
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if !meta.is_file() {
+        let ours = entry
+            .path()
+            .extension()
+            .is_some_and(|e| e == "txt" || e == "tmp");
+        if !meta.is_file() || !ours {
             continue;
         }
         let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);

@@ -154,6 +154,7 @@ impl RootView {
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         let id = self.tabs.open(NoteTab {
+            trail: Default::default(),
             open: None,
             editor: editor.clone(),
             scroll: ScrollHandle::new(),
@@ -498,7 +499,7 @@ fn write_loose(
             return LooseSave::Failed(name, reason);
         }
     }
-    match write_atomically(&loose.path, &bytes) {
+    match crate::durable::replace(&loose.path, &bytes) {
         Ok(()) => {
             loose.buffer.mark_saved();
             loose.base = bytes;
@@ -512,20 +513,4 @@ fn write_loose(
             LooseSave::Failed(name, reason)
         }
     }
-}
-
-/// Write `bytes` beside `path` and rename the temporary file over it, so a failed write never leaves
-/// half a note. The temporary file is hidden and removed when anything fails.
-fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "note.md".to_string());
-    let temporary = parent.join(format!(".{name}.regolith-tmp"));
-    let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
 }

@@ -1363,6 +1363,34 @@ fn req_set_3_window_code_has_no_hard_coded_interface_strings() {
     assert_eq!(found[0].path, "crates/app-ui/src/bad.rs");
 }
 
+/// The window's code: `window.rs` and every file of `window/`, each with its name (T1).
+fn window_sources() -> Vec<(String, String)> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("window.rs")];
+    for entry in std::fs::read_dir(src.join("window")).expect("window folder") {
+        files.push(entry.expect("entry").path());
+    }
+    files.sort();
+    assert!(files.len() > 5, "{files:?}");
+    files
+        .into_iter()
+        .map(|file| {
+            let name = file
+                .strip_prefix(&src)
+                .expect("in src")
+                .display()
+                .to_string();
+            let text = std::fs::read_to_string(&file).expect("window source");
+            // A module's own unit tests are not window code.
+            let code = text
+                .split("\n#[cfg(test)]\nmod ")
+                .next()
+                .unwrap_or_default();
+            (name, code.to_string())
+        })
+        .collect()
+}
+
 #[test]
 fn req_set_2_window_chrome_draws_only_theme_colours() {
     // D233/item 6: every colour the window draws comes from the theme's tokens. Packed hex passed
@@ -1370,14 +1398,16 @@ fn req_set_2_window_chrome_draws_only_theme_colours() {
     // colour can appear in `window.rs`; both are refused here so a new surface cannot bypass the
     // theme. (Colours inside a generated document are content, not chrome, and are built from the
     // palette as well.)
-    let path = repo_root().join("crates/app-ui/src/window.rs");
-    let source = std::fs::read_to_string(&path).expect("read window.rs");
+    let sources = window_sources();
     let mut offenders = Vec::new();
-    for (n, line) in source.lines().enumerate() {
+    for (file, n, line) in sources
+        .iter()
+        .flat_map(|(file, text)| text.lines().enumerate().map(move |(n, l)| (file, n, l)))
+    {
         let code = line.split("//").next().unwrap_or("");
         for marker in ["rgb(0x", "rgba(0x", "hsla(0x"] {
             if code.contains(marker) {
-                offenders.push(format!("{}: {marker} in {:?}", n + 1, line.trim()));
+                offenders.push(format!("{file}:{}: {marker} in {:?}", n + 1, line.trim()));
             }
         }
         let mut rest = code;
@@ -1385,7 +1415,11 @@ fn req_set_2_window_chrome_draws_only_theme_colours() {
             let after = &rest[at + 2..];
             let digits = after.chars().take_while(char::is_ascii_hexdigit).count();
             if (digits == 6 || digits == 8) && after[digits..].starts_with('"') {
-                offenders.push(format!("{}: colour literal in {:?}", n + 1, line.trim()));
+                offenders.push(format!(
+                    "{file}:{}: colour literal in {:?}",
+                    n + 1,
+                    line.trim()
+                ));
                 break;
             }
             rest = &after[digits..];
@@ -1393,7 +1427,7 @@ fn req_set_2_window_chrome_draws_only_theme_colours() {
     }
     assert!(
         offenders.is_empty(),
-        "window.rs must draw theme colours:\n{}",
+        "the window must draw theme colours:\n{}",
         offenders.join("\n")
     );
 }
@@ -1482,9 +1516,7 @@ fn req_set_4_the_window_uses_only_messages_the_catalog_has() {
     assert_eq!(ids, sorted, "the catalog is sorted by id");
     ids.dedup();
     assert_eq!(ids.len(), catalog.messages.len(), "no id twice");
-    let source =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
-            .expect("window source");
+    let source: String = window_sources().into_iter().map(|(_, text)| text).collect();
     let mut used: Vec<String> = Vec::new();
     for marker in ["msg(\"", "msgf(\"", "lookup(&catalog, \""] {
         for (at, _) in source.match_indices(marker) {
@@ -2887,7 +2919,8 @@ fn req_win_5_a_collapsed_pane_keeps_its_width_and_its_sidebar_tab() {
         assert!(!expand.contains(kept), "expand_pane must not change {kept}");
     }
     // Both are saved with the window, so a restart brings the same pane back.
-    let save = fn_body(&source, "save_layout");
+    assert!(fn_body(&source, "save_layout").contains("self.layout_to_save("));
+    let save = fn_body(&source, "layout_to_save");
     assert!(save.contains("layout.files_width = self.files_width"));
     assert!(save.contains("layout.outline_collapsed = self.outline_collapsed"));
     let restore = fn_body(&source, "apply_layout_inner");

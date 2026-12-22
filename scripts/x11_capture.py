@@ -38,6 +38,7 @@ import json
 import os
 import re
 import select
+import shlex
 import signal
 import pathlib
 import shutil
@@ -48,6 +49,7 @@ import time
 from contextlib import nullcontext
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from menu_rows import row_heights
 import wayland_capture as wayland
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -333,6 +335,17 @@ def parse_action(action: str) -> tuple:
         payload, _, name = rest.rpartition("=")
         path, _, text = payload.partition("|")
         return ("write", name, path, text.replace("\\n", "\n"))
+    if verb == "holds":
+        # `holds:PATH|TEXT=NAME`: the vault file must contain the text; `holds:PATH|!TEXT` must not (T2).
+        payload, _, name = rest.rpartition("=")
+        path, _, text = payload.partition("|")
+        return ("holds", name, path, text)
+    if verb == "clip":
+        # `clip:MIME|PATH=NAME`: put a file of the repository on the clipboard, its bytes for a
+        # picture type and its `file://` address for `UTF8_STRING`, as file managers do (D360).
+        payload, _, name = rest.rpartition("=")
+        mime, _, path = payload.partition("|")
+        return ("clip", name, mime, path)
     if verb == "waitlog":
         # `waitlog:MARKER|TIMEOUT=NAME`: the marker is literal text the app logged; the timeout in
         # seconds is optional and defaults to a minute.
@@ -420,34 +433,28 @@ def scenario_actions(scenario: str, dest: pathlib.Path,
     return actions
 
 
-def display_answers(run, xdotool: str, display: str) -> bool:
-    """Does this display answer with the headless output's geometry?"""
-    try:
-        # A display left over from another session can hang instead of answering;
-        # skip it rather than aborting the whole capture with TimeoutExpired.
-        result = run([xdotool, "getdisplaygeometry"], env={"DISPLAY": display})
-    except subprocess.TimeoutExpired:
-        print(f"display {display} did not answer geometry probe, skipping", flush=True)
-        return False
-    return result.returncode == 0 and result.stdout.strip() == SIZE
+def session_display(sway, xdotool: str, timeout: float = 20.0) -> str:
+    """The X display of this session's own Xwayland, asked from its sway (D360).
 
-
-def size_displays(run, xdotool: str) -> list[str]:
-    """Every display that currently answers with this session's headless geometry."""
-    return [f":{number}" for number in range(10)
-            if display_answers(run, xdotool, f":{number}")]
-
-
-def xwayland_display(run, xdotool: str) -> str | None:
-    """sway's Xwayland asks the kernel for a free display. Probe the candidates with xdotool
-    and take the one with the headless output's geometry; :0 and :1 may already be taken by
-    the host's KDE session and visible through the shared network namespace."""
-    # Stops at the first match: a probe of a dead display can burn its whole timeout.
-    for number in range(10):
-        display = f":{number}"
-        if display_answers(run, xdotool, display):
+    The displays used to be probed from :0 up and the first one 1280x720 in size was taken. That can
+    be the desktop of whoever runs the suite, which shares the network namespace, or another shard's
+    window, and the clicks and keys would go there. Sway passes its own display to what it starts."""
+    answer = sway.runtime / "display"
+    answer.unlink(missing_ok=True)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        sway.run([wayland.SWAYMSG, "exec", f'printf %s "$DISPLAY" > {shlex.quote(str(answer))}'])
+        time.sleep(0.2)
+        display = answer.read_text(encoding="utf-8").strip() if answer.is_file() else ""
+        if not display:
+            continue
+        try:
+            size = sway.run([xdotool, "getdisplaygeometry"], env=dict(sway.env, DISPLAY=display))
+        except subprocess.TimeoutExpired:
+            continue
+        if size.returncode == 0 and size.stdout.strip() == SIZE:
             return display
-    return None
+    raise RuntimeError(f"this session's own Xwayland never answered with {SIZE}")
 
 
 def shard_names(names: list[str], shards: int, index: int,
@@ -473,54 +480,6 @@ def shard_names(names: list[str], shards: int, index: int,
         if target == index:
             mine.append(name)
     return sorted(mine)
-
-
-def claim_display(run, xdotool: str, before: list[str], claimed: list[str],
-                  timeout: float = 20.0) -> str:
-    """The display this shard's Xwayland just opened (D221).
-
-    Xwayland takes the first free display number, so with several shards starting at once the
-    geometry probe alone cannot tell whose display answered. A display that already answered
-    before this shard's sway started, or that another live shard has claimed, is not ours."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        for number in range(10):
-            display = f":{number}"
-            if display in before or display in claimed:
-                continue
-            if display_answers(run, xdotool, display):
-                return display
-        time.sleep(0.2)
-    raise RuntimeError(
-        "this shard's Xwayland never answered with the headless geometry; "
-        f"displays taken before it started: {before}, claimed by other shards: {claimed}")
-
-
-def read_claimed_displays(path: pathlib.Path) -> list[str]:
-    if not path.is_file():
-        return []
-    return [line.strip() for line in path.read_text(encoding="utf-8").split() if line.strip()]
-
-
-def write_claimed_displays(path: pathlib.Path, displays: list[str]) -> None:
-    # Rewritten rather than appended so a crashed shard's claim is pruned by the next one.
-    path.write_text("".join(f"{display}\n" for display in sorted(set(displays))),
-                    encoding="utf-8")
-
-
-@contextlib.contextmanager
-def display_lock(path: pathlib.Path):
-    """Serialise the sway start and display probe across shards (D221).
-
-    Only this short window is locked: the shards' scenarios then run in parallel. Without it two
-    shards can probe the same newly opened display and one clicks into the other's window."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 # A fixed local instant for the captures (D241): Friday 2026-12-04 12:00 UTC.
@@ -600,6 +559,8 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
     return None
 
 
+_MENU_ROWS = row_heights()
+
 # D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
 # Each point is a fixed harness constant, verified at run time by the app log marker the
 # scenario waits on (the runtime control-rect manifest was declined in D247). Comment = what
@@ -627,6 +588,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "findbox.regex": (898, 160),
     "findbox.wrap": (957, 160),
     "findbox.close": (1002, 160),
+    "findbox.replace": (675, 192),
+    "findbox.replace_all": (765, 192),
     "menu.insert": (212, 37),  # MENU-3: the Insert title, between Find and View
     "menurow.insert.block": (257, 70),  # Insert's own row, above the group parents
     "menurow.insert.history": (257, 105),  # first group parent, after the separator
@@ -774,17 +737,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.pdf": (316, 70),  # the PDF parent row opens its submenu beside itself
     # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
     # moved down by one 26 px row.
-    "menurow.view.pdf.open": (495, 74),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
-    "menurow.view.pdf.find": (495, 100),  # 26 px rows
-    "menurow.view.pdf.page_next": (495, 152),  # 26 px rows
-    "menurow.view.pdf.zoom_in": (495, 178),  # 26 px rows
-    "menurow.view.pdf.close": (495, 386),  # 26 px rows
-    "menurow.view.mermaid_open": (495, 100),  # the Mermaid submenu's first leaf
+    "menurow.view.pdf.open": (560, 74),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
+    "menurow.view.pdf.find": (560, 100),  # 26 px rows
+    "menurow.view.pdf.page_next": (560, 152),  # 26 px rows
+    "menurow.view.pdf.zoom_in": (560, 178),  # 26 px rows
+    "menurow.view.pdf.close": (560, 386),  # 26 px rows
+    "menurow.view.mermaid_open": (560, 100),  # the Mermaid submenu's first leaf
     # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row moved down one row.
-    "menurow.view.excalidraw_pick": (495, 126),  # "Open Excalidraw drawing…"
-    "menurow.view.excalidraw_editor": (495, 152),  # the "new drawing" row
-    "menurow.view.drawio_pick": (495, 152),  # "Open Draw.io drawing…"
-    "menurow.view.drawio_editor": (495, 178),  # the "new drawing" row
+    "menurow.view.excalidraw_pick": (560, 126),  # "Open Excalidraw drawing…"
+    "menurow.view.excalidraw_editor": (560, 152),  # the "new drawing" row
+    "menurow.view.drawio_pick": (560, 152),  # "Open Draw.io drawing…"
+    "menurow.view.drawio_editor": (560, 178),  # the "new drawing" row
     # MENU-2 item 7: the Graph menu has its own title and its rows hang under it, not beside View.
     # Its title is the old Note title's slot (+55 px for the "Graph" title); the rows are title + 45,
     # the first at y 70, one 26 px row each, with a separator after the filter toggles.
@@ -795,23 +758,57 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.graph_filters": (371, 148),  # 26 px rows
     "menurow.graph_filter_name": (371, 174),  # 26 px rows
     "menurow.graph_filter_tag": (371, 200),  # 26 px rows
-    "menurow.view.canvas_open": (495, 178),  # the Canvas submenu's first leaf
-    "menurow.view.canvas_add": (495, 204),  # 26 px rows
+    "menurow.view.canvas_open": (560, 178),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_add": (560, 204),  # 26 px rows
     # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
     # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. D247 anchor, derived
     # from the proven 26 px pitch above; measure from fn-canvas-add-file.png before trusting.
-    "menurow.view.canvas_add_file": (495, 230),  # 26 px rows
-    "menurow.view.canvas_link": (495, 256),  # 26 px rows (was 230 before C4)
-    "menurow.view.canvas_delete": (495, 282),  # 26 px rows (was 256 before C4)
-    "menurow.view.canvas_zoom_in": (495, 308),  # 26 px rows
-    "menurow.view.canvas_zoom_out": (495, 334),  # 26 px rows
-    "menurow.view.canvas_zoom_fit": (495, 360),  # 26 px rows
+    "menurow.view.canvas_add_file": (560, 230),  # 26 px rows
+    "menurow.view.canvas_link": (560, 256),  # 26 px rows (was 230 before C4)
+    "menurow.view.canvas_delete": (560, 282),  # 26 px rows (was 256 before C4)
+    "menurow.view.canvas_zoom_in": (560, 308),  # 26 px rows
+    "menurow.view.canvas_zoom_out": (560, 334),  # 26 px rows
+    "menurow.view.canvas_zoom_fit": (560, 360),  # 26 px rows
     "menurow.view.split_right": (316, 322),  # menu row under its title (offset 24), 26 px rows, 9 px per separator
     "tab.other_pane": (330, 117),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (330, 122),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (700, 500),  # tear-off-tab drag end (drag 300,169,700,500)
-    "start.new_note": (640, 431),  # the start surface's New note button, centred in the centre column
+    "start.open_note": (525, 414),
+    "start.today": (525, 451),
+    "start.search": (525, 489),
+    "start.new_note": (525, 376),  # the start surface's New note button, centred in the centre column
     "tree.spaces": (90, 414),  # "Spaces in a name.md" in the tree, note view
+    "tree.readme.note": (60, 384),  # README.md in the tree, note view
+    "tree.folder.notes": (60, 264),  # the notes folder, note view
+    "treemenu.file.open_tab": (130, 428),  # rows of a right-click menu, from the click on README
+    "treemenu.file.rename": (130, 550),
+    "treemenu.file.copy_link": (130, 628),
+    "treemenu.folder.trash": (130, 404),  # from the click on the notes folder
+    "files.new_note": (196, 115),
+    "files.new_folder": (218, 115),
+    "files.empty": (130, 640),
+    "tab.first": (310, 122),
+    "folderbar.go": (913, 154),
+    "folderbar.cancel": (979, 154),
+    "renamebar.go": (913, 154),
+    "renamebar.cancel": (979, 154),
+    "completion.last": (350, 630),  # the row over the caret line at the end of Welcome
+    "prompt.second": (790, 481),
+    "menurow.file.new_note": (120, 70),
+    "menurow.file.new_folder": (120, 96),
+    "menurow.file.quick_open": (120, 122),
+    "menurow.file.reopen_tab": (120, 148),
+    "menurow.file.quit": (120, 300),
+    "menurow.edit.undo": (170, 70),
+    "menurow.edit.redo": (170, 96),
+    "menurow.edit.cut": (170, 131),
+    "menurow.edit.copy": (170, 157),
+    "menurow.edit.paste": (170, 183),
+    "menurow.edit.select_all": (170, 209),
+    "menurow.edit.palette": (170, 244),
+    "menurow.view.back": (316, 418),
+    "menurow.view.forward": (316, 444),
+    "menurow.find.replace": (220, 148),
     "tree.welcome": (70, 444),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     "side.tasks.row": (520, 154),  # first Tasks row, past its checkbox, non-note tab (D260)
     "side.tasks.toggle": (285, 154),  # the first Tasks row's checkbox (D260)
@@ -919,12 +916,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "side.history.show_saves": (350, 114),
     "side.history.timeline": (310, 145),
     "side.history.pin": (405, 145),
-    # D268: the centred turn-on card, about 440x160 at the window centre; re-measured from the
-    # history-ask screenshots after the first build.
-    "history.card.enable": (475, 436),
-    "history.card.decline": (552, 436),
+    # D360: the turn-on notice, 360 px wide in the bottom right corner.
+    "history.card.enable": (957, 649),
+    "history.card.decline": (1038, 649),
+    # `note-clicks`: Start.md takes the row Welcome.md had.
+    "tree.start": (70, 444),
+    "note.link.line3": (320, 230),
+    "note.below.text": (500, 560),
     # The History pane's own turn-on button, under the empty-state line.
-    "history.pane.enable": (393, 162),
+    "history.pane.enable": (440, 212),
     "pdf.page.rotate": (557, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.save_copy": (680, 164),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
     "pdf.page.delete": (417, 201),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
@@ -1066,18 +1066,18 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
     # in the trailing comments; the tuples stay unchanged until measured.
     "canvas.first_card": (499, 334),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
-    "menurow.view.canvas_add_group": (495, 412),  # Canvas submenu last leaf (C6 groups, D334)
+    "menurow.view.canvas_add_group": (560, 412),  # Canvas submenu last leaf (C6 groups, D334)
     "canvas.group_centre": (640, 411),  # centre of the created group at the fitted view (D334)
-    "menurow.view.canvas_group_background": (495, 438),  # after Add group (412), +26 (D335)
-    "menurow.view.canvas_group_background_clear": (495, 464),  # last leaf, +26 (D335)
-    "menurow.view.canvas_link_card": (495, 490),  # after Clear group background (464), +26 (D337)
-    "menurow.view.canvas_node_colour": (495, 516),  # after Add link card (490), +26 (D338)
-    "menurow.view.canvas_bring_to_front": (495, 542),  # +26 (D338)
-    "menurow.view.canvas_send_to_back": (495, 568),  # +26 (D338)
-    "menurow.view.canvas_export_png": (495, 594),  # after Send to back (568), +26 (D339)
-    "menurow.view.canvas_group_background_cover": (495, 620),  # after Export PNG (594), +26 (D344)
-    "menurow.view.canvas_group_background_ratio": (495, 646),  # +26 (D344)
-    "menurow.view.canvas_group_background_repeat": (495, 672),  # last leaf, +26 (D344)
+    "menurow.view.canvas_group_background": (560, 438),  # after Add group (412), +26 (D335)
+    "menurow.view.canvas_group_background_clear": (560, 464),  # last leaf, +26 (D335)
+    "menurow.view.canvas_link_card": (560, 490),  # after Clear group background (464), +26 (D337)
+    "menurow.view.canvas_node_colour": (560, 516),  # after Add link card (490), +26 (D338)
+    "menurow.view.canvas_bring_to_front": (560, 542),  # +26 (D338)
+    "menurow.view.canvas_send_to_back": (560, 568),  # +26 (D338)
+    "menurow.view.canvas_export_png": (560, 594),  # after Send to back (568), +26 (D339)
+    "menurow.view.canvas_group_background_cover": (560, 620),  # after Export PNG (594), +26 (D344)
+    "menurow.view.canvas_group_background_ratio": (560, 646),  # +26 (D344)
+    "menurow.view.canvas_group_background_repeat": (560, 672),  # last leaf, +26 (D344)
     # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
     # (surface origin (262,129), pan (58,77.5), scale 1), proven by the direct canvas-colours
     # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
@@ -1214,6 +1214,117 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # second text line of the loose-file scenario's note.
     "editor.loose.text": (500, 204),
 }
+
+# Which row of `window/menus.rs` each menu anchor is. Its height above comes from the menu tables at run
+# time (D360), so the second number written in ANCHORS for these is only where the row was in 0.4.4.
+MENU_ROW_IDS: dict[str, str] = {
+    "menurow.note.history": "menu.history",
+    "menurow.note.pin_version": "menu.pin_version",
+    "menurow.settings.page": "menu.settings_page",
+    "menurow.find.note": "menu.find_note",
+    "menurow.find.next": "menu.find_next",
+    "menurow.find.previous": "menu.find_previous",
+    "menurow.find.case": "menu.find_case",
+    "menurow.find.whole_word": "menu.find_whole_word",
+    "menurow.find.regex": "menu.find_regex",
+    "menurow.find.wrap": "menu.find_wrap",
+    "menurow.find.replace": "menu.replace_note",
+    "menurow.file.new_note": "menu.new_note",
+    "menurow.file.new_folder": "menu.new_folder",
+    "menurow.file.quick_open": "menu.quick_open",
+    "menurow.file.reopen_tab": "menu.reopen_tab",
+    "menurow.file.quit": "menu.quit",
+    "menurow.edit.undo": "menu.undo",
+    "menurow.edit.redo": "menu.redo",
+    "menurow.edit.cut": "menu.cut",
+    "menurow.edit.copy": "menu.copy",
+    "menurow.edit.paste": "menu.paste",
+    "menurow.edit.select_all": "menu.select_all",
+    "menurow.edit.palette": "menu.command_palette",
+    "menurow.view.back": "menu.back",
+    "menurow.view.forward": "menu.forward",
+    "menurow.insert.block": "menu.insert_block",
+    "menurow.insert.history": "menu.insert_history",
+    "menurow.insert.text": "menu.insert_text",
+    "menurow.insert.headings": "menu.insert_headings",
+    "menurow.insert.lists": "menu.insert_lists",
+    "menurow.insert.blocks": "menu.insert_blocks",
+    "menurow.insert.table": "menu.insert_table",
+    "menurow.insert.history.undo": "format.undo",
+    "menurow.insert.text.bold": "format.bold",
+    "menurow.insert.headings.paragraph": "format.paragraph",
+    "menurow.insert.lists.bullet": "format.bullet",
+    "menurow.insert.blocks.fence": "format.fence",
+    "menurow.insert.table.row_above": "format.table_row_above",
+    "menurow.edit.formatting": "menu.formatting",
+    "menurow.settings.appearance": "menu.settings_appearance",
+    "menurow.file.new_tab": "menu.new_tab",
+    "menurow.view.bases": "menu.bases",
+    "menurow.note.properties": "menu.properties",
+    "menurow.note.monthly": "menu.monthly_note",
+    "menurow.file.save": "menu.save",
+    "menurow.file.close_tab": "menu.close_tab",
+    "menurow.file.test_vault": "menu.open_test_vault",
+    "menurow.edit.search": "menu.search",
+    "menurow.note.templates": "menu.templates",
+    "menurow.note.today": "menu.daily_note",
+    "menurow.vault.close": "menu.close_vault",
+    "menurow.edit.rename": "menu.rename",
+    "menurow.view.tasks": "menu.tasks",
+    "menurow.view.canvas": "menu.canvas_menu",
+    "menurow.view.mermaid": "menu.mermaid_menu",
+    "menurow.view.excalidraw": "menu.excalidraw_menu",
+    "menurow.view.drawio": "menu.drawio_menu",
+    "menurow.note.trash_move": "menu.move_to_trash",
+    "menurow.note.trash": "menu.trash",
+    "menurow.note.weekly": "menu.weekly_note",
+    "menurow.view.pdf": "menu.pdf_menu",
+    "menurow.view.pdf.open": "menu.pdf_open",
+    "menurow.view.pdf.find": "menu.find_pdf",
+    "menurow.view.pdf.page_next": "menu.pdf_page_next",
+    "menurow.view.pdf.zoom_in": "menu.pdf_zoom_in",
+    "menurow.view.pdf.close": "menu.pdf_close",
+    "menurow.view.mermaid_open": "diagram.menu_mermaid",
+    "menurow.view.excalidraw_pick": "menu.excalidraw_open",
+    "menurow.view.excalidraw_editor": "diagram.menu_excalidraw",
+    "menurow.view.drawio_pick": "menu.drawio_open",
+    "menurow.view.drawio_editor": "diagram.menu_drawio",
+    "menurow.graph": "menu.graph",
+    "menurow.graph_local": "menu.graph_local",
+    "menurow.graph_whole_vault": "menu.graph_whole_vault",
+    "menurow.graph_filters": "menu.graph_filters",
+    "menurow.graph_filter_name": "menu.graph_filter_name",
+    "menurow.graph_filter_tag": "menu.graph_filter_tag",
+    "menurow.view.canvas_open": "menu.canvas",
+    "menurow.view.canvas_add": "menu.canvas_add",
+    "menurow.view.canvas_add_file": "menu.canvas_add_file",
+    "menurow.view.canvas_link": "menu.canvas_link",
+    "menurow.view.canvas_delete": "menu.canvas_delete",
+    "menurow.view.canvas_zoom_in": "menu.canvas_zoom_in",
+    "menurow.view.canvas_zoom_out": "menu.canvas_zoom_out",
+    "menurow.view.canvas_zoom_fit": "menu.canvas_zoom_fit",
+    "menurow.vault.open": "menu.open_vault",
+    "menurow.vault.new": "menu.new_vault",
+    "menurow.file.print": "menu.print",
+    "menurow.view.canvas_add_group": "menu.canvas_add_group",
+    "menurow.view.canvas_group_background": "menu.canvas_group_background",
+    "menurow.view.canvas_group_background_clear": "menu.canvas_group_background_clear",
+    "menurow.view.canvas_link_card": "menu.canvas_link_card",
+    "menurow.view.canvas_node_colour": "menu.canvas_node_colour",
+    "menurow.view.canvas_bring_to_front": "menu.canvas_bring_to_front",
+    "menurow.view.canvas_send_to_back": "menu.canvas_send_to_back",
+    "menurow.view.canvas_export_png": "menu.canvas_export_png",
+    "menurow.view.canvas_group_background_cover": "menu.canvas_group_background_cover",
+    "menurow.view.canvas_group_background_ratio": "menu.canvas_group_background_ratio",
+    "menurow.view.canvas_group_background_repeat": "menu.canvas_group_background_repeat",
+    "menurow.view.backlinks": "menu.backlinks",
+    "menurow.view.tags": "menu.tags",
+    "menurow.view.split_right": "menu.split_right",
+    "menurow.view.split_down": "menu.split_down",
+    "menurow.view.close_split": "menu.close_split",
+}
+for _name, _row in MENU_ROW_IDS.items():
+    ANCHORS[_name] = (ANCHORS[_name][0], _MENU_ROWS[_row])
 
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
@@ -1646,6 +1757,16 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=start-still",
         "click:@start.new_note=start-new",
         "wait:1=note-from-start",
+        "key:ctrl+w=start-again",
+        "wait:1=start-again-shown",
+        "click:@start.open_note=start-open",
+        "wait:1=start-switch",
+        "key:Escape=start-switch-closed",
+        "click:@start.search=start-search",
+        "wait:1=start-search-open",
+        "key:Escape=start-search-closed",
+        "click:@start.today=start-today",
+        "wait:1=start-today-open",
     ],
     # GUI audit: the rows and buttons of the Backlinks and Tasks panels.
     "panel-controls": [
@@ -1949,6 +2070,159 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@row.save=save-clicked",
         "wait:1=saved",
     ],
+    # D360: the File and Edit rows. The note made here is undone, cut and pasted through the menu.
+    "menu-file-edit": [
+        "click:@menu.file=file-new-title",
+        "click:@menurow.file.new_note=file-new-note",
+        "wait:1=new-note",
+        "type:first words=typed",
+        "waitlog:saved Untitled.md|10=typed-saved",
+        "click:@menu.edit=edit-undo-title",
+        "click:@menurow.edit.undo=edit-undo",
+        "wait:1=undone",
+        "click:@menu.edit=edit-redo-title",
+        "click:@menurow.edit.redo=edit-redo",
+        "wait:1=redone",
+        "click:@menu.edit=edit-select-title",
+        "click:@menurow.edit.select_all=edit-select-all",
+        "click:@menu.edit=edit-copy-title",
+        "click:@menurow.edit.copy=edit-copy",
+        "click:@menu.edit=edit-cut-title",
+        "click:@menurow.edit.cut=edit-cut",
+        "wait:1=cut-done",
+        "click:@menu.edit=edit-paste-title",
+        "click:@menurow.edit.paste=edit-paste",
+        "wait:1=pasted",
+        "click:@menu.edit=edit-palette-title",
+        "click:@menurow.edit.palette=edit-palette",
+        "wait:1=palette-open",
+        "key:Escape=palette-closed",
+        "click:@menu.file=file-open-title",
+        "click:@menurow.file.quick_open=file-quick-open",
+        "wait:1=switch-open",
+        "key:Escape=switch-closed",
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@menu.view=view-back-title",
+        "click:@menurow.view.back=view-back",
+        "wait:1=went-back",
+        "click:@menu.view=view-forward-title",
+        "click:@menurow.view.forward=view-forward",
+        "wait:1=went-forward",
+        "key:ctrl+w=tab-closed",
+        "wait:1=tab-gone",
+        "click:@menu.file=file-reopen-title",
+        "click:@menurow.file.reopen_tab=file-reopen",
+        "wait:1=reopened",
+        "click:@menu.file=file-folder-title",
+        "click:@menurow.file.new_folder=file-new-folder",
+        "wait:1=folder-bar",
+        "click:@folderbar.cancel=folder-cancelled",
+        "click:@menu.file=file-folder-title-2",
+        "click:@menurow.file.new_folder=file-new-folder-2",
+        "wait:1=folder-bar-2",
+        "type:Drafts=folder-named",
+        "click:@folderbar.go=folder-made",
+        "waitlog:created Drafts|10=folder-shown",
+        "click:@menu.file=file-quit-title",
+        "click:@menurow.file.quit=file-quit",
+        "waitlog:command  quit|10=quit-logged",
+    ],
+    # D360: the right-click menus of the tree and the tabs, and the two buttons over the tree.
+    "tree-menu": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "clickright:@tree.readme.note=file-menu",
+        "wait:1=file-menu-open",
+        "click:@treemenu.file.open_tab=file-open-tab",
+        "wait:1=readme-open",
+        "clickright:@tree.readme.note=file-menu-link",
+        "click:@treemenu.file.copy_link=file-copy-link",
+        "clickright:@tree.readme.note=file-menu-rename",
+        "click:@treemenu.file.rename=file-rename",
+        "wait:1=rename-bar",
+        "click:@renamebar.cancel=rename-cancelled",
+        "clickright:@tree.readme.note=file-menu-rename-2",
+        "click:@treemenu.file.rename=file-rename-2",
+        "wait:1=rename-bar-2",
+        "key:ctrl+a=rename-all",
+        "type:Read first=rename-typed",
+        "click:@renamebar.go=rename-done",
+        "waitlog:rename   README.md -> |10=renamed",
+        "clickright:@tree.folder.notes=folder-menu",
+        "wait:1=folder-menu-open",
+        "click:@treemenu.folder.trash=folder-trash",
+        "wait:1=folder-asked",
+        "click:@prompt.second=folder-trashed",
+        "wait:2=folder-gone",
+        "click:@files.new_folder=files-new-folder",
+        "wait:1=files-folder-bar",
+        "click:@folderbar.cancel=files-folder-cancelled",
+        "click:@files.new_note=files-new-note",
+        "wait:1=files-note-made",
+        "clickright:@tab.first=tab-menu",
+        "wait:1=tab-menu-open",
+        "key:Escape=tab-menu-closed",
+        "clickright:@files.empty=empty-menu",
+        "wait:1=empty-menu-open",
+        "key:Escape=empty-menu-closed",
+    ],
+    # D360: a link to nothing makes its note (U58), and a click below the text writes at its end (U72).
+    "note-clicks": [
+        "write:Start.md|# Start\\n\\n[[Brand new]]\\n=start-written",
+        "wait:3=start-listed",
+        "click:@tree.start=start-open",
+        "wait:1=start-shown",
+        "click:@note.link.line3=link-clicked",
+        "waitlog:created Brand new.md from a link|10=note-made",
+        "click:@note.below.text=below-text",
+        "type:zebra=typed-after-click",
+        "waitlog:saved Brand new.md|10=new-note-saved",
+        "holds:Brand new.md|zebra=text-on-disk",
+        "holds:Start.md|[[Brand new]]=link-untouched",
+    ],
+    # D360: a picture and a file on the clipboard go into the vault and are linked.
+    "paste-files": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@editor.body=editor-focus",
+        "key:ctrl+End=note-end",
+        "clip:image/png|test-vault/attachments/swatch.png=picture-copied",
+        "key:ctrl+v=picture-pasted",
+        "waitlog:paste    added attachments/Pasted picture|10=picture-added",
+        "wait:1=picture-shown",
+        "key:Return=new-line",
+        "clip:UTF8_STRING|fixtures/README.md=file-copied",
+        "key:ctrl+v=file-pasted",
+        "waitlog:paste    added attachments/README.md|10=file-added",
+        "waitlog:saved Welcome.md|10=paste-saved",
+    ],
+    # D360: links, headings and tags are offered while they are typed.
+    "autocomplete": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "click:@editor.body=editor-focus",
+        "key:ctrl+End=note-end",
+        "type: [[tab=link-typed",
+        "wait:1=link-offered",
+        "key:Tab=link-chosen",
+        "wait:1=link-written",
+        "type: [[Tables#al=heading-typed",
+        "wait:1=heading-offered",
+        "key:Tab=heading-chosen",
+        "type: [[pla=plan-typed",
+        "wait:1=plan-offered",
+        "click:@completion.last=plan-clicked",
+        "wait:1=plan-written",
+        "type: #me=tag-typed",
+        "wait:1=tag-offered",
+        "key:Down=tag-next",
+        "key:Escape=tag-closed",
+        "wait:1=tag-kept",
+        "type:e=tag-more",
+        "key:ctrl+s=saved",
+        "waitlog:saved Welcome.md|10=saved-shown",
+    ],
     # D357: in-note Find — the Find menu right of Edit opens the bar, typing searches, keys and
     # menu rows step, the option rows toggle (case, whole word, regex, wrap), Escape closes,
     # and ctrl-f reopens. The bar's own buttons are clicked at the end of the same run.
@@ -1999,6 +2273,15 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=find-regex-chip-done",
         "click:@findbox.wrap=find-wrap-chip",
         "wait:1=find-wrap-chip-done",
+        # D360: the replace row, one match and then the rest.
+        "click:@menu.find=find-menu-replace-title",
+        "click:@menurow.find.replace=find-replace-row",
+        "wait:1=replace-row-open",
+        "type:Greetings=replace-typed",
+        "click:@findbox.replace=replace-one",
+        "wait:1=replaced-one",
+        "click:@findbox.replace_all=replace-all",
+        "wait:1=replaced-all",
         "click:@findbox.close=find-close-button",
         "wait:1=find-closed-final",
     ],
@@ -2131,6 +2414,8 @@ SCENARIOS: dict[str, list[str]] = {
         # Keep my text, Use the file on disk, Save mine as a copy.
         "click:@editor.conflict.keep_mine=keep-mine",
         "wait:1=mine-kept",
+        "holds:Welcome.md|local change=mine-on-disk",
+        "holds:Welcome.md|!Changed on disk=their-text-gone",
         "click:@editor.conflict=conflict-editor-2",
         "type:second local change=conflict-typed-2",
         "write:Welcome.md|# Welcome\\n\\nChanged again on disk.\\n=conflict-disk-2",
@@ -2139,6 +2424,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=conflict-bar-2",
         "click:@editor.conflict.take_theirs=take-theirs",
         "wait:1=theirs-taken",
+        "holds:Welcome.md|Changed again on disk=theirs-on-disk",
+        "holds:Welcome.md|!second local change=my-text-gone",
         "click:@editor.conflict=conflict-editor-3",
         "type:third local change=conflict-typed-3",
         "write:Welcome.md|# Welcome\\n\\nChanged a third time.\\n=conflict-disk-3",
@@ -2147,6 +2434,8 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=conflict-bar-3",
         "click:@editor.conflict.save_copy=save-copy",
         "wait:1=copy-saved",
+        "holds:Welcome.md|Changed a third time=theirs-kept-beside-the-copy",
+        "holds:Welcome.md|!third local change=copy-not-in-the-note",
     ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
     # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
@@ -3375,9 +3664,7 @@ def run_capture_locked(args) -> dict:
         # Sweep the whole destination first (D358): a stale PDF or vault folder from a previous run
         # must never satisfy this run's assertions.
         args.portal = True
-        if dest.exists():
-            shutil.rmtree(dest)
-        dest.mkdir(parents=True, exist_ok=True)
+        sweep_dest(dest)
     if args.scenario == "theme-portal":
         # A valid token file (the same one app-model's acceptance test uses) for the picker to load.
         (dest / "paper.toml").write_text(THEME_FILE, encoding="utf-8")
@@ -3984,9 +4271,7 @@ def run_capture_locked(args) -> dict:
                     graphicsmagick = BATCH["gm"]
                     xclip = BATCH["xclip"]
                 else:
-                    display = xwayland_display(sway.run, xdotool)
-                    if display is None:
-                        raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
+                    display = session_display(sway, xdotool)
                     print("Xwayland display:", display, flush=True)
                 env = app_environment(sway.env, display, state_dir, args.pdfium)
                 portal_processes: list[subprocess.Popen] = []
@@ -4043,8 +4328,14 @@ def run_capture_locked(args) -> dict:
                         gtk_portal_pid = None
                         backend = "/usr/libexec/xdg-desktop-portal-gtk"
                         if pathlib.Path(backend).is_file():
+                            # GTK loads its icons in a bubblewrap sandbox, and bubblewrap refuses to start
+                            # in a process that was given capabilities without being root, as a Podman
+                            # container does. The dialog then aborts before it opens (D360). The dialog
+                            # needs none of them.
+                            drop = shutil.which("setpriv")
+                            plain = [drop, "--ambient-caps=-all", "--inh-caps=-all"] if drop else []
                             portal = subprocess.Popen(
-                                [backend], env=dict(env, DISPLAY=display),
+                                [*plain, backend], env=dict(env, DISPLAY=display),
                                 stdout=(out / "xdg-desktop-portal-gtk.log").open("w", encoding="utf-8"),
                                 stderr=subprocess.STDOUT, start_new_session=True,
                             )
@@ -4377,6 +4668,30 @@ def run_capture_locked(args) -> dict:
                                     # Typed characters are keystrokes too; the app logs each one.
                                     wait_input(app_log, "resolved ", seen, 6.0)
                                     settle_app(app_log)
+                            elif verb == "clip":
+                                _, name, mime, path = action
+                                if not xclip:
+                                    raise RuntimeError("the clip step needs xclip")
+                                source = ROOT / path
+                                data = source.read_bytes()
+                                if mime == "UTF8_STRING":
+                                    data = f"{source.as_uri()}\r\n".encode()
+                                # xclip stays behind to answer requests, so its pipes are not kept.
+                                subprocess.run([xclip, "-selection", "clipboard", "-t", mime],
+                                               input=data, env=env, stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL, timeout=10, check=True)
+                                time.sleep(0.3)
+                            elif verb == "holds":
+                                _, name, rel, text = action
+                                wanted, text = not text.startswith("!"), text.removeprefix("!")
+                                deadline = time.monotonic() + 5
+                                while True:
+                                    held = (work_vault / rel).read_text(encoding="utf-8")
+                                    if (text in held) == wanted:
+                                        break
+                                    if time.monotonic() > deadline:
+                                        raise RuntimeError(f"{name}: {rel} is wrong about {text!r}: {held[:300]!r}")
+                                    time.sleep(0.1)
                             elif verb == "write":
                                 # An external write while the app is open: the watcher reloads the note
                                 # and the document goes into conflict (REQ-VLT-5).
@@ -4636,41 +4951,19 @@ def run_all(args) -> int:
         base.mkdir(parents=True, exist_ok=True)
         original_config = wayland.sway_config
         wayland.sway_config = sway_config
-        claims_path = TMP_ROOT / "x11_capture.displays"
-        lock_path = TMP_ROOT / "x11_capture.displays.lock"
         try:
             with contextlib.ExitStack() as stack:
                 log_name = "sway.log" if index == 0 else f"sway-{index}.log"
-                if shards > 1:
-                    # Only sway's start and the display probe take the lock: shards must not
-                    # mistake one another's Xwayland for their own, but once each has its display
-                    # they run their scenarios in parallel.
-                    with display_lock(lock_path):
-                        def probe(cmd, env=None):
-                            return subprocess.run(cmd, env=env or {}, capture_output=True,
-                                                  text=True, timeout=30)
-
-                        # A claim from a shard that died is dropped: only displays still answering
-                        # are kept, so the claim file never grows past the live sessions.
-                        claimed = [display for display in read_claimed_displays(claims_path)
-                                   if display_answers(probe, xdotool, display)]
-                        before = size_displays(probe, xdotool)
-                        sway = stack.enter_context(wayland.HeadlessSway(
-                            sway_bin, scratch_dir / "runtime", base, log_name))
-                        display = claim_display(sway.run, xdotool, before, claimed)
-                        write_claimed_displays(claims_path, claimed + [display])
-                else:
-                    sway = stack.enter_context(wayland.HeadlessSway(
-                        sway_bin, scratch_dir / "runtime", base, log_name))
-                    display = xwayland_display(sway.run, xdotool)
-                if display is None:
-                    raise RuntimeError("sway started Xwayland but no display answered with the headless geometry")
+                sway = stack.enter_context(wayland.HeadlessSway(
+                    sway_bin, scratch_dir / "runtime", base, log_name))
+                display = session_display(sway, xdotool)
                 print(f"Xwayland display: {display}"
                       + (f" (shard {index + 1}/{shards})" if shards > 1 else ""), flush=True)
                 count_children(sway)
                 BATCH = {"scratch": scratch_dir, "sway": sway, "display": display,
                          "xdotool": xdotool, "identify": identify, "gm": graphicsmagick,
                          "xclip": xclip}
+                failed: list[str] = []
                 try:
                     for i, scenario in enumerate(names, 1):
                         one = copy.copy(args)
@@ -4694,17 +4987,32 @@ def run_all(args) -> int:
                         CURRENT_SCENARIO = scenario
                         SCENARIO_DEADLINE = time.monotonic() + SCENARIO_BUDGET
                         started = time.monotonic()
+                        (pathlib.Path(one.out) / "FAILED").unlink(missing_ok=True)
                         try:
                             run_capture(one)
                         except Exception as error:
-                            raise RuntimeError(
-                                f"scenario {scenario!r} failed after "
-                                f"{time.monotonic() - started:.1f} s: {error}") from error
+                            # The others still run (D360): one failure used to end the shard, and the
+                            # rest of its scenarios were never seen.
+                            failed.append(f"scenario {scenario!r} failed after "
+                                          f"{time.monotonic() - started:.1f} s: {error}")
+                            print(f"x11_capture: {failed[-1]}", flush=True)
+                            # The Rust suite reads this and fails the tests of this scenario.
+                            folder = pathlib.Path(one.out)
+                            folder.mkdir(parents=True, exist_ok=True)
+                            (folder / "FAILED").write_text(failed[-1], encoding="utf-8")
+                            if sway.process.poll() is not None:
+                                raise RuntimeError(
+                                    "the compositor stopped; the scenarios after "
+                                    f"{scenario!r} did not run") from error
+                            continue
                         finally:
                             CURRENT_SCENARIO = None
                             SCENARIO_DEADLINE = None
                         print(f"=== scenario {scenario} done in "
                               f"{time.monotonic() - started:.1f} s ===", flush=True)
+                    if failed:
+                        raise RuntimeError(f"{len(failed)} of {len(names)} scenarios failed:\n"
+                                           + "\n".join(failed))
                 finally:
                     BATCH = None
         finally:
@@ -4721,16 +5029,30 @@ def print_steps(names: list[str] | None = None) -> int:
     return 0
 
 
+def sweep_dest(dest: pathlib.Path) -> None:
+    """Empty the destination of an earlier run. A folder this harness did not name is never emptied: with
+    `--dest` it can be anyone's (D360)."""
+    if dest.exists() and any(dest.iterdir()):
+        if not dest.name.endswith("-dest"):
+            raise ValueError(f"--dest {dest} is not empty; name a new or empty folder")
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+
+
 def update_references(args) -> int:
     """Run the reference scenarios in one session and copy each capture to its reference (D262)."""
     import compare_references
 
     out = pathlib.Path(args.out or (TMP_ROOT / "reference-captures" / "x11-screenshots"))
-    shutil.rmtree(out.parent, ignore_errors=True)
+    scenarios = sorted({s for s, _ in compare_references.REFERENCES.values()})
+    # Only the captures of an earlier run go. The folder around them can hold anything: deleting it whole
+    # cost a folder of audit reports (D360).
+    for scenario in scenarios:
+        shutil.rmtree(out.parent / f"x11-screenshots-{scenario}", ignore_errors=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     args.out = str(out)
     args.all = True
-    args.scenarios = ",".join(sorted({s for s, _ in compare_references.REFERENCES.values()}))
+    args.scenarios = ",".join(scenarios)
     try:
         run_all(args)
     except (RuntimeError, ValueError) as error:

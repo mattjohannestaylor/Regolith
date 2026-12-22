@@ -461,24 +461,22 @@ impl EditorState {
         let Some(region) = scan.tables.iter().find(|r| r.lines.contains(&row)) else {
             return;
         };
-        let mut aligns = region.aligns.clone();
-        if cell >= aligns.len() {
+        if cell >= region.aligns.len() {
             return;
         }
-        aligns[cell] = match align {
-            CellAlign::Left => markdown_syntax::Align::Left,
-            CellAlign::Center => markdown_syntax::Align::Center,
-            CellAlign::Right => markdown_syntax::Align::Right,
-        };
         let sep_row = region.lines.start + 1;
-        let mut new_sep = String::from("|");
-        for a in &aligns {
-            new_sep.push_str(match a {
-                markdown_syntax::Align::Left => " :-- |",
-                markdown_syntax::Align::Center => " :-: |",
-                markdown_syntax::Align::Right => " --: |",
-            });
-        }
+        let old_sep = &self.content[self.line_starts()[sep_row]..self.line_end(sep_row)];
+        // Only the one cell changes: the others keep their dashes, and the row its indentation (E20).
+        let mut parts: Vec<&str> = old_sep.split('|').collect();
+        let Some(part) = parts.get_mut(cell + 1) else {
+            return;
+        };
+        *part = match align {
+            CellAlign::Left => " :-- ",
+            CellAlign::Center => " :-: ",
+            CellAlign::Right => " --: ",
+        };
+        let new_sep = parts.join("|");
         let starts = self.line_starts();
         let sep_start = starts[sep_row];
         let sep_end = starts
@@ -487,7 +485,8 @@ impl EditorState {
         let old_caret = self.cursor_offset();
         let range = sep_start..sep_end;
         self.record_edit(&range, &new_sep);
-        self.content = self.content[..sep_start].to_owned() + &new_sep + &self.content[sep_end..];
+        self.content
+            .set(self.content[..sep_start].to_owned() + &new_sep + &self.content[sep_end..]);
         let delta = new_sep.len() as isize - (sep_end - sep_start) as isize;
         let caret = if old_caret >= sep_end {
             (old_caret as isize + delta).max(0) as usize
@@ -514,6 +513,14 @@ impl EditorState {
         ))
     }
 
+    /// The spaces and tabs a row starts with: a table inside a list item keeps them.
+    fn row_indent(&self, row: usize) -> String {
+        self.content[self.line_starts()[row]..self.line_end(row)]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect()
+    }
+
     /// Insert an empty row above/below the caret's row (Word-style); the caret
     /// moves into the new row's first cell. No-op outside a table.
     pub fn insert_table_row(&mut self, below: bool, cx: &mut Context<Self>) {
@@ -533,13 +540,16 @@ impl EditorState {
         } else {
             (row - 1).max(sep)
         };
-        let new_row = format!("\n|{}", "  |".repeat(cols));
+        let indent = self.row_indent(header);
+        let new_row = format!("\n{indent}|{}", "  |".repeat(cols));
         let pos = self.line_end(after);
         let range = pos..pos;
         self.record_edit(&range, &new_row);
-        self.content = self.content[..pos].to_owned() + &new_row + &self.content[pos..];
+        self.content
+            .set(self.content[..pos].to_owned() + &new_row + &self.content[pos..]);
         self.remap_diagnostics(&range, new_row.len());
-        self.selected_range = (pos + 3)..(pos + 3); // first cell, after "\n| "
+        let caret = pos + indent.len() + 3; // first cell, after "\n| "
+        self.selected_range = caret..caret;
         self.table_menu = None;
         cx.emit(EditorEvent::Changed);
         cx.notify();
@@ -572,7 +582,8 @@ impl EditorState {
         };
         let range = del_start..del_end;
         self.record_edit(&range, "");
-        self.content = self.content[..del_start].to_owned() + &self.content[del_end..];
+        self.content
+            .set(self.content[..del_start].to_owned() + &self.content[del_end..]);
         self.remap_diagnostics(&range, 0);
         // Stay at the same cell/offset, on the row now at this position (shifted
         // up), or the header if no body rows remain.
@@ -618,7 +629,8 @@ impl EditorState {
         };
         let range = del_start..del_end;
         self.record_edit(&range, "");
-        self.content = self.content[..del_start].to_owned() + &self.content[del_end..];
+        self.content
+            .set(self.content[..del_start].to_owned() + &self.content[del_end..]);
         self.remap_diagnostics(&range, 0);
         let caret = del_start.min(self.content.len());
         self.selected_range = caret..caret;
@@ -662,7 +674,8 @@ impl EditorState {
         let pos = self.line_end(after);
         let range = pos..pos;
         self.record_edit(&range, &insert);
-        self.content = self.content[..pos].to_owned() + &insert + &self.content[pos..];
+        self.content
+            .set(self.content[..pos].to_owned() + &insert + &self.content[pos..]);
         self.remap_diagnostics(&range, insert.len());
         let caret = self.caret_pos_for_cell(after + 1, cell, in_cell);
         self.selected_range = caret..caret;
@@ -952,6 +965,7 @@ impl EditorState {
             return false;
         };
         let lines: Vec<&str> = self.content.split('\n').collect();
+        let indent = self.row_indent(header);
         let mut new_rows: Vec<String> = Vec::with_capacity(end - header);
         for (i, &line) in lines[header..end].iter().enumerate() {
             let is_sep = header + i == sep;
@@ -971,7 +985,7 @@ impl EditorState {
                     cells.remove(c);
                 }
             }
-            new_rows.push(format!("| {} |", cells.join(" | ")));
+            new_rows.push(format!("{indent}| {} |", cells.join(" | ")));
         }
         let starts = self.line_starts();
         let block_start = starts[header];
@@ -979,8 +993,8 @@ impl EditorState {
         let new_block = new_rows.join("\n");
         let range = block_start..block_end;
         self.record_edit(&range, &new_block);
-        self.content =
-            self.content[..block_start].to_owned() + &new_block + &self.content[block_end..];
+        self.content
+            .set(self.content[..block_start].to_owned() + &new_block + &self.content[block_end..]);
         self.remap_diagnostics(&range, new_block.len());
         true
     }

@@ -4,6 +4,8 @@
 //! write the tree in one canonical form. No script, no animation, no `foreignObject`, no `style`
 //! element, no external reference: `href` is `#id` only, except on `image`.
 
+use std::collections::HashMap;
+
 use super::SanitizeReport;
 use super::css::{filter_style, is_color};
 use super::html::valid_id;
@@ -59,6 +61,54 @@ const TEXT_ELEMENTS: [&str; 5] = ["text", "tspan", "textPath", "title", "desc"];
 
 /// Most `use` elements in one drawing: each can multiply what is drawn.
 const MAX_USE: usize = 64;
+
+/// Most elements a drawing may have once every `use` stands for what it names (C14).
+const MAX_DRAWN: usize = 100_000;
+
+/// How many elements are drawn for `element`, with each `use` counted as what it names. A chain of
+/// `use` elements multiplies: a few dozen can stand for billions.
+fn drawn<'a>(
+    element: &'a SvgElement,
+    ids: &HashMap<&'a str, &'a SvgElement>,
+    known: &mut HashMap<&'a str, usize>,
+) -> usize {
+    let mut count = 1usize;
+    for child in &element.children {
+        if let SvgNode::Element(child) = child {
+            count = count.saturating_add(drawn(child, ids, known));
+        }
+    }
+    let target = element
+        .attrs
+        .iter()
+        .find(|(name, _)| element.tag == "use" && name == "href")
+        .and_then(|(_, to)| to.strip_prefix('#'));
+    if let Some((id, target)) = target.and_then(|id| ids.get_key_value(id)) {
+        let named = match known.get(id) {
+            Some(count) => *count,
+            None => {
+                // A loop counts once here; the renderer refuses to draw it.
+                known.insert(id, 0);
+                let named = drawn(target, ids, known);
+                known.insert(id, named);
+                named
+            }
+        };
+        count = count.saturating_add(named);
+    }
+    count
+}
+
+fn collect_ids<'a>(element: &'a SvgElement, ids: &mut HashMap<&'a str, &'a SvgElement>) {
+    if let Some((_, id)) = element.attrs.iter().find(|(name, _)| name == "id") {
+        ids.entry(id).or_insert(element);
+    }
+    for child in &element.children {
+        if let SvgNode::Element(child) = child {
+            collect_ids(child, ids);
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
@@ -318,6 +368,18 @@ enum Attr {
     Drop,
 }
 
+/// Whether a picture path in a drawing is relative, has no `..`, and does not name another SVG.
+fn path_stays_below(path: &str) -> bool {
+    let decoded = path
+        .to_ascii_lowercase()
+        .replace("%2e", ".")
+        .replace("%2f", "/");
+    !decoded.starts_with('/')
+        && !decoded.split('/').any(|part| part == "..")
+        && !decoded.ends_with(".svg")
+        && !decoded.ends_with(".svgz")
+}
+
 /// Decide one attribute. `data_budget` is the decoded size still available for `data:` images.
 fn clean_attr(tag: &str, name: &str, value: &str, data_budget: &mut usize) -> Attr {
     if name == "href" || name == "xlink:href" {
@@ -329,7 +391,9 @@ fn clean_attr(tag: &str, name: &str, value: &str, data_budget: &mut usize) -> At
                 }
             }
             "image" => match clean_image_src(value) {
-                Some(ImageSrc::Path(p)) => Attr::Keep("href".into(), p),
+                // The drawing is parsed without a sandbox around its files, so a picture may only be
+                // named below the note, and never be another SVG: nothing would sanitize that one (C7).
+                Some(ImageSrc::Path(p)) if path_stays_below(&p) => Attr::Keep("href".into(), p),
                 Some(ImageSrc::Data { uri, bytes, .. }) if bytes <= *data_budget => {
                     *data_budget -= bytes;
                     Attr::Keep("href".into(), uri)
@@ -368,6 +432,18 @@ impl Builder {
     }
 }
 
+/// The size limit of an SVG that a program wrote: a Mermaid or draw.io rendering, or a vault's own
+/// `.svg` file. The 16 KB of a block is a limit on what someone types into a note.
+pub const MAX_GENERATED_SVG: usize = 8 * 1024 * 1024;
+
+/// A diagram of a few hundred shapes has more elements than the limit for a hand-written block.
+pub const MAX_GENERATED_ELEMENTS: usize = 20_000;
+
+/// Sanitize an SVG that a program wrote (see [`MAX_GENERATED_SVG`]).
+pub fn sanitize_generated_svg(source: &str) -> Result<SanitizedSvg, BlockError> {
+    sanitize_svg_limited(source, MAX_GENERATED_SVG, MAX_GENERATED_ELEMENTS)
+}
+
 /// Sanitize the source of an `rg-svg` block (16 KB limit).
 pub fn sanitize_svg(source: &str) -> Result<SanitizedSvg, BlockError> {
     sanitize_svg_with(source, LIMIT_SMALL_BYTES)
@@ -390,6 +466,14 @@ pub fn sanitize_svg_image_counted(source: &str) -> Option<(String, usize)> {
 
 /// Sanitize with an explicit size limit in bytes.
 pub fn sanitize_svg_with(source: &str, max_bytes: usize) -> Result<SanitizedSvg, BlockError> {
+    sanitize_svg_limited(source, max_bytes, LIMIT_ELEMENTS)
+}
+
+fn sanitize_svg_limited(
+    source: &str,
+    max_bytes: usize,
+    max_elements: usize,
+) -> Result<SanitizedSvg, BlockError> {
     if source.len() > max_bytes {
         return Err(BlockError::whole(format!(
             "the SVG is larger than {} KB",
@@ -437,14 +521,20 @@ pub fn sanitize_svg_with(source: &str, max_bytes: usize) -> Result<SanitizedSvg,
                 }
                 let Some(tag) = static_element(&name) else {
                     b.report.elements += 1;
-                    if !self_closing {
+                    // `<switch>` only chooses between its children. draw.io writes each label as
+                    // `<switch><foreignObject/><text/></switch>`: the first child goes, the text is
+                    // the label (D360).
+                    if !self_closing && name != "switch" {
                         tk.skip_content(&name);
                     }
                     continue;
                 };
                 b.elements += 1;
-                if b.elements > LIMIT_ELEMENTS {
-                    return Err(BlockError::whole("the SVG has more than 2,000 elements"));
+                if b.elements > max_elements {
+                    return Err(BlockError::whole(match max_elements {
+                        LIMIT_ELEMENTS => "the SVG has more than 2,000 elements",
+                        _ => "the SVG has more than 20,000 elements",
+                    }));
                 }
                 if tag == "use" {
                     b.uses += 1;
@@ -507,6 +597,13 @@ pub fn sanitize_svg_with(source: &str, max_bytes: usize) -> Result<SanitizedSvg,
             "this is not an SVG document: no <svg> element",
         ));
     };
+    let mut ids = HashMap::new();
+    collect_ids(&root, &mut ids);
+    if drawn(&root, &ids, &mut HashMap::new()) > MAX_DRAWN {
+        return Err(BlockError::whole(
+            "the <use> elements of the SVG stand for more than 100,000 elements",
+        ));
+    }
     let svg = serialize(&root);
     Ok(SanitizedSvg {
         root,
@@ -645,6 +742,23 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_of_uses_that_multiplies_is_refused() {
+        let chain = |levels: usize| {
+            let mut svg = String::from(r#"<svg><defs><g id="g0"><path d="M0 0"/></g>"#);
+            for i in 1..=levels {
+                let uses = format!(r##"<use href="#g{}"/>"##, i - 1).repeat(6);
+                svg += &format!(r#"<g id="g{i}">{uses}</g>"#);
+            }
+            svg + &format!(r##"</defs><use href="#g{levels}"/></svg>"##)
+        };
+        assert!(sanitize_svg(&chain(3)).is_ok());
+        let error = sanitize_svg(&chain(9)).expect_err("refused").to_string();
+        assert!(error.contains("100,000"), "{error}");
+        let circle = r##"<svg><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></svg>"##;
+        assert!(sanitize_svg(circle).is_ok());
+    }
+
+    #[test]
     fn the_element_lists_are_the_specification_lists() {
         assert_eq!(SVG_ELEMENTS.len(), 25);
         for t in [
@@ -721,6 +835,27 @@ mod tests {
             clean("<svg><g><script>x</script><rect/></g></svg>").svg,
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><g><rect/></g></svg>"
         );
+    }
+
+    #[test]
+    fn a_drawio_label_keeps_its_text_when_its_html_form_goes() {
+        let r = clean(
+            "<svg><g><switch><foreignObject><div>Label</div></foreignObject><text x=\"1\">Label</text></switch></g><rect/></svg>",
+        );
+        assert_eq!(
+            r.svg,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><g><text x=\"1\">Label</text></g><rect/></svg>"
+        );
+        assert_eq!(verify_output(&r.svg), Ok(()));
+    }
+
+    #[test]
+    fn a_large_generated_drawing_is_drawn_and_a_block_keeps_its_limit() {
+        let svg = format!("<svg>{}</svg>", "<rect/>".repeat(LIMIT_ELEMENTS + 1));
+        assert!(sanitize_svg(&svg).is_err());
+        assert!(sanitize_generated_svg(&svg).is_ok());
+        let svg = format!("<svg>{}</svg>", "<rect/>".repeat(MAX_GENERATED_ELEMENTS));
+        assert!(sanitize_generated_svg(&svg).is_err());
     }
 
     #[test]
@@ -860,6 +995,27 @@ mod tests {
         );
         assert!(sanitize_svg(&format!("<svg>{}</svg>", "<use href=\"#a\"/>".repeat(65))).is_err());
         assert!(sanitize_svg(&format!("<svg>{}</svg>", "<use href=\"#a\"/>".repeat(64))).is_ok());
+    }
+
+    #[test]
+    fn a_drawing_names_only_pictures_below_the_note() {
+        let kept = |href: &str| {
+            sanitize_svg_image(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="{href}" width="9" height="9"/><rect width="9" height="9"/></svg>"#
+            ))
+            .expect("the drawing itself is fine")
+            .contains("href")
+        };
+        assert!(kept("img/a.png"));
+        for bad in [
+            "/etc/a.png",
+            "../a.png",
+            "x/../../a.png",
+            "x/%2e%2E/a.png",
+            "a.svg",
+        ] {
+            assert!(!kept(bad), "{bad}");
+        }
     }
 
     #[test]

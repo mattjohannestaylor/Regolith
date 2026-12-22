@@ -13,6 +13,7 @@ pub mod canvas;
 
 use std::fmt;
 
+use regolith_markdown_blocks::sanitize::sanitize_generated_svg;
 use serde_json::Value;
 
 /// A diagram file we can show.
@@ -391,13 +392,53 @@ pub fn to_svg(diagram: &Diagram) -> Result<String, DiagramError> {
     match diagram {
         Diagram::Excalidraw { scene } => excalidraw_svg(scene),
         Diagram::DrawioRaw { xml } => drawio_svg(xml),
-        Diagram::DrawioSvg { svg } => Ok(svg.clone()),
+        // The file is somebody's text, not our renderer's (D360).
+        Diagram::DrawioSvg { svg } => sanitize_generated_svg(svg)
+            .map(|clean| with_drawio_source(clean.svg, svg))
+            .map_err(|e| DiagramError::Render(e.message)),
+    }
+}
+
+/// Put the `content` attribute of `original`'s root back on the cleaned SVG. It is the diagram that
+/// draw.io opens again, and no viewer reads it as markup.
+fn with_drawio_source(clean: String, original: &str) -> String {
+    const ROOT: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\"";
+    let source = original
+        .find("<svg")
+        .and_then(|at| root_attribute(&original[at..], "content"));
+    match (source, clean.strip_prefix(ROOT)) {
+        (Some(content), Some(rest)) => {
+            format!("{ROOT} content=\"{}\"{rest}", content.replace('<', "&lt;"))
+        }
+        _ => clean,
+    }
+}
+
+/// The raw double-quoted value of an attribute of the start tag that `text` begins with.
+fn root_attribute<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = text.split_once(char::is_whitespace)?.1.trim_start();
+    loop {
+        let (key, after) = rest.split_once('=')?;
+        if key.contains(['>', '<']) {
+            return None;
+        }
+        let after = after.trim_start();
+        let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (value, tail) = after[1..].split_once(quote)?;
+        if key.trim() == name {
+            return (quote == '"').then_some(value);
+        }
+        rest = tail.trim_start();
     }
 }
 
 /// Rasterise SVG to PNG bytes at the given pixel size.
 pub fn to_png(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, DiagramError> {
-    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
+    let mut options = resvg::usvg::Options::default();
+    // The default reads any path on the disk that an `<image href>` names. A picture that is part of
+    // the diagram is a `data:` address, which has its own resolver.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &options)
         .map_err(|e| DiagramError::Render(e.to_string()))?;
     // usvg's Size is always positive and finite, but a vanishingly small size can still overflow
     // the scale to infinity; refuse that instead of handing an infinite transform to the renderer.
@@ -415,4 +456,15 @@ pub fn to_png(svg: &str, width: u32, height: u32) -> Result<Vec<u8>, DiagramErro
     pixmap
         .encode_png()
         .map_err(|e| DiagramError::Render(e.to_string()))
+}
+
+/// What an Excalidraw scene holds, without the view state (zoom, scroll, selection, tool) that changes
+/// when nothing was drawn. `None` when the text is not a scene.
+pub fn excalidraw_content(json: &str) -> Option<String> {
+    let scene: serde_json::Value = serde_json::from_str(json).ok()?;
+    let elements = scene.get("elements")?;
+    Some(format!(
+        "{elements}{}",
+        scene.get("files").unwrap_or(&serde_json::Value::Null)
+    ))
 }

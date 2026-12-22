@@ -84,7 +84,8 @@ fn produce_group_background(
     disk: &Path,
     max_side: u32,
 ) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(disk).map_err(|e| format!("{}: {e}", disk.display()))?;
+    let bytes =
+        read_regular(disk, MAX_ATTACHMENT_BYTES).map_err(|e| format!("{}: {e}", disk.display()))?;
     let path = cache
         .get_or_create(&bytes, max_side)
         .map_err(|e| format!("{e:?}"))?;

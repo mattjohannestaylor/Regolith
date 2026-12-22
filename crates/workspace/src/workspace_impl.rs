@@ -344,8 +344,16 @@ impl Workspace for WorkspaceImpl {
             match choice {
                 None => return Ok(WindowClosed::NeedsDecision { documents: pending }),
                 Some(UnsavedChoice::Save) => {
+                    // One note that cannot be saved must not keep the others from being saved
+                    // (D360). The first failure is returned and the window stays open.
+                    let mut failed = None;
                     for d in &pending {
-                        session.save_for_close(*d)?;
+                        if let Err(error) = session.save_for_close(*d) {
+                            failed.get_or_insert(error);
+                        }
+                    }
+                    if let Some(error) = failed {
+                        return Err(error);
                     }
                 }
                 Some(UnsavedChoice::Discard) => {

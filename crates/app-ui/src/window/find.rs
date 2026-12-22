@@ -4,8 +4,7 @@
 //! the editor-core query's (REQ-ED-12). A loose tab has no session, so its matches come from a
 //! throwaway editor over the view text. Ranges are converted to view offsets and painted by the
 //! engine's `set_search`; stepping selects the match and scrolls it to the top, `jump_to`'s
-//! shape. There is deliberately no replace: the owner asked for search options, and editor-core's
-//! one-transaction `replace_all` can ride this bar later without changing it.
+//! shape. The second row replaces (D360): one match and on to the next, or every match as one undo step.
 
 use super::*;
 
@@ -280,6 +279,7 @@ impl RootView {
                 matches: Vec::new(),
                 current: None,
                 version: None,
+                replace: None,
                 bad_query: false,
                 last_bad_log: None,
                 loose_version: 0,
@@ -313,6 +313,7 @@ impl RootView {
         }
         if let Some(state) = &mut self.note_find {
             state.open = false;
+            state.replace = None;
             state.matches = Vec::new();
             state.current = None;
             state.version = None;
@@ -377,6 +378,115 @@ impl RootView {
                 .event("find", &format!("match {} of {total}", index + 1)),
             None => self.log.event("find", "no match"),
         }
+        cx.notify();
+    }
+
+    /// Open the bar with its replace row, or close that row again.
+    pub(super) fn toggle_note_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.findable_tab() {
+            self.log.event("find", "refused: no note is open");
+            return;
+        }
+        let was_open = self.note_find_open_here();
+        if !was_open {
+            self.open_note_find_bar(window, cx, true);
+        } else if self.note_find.as_ref().is_some_and(|s| s.replace.is_some()) {
+            if let Some(state) = &mut self.note_find {
+                state.replace = None;
+                // The row may have held the keyboard focus.
+                if let Some(query) = state.query.clone() {
+                    query.update(cx, |bx, cx| bx.focus(window, cx));
+                }
+            }
+            self.log.event("find", "replace closed");
+            cx.notify();
+            return;
+        }
+        if self.note_find.as_ref().is_some_and(|s| s.replace.is_none()) {
+            let placeholder = self.msg("note_find.replace_placeholder");
+            let bx = cx.new(|cx| TextBox::new(placeholder, window, cx));
+            cx.subscribe(&bx, |this: &mut RootView, _, event: &TextBoxEvent, cx| {
+                match event {
+                    TextBoxEvent::Submit => this.replace_note_find(false, cx),
+                    TextBoxEvent::Next => this.step_note_find_inner(true, cx),
+                    TextBoxEvent::Previous => this.step_note_find_inner(false, cx),
+                    TextBoxEvent::Cancel => this.close_note_find(cx),
+                    TextBoxEvent::Changed => {}
+                }
+                cx.notify();
+            })
+            .detach();
+            // A search is already typed when the bar was open; the next thing to type is this.
+            if was_open {
+                bx.update(cx, |bx, cx| bx.focus(window, cx));
+            }
+            if let Some(state) = &mut self.note_find {
+                state.replace = Some(bx);
+            }
+        }
+        self.log.event("find", "replace opened");
+        cx.notify();
+    }
+
+    /// Replace the current match and go to the next one, or replace every match.
+    fn replace_note_find(&mut self, all: bool, cx: &mut Context<Self>) {
+        if !self.note_find_open_here() {
+            return;
+        }
+        let editor = self.editor();
+        if editor.read(cx).is_read_only() {
+            self.status = self.msg("note_find.read_only");
+            cx.notify();
+            return;
+        }
+        // The matches of the text as it is now, not as it was at the last frame.
+        self.note_find_refresh(false, cx);
+        let Some(state) = self.note_find.as_ref() else {
+            return;
+        };
+        let Some(with) = state.replace.as_ref().map(|bx| bx.read(cx).text(cx)) else {
+            return;
+        };
+        let ranges = if all {
+            state.matches.clone()
+        } else {
+            state
+                .current
+                .and_then(|index| state.matches.get(index).cloned())
+                .into_iter()
+                .collect()
+        };
+        let Some(first) = ranges.first().cloned() else {
+            // Nothing chosen yet: go to a match first, so it is seen before it is replaced.
+            self.step_note_find_inner(true, cx);
+            return;
+        };
+        editor.update(cx, |ed, cx| {
+            // From the end, so the ranges before stay right. The queue becomes one undo step.
+            for range in ranges.iter().rev().filter(|r| !r.is_empty()) {
+                ed.replace_range(range.clone(), &with, cx);
+            }
+            if !all {
+                ed.set_cursor(first.start + with.len(), cx);
+            }
+        });
+        self.push_editor_edits(&editor, cx);
+        self.refresh_outline(cx);
+        self.schedule_autosave(cx);
+        self.log
+            .event("find", &format!("replaced {} of the matches", ranges.len()));
+        if let Some(state) = &mut self.note_find {
+            state.current = None;
+        }
+        self.note_find_refresh(!all, cx);
+        self.status = if ranges.len() == 1 {
+            self.msg("note_find.replaced_one")
+        } else {
+            self.msgf(
+                "note_find.replaced_many",
+                &[("count", &ranges.len().to_string())],
+            )
+        };
         cx.notify();
     }
 
@@ -528,121 +638,163 @@ impl RootView {
         };
         // The chips are written out, not built by a helper closure, so each literal id is where
         // the control inventory reads it (`scripts/inventory_controls.py`) (D357 review).
-        Some(
+        let replace_row = state.replace.clone().map(|with| {
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
                 .px(px(12.))
-                .py(px(4.))
+                .pb(px(4.))
+                .child(self.find_box(with, cx))
+                .child(self.button(
+                    "note-replace-one",
+                    Content::Label(self.msg("note_find.replace")),
+                    Variant::Secondary,
+                    Size::Sm,
+                    ButtonState::disabled(state.matches.is_empty()),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note replace one");
+                        this.replace_note_find(false, cx);
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "note-replace-all",
+                    Content::Label(self.msg("note_find.replace_all")),
+                    Variant::Secondary,
+                    Size::Sm,
+                    ButtonState::disabled(state.matches.is_empty()),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note replace all");
+                        this.replace_note_find(true, cx);
+                    }),
+                    cx,
+                ))
+        });
+        let find_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px(px(12.))
+            .py(px(4.))
+            .child(self.find_box(find, cx))
+            .child(div().flex_none().child(summary))
+            .child(self.button(
+                "note-find-previous",
+                Content::Label(self.msg("pdf.find_previous")),
+                Variant::Secondary,
+                Size::Sm,
+                ButtonState::default(),
+                act(|this, window, cx| {
+                    this.log.event("click", "note find previous");
+                    this.step_note_find(false, window, cx);
+                }),
+                cx,
+            ))
+            .child(self.button(
+                "note-find-next",
+                Content::Label(self.msg("pdf.find_next")),
+                Variant::Secondary,
+                Size::Sm,
+                ButtonState::default(),
+                act(|this, window, cx| {
+                    this.log.event("click", "note find next");
+                    this.step_note_find(true, window, cx);
+                }),
+                cx,
+            ))
+            .child(self.button(
+                "note-find-case",
+                Content::Label(self.msg("note_find.case")),
+                Variant::Toggle,
+                Size::Sm,
+                ButtonState::on(self.note_find_case).tip(self.msg("note_find.case_tip")),
+                act(|this, _window, cx| {
+                    this.log.event("click", "note find note-find-case");
+                    this.toggle_note_find_option(NoteFindOption::Case, cx);
+                }),
+                cx,
+            ))
+            .child(
+                self.button(
+                    "note-find-whole-word",
+                    Content::Label(self.msg("note_find.whole_word")),
+                    Variant::Toggle,
+                    Size::Sm,
+                    ButtonState::on(self.note_find_whole_word)
+                        .tip(self.msg("note_find.whole_word_tip")),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note find note-find-whole-word");
+                        this.toggle_note_find_option(NoteFindOption::WholeWord, cx);
+                    }),
+                    cx,
+                ),
+            )
+            .child(self.button(
+                "note-find-regex",
+                Content::Label(self.msg("note_find.regex")),
+                Variant::Toggle,
+                Size::Sm,
+                ButtonState::on(self.note_find_regex).tip(self.msg("note_find.regex_tip")),
+                act(|this, _window, cx| {
+                    this.log.event("click", "note find note-find-regex");
+                    this.toggle_note_find_option(NoteFindOption::Regex, cx);
+                }),
+                cx,
+            ))
+            .child(self.button(
+                "note-find-wrap",
+                Content::Label(self.msg("note_find.wrap")),
+                Variant::Toggle,
+                Size::Sm,
+                ButtonState::on(self.note_find_wrap).tip(self.msg("note_find.wrap_tip")),
+                act(|this, _window, cx| {
+                    this.log.event("click", "note find note-find-wrap");
+                    this.toggle_note_find_option(NoteFindOption::Wrap, cx);
+                }),
+                cx,
+            ))
+            .child(self.button(
+                "note-find-close",
+                Content::Icon("close"),
+                Variant::Ghost,
+                Size::Sm,
+                ButtonState::default().tip(self.msg("note_find.close_tip")),
+                act(|this, _window, cx| {
+                    this.log.event("click", "note find close");
+                    this.close_note_find(cx);
+                }),
+                cx,
+            ));
+        Some(
+            div()
+                .flex()
+                .flex_col()
                 .border_b_1()
                 .border_color(rgb(p.border_subtle))
-                .child(
-                    div()
-                        // The query gives up width first: five option buttons plus the count
-                        // must still fit a 1280 px window at UI scale 110/125 %.
-                        .flex_1()
-                        .min_w(px(80. * self.metrics.ui_scale))
-                        .max_w(px(360. * self.metrics.ui_scale))
-                        .h(px(26. * self.metrics.ui_scale))
-                        .px(px(6. * self.metrics.ui_scale))
-                        .border_1()
-                        .border_color(rgb(p.border_strong))
-                        .track_focus(&find.read(cx).focus_handle(cx))
-                        .focus(|s| s.border_color(rgb(p.focus)))
-                        .child(find),
-                )
-                .child(div().flex_none().child(summary))
-                .child(self.button(
-                    "note-find-previous",
-                    Content::Label(self.msg("pdf.find_previous")),
-                    Variant::Secondary,
-                    Size::Sm,
-                    ButtonState::default(),
-                    act(|this, window, cx| {
-                        this.log.event("click", "note find previous");
-                        this.step_note_find(false, window, cx);
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "note-find-next",
-                    Content::Label(self.msg("pdf.find_next")),
-                    Variant::Secondary,
-                    Size::Sm,
-                    ButtonState::default(),
-                    act(|this, window, cx| {
-                        this.log.event("click", "note find next");
-                        this.step_note_find(true, window, cx);
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "note-find-case",
-                    Content::Label(self.msg("note_find.case")),
-                    Variant::Toggle,
-                    Size::Sm,
-                    ButtonState::on(self.note_find_case).tip(self.msg("note_find.case_tip")),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note find note-find-case");
-                        this.toggle_note_find_option(NoteFindOption::Case, cx);
-                    }),
-                    cx,
-                ))
-                .child(
-                    self.button(
-                        "note-find-whole-word",
-                        Content::Label(self.msg("note_find.whole_word")),
-                        Variant::Toggle,
-                        Size::Sm,
-                        ButtonState::on(self.note_find_whole_word)
-                            .tip(self.msg("note_find.whole_word_tip")),
-                        act(|this, _window, cx| {
-                            this.log.event("click", "note find note-find-whole-word");
-                            this.toggle_note_find_option(NoteFindOption::WholeWord, cx);
-                        }),
-                        cx,
-                    ),
-                )
-                .child(self.button(
-                    "note-find-regex",
-                    Content::Label(self.msg("note_find.regex")),
-                    Variant::Toggle,
-                    Size::Sm,
-                    ButtonState::on(self.note_find_regex).tip(self.msg("note_find.regex_tip")),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note find note-find-regex");
-                        this.toggle_note_find_option(NoteFindOption::Regex, cx);
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "note-find-wrap",
-                    Content::Label(self.msg("note_find.wrap")),
-                    Variant::Toggle,
-                    Size::Sm,
-                    ButtonState::on(self.note_find_wrap).tip(self.msg("note_find.wrap_tip")),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note find note-find-wrap");
-                        this.toggle_note_find_option(NoteFindOption::Wrap, cx);
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "note-find-close",
-                    Content::Icon("close"),
-                    Variant::Ghost,
-                    Size::Sm,
-                    ButtonState::default().tip(self.msg("note_find.close_tip")),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note find close");
-                        this.close_note_find(cx);
-                    }),
-                    cx,
-                ))
+                .child(find_row)
+                .children(replace_row)
                 .into_any_element(),
         )
+    }
+
+    /// A text box of the bar. It gives up width first: five option buttons plus the count must
+    /// still fit a 1280 px window at UI scale 110/125 %.
+    fn find_box(&self, input: Entity<TextBox>, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        div()
+            .flex_1()
+            .min_w(px(80. * self.metrics.ui_scale))
+            .max_w(px(360. * self.metrics.ui_scale))
+            .h(px(26. * self.metrics.ui_scale))
+            .px(px(6. * self.metrics.ui_scale))
+            .border_1()
+            .border_color(rgb(p.border_strong))
+            .track_focus(&input.read(cx).focus_handle(cx))
+            .focus(|s| s.border_color(rgb(p.focus)))
+            .child(input)
     }
 }
 

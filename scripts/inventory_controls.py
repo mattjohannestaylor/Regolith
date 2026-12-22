@@ -147,6 +147,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "history-show-saves": ("history", "showing recent saves"),
     "history-timeline": ("history", "showing the timeline"),
     "history-pin": ("history", "pinned a version"),
+    "note-scroll": ("note-clicks", "beside the text"),
     "history-enable": ("history-ask-decline", "turned version history on"),
     "history-card-enable": ("history-ask", "turned version history on"),
     "history-card-decline": ("history-ask-decline", "history not now"),
@@ -242,6 +243,24 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "note-find-regex": ("note-find", "click    note find note-find-regex"),
     "note-find-wrap": ("note-find", "click    note find note-find-wrap"),
     "note-find-close": ("note-find", "click    note find close"),
+    "note-replace-one": ("note-find", "click    note replace one"),
+    "note-replace-all": ("note-find", "click    note replace all"),
+    # D360
+    "start-open-note": ("tab-close-last", "start open note button"),
+    "start-search": ("tab-close-last", "start search button"),
+    "start-today": ("tab-close-last", "start today's note button"),
+    "file-menu-item": ("tree-menu", "click    file menu "),
+    "files-new-folder": ("tree-menu", "click    files new folder"),
+    "files-new-note": ("tree-menu", "click    files new note"),
+    "folder-cancel": ("menu-file-edit", "folder   cancelled"),
+    "folder-go": ("menu-file-edit", "folder   created Drafts"),
+    "rename-cancel": ("tree-menu", "rename   cancelled"),
+    "rename-go": ("tree-menu", "rename   README.md -> Read first.md"),
+    "completion-row": ("autocomplete", "click    completion row"),
+    "files-pane": ("tree-menu", "empty space menu"),
+    "prompt-button": ("tree-menu", "prompt   chose "),
+    "format.undo": ("formatting", "click    formatting format.undo"),
+    "format.redo": ("formatting", "click    formatting format.redo"),
     "pdf-find": ("pdf-tools", "pdf      find toggled"),
     "pdf-find-previous": ("pdf-tools", "pdf      find previous"),
     "pdf-find-next": ("pdf-tools", "pdf      find next"),
@@ -455,6 +474,9 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
     # Settings actions are built by `kit_action_button("settings-...", ..)`, whose id is a parameter
     # in the helper (D232); read those call sites like the image toolbar's.
     for match in re.finditer(r'kit_action_button\(\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # The start page's rows are built by `start_action("start-...", ..)`, same idea (D360).
+    for match in re.finditer(r'start_action\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))
     # Header actions are built by `kit_header_button("...-button", ..)`, same idea.
     for match in re.finditer(r'kit_header_button\(\s*\n?\s*"([^"]+)"', text):

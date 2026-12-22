@@ -146,6 +146,17 @@ pub(super) fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderIma
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
+/// A PDF error in words.
+fn pdf_reason(error: &regolith_markdown_pdf_core::PdfError) -> String {
+    use regolith_markdown_pdf_core::PdfError;
+    match error {
+        PdfError::PasswordRequired => "the file needs a password".to_string(),
+        PdfError::WrongPassword => "the password is wrong".to_string(),
+        PdfError::Damaged(why) => format!("the file is damaged ({why})"),
+        PdfError::Unsupported(why) => format!("not supported: {why}"),
+    }
+}
+
 impl RootView {
     /// Opens a PDF in the pane (REQ-PDF-1, REQ-PDF-2). The bytes come from the vault, and the decoder is the hayro
     /// backend, reached only through the `pdf-core` trait. A file that cannot be shown is still opened in the pane,
@@ -162,6 +173,7 @@ impl RootView {
         self.stash_active_tab();
         let editor = self.editor();
         self.tabs.open(NoteTab {
+            trail: Default::default(),
             open: None,
             editor,
             scroll: ScrollHandle::new(),
@@ -205,11 +217,11 @@ impl RootView {
                 self.status = self.msgf("status.opened", &[("name", &name)]);
             }
             Err(e) => {
-                let reason = format!("{e:?}");
+                let reason = self.failure_text(&e);
                 self.log
                     .event("error", &format!("reading {name}: {reason}"));
                 self.status = self.msgf(
-                    "status.save_failed",
+                    "status.open_failed",
                     &[("name", &name), ("reason", &reason)],
                 );
                 // Keep the tab and a pane that says why: a blank PDF tab with no message was
@@ -669,9 +681,9 @@ impl RootView {
             }
             // D160: keep failures unmistakable so a XTEST cannot read them as the success marker.
             Err(e) => {
-                let reason = format!("{e:?}");
+                let reason = pdf_reason(&e);
                 self.log
-                    .event("error", &format!("pdf edit {what} failed: {reason}"));
+                    .event("error", &format!("pdf edit {what} failed: {e:?}"));
                 self.status = format!("PDF {what} failed: {reason}");
             }
         }
@@ -774,7 +786,7 @@ impl RootView {
         };
         let status = match &result {
             Ok(()) => format!("{name} = {text}"),
-            Err(e) => format!("{name}: {e:?}"),
+            Err(e) => format!("{name}: {}", pdf_reason(e)),
         };
         if let Some(pane) = self.pdf.as_mut() {
             pane.form_status = Some(status);
@@ -969,13 +981,13 @@ impl RootView {
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = super::fileops::chosen_paths(picked.await, &this, cx) else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let Ok(bytes) = std::fs::read(&path) else {
+            let Ok(bytes) = read_regular(&path, MAX_ATTACHMENT_BYTES) else {
                 return;
             };
             let name = path
@@ -1008,13 +1020,13 @@ impl RootView {
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = super::fileops::chosen_paths(picked.await, &this, cx) else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let Ok(bytes) = std::fs::read(&path) else {
+            let Ok(bytes) = read_regular(&path, MAX_ATTACHMENT_BYTES) else {
                 return;
             };
             this.update(cx, |this, cx| {
@@ -1048,7 +1060,7 @@ impl RootView {
                 self.status = format!("Rotated page {page}");
             }
             Err(e) => {
-                let reason = format!("{e:?}");
+                let reason = pdf_reason(&e);
                 self.log.event("pdf", &format!("rotation failed: {reason}"));
                 self.status = format!("Could not rotate page {page}: {reason}");
             }
@@ -1122,7 +1134,7 @@ impl RootView {
                 }
             }
             Err(e) => {
-                let reason = format!("{e:?}");
+                let reason = pdf_reason(&e);
                 self.log
                     .event("pdf", &format!("cannot save edited PDF: {reason}"));
                 self.status = format!("Could not save {edited}: {reason}");
@@ -1797,8 +1809,17 @@ impl RootView {
                             .collect();
                         if let Some(drawn) = pane.images.get(&index) {
                             // The picture has `scale` pixels per logical unit, so it is drawn at its logical size.
-                            let page_width = drawn.width as f32 / scale;
-                            let page_height = drawn.height as f32 / scale;
+                            // A very large page is drawn with fewer pixels (C6) and stretched to its size.
+                            let (full_width, full_height) = pane
+                                .view
+                                .page_size(u32::try_from(index).unwrap_or(u32::MAX))
+                                .map_or((0.0, 0.0), |(w, h)| (w * zoom, h * zoom));
+                            let mut page_width = drawn.width as f32 / scale;
+                            let mut page_height = drawn.height as f32 / scale;
+                            if full_width > page_width + 1.0 {
+                                page_width = full_width;
+                                page_height = full_height;
+                            }
                             let bounds_store = pane.page_bounds.clone();
                             let mut page_box = div()
                                 .relative()

@@ -402,11 +402,12 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
         });
     }
 
-    let mut written: Vec<usize> = Vec::new();
+    // Each note written, and what it was then.
+    let mut written: Vec<(usize, crate::contract::Fingerprint)> = Vec::new();
     let mut failure: Option<VaultError> = None;
     for (i, item) in pending.iter().enumerate() {
         match vault.save_inner(&item.path, &item.updated, Some(&item.fingerprint)) {
-            Ok(crate::contract::SaveOutcome::Saved(_)) => written.push(i),
+            Ok(crate::contract::SaveOutcome::Saved(now)) => written.push((i, now)),
             Ok(crate::contract::SaveOutcome::Conflict { .. }) => {
                 failure = Some(VaultError::Io(format!(
                     "{} changed on disk while the rename was applied",
@@ -429,8 +430,12 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
         failure = Some(io_err(e));
     }
     if failure.is_none() {
-        if let Err(e) = vault.fs().rename(&from_abs, &to_abs) {
-            failure = Some(io_err(e));
+        if let Err(e) = vault.fs().rename_new(&from_abs, &to_abs) {
+            failure = Some(if e.kind() == std::io::ErrorKind::AlreadyExists {
+                VaultError::AlreadyExists(plan.to.clone())
+            } else {
+                io_err(e)
+            });
         } else {
             // The rename has landed, so the file is on disk at its new path; syncing the folders
             // only makes the rename itself durable. A failure there is warned about, not reported
@@ -449,15 +454,29 @@ pub(crate) fn apply(vault: &mut VaultImpl, plan: &RenamePlan) -> Result<RenameRe
     }
 
     if let Some(error) = failure {
-        // Put back what was written: all or nothing.
-        for &i in written.iter().rev() {
-            let item = &pending[i];
-            if let Ok(now) = vault.fingerprint(&item.path) {
-                let _ = vault.save_inner(&item.path, &item.original, Some(&now));
+        // Put back what was written, unless somebody has written the note since: their text wins and
+        // the note is named instead (D8).
+        let mut stuck: Vec<&str> = Vec::new();
+        for (i, wrote) in written.iter().rev() {
+            let item = &pending[*i];
+            match vault.save_inner(&item.path, &item.original, Some(wrote)) {
+                Ok(crate::contract::SaveOutcome::Saved(_)) => {}
+                _ => stuck.push(item.path.as_str()),
             }
         }
         vault.refresh_known();
-        return Err(error);
+        if stuck.is_empty() {
+            return Err(error);
+        }
+        let reason = match error {
+            VaultError::Io(reason) => reason,
+            other => format!("{other:?}"),
+        };
+        return Err(VaultError::Io(format!(
+            "{reason}. The links to {} were already changed in: {}",
+            plan.from.as_str(),
+            stuck.join(", ")
+        )));
     }
 
     vault.refresh_known();

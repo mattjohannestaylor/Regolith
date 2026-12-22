@@ -181,6 +181,8 @@ fn svg_options() -> &'static usvg::Options<'static> {
     static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
     OPTIONS.get_or_init(|| {
         let mut options = usvg::Options::default();
+        // Regolith: an image href never names a file to read. Scene images are `data:` addresses.
+        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         {
             // Register the hand-drawn faces so exported text rasterizes with the same
             // letterforms the editor draws, instead of falling back to a sans-serif.
@@ -359,7 +361,14 @@ fn write_drawable(svg: &mut String, d: &Drawable, files: &BinaryFiles, dark_mode
     }
 
     if let Some(img) = &d.image {
-        if let Some(data) = img.file_id.as_deref().and_then(|id| files.get(id)) {
+        // Regolith: only an embedded picture. A path or a web address in a scene from somebody else
+        // would be read here, or fetched by whoever opens the exported file.
+        let embedded = img
+            .file_id
+            .as_deref()
+            .and_then(|id| files.get(id))
+            .filter(|data| data.data_url.trim_start().starts_with("data:image/"));
+        if let Some(data) = embedded {
             let _ = write!(
                 svg,
                 "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" href=\"{}\"/>",

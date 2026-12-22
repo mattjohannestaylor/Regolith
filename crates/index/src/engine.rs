@@ -29,6 +29,9 @@ const MAX_REGEX_LINE: usize = 8192;
 /// Updates between automatic saves of the cache.
 const SAVE_EVERY: usize = 32;
 
+/// The modification time recorded for a note that could not be read.
+const UNREAD_MTIME: i128 = i128::MIN;
+
 /// FNV-1a. Term evaluation builds maps with hundreds of thousands of small integer keys per query;
 /// the default SipHash costs more than the lookups it protects, and the keys are never attacker
 /// controlled (they are document ids and field numbers). Not a security boundary.
@@ -459,12 +462,21 @@ impl IndexImpl {
     fn index_file(&mut self, path: &str, size: u64, mtime_ns: i128) -> Result<usize, IndexError> {
         let kind = Kind::of(path);
         let (doc, postings, reads) = if kind == Kind::Note {
-            let bytes = self.source.read(path)?;
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            let (d, p) = analyze(path, bytes.len() as u64, mtime_ns, Some(text), None);
-            (d, p, 1)
+            // One note that cannot be read must not keep the whole vault from opening (D360). It is
+            // listed without text, with a time no file has, so the next reconcile tries it again.
+            match self.source.read(path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let (d, p) = analyze(path, bytes.len() as u64, mtime_ns, Some(text), None);
+                    (d, p, 1)
+                }
+                Err(_) => {
+                    let (d, p) = analyze(path, size, UNREAD_MTIME, Some(String::new()), None);
+                    (d, p, 0)
+                }
+            }
         } else {
-            let extracted = self.source.extracted_text(path)?;
+            let extracted = self.source.extracted_text(path).unwrap_or(None);
             let (d, p) = analyze(path, size, mtime_ns, None, extracted);
             (d, p, 0)
         };
@@ -835,7 +847,7 @@ impl Index for IndexImpl {
                     if d.size != f.size || d.mtime_ns != f.mtime_ns {
                         true
                     } else if d.kind != Kind::Note {
-                        d.extracted != self.source.extracted_text(&f.path)?
+                        d.extracted != self.source.extracted_text(&f.path).unwrap_or(None)
                     } else {
                         false
                     }
@@ -1076,7 +1088,12 @@ impl Index for IndexImpl {
             }
             let mut best: Option<(u32, SwitchField, String)> = None;
             let mut consider = |field: SwitchField, text: &str| {
-                if let Some(s) = subsequence_score(&q, &fold_name(text))
+                let score = subsequence_score(&q, &fold_name(text)).map(|s| match field {
+                    // A note is looked for by its name first (D360).
+                    SwitchField::Heading => s / 4,
+                    _ => s,
+                });
+                if let Some(s) = score
                     && best.as_ref().is_none_or(|b| s > b.0)
                 {
                     best = Some((s, field, text.to_string()));

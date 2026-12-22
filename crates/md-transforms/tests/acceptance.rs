@@ -435,6 +435,28 @@ fn req_cmd_3_inline_and_insert_commands() {
 }
 
 #[test]
+fn req_cmd_2_clear_formatting_leaves_bullets_operators_and_fences() {
+    for (text, cleared) in [
+        ("* one **two**\n* three", "* one two\n* three"),
+        ("2 * 3 and a == b", "2 * 3 and a == b"),
+        ("```rust\nx\n```", "```rust\nx\n```"),
+        ("***\n==hi== ~~no~~ `c`", "***\nhi no c"),
+    ] {
+        let out = run(text, sel(0, text.len()), Command::ClearFormatting).0;
+        assert_eq!(out, cleared);
+    }
+}
+
+#[test]
+fn req_cmd_2_a_rule_under_a_line_of_text_does_not_make_it_a_heading() {
+    assert_eq!(
+        run("text\n", sel(5, 5), Command::HorizontalRule).0,
+        "text\n\n---"
+    );
+    assert_eq!(run("", sel(0, 0), Command::HorizontalRule).0, "---");
+}
+
+#[test]
 fn req_cmd_3_insert_table_makes_the_requested_grid() {
     let (out, _) = run(
         "",

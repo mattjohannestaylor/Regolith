@@ -180,6 +180,19 @@ pub(crate) fn clear_formatting(text: &str, sel: Selection) -> Outcome {
             continue;
         }
         let run = |c: u8| bytes[i..r.end].iter().take_while(|&&x| x == c).count();
+        // A marker touches the text it formats. One with space on both sides is a bullet, a rule or an
+        // operator (`2 * 3`, `a == b`), and three at the start of a line open a code block (E12).
+        if matches!(b, b'*' | b'~' | b'=' | b'`' | b'_') {
+            let n = run(b);
+            let open = |c: Option<char>| c.is_none_or(char::is_whitespace);
+            let alone = open(text[..i].chars().next_back()) && open(text[i + n..].chars().next());
+            let line = text[..i].rfind('\n').map_or(0, |at| at + 1);
+            let fence = n >= 3 && matches!(b, b'`' | b'~') && text[line..i].trim().is_empty();
+            if alone || fence {
+                i += n;
+                continue;
+            }
+        }
         match b {
             b'*' | b'~' | b'=' | b'`' => {
                 let n = run(b);

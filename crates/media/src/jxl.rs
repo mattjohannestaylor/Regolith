@@ -63,14 +63,42 @@ pub fn encode_jpegxl(raster: &Raster, quality: u8) -> Result<Vec<u8>, MediaError
     }
 }
 
+/// The size in the header, without decoding a pixel.
+#[cfg(feature = "jpegxl")]
+fn declared_size(
+    decoder: &mut jpegxl_rs::decode::JxlDecoder<'_, '_>,
+    bytes: &[u8],
+) -> Result<(u32, u32), MediaError> {
+    use jpegxl_rs::decode::{Event, Events};
+    let failed = |e| MediaError::Decode(format!("JPEG XL header: {e}"));
+    let mut session = decoder.session(Events::BASIC_INFO).map_err(failed)?;
+    let mut input = bytes;
+    loop {
+        match session.process(&mut input).map_err(failed)? {
+            Event::BasicInfo(info) => return Ok((info.xsize, info.ysize)),
+            Event::NeedMoreInput | Event::Success => {
+                return Err(MediaError::Decode("damaged JPEG XL header".into()));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Decode JPEG XL bytes to an 8-bit RGBA raster. Used to check lossless round trips and to re-encode
 /// an existing `.jxl` in a batch. Without the `jpegxl` feature it says so and writes nothing.
 pub fn decode_jpegxl(bytes: &[u8]) -> Result<Raster, MediaError> {
     #[cfg(feature = "jpegxl")]
     {
-        let decoder = jpegxl_rs::decoder_builder()
+        let mut decoder = jpegxl_rs::decoder_builder()
             .build()
             .map_err(|e| MediaError::Decode(format!("JPEG XL decoder: {e}")))?;
+        // A few bytes can declare a picture that needs all memory (C13): read the size first.
+        let (width, height) = declared_size(&mut decoder, bytes)?;
+        if u64::from(width) * u64::from(height) > crate::png::MAX_PIXELS {
+            return Err(MediaError::Decode(format!(
+                "image dimensions {width}x{height} exceed the pixel limit"
+            )));
+        }
         let (meta, pixels) = decoder
             .decode_with::<u8>(bytes)
             .map_err(|e| MediaError::Decode(format!("JPEG XL decoding: {e}")))?;
@@ -107,6 +135,30 @@ mod tests {
         assert!(is_jxl(&[0, 0, 0, 12, b'J', b'X', b'L', b' ']));
         assert!(!is_jxl(&[0xFF, 0xD8]));
         assert!(!is_jxl(b"JXL "));
+    }
+
+    #[cfg(feature = "jpegxl")]
+    #[test]
+    fn a_header_that_declares_a_huge_picture_is_refused_before_decoding() {
+        // A bare codestream: the size header of 2^30 x 2^30 pixels. Bits, lowest first: small = 0,
+        // height selector 3 (30 bits), height - 1, ratio 0, width selector 3, width - 1.
+        let mut bits: Vec<bool> = vec![false, true, true];
+        bits.extend([true; 30]);
+        bits.extend([false, false, false, true, true]);
+        bits.extend([true; 30]);
+        bits.resize(bits.len() + 200, false);
+        bits[68] = true; // all other image metadata has its default
+        let mut huge = vec![0xFF, 0x0A];
+        huge.extend(bits.chunks(8).map(|byte| {
+            byte.iter()
+                .enumerate()
+                .fold(0u8, |sum, (i, bit)| sum | (u8::from(*bit) << i))
+        }));
+        let error = decode_jpegxl(&huge).expect_err("refused");
+        assert!(format!("{error:?}").contains("1073741824x"), "{error:?}");
+        let picture = Raster::new(2, 1, vec![9; 8]).expect("raster");
+        let small = encode_jpegxl(&picture, LOSSLESS_QUALITY).expect("encoded");
+        assert_eq!(decode_jpegxl(&small).expect("decoded").width, 2);
     }
 
     #[test]

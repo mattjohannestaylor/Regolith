@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::durable::write_new;
+
 /// Where trashed notes live, relative to the vault root.
 pub const TRASH_DIR: &str = ".regolith/trash";
 
@@ -64,7 +66,11 @@ fn content_path(root: &Path, id: &str) -> PathBuf {
 
 /// Escapes a path so it can live in a one-line TOML string.
 fn escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 fn unescape(value: &str) -> String {
@@ -75,6 +81,8 @@ fn unescape(value: &str) -> String {
             match chars.next() {
                 Some('\\') => out.push('\\'),
                 Some('"') => out.push('"'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
                 Some(other) => {
                     out.push('\\');
                     out.push(other);
@@ -96,7 +104,7 @@ fn read_meta(root: &Path, id: &str) -> Result<(String, i64), TrashError> {
     for line in text.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("original = \"") {
-            original = Some(unescape(value.trim_end_matches('"')));
+            original = Some(unescape(value.strip_suffix('"').unwrap_or(value)));
         } else if let Some(value) = line.strip_prefix("deleted_at = ") {
             deleted_at = value.trim().parse::<i64>().ok();
         }
@@ -108,17 +116,17 @@ fn read_meta(root: &Path, id: &str) -> Result<(String, i64), TrashError> {
 
 /// Moves a note's bytes into the trash, leaving the original file untouched on failure.
 ///
-/// D358: ids include the byte length and a numeric suffix, and the metadata file is created with
-/// `create_new`, so two notes trashed in the same second (even with equal byte length) never
-/// overwrite each other.
+/// D358: ids include the byte length and a numeric suffix, so two notes trashed in the same second
+/// (even with equal byte length) never overwrite each other. D360: the content is on the disk
+/// before the metadata names it, and both are before this returns, so the caller may then remove
+/// the note.
 pub fn trash_file(
     root: &Path,
     path: &str,
     bytes: &[u8],
     now: i64,
 ) -> Result<TrashEntry, TrashError> {
-    let dir = trash_dir(root);
-    std::fs::create_dir_all(&dir).map_err(io)?;
+    std::fs::create_dir_all(trash_dir(root)).map_err(io)?;
     let base = format!("{}-{:x}", now, bytes.len());
     let meta = format!("original = \"{}\"\ndeleted_at = {}\n", escape(path), now);
     let mut suffix = 0usize;
@@ -128,29 +136,17 @@ pub fn trash_file(
         } else {
             format!("{base}-{suffix}")
         };
-        let meta_file = meta_path(root, &id);
-        let content_file = content_path(root, &id);
-        if meta_file.exists() || content_file.exists() {
-            suffix += 1;
+        suffix += 1;
+        if meta_path(root, &id).exists() {
             continue;
         }
-        let mut claimed = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&meta_file)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                suffix += 1;
-                continue;
-            }
+        match write_new(&content_path(root, &id), bytes) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(io(e)),
-        };
-        use std::io::Write;
-        std::fs::write(&content_file, bytes).map_err(io)?;
-        if let Err(e) = claimed.write_all(meta.as_bytes()) {
-            let _ = std::fs::remove_file(&content_file);
-            let _ = std::fs::remove_file(&meta_file);
+        }
+        if let Err(e) = write_new(&meta_path(root, &id), meta.as_bytes()) {
+            let _ = std::fs::remove_file(content_path(root, &id));
             return Err(io(e));
         }
         break id;
@@ -166,11 +162,21 @@ pub fn trash_file(
 /// Lists every trashed note, newest first. A malformed metadata file or a missing/unreadable
 /// content file is an error, never an empty note (D358).
 pub fn list(root: &Path) -> Result<Vec<TrashEntry>, TrashError> {
-    let dir = trash_dir(root);
+    let (entries, mut problems) = list_readable(root)?;
+    match problems.is_empty() {
+        true => Ok(entries),
+        false => Err(problems.remove(0)),
+    }
+}
+
+/// Lists the trashed notes that can be read, newest first, and what is wrong with the others (D360):
+/// one damaged entry must not hide the rest or stop them from being restored.
+pub fn list_readable(root: &Path) -> Result<(Vec<TrashEntry>, Vec<TrashError>), TrashError> {
     let mut entries = Vec::new();
-    let read = match std::fs::read_dir(&dir) {
+    let mut problems = Vec::new();
+    let read = match std::fs::read_dir(trash_dir(root)) {
         Ok(read) => read,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((entries, problems)),
         Err(e) => return Err(io(e)),
     };
     for item in read {
@@ -179,18 +185,33 @@ pub fn list(root: &Path) -> Result<Vec<TrashEntry>, TrashError> {
         let Some(id) = name.strip_suffix(".toml") else {
             continue;
         };
-        let (original, deleted_at) = read_meta(root, id)?;
-        let bytes = std::fs::read(content_path(root, id))
-            .map_err(|e| TrashError::BadEntry(format!("{id}: content is unreadable: {e}")))?;
-        entries.push(TrashEntry {
-            id: id.to_string(),
-            original,
-            deleted_at,
-            bytes,
+        let entry = read_meta(root, id).and_then(|(original, deleted_at)| {
+            let bytes = std::fs::read(content_path(root, id))
+                .map_err(|e| TrashError::BadEntry(format!("{id}: content is unreadable: {e}")))?;
+            Ok(TrashEntry {
+                id: id.to_string(),
+                original,
+                deleted_at,
+                bytes,
+            })
         });
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(problem) => problems.push(problem),
+        }
     }
     entries.sort_by_key(|a| std::cmp::Reverse(a.deleted_at));
-    Ok(entries)
+    Ok((entries, problems))
+}
+
+/// How many readable entries are older than `retention_secs`.
+pub fn expired_count(root: &Path, now: i64, retention_secs: i64) -> usize {
+    list_readable(root).map_or(0, |(entries, _)| {
+        entries
+            .iter()
+            .filter(|e| now - e.deleted_at >= retention_secs)
+            .count()
+    })
 }
 
 /// Refuses a path that escapes the vault through `..`, an absolute path, or an existing symlink
@@ -246,19 +267,11 @@ pub fn restore(root: &Path, id: &str) -> Result<String, TrashError> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    use std::io::Write;
-    let mut file = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(TrashError::Io(format!("{original} already exists")));
-        }
-        Err(e) => return Err(io(e)),
-    };
-    file.write_all(&bytes).map_err(io)?;
+    // Whole or not at all (D360): a half-written note here would block every later try.
+    write_new(&target, &bytes).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => TrashError::Io(format!("{original} already exists")),
+        _ => io(e),
+    })?;
     forget(root, id)?;
     Ok(original)
 }
@@ -291,7 +304,7 @@ pub fn purge_expired(
     retention_secs: i64,
 ) -> Result<Vec<String>, TrashError> {
     let mut removed = Vec::new();
-    for entry in list(root)? {
+    for entry in list_readable(root)?.0 {
         if now - entry.deleted_at >= retention_secs && forget(root, &entry.id).is_ok() {
             removed.push(entry.original);
         }
@@ -396,5 +409,48 @@ mod tests {
             Err(TrashError::BadEntry(_))
         ));
         assert!(!dir.join("../../outside.md").exists());
+    }
+
+    #[test]
+    fn a_damaged_entry_does_not_hide_or_keep_the_others() {
+        let dir = root("one-bad");
+        trash_file(&dir, "good.md", b"good", 100).unwrap();
+        std::fs::write(meta_path(&dir, "broken"), "").unwrap();
+        let (entries, problems) = list_readable(&dir).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].original, "good.md");
+        assert_eq!(problems.len(), 1);
+        assert_eq!(expired_count(&dir, 1000, 300), 1);
+        assert_eq!(purge_expired(&dir, 1000, 300).unwrap(), vec!["good.md"]);
+        assert!(meta_path(&dir, "broken").exists(), "never deleted unread");
+    }
+
+    #[test]
+    fn a_name_with_a_newline_round_trips() {
+        let dir = root("newline");
+        let path = "odd\nname\\n\".md";
+        let entry = trash_file(&dir, path, b"x", 5).unwrap();
+        assert_eq!(list(&dir).unwrap()[0].original, path);
+        assert_eq!(restore(&dir, &entry.id).unwrap(), path);
+    }
+
+    #[test]
+    fn a_failed_restore_leaves_nothing_behind_and_keeps_the_entry() {
+        let dir = root("restore-fails");
+        let entry = trash_file(&dir, "a.md", b"hello", 1000).unwrap();
+        std::fs::write(dir.join("a.md"), b"newer").unwrap();
+        assert!(restore(&dir, &entry.id).is_err());
+        assert_eq!(std::fs::read(dir.join("a.md")).unwrap(), b"newer");
+        assert_eq!(list(&dir).unwrap().len(), 1, "still in the trash");
+        std::fs::remove_file(dir.join("a.md")).unwrap();
+        assert_eq!(restore(&dir, &entry.id).unwrap(), "a.md");
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            left.iter().all(|n| !n.to_string_lossy().ends_with(".tmp")),
+            "{left:?}"
+        );
     }
 }

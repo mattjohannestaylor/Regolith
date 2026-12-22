@@ -25,6 +25,14 @@ use crate::contract::Theme;
 use crate::inter_widths::{BOLD, REGULAR};
 
 /// Whether a character takes a full em: Hangul, CJK, full-width forms and the emoji blocks.
+/// The width of `text` in CommitMono at `size`.
+pub fn commit_width(text: &str, size: f32) -> f32 {
+    text.chars()
+        .map(|c| if is_wide(c) { 1.0 } else { COMMIT_EM })
+        .sum::<f32>()
+        * size
+}
+
 fn is_wide(c: char) -> bool {
     matches!(c as u32,
         0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F
@@ -352,6 +360,7 @@ impl HtmlRenderer for OwnLayout {
             bold: false,
             italic: false,
             mono: false,
+            pre: false,
             underline: false,
             strike: false,
             color: fg,
@@ -386,6 +395,8 @@ struct Style {
     bold: bool,
     italic: bool,
     mono: bool,
+    /// Spaces and line ends count, as in `pre`.
+    pre: bool,
     underline: bool,
     strike: bool,
     color: Color,
@@ -407,10 +418,7 @@ impl Style {
 
     /// The width of `text` at this style's size, in CommitMono: [`COMMIT_EM`] a character, one em for a wide one.
     fn text_w(&self, text: &str) -> f32 {
-        text.chars()
-            .map(|c| if is_wide(c) { 1.0 } else { COMMIT_EM })
-            .sum::<f32>()
-            * self.size
+        commit_width(text, self.size)
     }
 
     /// The width of the space between two words.
@@ -518,7 +526,11 @@ fn tag_style(tag: &str, parent: Style) -> Style {
         "em" | "i" | "caption" | "figcaption" => s.italic = true,
         "u" | "a" => s.underline = true,
         "s" => s.strike = true,
-        "code" | "kbd" | "samp" | "pre" => s.mono = true,
+        "code" | "kbd" | "samp" => s.mono = true,
+        "pre" => {
+            s.mono = true;
+            s.pre = true
+        }
         "small" => s.size = parent.size * 0.85,
         "sub" | "sup" => s.size = parent.size * 0.75,
         _ => {}
@@ -661,6 +673,10 @@ struct Collector {
 
 impl Collector {
     fn text(&mut self, t: &str, style: Style) {
+        if style.pre {
+            self.kept_text(t, style);
+            return;
+        }
         let mut space = self.pending;
         let mut word = String::new();
         for ch in t.chars() {
@@ -686,6 +702,36 @@ impl Collector {
             space = false;
         }
         self.pending = space;
+    }
+
+    /// Text with its spaces and line ends. A long line may still wrap before a word.
+    fn kept_text(&mut self, t: &str, style: Style) {
+        for (i, line) in t.split('\n').enumerate() {
+            if i > 0 {
+                self.brk();
+            }
+            let line = line.trim_end_matches('\r').replace('\t', "    ");
+            let mut start = 0;
+            let mut in_word = false;
+            for (at, ch) in line.char_indices() {
+                if ch.is_whitespace() && in_word {
+                    self.chunk(&line[start..at], style);
+                    start = at;
+                }
+                in_word = !ch.is_whitespace();
+            }
+            if start < line.len() {
+                self.chunk(&line[start..], style);
+            }
+        }
+    }
+
+    fn chunk(&mut self, text: &str, style: Style) {
+        self.pieces.push(Piece::Chunk {
+            text: text.to_string(),
+            style,
+            space: false,
+        });
     }
 
     fn brk(&mut self) {
@@ -966,7 +1012,8 @@ fn layout_block(
     let content_h = if matches!(e.tag.as_str(), "ul" | "ol") {
         let ordered = e.tag == "ol";
         let mut cy = content_top;
-        let mut count = 0usize;
+        let start = e.attr("start").and_then(|s| s.trim().parse::<usize>().ok());
+        let mut count = start.map_or(0, |n| n.saturating_sub(1));
         for c in &e.children {
             match c {
                 HtmlNode::Element(li) if li.tag == "li" => {

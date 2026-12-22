@@ -18,9 +18,10 @@ pub use html::{
     serialize as serialize_html, verify_output as verify_html_output,
 };
 pub use svg::{
-    SVG_ELEMENTS, SVG_NS, SVG_REMOVED_WITH_CONTENT, SanitizedSvg, SvgElement, SvgNode,
-    is_allowed_attribute, sanitize_svg, sanitize_svg_image, sanitize_svg_image_counted,
-    sanitize_svg_with, serialize as serialize_svg, verify_output as verify_svg_output,
+    MAX_GENERATED_SVG, SVG_ELEMENTS, SVG_NS, SVG_REMOVED_WITH_CONTENT, SanitizedSvg, SvgElement,
+    SvgNode, is_allowed_attribute, sanitize_generated_svg, sanitize_svg, sanitize_svg_image,
+    sanitize_svg_image_counted, sanitize_svg_with, serialize as serialize_svg,
+    verify_output as verify_svg_output,
 };
 
 /// What a sanitizer removed (REQ-BLK-8): shown with the block as a count.

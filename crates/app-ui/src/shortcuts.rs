@@ -30,10 +30,24 @@ pub fn formatting_bar_visible(open: bool, on_a_note: bool, reading: bool) -> boo
 /// (MENU-1). `None` for a row without a key.
 pub fn menu_shortcut(row: &str) -> Option<&'static str> {
     Some(match row {
+        "menu.new_note" => "ctrl-n",
+        "menu.quit" => "ctrl-q",
         "menu.new_tab" => "ctrl-t",
+        "menu.quick_open" => "ctrl-p",
+        "menu.reopen_tab" => "ctrl-shift-t",
+        "menu.command_palette" => "ctrl-shift-p",
+        // The editor binds these itself (`editor-engine` `bind_keys`).
+        "menu.undo" => "ctrl-z",
+        "menu.redo" => "ctrl-shift-z",
+        "menu.cut" => "ctrl-x",
+        "menu.copy" => "ctrl-c",
+        "menu.paste" => "ctrl-v",
+        "menu.select_all" => "ctrl-a",
         "menu.save" => "ctrl-s",
         "menu.print" => "ctrl-alt-p",
         "menu.close_tab" => "ctrl-w",
+        "menu.back" => "ctrl-alt-left",
+        "menu.forward" => "ctrl-alt-right",
         "menu.rename" => "f2",
         "menu.search" => "ctrl-shift-f",
         "menu.find_pdf" => "ctrl-f",
@@ -41,6 +55,7 @@ pub fn menu_shortcut(row: &str) -> Option<&'static str> {
         // ctrl-shift-g (free chords), like every other editor's find-next.
         "menu.find_note" => "ctrl-f",
         "menu.find_next" => "ctrl-g",
+        "menu.replace_note" => "ctrl-h",
         "menu.find_previous" => "ctrl-shift-g",
         "menu.formatting" => "ctrl-alt-b",
         "menu.insert_block" => "ctrl-alt-i",
@@ -102,6 +117,13 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let window = std::fs::read_to_string(root.join("src/window.rs")).expect("window source");
         for row in [
+            "menu.new_note",
+            "menu.quit",
+            "menu.back",
+            "menu.forward",
+            "menu.quick_open",
+            "menu.reopen_tab",
+            "menu.command_palette",
             "menu.new_tab",
             "menu.save",
             "menu.print",
@@ -111,6 +133,7 @@ mod tests {
             "menu.find_pdf",
             "menu.find_note",
             "menu.find_next",
+            "menu.replace_note",
             "menu.find_previous",
             "menu.formatting",
             "menu.insert_block",
@@ -137,6 +160,22 @@ mod tests {
             assert!(
                 window.contains(&literal),
                 "{row}: {key} is not bound in window.rs"
+            );
+        }
+        let editor = std::fs::read_to_string(root.join("../editor-engine/src/lib.rs"))
+            .expect("editor source");
+        for row in [
+            "menu.undo",
+            "menu.redo",
+            "menu.cut",
+            "menu.copy",
+            "menu.paste",
+            "menu.select_all",
+        ] {
+            let key = menu_shortcut(row).expect(row);
+            assert!(
+                editor.contains(&format!("\"{key}\"")),
+                "{row}: {key} is not bound by the editor"
             );
         }
         assert_eq!(menu_shortcut("menu.graph"), None);

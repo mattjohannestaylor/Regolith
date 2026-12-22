@@ -202,7 +202,7 @@ impl Harness {
         // Audit D6: a failure to write this step's log fails the step below,
         // however the command itself did; the log is the evidence it ran.
         let mut log_error: Option<String> = None;
-        let code = match spawn_with_env(&cmd, &combined) {
+        let code = match spawn_with_env(&cmd, &combined, NOT_INHERITED) {
             Ok((mut child, output)) => {
                 if let Err(error) =
                     copy_lines(BufReader::new(output), &mut file, &mut std::io::stdout())
@@ -498,6 +498,18 @@ fn shared_gate_env(run: &str, dir: &Path, pdfium: Option<&Path>) -> Vec<(String,
     env
 }
 
+/// Variables of a developer's shell that would make a step test something other than this checkout:
+/// another binary, a pretended system, or an overwritten baseline (T9).
+const NOT_INHERITED: &[&str] = &[
+    "REGOLITH_APP_BIN",
+    "REGOLITH_FAKE_UNIX",
+    "REGOLITH_FRAME_STRESS",
+    "REGOLITH_SHAPE_DEBUG",
+    "REGOLITH_UPDATE_BASELINE",
+    "REGOLITH_UPDATE_GOLDEN",
+    "REGOLITH_VAULTS",
+];
+
 pub fn run(args: &[String]) -> ExitCode {
     let options = match Options::parse(args) {
         Ok(options) => options,
@@ -650,6 +662,37 @@ pub fn run(args: &[String]) -> ExitCode {
         &[],
         true,
     );
+    // The window's modules are compiled only with this feature, and so are their unit tests (D360).
+    harness.run_step(
+        "window unit tests",
+        cmd(&[
+            "cargo",
+            "test",
+            "-p",
+            "regolith-markdown-app-ui",
+            "--features",
+            "window",
+            "--lib",
+        ]),
+        &[],
+        false,
+    );
+    // T5: a deleted or renamed acceptance test, or a second stub behind an approved id, shows here.
+    harness.run_step("test list", py("scripts/check_test_list.py"), &[], false);
+    // T4: without the models the OCR tests print NOT RUN and pass, so the run is not complete.
+    if !ocr_models_installed() {
+        harness.skip(
+            "OCR tests",
+            "the ocrs models are not installed; run scripts/fetch_ocr_models.py",
+        );
+    }
+    // T9: rewritten references agree with the build under test by definition.
+    if std::env::var_os("REGOLITH_UPDATE_GOLDENS").is_some_and(|v| v == "1") {
+        harness.skip(
+            "reference images",
+            "REGOLITH_UPDATE_GOLDENS=1 rewrote them, so they were not compared",
+        );
+    }
     let summary_log = harness.run_step(
         "test classification",
         vec![

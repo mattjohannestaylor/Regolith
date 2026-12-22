@@ -20,6 +20,17 @@ enum OcrOutcome {
     RecognizeFailed(String),
 }
 
+/// A picture error in words.
+fn media_reason(error: &regolith_markdown_media::MediaError) -> String {
+    use regolith_markdown_media::MediaError;
+    match error {
+        MediaError::Unsupported(what) => format!("not supported: {what}"),
+        MediaError::Decode(why) => format!("the file is damaged ({why})"),
+        MediaError::Encode(why) => format!("it could not be written: {why}"),
+        MediaError::OutOfBounds => "the selection is outside the picture".to_string(),
+    }
+}
+
 impl RootView {
     /// Open a tab that shows one read-only note reached through an ordinary file link (D172). There is no
     /// vault registry or vault browser: the link is a path on disk, like any other Markdown link.
@@ -43,6 +54,7 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view: TabView::CrossVault,
             collapsed: BTreeSet::new(),
         });
@@ -141,6 +153,7 @@ impl RootView {
                 panel: None,
                 foreign: None,
                 loose: None,
+                trail: Default::default(),
                 view: TabView::Ocr,
                 collapsed: BTreeSet::new(),
             });
@@ -354,24 +367,41 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let disk = self.vault_root.join(path.as_str());
-        let bytes = match std::fs::read(&disk) {
+        let bytes = match read_regular(&disk, MAX_ATTACHMENT_BYTES) {
             Ok(b) => b,
             Err(e) => {
-                self.log
-                    .event("image", &format!("cannot read {}: {e}", path.as_str()));
+                self.report_failure("image.unreadable", path.as_str(), &e.to_string());
+                cx.notify();
                 return;
             }
         };
         let raster = match decode_png(&bytes) {
             Ok(r) => r,
             Err(e) => {
-                self.log
-                    .event("image", &format!("cannot decode {}: {e:?}", path.as_str()));
+                self.report_failure("image.unreadable", path.as_str(), &media_reason(&e));
+                cx.notify();
                 return;
             }
         };
         if self.tab().view == TabView::ImageEditor {
             return;
+        }
+        // The window has one image editor. A second tab used to show the new picture in both and drop
+        // the edits of the first (D23).
+        if let Some(open) = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|t| t.payload.view == TabView::ImageEditor)
+            .map(|t| t.id)
+        {
+            if let Some(busy) = self.image_editor.as_ref().filter(|e| e.unsaved()) {
+                self.status = self.msgf("image.unsaved_first", &[("name", busy.path.file_name())]);
+                self.switch_tab(open, window, cx);
+                cx.notify();
+                return;
+            }
+            self.close_tab(open, window, cx);
         }
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
@@ -389,12 +419,14 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view: TabView::ImageEditor,
             collapsed: BTreeSet::new(),
         });
         self.image_editor = Some(ImageEditorState {
             path: path.clone(),
             session: EditSession::new(raster),
+            saved_revision: 0,
             tool: ImageTool::None,
             drag_from: None,
             points: Vec::new(),
@@ -457,14 +489,13 @@ impl RootView {
                 ed.session.redo();
             }
             "save" => {
-                let out = ed.path.stem().to_string() + "-edited.png";
-                let target = match ed.path.parent() {
-                    Some(parent) => self.vault_root.join(parent.as_str()).join(&out),
-                    None => self.vault_root.join(&out),
-                };
+                let out = format!("{}-edited.png", ed.path.stem());
+                let dir = folder_of_image(&self.vault_root, &ed.path);
                 let bytes = encode_png(ed.session.current());
-                match std::fs::write(&target, bytes) {
-                    Ok(()) => {
+                match crate::durable::write_beside_named(&dir, &out, &bytes) {
+                    Ok(path) => {
+                        let out = shown_name(&path);
+                        ed.saved_revision = ed.session.revision();
                         self.log.event("image", &format!("saved a copy {out}"));
                         self.status = format!("Saved {out}");
                     }
@@ -480,14 +511,13 @@ impl RootView {
             "save-jxl" => {
                 // D148: photographs are written as JPEG XL, never as ordinary JPEG. Quality 90 is
                 // libjxl's visually-lossless setting; a lossless copy is available in `media`.
-                let out = ed.path.stem().to_string() + "-edited.jxl";
-                let target = match ed.path.parent() {
-                    Some(parent) => self.vault_root.join(parent.as_str()).join(&out),
-                    None => self.vault_root.join(&out),
-                };
+                let out = format!("{}-edited.jxl", ed.path.stem());
+                let dir = folder_of_image(&self.vault_root, &ed.path);
                 match encode_jpegxl(ed.session.current(), 90) {
-                    Ok(bytes) => match std::fs::write(&target, bytes) {
-                        Ok(()) => {
+                    Ok(bytes) => match crate::durable::write_beside_named(&dir, &out, &bytes) {
+                        Ok(path) => {
+                            let out = shown_name(&path);
+                            ed.saved_revision = ed.session.revision();
                             self.log
                                 .event("image", &format!("saved a JPEG XL copy {out}"));
                             self.status = format!("Saved {out}");
@@ -500,7 +530,7 @@ impl RootView {
                         }
                     },
                     Err(e) => {
-                        let reason = format!("{e:?}");
+                        let reason = media_reason(&e);
                         self.log
                             .event("image", &format!("JPEG XL encode failed: {reason}"));
                         self.status = format!("Could not save {out}: {reason}");
@@ -524,7 +554,7 @@ impl RootView {
                         self.status = format!("Replaced {}", path.as_str());
                     }
                     Some(Err(e)) => {
-                        let reason = format!("{e:?}");
+                        let reason = self.failure_text(&e);
                         self.log
                             .event("image", &format!("replace refused: {reason}"));
                         self.status = format!("Could not replace {}: {reason}", path.as_str());
@@ -1067,6 +1097,21 @@ fn image_fit_zoom(width: u32, height: u32, board_w: f32, board_h: f32) -> f32 {
     (board_w / width as f32)
         .min(board_h / height as f32)
         .clamp(0.01, MAX_IMAGE_ZOOM)
+}
+
+/// The file name of a path, for a message.
+fn shown_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The folder on disk that holds a vault image.
+pub(super) fn folder_of_image(root: &Path, path: &VaultPath) -> PathBuf {
+    match path.parent() {
+        Some(parent) => root.join(parent.as_str()),
+        None => root.to_path_buf(),
+    }
 }
 
 #[cfg(test)]

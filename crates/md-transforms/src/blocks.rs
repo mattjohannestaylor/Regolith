@@ -202,10 +202,16 @@ fn block_after_line(text: &str, sel: Selection, block: &str, nl: &str) -> (Edit,
     let lines = lines_of(text);
     let l: Line = lines[line_index_at(&lines, sel.head)];
     if l.end == l.start {
+        // `---` right under a line of text makes that line a heading (E19).
+        let above = line_index_at(&lines, sel.head).checked_sub(1);
+        let gap = match above.map(|i| lines[i]) {
+            Some(a) if !text[a.start..a.end].trim().is_empty() => nl,
+            _ => "",
+        };
         return (
-            Edit::replace(l.start..l.end, block),
-            0,
-            l.start + block.len(),
+            Edit::replace(l.start..l.end, &format!("{gap}{block}")),
+            gap.len(),
+            l.start + gap.len() + block.len(),
         );
     }
     let new = format!("{nl}{nl}{block}{nl}");

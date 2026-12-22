@@ -10,6 +10,7 @@
 //! sizes need per-line font sizes (variable line heights) and are deferred to
 //! W2; block widgets (images, fenced code, tables, …) to W4.
 
+use crate::emphasis::{Pair, run_len, star_pair, strike_close};
 use std::ops::Range;
 
 use gpui::{
@@ -746,60 +747,34 @@ fn scan_inline(
             i += n;
             continue;
         }
-        // Bold: **text** (check before single-* italic). A `\*` (escaped)
-        // opener or closer is literal text, matching the reader's CommonMark.
-        if c == b'*'
-            && !is_backslash_escaped(b, i)
-            && i + 1 < end
-            && b[i + 1] == b'*'
-            && let Some(close) = find2_unescaped(b, i + 2, end, b'*', b'*')
-        {
-            let id = *next_id;
-            *next_id += 1;
-            fmt_marker(out, i..i + 2, st.marker, id);
-            scan_styled_body(
-                text,
-                i + 2,
-                close,
-                st,
-                out,
-                Style {
-                    bold: true,
-                    ..Default::default()
-                }
-                .over(base),
-                depth,
-                next_id,
-            );
-            fmt_marker(out, close..close + 2, st.marker, id);
-            i = close + 2;
-            continue;
-        }
-        // Italic: *text* — escaped `\*` stays literal.
-        if c == b'*'
-            && !is_backslash_escaped(b, i)
-            && let Some(close) = find1_unescaped(b, i + 1, end, b'*')
-            && close > i + 1
-        {
-            let id = *next_id;
-            *next_id += 1;
-            fmt_marker(out, i..i + 1, st.marker, id);
-            scan_styled_body(
-                text,
-                i + 1,
-                close,
-                st,
-                out,
-                Style {
-                    italic: true,
-                    ..Default::default()
-                }
-                .over(base),
-                depth,
-                next_id,
-            );
-            fmt_marker(out, close..close + 1, st.marker, id);
-            i = close + 1;
+        // Bold `**text**`, italic `*text*` and both at once `***text***`. CommonMark's flanking
+        // rules decide what opens and closes (D360), so `2 * 3 * 4` is arithmetic, not italics.
+        if c == b'*' && !is_backslash_escaped(b, i) {
+            if let Some(Pair { open, width, close }) = star_pair(text, i, end) {
+                let id = *next_id;
+                *next_id += 1;
+                fmt_marker(out, open..open + width, st.marker, id);
+                scan_styled_body(
+                    text,
+                    open + width,
+                    close,
+                    st,
+                    out,
+                    Style {
+                        bold: width == 2,
+                        italic: width == 1,
+                        ..Default::default()
+                    }
+                    .over(base),
+                    depth,
+                    next_id,
+                );
+                fmt_marker(out, close..close + width, st.marker, id);
+                i = close + width;
+            } else {
+                // Nothing pairs with this run, so none of its stars opens anything.
+                i += run_len(b, i, end);
+            }
             continue;
         }
         // Underscore emphasis (__bold__ / _italic_), CommonMark's flanking
@@ -898,7 +873,7 @@ fn scan_inline(
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'~'
-            && let Some(close) = find2_unescaped(b, i + 2, end, b'~', b'~')
+            && let Some(close) = strike_close(text, i, end)
         {
             let id = *next_id;
             *next_id += 1;
@@ -1246,21 +1221,9 @@ fn find1(b: &[u8], from: usize, end: usize, c: u8) -> Option<usize> {
     (from..end).find(|&k| b[k] == c)
 }
 
-/// First UNESCAPED index of byte `c` — a `\`-escaped occurrence (odd
-/// preceding backslash run) is literal text, not a marker (CommonMark).
-fn find1_unescaped(b: &[u8], from: usize, end: usize, c: u8) -> Option<usize> {
-    (from..end).find(|&k| b[k] == c && !is_backslash_escaped(b, k))
-}
-
 /// First index of the pair `c1 c2` in `b[from..end]`.
 fn find2(b: &[u8], from: usize, end: usize, c1: u8, c2: u8) -> Option<usize> {
     (from..end.saturating_sub(1)).find(|&k| b[k] == c1 && b[k + 1] == c2)
-}
-
-/// First UNESCAPED index of the pair — see [`find1_unescaped`].
-fn find2_unescaped(b: &[u8], from: usize, end: usize, c1: u8, c2: u8) -> Option<usize> {
-    (from..end.saturating_sub(1))
-        .find(|&k| b[k] == c1 && b[k + 1] == c2 && !is_backslash_escaped(b, k))
 }
 
 /// A "word" byte for `_`-emphasis flanking: ASCII alphanumerics, plus any
@@ -1340,15 +1303,10 @@ pub(crate) fn heading_fold_regions(
     let lines: Vec<&str> = content.split('\n').collect();
     let indent = |l: &str| l.len() - l.trim_start().len();
     let mut out = Vec::new();
-    let mut in_fence = false;
+    let fenced = crate::edit_keys::fenced_lines(&lines);
     let mut i = 0;
     while i < lines.len() {
-        if lines[i].trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            i += 1;
-            continue;
-        }
-        let level = if in_fence {
+        let level = if fenced[i] {
             None
         } else {
             line_heading_level(lines[i])
@@ -1358,9 +1316,7 @@ pub(crate) fn heading_fold_regions(
                 let start = i;
                 i += 1;
                 while i < lines.len() {
-                    if lines[i].trim_start().starts_with("```") {
-                        in_fence = !in_fence;
-                    } else if !in_fence {
+                    if !fenced[i] {
                         let stop = match list_indent {
                             None => heading_level(lines[i]).is_some_and(|n| n <= l),
                             Some(ind) => !lines[i].trim().is_empty() && indent(lines[i]) <= ind,
@@ -1598,52 +1554,6 @@ pub(crate) fn ordered_numbers(lines: &[&str]) -> Vec<(u32, usize)> {
     out
 }
 
-/// A copied slice with its ordered markers rewritten to their DISPLAYED
-/// positions — still digit markdown (letters/romans are display-only), so a
-/// nested block pastes starting at 1 and a continuation pastes as `3.`,
-/// exactly the counting the screen showed, in any markdown app. Lines whose
-/// marker sits outside the slice are copied verbatim. Positions come from
-/// the WHOLE document, so a mid-list copy keeps its true numbering.
-pub(crate) fn renumber_copy(content: &str, range: std::ops::Range<usize>) -> String {
-    let lines: Vec<&str> = content.split('\n').collect();
-    let nums = ordered_numbers(&lines);
-    let mut out = String::with_capacity(range.len());
-    let mut line_start = 0;
-    for (i, line) in lines.iter().enumerate() {
-        let line_end = line_start + line.len();
-        // The slice of this line (excluding its newline) inside the range.
-        let seg_start = range.start.max(line_start);
-        let seg_end = range.end.min(line_end);
-        if seg_start <= seg_end && range.start <= line_end && range.end >= line_start {
-            let rel = (seg_start - line_start)..(seg_end - line_start);
-            let marker = list_prefix(line).filter(|&(_, _, ordered, _)| ordered);
-            match marker {
-                // Rewrite only when the whole marker is inside the slice.
-                Some((plen, indent, _, _))
-                    if rel.start == 0 && rel.end >= plen && nums[i].0 > 0 =>
-                {
-                    out.push_str(&line[..indent]);
-                    out.push_str(&nums[i].0.to_string());
-                    // Keep the source's `.`/`)` punctuation and the body.
-                    let digits_end = indent
-                        + line.as_bytes()[indent..]
-                            .iter()
-                            .take_while(|b| b.is_ascii_digit())
-                            .count();
-                    out.push_str(&line[digits_end..rel.end]);
-                }
-                _ => out.push_str(&line[rel]),
-            }
-        }
-        // The newline between this line and the next, when it's in range.
-        if range.start <= line_end && line_end < range.end && i + 1 < lines.len() {
-            out.push('\n');
-        }
-        line_start = line_end + 1;
-    }
-    out
-}
-
 /// If `line` is a GFM task item — a list item whose body starts with `[ ]`,
 /// `[x]`, or `[X]` then a space — return `(prefix_len, indent, checked)`, where
 /// `prefix_len` covers the list marker plus the checkbox. The editor hides this
@@ -1780,7 +1690,38 @@ fn code_span_end(line: &str, from: usize) -> Option<usize> {
     None
 }
 
+/// A standalone `![[picture.png]]` or `![[picture.png|320]]`: the target and its width (D360).
+pub(crate) fn wiki_image(line: &str) -> Option<(&str, Option<f32>)> {
+    let inner = crate::syntax::embed_line(line)?;
+    let (target, size) = match inner.split_once('|') {
+        Some((target, rest)) => (target, rest.rsplit('|').next()),
+        None => (inner, None),
+    };
+    let target = target.trim();
+    let (_, extension) = target.rsplit_once('.')?;
+    ["png", "jpg", "jpeg", "jxl", "webp"]
+        .iter()
+        .any(|e| extension.eq_ignore_ascii_case(e))
+        .then(|| (target, size.and_then(wiki_width)))
+}
+
+/// The width in `320` or `320x200`; the height follows from the picture.
+pub(crate) fn wiki_width(size: &str) -> Option<f32> {
+    let width = size.split(['x', 'X']).next()?.trim();
+    let digits = !width.is_empty() && width.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| width.parse().ok()).flatten()
+}
+
+/// Where the destination of a standalone `![alt](src)` ends, its closing parenthesis included.
+pub(crate) fn image_end(line: &str) -> Option<usize> {
+    let close_alt = line.strip_prefix("![")?.find("](")?;
+    parse_image_destination(line, close_alt + 4).map(|(_, _, end)| end)
+}
+
 pub(crate) fn image_line(line: &str) -> Option<(&str, Option<f32>)> {
+    if let Some(image) = wiki_image(line) {
+        return Some(image);
+    }
     let t = line.trim();
     let rest = t.strip_prefix("![")?;
     let close_alt = rest.find("](")?;
@@ -1839,11 +1780,12 @@ pub(crate) fn line_scale(line: &str) -> f32 {
 /// lines between the fences, joined). Used to render the block as a diagram.
 pub(crate) fn mermaid_blocks(content: &str) -> Vec<(Range<usize>, String)> {
     let lines: Vec<&str> = content.split('\n').collect();
+    let fenced = crate::edit_keys::fenced_lines(&lines);
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let t = lines[i].trim_start();
-        if t.starts_with("```") && t[3..].trim() == "mermaid" {
+        if !fenced[i] && t.starts_with("```") && t[3..].trim() == "mermaid" {
             let start = i;
             let mut j = i + 1;
             while j < lines.len() && !lines[j].trim_start().starts_with("```") {
@@ -1926,16 +1868,11 @@ pub(crate) struct MathRegion {
 pub(crate) fn math_regions(content: &str) -> Vec<MathRegion> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
-    let mut in_code = false;
+    let fenced = crate::edit_keys::fenced_lines(&lines);
     let mut i = 0;
     while i < lines.len() {
-        if lines[i].trim_start().starts_with("```") {
-            // `$$` inside a fenced code block (shell PIDs!) is never math.
-            in_code = !in_code;
-            i += 1;
-            continue;
-        }
-        if in_code {
+        // `$$` inside a fenced code block (shell PIDs!) is never math.
+        if fenced[i] {
             i += 1;
             continue;
         }
@@ -2297,16 +2234,9 @@ pub(crate) fn table_regions(content: &str) -> Vec<TableRegion> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
     let mut i = 0;
-    // Fences are tracked exactly as `property_regions` tracks them: a line whose trimmed
-    // start is ``` toggles the fence, and no table is recognised inside one.
-    let mut in_fence = false;
+    let fenced = crate::edit_keys::fenced_lines(&lines);
     while i + 1 < lines.len() {
-        if lines[i].trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            i += 1;
-            continue;
-        }
-        if !in_fence
+        if !fenced[i]
             && is_table_row(lines[i])
             && let Some(aligns) = separator_for(lines[i], lines[i + 1])
         {
@@ -2372,21 +2302,13 @@ pub(crate) fn is_table_row(line: &str) -> bool {
 pub(crate) fn property_regions(content: &str) -> Vec<Range<usize>> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
-    let mut in_fence = false;
+    let fenced = crate::edit_keys::fenced_lines(&lines);
     let mut i = 0;
     while i < lines.len() {
-        if lines[i].trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            i += 1;
-            continue;
-        }
-        if !in_fence && crate::syntax::prefixed_property(lines[i]).is_some() {
+        if !fenced[i] && crate::syntax::prefixed_property(lines[i]).is_some() {
             let start = i;
             i += 1;
-            while i < lines.len()
-                && !lines[i].trim_start().starts_with("```")
-                && crate::syntax::prefixed_property(lines[i]).is_some()
-            {
+            while i < lines.len() && crate::syntax::prefixed_property(lines[i]).is_some() {
                 i += 1;
             }
             out.push(start..i);
@@ -2597,31 +2519,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copies_renumber_to_displayed_positions() {
-        // Source digits are stale (7., 9.) and the nested list starts at 3 —
-        // the copy carries what the SCREEN showed: 1,2 nested from 1.
-        let doc = "1. a\n7. b\n  3. c\n  9. d\n5. e";
-        assert_eq!(
-            renumber_copy(doc, 0..doc.len()),
-            "1. a\n2. b\n  1. c\n  2. d\n3. e"
-        );
-        // A mid-list copy keeps its true positions (paste renders 2,3).
-        let from = doc.find("7.").unwrap();
-        assert_eq!(
-            renumber_copy(doc, from..doc.len()),
-            "2. b\n  1. c\n  2. d\n3. e"
-        );
-        // A partial first line (marker outside the slice) is verbatim.
-        let from = doc.find("b").unwrap();
-        assert_eq!(
-            renumber_copy(doc, from..doc.find('c').unwrap() + 1),
-            "b\n  1. c"
-        );
-        // Non-list text passes through untouched.
-        assert_eq!(renumber_copy("plain\ntext", 0..10), "plain\ntext");
-    }
-
-    #[test]
     fn selection_reveal_shows_inline_but_not_prefix() {
         let (font, c, st) = (Font::default(), Hsla::default(), test_style());
         // A selected list line: the `- ` prefix stays hidden behind its
@@ -2653,6 +2550,22 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn stars_in_arithmetic_are_text_and_triple_stars_are_both_styles() {
+        assert_eq!(emphasis_spans("math 2 * 3 * 4 end"), vec![]);
+        assert_eq!(
+            emphasis_spans("***both***"),
+            vec![("both".to_string(), true, true)]
+        );
+        let font = gpui::font("Helvetica");
+        let c = hsla(0., 0., 0., 1.);
+        let st = test_style();
+        for (line, shown) in [("2 * 3 * 4", "2 * 3 * 4"), ("a ~~ b ~~ c", "a ~~ b ~~ c")] {
+            let (disp, _, _) = hidden_runs(line, &font, c, &[], None, 0, 0, false, &st);
+            assert_eq!(disp, shown, "no character of prose is hidden");
+        }
     }
 
     #[test]
@@ -3081,6 +2994,18 @@ mod tests {
             Some(("b.png", Some(320.0)))
         );
         assert_eq!(image_line("text ![a](b.png)"), None);
+        assert_eq!(image_line("![[a b.png]]"), Some(("a b.png", None)));
+        assert_eq!(
+            image_line("![[x/a.PNG|320x200]] "),
+            Some(("x/a.PNG", Some(320.0)))
+        );
+        assert_eq!(
+            image_line("![[a.png|the view|90]]"),
+            Some(("a.png", Some(90.0)))
+        );
+        assert_eq!(image_line("![[a.png|the view]]"), Some(("a.png", None)));
+        assert_eq!(image_row("- ![[a.png]]"), Some(("a.png", None, 2)));
+        assert_eq!(image_line("![[A note]]"), None);
         // A list item whose sole body is an image renders too (its bullet stays).
         assert_eq!(
             image_row("- ![a](b.png){width=452}"),
@@ -3127,8 +3052,8 @@ mod tests {
         assert_eq!(link_at(line, 4), Some(Page("Ops Net".into())));
         assert_eq!(link_at(line, 15), Some(Page("Ops Net".into())));
         // The tag, including its `#`.
-        assert_eq!(link_at(line, 28), Some(Page("scada".into())));
-        assert_eq!(link_at(line, 33), Some(Page("scada".into())));
+        assert_eq!(link_at(line, 28), Some(Tag("scada".into())));
+        assert_eq!(link_at(line, 33), Some(Tag("scada".into())));
         // The inline link: label, brackets, or url all navigate.
         assert_eq!(link_at(line, 41), Some(Url("https://x.io/d".into())));
         assert_eq!(link_at(line, 55), Some(Url("https://x.io/d".into())));
@@ -3761,5 +3686,19 @@ mod tests {
         // an ordinary bullet doesn't.
         let r3 = property_regions("- status:: open\n  time:: 3pm\n- plain bullet");
         assert_eq!(r3, vec![0..2]);
+    }
+
+    #[test]
+    fn blocks_shown_as_code_are_not_rendered() {
+        // Four backticks around three, and a tilde fence: how one writes about Markdown (E13).
+        for (open, close) in [("````md", "````"), ("~~~", "~~~")] {
+            let doc = format!(
+                "{open}\n```mermaid\nflowchart TD\n```\n$$\nx\n$$\n| a |\n|---|\nk:: v\n{close}\n"
+            );
+            assert!(mermaid_blocks(&doc).is_empty(), "{open}");
+            assert!(math_regions(&doc).is_empty(), "{open}");
+            assert!(table_regions(&doc).is_empty(), "{open}");
+            assert!(property_regions(&doc).is_empty(), "{open}");
+        }
     }
 }

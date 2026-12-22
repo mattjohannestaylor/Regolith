@@ -29,6 +29,7 @@ const SCENARIOS: &[&str] = &[
     "appearance-all",
     "attachment",
     "attachment-edit",
+    "autocomplete",
     "bases",
     "callouts",
     "canvas",
@@ -82,6 +83,7 @@ const SCENARIOS: &[&str] = &[
     "view-function-menus",
     "menu-note-rest",
     "menu-views-rest",
+    "menu-file-edit",
     "menu-hover",
     "mermaid-controls",
     "mermaid-export-rename",
@@ -89,6 +91,7 @@ const SCENARIOS: &[&str] = &[
     "note-find",
     "ocr",
     "overlay-click",
+    "note-clicks",
     "overlays",
     "panel-controls",
     "panels",
@@ -97,6 +100,7 @@ const SCENARIOS: &[&str] = &[
     "picker-empty",
     "picker-portal",
     "picker-recent",
+    "paste-files",
     "pdf-edit",
     "pdf-edit-all",
     "pdf-form",
@@ -131,6 +135,7 @@ const SCENARIOS: &[&str] = &[
     "theme-portal",
     "toolbar-overflow",
     "trash",
+    "tree-menu",
     "tree-outline-clicks",
     "vault",
     "vault-portal",
@@ -240,6 +245,14 @@ fn batch_command(
 /// sway/Xwayland seat and a disjoint slice of the scenarios (D221). Each `#[test]` still checks its
 /// own screenshots and app-log markers; they share this one batch instead of spawning 58 processes.
 fn ensure_batch() {
+    // A scenario that failed fails its own tests and `every_scenario_of_the_batch_finished`; the
+    // others are still judged on what they did (D360).
+    if let Err(reason) = batch() {
+        println!("{reason}");
+    }
+}
+
+fn batch() -> &'static Result<(), String> {
     BATCH
         .get_or_init(|| {
             let root = root();
@@ -321,8 +334,22 @@ fn ensure_batch() {
                 ))
             }
         })
-        .as_ref()
-        .expect("the XTEST batch harness failed");
+}
+
+/// The harness leaves a `FAILED` file with the reason in the folder of a scenario that failed.
+fn assert_scenario_finished(folder: &Path) {
+    if let Ok(reason) = std::fs::read_to_string(folder.join("FAILED")) {
+        panic!("{}: {reason}", folder.display());
+    }
+}
+
+/// Every scenario of the shared batch ran to its end.
+#[test]
+fn every_scenario_of_the_batch_finished() {
+    let _turn = take_turn();
+    if let Err(reason) = batch() {
+        panic!("{reason}");
+    }
 }
 
 /// All captures share one sway/Xwayland seat, so only one may drive the pointer at a time.
@@ -2152,7 +2179,8 @@ fn excalidraw_editor_draws_saves_and_exports_a_scene() {
             "saved ",
             "opened a saved scene from the vault",
             "exported ",
-            "/diagram.png",
+            // Named after the drawing (D360).
+            "/scene.png",
         ],
         "exported.png",
     );
@@ -2230,6 +2258,7 @@ fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
     );
     let out = out_dir().with_file_name(format!("x11-screenshots-{scenario}"));
     ensure_batch();
+    assert_scenario_finished(&out);
     let logs = scenario_logs(scenario);
     for marker in markers {
         assert!(
@@ -2348,6 +2377,13 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "click    autosave toggle on",
             ],
         ),
+        (
+            "formatting",
+            &[
+                "click    formatting format.undo",
+                "click    formatting format.redo",
+            ],
+        ),
         // D357: the in-note Find bar's buttons, each leaving its own click line.
         (
             "note-find",
@@ -2359,6 +2395,9 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
                 "click    note find note-find-regex",
                 "click    note find note-find-wrap",
                 "click    note find close",
+                "menu item menu.replace_note",
+                "click    note replace one",
+                "click    note replace all",
             ],
         ),
         (
@@ -2640,8 +2679,17 @@ fn closing_the_last_tab_shows_the_start_surface_and_new_note_opens_one() {
             "no tab open: showing the start surface",
             "no tab to close",
             "new note button",
+            "start open note button",
+            "start search button",
+            "start today's note button",
         ],
-        &["start-shown.png", "note-from-start.png"],
+        &[
+            "start-shown.png",
+            "note-from-start.png",
+            "start-switch.png",
+            "start-search-open.png",
+            "start-today-open.png",
+        ],
     );
     let out = out_dir().with_file_name("x11-screenshots-tab-close-last");
     let start = std::fs::read(out.join("start-shown.png")).expect("the start surface shot");
@@ -4294,5 +4342,116 @@ fn pdf_highlight_removal_and_close_are_clickable() {
         "pdf-tools",
         &["removed highlight a1 from pages.pdf", "closed the PDF tab"],
         &["highlight-removed.png", "pdf-closed.png"],
+    );
+}
+
+/// D360: every File and Edit row the other scenarios leave out, through the real menus.
+#[test]
+fn file_and_edit_menu_rows_run_their_commands() {
+    let _turn = take_turn();
+    run_scenario(
+        "menu-file-edit",
+        &[
+            "menu item menu.new_note",
+            "menu item menu.undo",
+            "menu item menu.redo",
+            "menu item menu.select_all",
+            "menu item menu.copy",
+            "menu item menu.cut",
+            "menu item menu.paste",
+            "menu item menu.command_palette",
+            "menu item menu.quick_open",
+            "menu item menu.back",
+            "trail    Back to ",
+            "menu item menu.forward",
+            "trail    Forward to ",
+            "menu item menu.reopen_tab",
+            "menu item menu.new_folder",
+            "folder   cancelled",
+            "folder   created Drafts",
+            "menu item menu.quit",
+            "command  quit",
+        ],
+        &["pasted.png", "went-back.png", "folder-bar.png"],
+    );
+    let out = out_dir().with_file_name("x11-screenshots-menu-file-edit");
+    let read = |name: &str| std::fs::read(out.join(name)).expect("a capture");
+    assert_ne!(read("typed-saved.png"), read("undone.png"), "undo");
+    assert_ne!(read("undone.png"), read("redone.png"), "redo");
+    assert_ne!(read("cut-done.png"), read("pasted.png"), "paste");
+}
+
+/// D360: the right-click menus of the tree and the tabs, the rename and folder bars, the trash
+/// question and the two buttons over the tree.
+#[test]
+fn tree_and_tab_menus_open_and_run_their_rows() {
+    let _turn = take_turn();
+    run_scenario(
+        "tree-menu",
+        &[
+            "tree file menu README.md",
+            "click    file menu ",
+            "rename   cancelled",
+            "rename   README.md -> Read first.md",
+            "tree folder menu notes",
+            "empty space menu",
+            "prompt   chose ",
+            "click    files new folder",
+            "click    files new note",
+            "tab menu",
+        ],
+        &[
+            "file-menu-open.png",
+            "folder-asked.png",
+            "tab-menu-open.png",
+        ],
+    );
+}
+
+/// D360: links, headings and tags are offered while they are typed, and the choice is written.
+#[test]
+fn links_headings_and_tags_are_completed_while_typed() {
+    let _turn = take_turn();
+    run_scenario(
+        "autocomplete",
+        &[
+            "complete Note: Tables",
+            "complete Heading(\"Tables\"): Alignment",
+            "complete closed",
+            "click    completion row",
+            "saved Welcome.md",
+        ],
+        &["link-offered.png", "heading-offered.png", "tag-offered.png"],
+    );
+}
+
+/// D360: a click on a link to nothing makes the note, and a click below its text writes there. That click
+/// used to take the keyboard from the note, so the words typed next were lost.
+#[test]
+fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
+    let _turn = take_turn();
+    run_scenario(
+        "note-clicks",
+        &[
+            "note     created Brand new.md from a link",
+            "click    beside the text",
+            "saved Brand new.md",
+        ],
+        &["note-made.png", "text-on-disk.png"],
+    );
+}
+
+/// D360: a picture and a file on the system clipboard are copied into the vault and linked.
+#[test]
+fn a_pasted_picture_and_file_go_into_the_vault() {
+    let _turn = take_turn();
+    run_scenario(
+        "paste-files",
+        &[
+            "paste    added attachments/Pasted picture ",
+            "paste    added attachments/README.md",
+            "saved Welcome.md",
+        ],
+        &["picture-shown.png", "paste-saved.png"],
     );
 }

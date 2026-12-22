@@ -303,6 +303,69 @@ fn add_node(
     ))
 }
 
+/// The edits that take `cuts` out of one statement and leave the rest as statements of their own. A
+/// bare id is left out when `kept_elsewhere` says that another statement still has that node.
+fn cut_statement(
+    source: &str,
+    segment: source::Segment,
+    mut cuts: Vec<std::ops::Range<usize>>,
+    kept_elsewhere: &dyn Fn(&str) -> bool,
+) -> Result<Vec<SourceEdit>, EditorError> {
+    if source::top_level_byte(source, segment, b'&') {
+        return Err(EditorError::unsupported(
+            "a statement that joins nodes with '&' can only be edited in the source",
+        ));
+    }
+    cuts.sort_by_key(|cut| cut.start);
+    cuts.push(segment.end..segment.end);
+    let mut kept: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = segment.start;
+    for cut in cuts {
+        let text = source.get(from..cut.start.max(from)).unwrap_or("");
+        let piece = text.trim();
+        let bare = piece
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if !piece.is_empty() && !(bare && kept_elsewhere(piece)) {
+            let start = from + (text.len() - text.trim_start().len());
+            kept.push(start..start + piece.len());
+        }
+        from = from.max(cut.end);
+    }
+    let (Some(first), Some(last)) = (kept.first().cloned(), kept.last().cloned()) else {
+        return Ok(vec![SourceEdit {
+            range: source::removal_range(source, segment),
+            replacement: String::new(),
+        }]);
+    };
+    let line_start = source[..segment.start].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = source[line_start..]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut edits = vec![SourceEdit {
+        range: segment.start..first.start,
+        replacement: String::new(),
+    }];
+    for pair in kept.windows(2) {
+        edits.push(SourceEdit {
+            range: pair[0].end..pair[1].start,
+            replacement: format!("{newline}{indent}"),
+        });
+    }
+    edits.push(SourceEdit {
+        range: last.end..segment.end,
+        replacement: String::new(),
+    });
+    edits.retain(|edit| !edit.range.is_empty());
+    Ok(edits)
+}
+
 fn delete_node(
     diagram: &Diagram,
     id: &str,
@@ -311,6 +374,7 @@ fn delete_node(
     let tokens = source::node_tokens(&diagram.source, id);
     let edge_tokens = source::edges(&diagram.source);
     let mut edits = Vec::new();
+    let mut touched: Vec<source::Segment> = Vec::new();
     for segment in source::segments(&diagram.source) {
         // A declaration begins its statement. An id that merely occurs inside another node's
         // label (`A[see B here]`) also produces a token; counting it would delete A's line
@@ -322,13 +386,39 @@ fn delete_node(
             .iter()
             .any(|edge| edge.segment.start == segment.start && (edge.from == id || edge.to == id));
         if declares || links {
-            let range = source::removal_range(&diagram.source, segment);
-            edits.push(SourceEdit {
-                range,
-                replacement: String::new(),
-            });
+            touched.push(segment);
         }
     }
+    let kept_elsewhere = |bare: &str| {
+        source::segments(&diagram.source).iter().any(|segment| {
+            !touched.iter().any(|t| t.start == segment.start)
+                && source::node_tokens(&diagram.source, bare)
+                    .iter()
+                    .any(|token| source::at_top_level(&diagram.source, *segment, token.whole.start))
+        })
+    };
+    for segment in &touched {
+        // What goes is the node itself and the arrows that touch it. The rest of the statement
+        // belongs to other nodes: `A[Start] --> B` still declares A (E9).
+        let mut cuts: Vec<std::ops::Range<usize>> = tokens
+            .iter()
+            .filter(|t| source::at_top_level(&diagram.source, *segment, t.whole.start))
+            .map(|t| t.whole.start..source::class_end(&diagram.source, t.whole.end))
+            .collect();
+        cuts.extend(
+            edge_tokens
+                .iter()
+                .filter(|e| e.segment.start == segment.start && (e.from == id || e.to == id))
+                .map(|e| e.arrow.clone()),
+        );
+        edits.extend(cut_statement(
+            &diagram.source,
+            *segment,
+            cuts,
+            &kept_elsewhere,
+        )?);
+    }
+
     if edits.is_empty() {
         if diagram.node(id).is_some() {
             return Err(EditorError::unsupported(format!(
@@ -459,10 +549,21 @@ fn delete_edge(
             "an edge that shares a statement with other edges cannot be deleted individually",
         ));
     }
-    let edits = vec![SourceEdit {
-        range: source::removal_range(&diagram.source, edge.segment),
-        replacement: String::new(),
-    }];
+    let own = edge.segment;
+    let kept_elsewhere = |bare: &str| {
+        source::segments(&diagram.source).iter().any(|segment| {
+            segment.start != own.start
+                && source::node_tokens(&diagram.source, bare)
+                    .iter()
+                    .any(|token| source::at_top_level(&diagram.source, *segment, token.whole.start))
+        })
+    };
+    let edits = cut_statement(
+        &diagram.source,
+        own,
+        vec![edge.arrow.clone()],
+        &kept_elsewhere,
+    )?;
     let new_source = apply_source_edits(&diagram.source, &edits);
     Ok((new_source, edits, format!("delete edge {from} -> {to}")))
 }

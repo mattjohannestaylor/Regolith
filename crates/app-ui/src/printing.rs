@@ -14,12 +14,14 @@
 
 use std::path::PathBuf;
 
-use regolith_markdown_blocks::sanitize::{SanitizedHtml, SvgElement, SvgNode, sanitize_svg};
+use regolith_markdown_blocks::sanitize::{
+    SanitizedHtml, SvgElement, SvgNode, sanitize_generated_svg,
+};
 use regolith_markdown_blocks::{BlockOutput, layout_html, plan_print};
 use regolith_markdown_pdf_core::{
     PathSeg, PdfFont, PdfOp, PdfPage, PdfRgb, PdfWriteError, PdfWriter,
 };
-use regolith_markdown_render_diagrams::html::{Color, parse_color};
+use regolith_markdown_render_diagrams::html::{Color, commit_width, parse_color};
 use regolith_markdown_render_diagrams::{DrawOp, Face, HtmlLayout, Theme};
 
 use crate::print::{PrintBlock, PrintKind, PrintSetup, paginate};
@@ -42,6 +44,16 @@ pub enum PrintInput {
         text: String,
         /// Font size.
         size: f32,
+    },
+    /// Laid out rows, each with its height and its operations from its own top left. A page may end
+    /// after any of them.
+    Rows {
+        /// What it is, for pagination.
+        kind: PrintKind,
+        /// The rows from top to bottom.
+        rows: Vec<(f32, Vec<PdfOp>)>,
+        /// Whether the layout stopped at its limit.
+        truncated: bool,
     },
     /// A drawing of its own size, its operations from its top left.
     Drawing {
@@ -179,8 +191,7 @@ pub fn html_ops(layout: &HtmlLayout) -> Vec<PdfOp> {
                 let color = rgb(*color);
                 // Every face is CommitMono now (ED-5), monospace included.
                 let _ = face;
-                let glyph = GLYPH;
-                let width = text.chars().count() as f32 * size * glyph;
+                let width = commit_width(text, *size);
                 out.push(PdfOp::Text {
                     x: *x,
                     y: *y,
@@ -211,6 +222,11 @@ pub fn html_ops(layout: &HtmlLayout) -> Vec<PdfOp> {
         }
     }
     out
+}
+
+/// An operation `k` times as large.
+pub(crate) fn scaled(op: &PdfOp, k: f32) -> PdfOp {
+    map_op(op, |x, y| (x * k, y * k), k)
 }
 
 /// Move or scale an operation: `f` maps each point, `k` scales sizes and stroke widths.
@@ -632,7 +648,7 @@ impl Walk {
 
 /// Convert a (sanitized) SVG document into PDF operations at its natural size on paper.
 pub fn svg_drawing(svg: &str, theme: &Theme) -> Result<SvgDrawing, String> {
-    let s = sanitize_svg(svg).map_err(|e| e.to_string())?;
+    let s = sanitize_generated_svg(svg).map_err(|e| e.to_string())?;
     let root = &s.root;
     let vb = attr(root, "viewBox")
         .map(numbers)
@@ -776,6 +792,17 @@ pub fn print_document(
                 blocks.push(PrintBlock::new(*kind, heights));
                 parts.push(ops);
             }
+            PrintInput::Rows {
+                kind,
+                rows,
+                truncated,
+            } => {
+                blocks.push(PrintBlock::new(*kind, rows.iter().map(|r| r.0).collect()));
+                parts.push(rows.iter().map(|r| r.1.clone()).collect());
+                if *truncated {
+                    notes.push("a block was too long to print and was cut short".to_string());
+                }
+            }
             PrintInput::Drawing {
                 width,
                 height,
@@ -863,7 +890,7 @@ impl PrintSink for FileSink {
         let stem: String = title
             .chars()
             .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                if c.is_alphanumeric() || c == '-' || c == '_' {
                     c
                 } else {
                     '_'
@@ -875,9 +902,8 @@ impl PrintSink for FileSink {
         } else {
             stem
         };
-        let path = self.dir.join(format!("{stem}.pdf"));
-        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        Ok(path)
+        // The folder is the user's own; a PDF already there may be anything (D6).
+        crate::durable::write_beside(&self.dir, &stem, "pdf", bytes).map_err(|e| e.to_string())
     }
 }
 

@@ -21,6 +21,7 @@ impl RootView {
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
+            trail: Default::default(),
             open: None,
             editor,
             scroll: ScrollHandle::new(),

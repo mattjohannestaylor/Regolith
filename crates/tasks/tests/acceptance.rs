@@ -255,6 +255,28 @@ fn req_task_3_toggling_keeps_widened_spacing_and_quotes() {
 }
 
 #[test]
+fn req_task_3_a_block_id_stays_last_and_is_not_copied_to_the_next_occurrence() {
+    let out = lines("- [ ] Call Ana ^call-1", today());
+    assert_eq!(
+        out,
+        vec![format!("- [x] Call Ana {DONE} 2026-10-12 ^call-1")]
+    );
+    let out = lines(
+        &format!("- [ ] Pay {DUE} 2026-10-12 {REPEAT} every week ^rent"),
+        today(),
+    );
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out[0].ends_with("2026-10-12 ^rent"), "{out:?}");
+    assert!(!out[1].contains('^'), "one id, one block: {out:?}");
+    // A caret in the text is not an id.
+    let out = lines("- [ ] Work out x ^2 y", today());
+    assert_eq!(
+        out,
+        vec![format!("- [x] Work out x ^2 y {DONE} 2026-10-12")]
+    );
+}
+
+#[test]
 fn req_task_3_recurring_spawn_drops_the_id_and_refreshes_created() {
     let line = format!(
         "- [ ] Pay {CREATED} 2026-09-01 {DUE} 2026-10-12 {REPEAT} every week {HIGH} {ID} rent1"

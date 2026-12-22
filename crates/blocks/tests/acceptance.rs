@@ -2230,6 +2230,36 @@ fn req_blk_3c_b_a_panic_inside_a_drawing_becomes_an_error_for_that_block_only() 
 }
 
 #[test]
+fn req_blk_3e_a_note_with_more_blocks_than_threads_draws_them_all() {
+    // C9: the ninth block of a page was refused, and the refusal was kept as its drawing.
+    use regolith_markdown_blocks::{BlockKey, BlockRenderer, Display, MAX_RENDER_THREADS};
+    use std::time::{Duration, Instant};
+    let mut renderer = BlockRenderer::new(Duration::from_secs(30), 64);
+    let key = |i: usize| BlockKey::new("rg-svg", &format!("s{i}"), "light", 400);
+    let blocks = MAX_RENDER_THREADS * 3;
+    for i in 0..blocks {
+        assert!(renderer.want(key(i), "rg-svg", &format!("s{i}"), |_| {
+            std::thread::sleep(Duration::from_millis(5));
+            svg_done()
+        }));
+        assert!(!renderer.want(key(i), "rg-svg", "twice", |_| svg_done()));
+    }
+    assert_eq!(renderer.in_flight(), blocks);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while renderer.in_flight() > 0 && Instant::now() < deadline {
+        renderer.pump(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for i in 0..blocks {
+        assert_eq!(
+            renderer.display(&key(i)),
+            Display::Ready(&svg_done()),
+            "{i}"
+        );
+    }
+}
+
+#[test]
 fn req_blk_3d_renders_are_refused_past_the_thread_cap_and_orphans_hold_a_slot() {
     // Media 4 (owner decision): at most MAX_RENDER_THREADS threads run at once, orphans
     // included; past the cap a submit is refused with an error report and no thread starts.

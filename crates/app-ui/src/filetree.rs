@@ -99,12 +99,36 @@ impl FileTreeState {
     /// D188 index built the whole trie on every rebuild, which took 129 ms for the 27 rows a
     /// collapsed sidebar actually shows.
     pub fn rows(&self, files: &[VaultPath]) -> Vec<TreeRow> {
+        self.rows_with(files, &[])
+    }
+
+    /// The same rows, with the vault's folders given as well, so a folder with no file in it shows too.
+    pub fn rows_with(&self, files: &[VaultPath], folders: &[String]) -> Vec<TreeRow> {
         let mut out = Vec::new();
-        self.list_level(files, "", 0, &mut out);
+        self.list_level(files, folders, "", 0, &mut out);
         out
     }
 
-    fn list_level(&self, files: &[VaultPath], folder: &str, depth: usize, out: &mut Vec<TreeRow>) {
+    /// Folders that were open stay open when they, or a folder above them, get a new name.
+    pub fn rename_expanded(&mut self, from: &str, to: &str) {
+        self.expanded = std::mem::take(&mut self.expanded)
+            .into_iter()
+            .map(|folder| match folder.strip_prefix(from) {
+                Some("") => to.to_string(),
+                Some(rest) if rest.starts_with('/') => format!("{to}{rest}"),
+                _ => folder,
+            })
+            .collect();
+    }
+
+    fn list_level(
+        &self,
+        files: &[VaultPath],
+        all_folders: &[String],
+        folder: &str,
+        depth: usize,
+        out: &mut Vec<TreeRow>,
+    ) {
         let prefix = if folder.is_empty() {
             String::new()
         } else {
@@ -129,6 +153,14 @@ impl FileTreeState {
                     }
                 }
                 None => here.push(file.clone()),
+            }
+        }
+        for path in all_folders {
+            if let Some(name) = path.strip_prefix(prefix.as_str())
+                && !name.is_empty()
+                && !name.contains('/')
+            {
+                folders.entry(name).or_default();
             }
         }
         let own_page: Option<String> = if folder.is_empty() || !self.hide_folder_pages {
@@ -160,7 +192,7 @@ impl FileTreeState {
                 kind: RowKind::Folder { expanded, page },
             });
             if expanded {
-                self.list_level(files, &path, depth + 1, out);
+                self.list_level(files, all_folders, &path, depth + 1, out);
             }
         }
         here.sort_by_key(|f| f.file_name().to_lowercase());
@@ -175,5 +207,36 @@ impl FileTreeState {
                 kind: RowKind::File,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_folder_has_a_row_and_open_folders_follow_a_rename() {
+        let files = [VaultPath::new("Work/plan.md").unwrap()];
+        let folders = ["Empty", "Work", "Work/Later"].map(str::to_string);
+        let mut tree = FileTreeState::default();
+        tree.expanded
+            .extend(["Work".to_string(), "Work/Later".to_string()]);
+        let shown = |tree: &FileTreeState| -> Vec<String> {
+            tree.rows_with(&files, &folders)
+                .into_iter()
+                .map(|r| r.path)
+                .collect()
+        };
+        assert_eq!(
+            shown(&tree),
+            ["Empty", "Work", "Work/Later", "Work/plan.md"]
+        );
+        tree.rename_expanded("Work", "Job");
+        assert_eq!(
+            tree.expanded.iter().collect::<Vec<_>>(),
+            ["Job", "Job/Later"]
+        );
+        tree.rename_expanded("Jo", "X");
+        assert!(tree.expanded.contains("Job"), "only whole names match");
     }
 }

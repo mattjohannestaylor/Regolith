@@ -56,6 +56,10 @@ pub struct DiagramState {
     /// The vault file this document was opened from, when there is one (D179 audit). Save writes back
     /// here instead of overwriting an unrelated file at a fixed name.
     pub path: Option<String>,
+    /// The file's bytes when it was last read or written, to notice a change made outside (D7).
+    pub on_disk: Option<Vec<u8>>,
+    /// The source as it was opened or last saved, to know whether closing would lose work (D23).
+    pub kept: String,
     /// The most recent status message for the status bar.
     pub message: String,
     /// The id of the node picked on the canvas, used by the property editors.
@@ -63,6 +67,23 @@ pub struct DiagramState {
 }
 
 impl DiagramState {
+    /// Whether the drawing differs from what was opened or last saved.
+    pub fn unsaved(&self) -> bool {
+        use regolith_markdown_diagram_view::excalidraw_content;
+        self.source != self.kept
+            && (self.doc != DiagramDoc::Excalidraw
+                || excalidraw_content(&self.source) != excalidraw_content(&self.kept))
+    }
+
+    /// The file extension of the source.
+    pub fn extension(&self) -> &'static str {
+        match self.doc {
+            DiagramDoc::Mermaid => "mmd",
+            DiagramDoc::Excalidraw => "excalidraw",
+            DiagramDoc::Drawio => "drawio",
+        }
+    }
+
     /// Open a new diagram document. An empty Mermaid document starts with a minimal valid graph so
     /// the canvas and the property editors have something to act on.
     pub fn new(doc: DiagramDoc, source: String) -> Self {
@@ -73,8 +94,10 @@ impl DiagramState {
         };
         Self {
             doc,
+            kept: source.clone(),
             source,
             path: None,
+            on_disk: None,
             message: format!("{} ready", doc.label()),
             selected: None,
         }

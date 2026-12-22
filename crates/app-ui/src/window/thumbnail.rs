@@ -87,7 +87,8 @@ fn produce_thumbnail(
     is_pdf: bool,
     max_side: u32,
 ) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(disk).map_err(|e| format!("{}: {e}", disk.display()))?;
+    let bytes =
+        read_regular(disk, MAX_ATTACHMENT_BYTES).map_err(|e| format!("{}: {e}", disk.display()))?;
     let path = if is_pdf {
         let raster = pdf_first_page_raster(&bytes, max_side)?;
         cache

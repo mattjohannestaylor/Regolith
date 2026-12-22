@@ -43,6 +43,20 @@ const MAX_OUTLINE_ITEMS: usize = 100_000;
 /// MediaBox cannot ask for a bitmap of tens of gigabytes at any zoom.
 const MAX_SIDE: f32 = 65_535.0;
 
+/// The most pixels one page is drawn with: 256 MB of RGBA. A larger page is drawn at the zoom that
+/// fits and looks softer, instead of asking for gigabytes (C6).
+const MAX_PIXELS: f32 = 67_108_864.0;
+
+/// The zoom a page of this size is really drawn at.
+fn drawable_zoom(width: f32, height: f32, zoom: f32) -> f32 {
+    let pixels = f64::from(width) * f64::from(height) * f64::from(zoom) * f64::from(zoom);
+    if pixels > f64::from(MAX_PIXELS) {
+        zoom * (f64::from(MAX_PIXELS) / pixels).sqrt() as f32
+    } else {
+        zoom
+    }
+}
+
 /// The loaded library, or the reason it could not be loaded. The library is loaded once for the whole program.
 static LIBRARY: OnceLock<Result<Pdfium, String>> = OnceLock::new();
 
@@ -345,8 +359,9 @@ impl PdfDocument for PdfiumDocument {
                 "a page this large at this zoom".to_string(),
             ));
         }
-        let target_width = (scaled_width.round() as i32).max(1);
-        let target_height = (scaled_height.round() as i32).max(1);
+        let zoom = drawable_zoom(width, height, zoom);
+        let target_width = ((width * zoom).round() as i32).max(1);
+        let target_height = ((height * zoom).round() as i32).max(1);
         guarded("drawing the page", || {
             let page = self.document.pages().get(index).map_err(damaged)?;
             let config = PdfRenderConfig::new()
@@ -739,6 +754,15 @@ impl PdfDocument for PdfiumDocument {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_huge_page_is_drawn_smaller_and_an_ordinary_one_as_asked() {
+        use super::{MAX_PIXELS, drawable_zoom};
+        assert_eq!(drawable_zoom(595.0, 842.0, 4.0), 4.0);
+        let zoom = drawable_zoom(14_400.0, 14_400.0, 4.0);
+        let pixels = 14_400.0 * zoom * 14_400.0 * zoom;
+        assert!(pixels <= MAX_PIXELS * 1.001 && pixels > MAX_PIXELS * 0.99);
+    }
 
     #[test]
     fn rel4_the_package_folders_come_after_the_variable_and_before_the_binary_folder() {

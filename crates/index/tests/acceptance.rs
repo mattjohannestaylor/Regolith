@@ -1130,6 +1130,17 @@ fn req_srch_10_a_prefix_beats_a_scattered_match() {
 }
 
 #[test]
+fn req_srch_10_a_note_with_the_name_beats_one_with_such_a_heading() {
+    let source = MemorySource::new(&[
+        ("Daily.md", "# Day\n\n## Plan\n"),
+        ("Alpha plan.md", "# x\n"),
+    ]);
+    let hits = index_of(&source).quick_switch("pla", 5);
+    let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(paths, ["Alpha plan.md", "Daily.md"]);
+}
+
+#[test]
 fn req_srch_10_recency_and_frequency_boost_equal_matches() {
     let source = MemorySource::new(&[
         ("alpha one.md", "# a\n"),

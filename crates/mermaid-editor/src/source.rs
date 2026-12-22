@@ -202,6 +202,51 @@ pub(crate) fn removal_range(source: &str, segment: Segment) -> Range<usize> {
     }
 }
 
+/// The bytes of a statement that are outside labels and quotes, with their positions.
+fn top_level_bytes(source: &str, segment: Segment) -> Vec<(usize, u8)> {
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut out = Vec::new();
+    for at in segment.start..segment.end {
+        let ch = source.as_bytes()[at];
+        match (quote, ch) {
+            (Some(q), _) if ch == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"') => quote = Some(ch),
+            (None, b'[' | b'(' | b'{') => depth += 1,
+            (None, b']' | b')' | b'}') => depth -= 1,
+            _ if depth <= 0 => out.push((at, ch)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether `at` is in the statement and outside every label.
+pub(crate) fn at_top_level(source: &str, segment: Segment, at: usize) -> bool {
+    top_level_bytes(source, segment)
+        .iter()
+        .any(|&(i, _)| i == at)
+}
+
+/// Whether the statement has `byte` outside every label.
+pub(crate) fn top_level_byte(source: &str, segment: Segment, byte: u8) -> bool {
+    top_level_bytes(source, segment)
+        .iter()
+        .any(|&(_, b)| b == byte)
+}
+
+/// The end of a node with its class (`B:::warning`), when it has one right after `end`.
+pub(crate) fn class_end(source: &str, end: usize) -> usize {
+    let Some(class) = source.get(end..).and_then(|rest| rest.strip_prefix(":::")) else {
+        return end;
+    };
+    let name = class
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(class.len());
+    end + 3 + name
+}
+
 pub(crate) fn node_tokens(source: &str, id: &str) -> Vec<NodeToken> {
     let mut result = Vec::new();
     if id.is_empty() {
@@ -481,6 +526,14 @@ fn ident_before(source: &str, at: usize) -> Option<(String, Range<usize>)> {
     }
     if end == 0 {
         return None;
+    }
+    // `B:::hot --> C` starts at B; `hot` is its class.
+    let mut class = end;
+    while class > 0 && is_word_byte(bytes[class - 1]) {
+        class -= 1;
+    }
+    if class < end && class > 3 && bytes[..class].ends_with(b":::") {
+        end = class - 3;
     }
     if matches!(bytes[end - 1], b']' | b')' | b'}') {
         let closer = bytes[end - 1];

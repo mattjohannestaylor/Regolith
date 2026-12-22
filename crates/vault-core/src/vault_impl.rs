@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use regolith_markdown_syntax::{LinkRef, PropertyValue, scan};
 
@@ -13,6 +13,7 @@ use crate::contract::{
 };
 use crate::glob::{default_ignored, user_ignored};
 use crate::resolve::resolve;
+use crate::staged::{Staged, Stager};
 
 /// More events than this in one poll mean a burst: the caller should reconcile with a scan.
 const BURST_LIMIT: usize = 5_000;
@@ -27,7 +28,7 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     h
 }
 
-fn io_err(e: std::io::Error) -> VaultError {
+pub(crate) fn io_err(e: std::io::Error) -> VaultError {
     VaultError::Io(e.to_string())
 }
 
@@ -36,13 +37,26 @@ pub(crate) fn same_content(a: &Fingerprint, b: &Fingerprint) -> bool {
     a.size == b.size && a.hash == b.hash
 }
 
+/// What a write may replace.
+#[derive(Clone, Copy)]
+pub(crate) enum Over {
+    /// Whatever is there.
+    Anything,
+    /// Nothing: the name must be free.
+    Nothing,
+    /// The file with this size and modification time.
+    Seen(u64, i128),
+}
+
 /// A cached alias list: the note's size and modification time when it was read, and the aliases found.
 type AliasEntry = (u64, i128, Vec<String>);
 
 pub(crate) struct VaultImpl {
     root: PathBuf,
     options: VaultOptions,
-    fs: Box<dyn FileSystem>,
+    fs: Arc<dyn FileSystem>,
+    /// Temporary files made ahead of a save, at most one for each file.
+    staged: Vec<Staged>,
     /// What the last scan saw, for change detection: path to (size, mtime).
     known: BTreeMap<String, (u64, i128)>,
     /// Aliases per note, cached by (size, mtime).
@@ -51,9 +65,15 @@ pub(crate) struct VaultImpl {
     /// change to the file is picked up by the next scan.
     file_globs: Vec<String>,
     file_globs_stamp: Option<(u64, i128)>,
+    /// Tells this run's recovery snapshots from an earlier run's (D360).
+    run_stamp: String,
 }
 
 impl VaultImpl {
+    pub(crate) fn run_stamp(&self) -> &str {
+        &self.run_stamp
+    }
+
     pub(crate) fn new(
         root: &Path,
         options: &VaultOptions,
@@ -77,11 +97,19 @@ impl VaultImpl {
         let mut vault = VaultImpl {
             root: root.to_path_buf(),
             options: options.clone(),
-            fs,
+            fs: Arc::from(fs),
+            staged: Vec::new(),
             known: BTreeMap::new(),
             aliases: Mutex::new(HashMap::new()),
             file_globs: Vec::new(),
             file_globs_stamp: None,
+            run_stamp: format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos())
+            ),
         };
         vault.reload_ignore_file();
         vault.known = vault.scan_files()?;
@@ -365,12 +393,15 @@ impl VaultImpl {
             .collect()
     }
 
+    /// Write `bytes` to a temporary file and move it to `target`. `Ok(false)` when `over` does not
+    /// allow what is at the target by then; nothing has changed in that case.
     pub(crate) fn write_atomic(
         &mut self,
         target: &Path,
         bytes: &[u8],
         mode: Option<u32>,
-    ) -> Result<(), VaultError> {
+        over: Over,
+    ) -> Result<bool, VaultError> {
         // A bare filename's parent is `""`: use `"."` (J, D349) so the temp file is
         // created in — and the folder sync opens — the current directory, not the
         // empty path (which failed the sync and warned spuriously on every such save).
@@ -383,31 +414,67 @@ impl VaultImpl {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let temp = self.fs.create_temp_file(&dir, &stem).map_err(io_err)?;
-        let result = (|| -> std::io::Result<()> {
-            self.fs.write_all(&temp, bytes)?;
-            self.fs.sync_file(&temp)?;
+        let ready = self
+            .staged
+            .iter()
+            .position(|s| s.is_for(&dir, &stem))
+            .and_then(|at| self.staged.swap_remove(at).take(bytes));
+        let ahead = ready.is_some();
+        let temp = match ready {
+            Some(temp) => temp,
+            None => self.fs.create_temp_file(&dir, &stem).map_err(io_err)?,
+        };
+        let result = (|| -> std::io::Result<bool> {
+            if !ahead {
+                self.fs.write_all(&temp, bytes)?;
+                self.fs.sync_file(&temp)?;
+            }
             if let Some(mode) = mode {
                 self.fs.set_mode(&temp, mode & 0o7777)?;
             }
-            self.fs.rename(&temp, target)?;
+            match over {
+                Over::Anything => self.fs.rename(&temp, target)?,
+                Over::Nothing => match self.fs.rename_new(&temp, target) {
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+                    done => done?,
+                },
+                // The write and the sync above can take a while on a slow disk. Another program may
+                // have saved the file since it was compared (D10).
+                Over::Seen(size, mtime_ns) => {
+                    let now = self.fs.metadata(target)?;
+                    if (now.size, now.mtime_ns) != (size, mtime_ns) {
+                        return Ok(false);
+                    }
+                    self.fs.rename(&temp, target)?;
+                }
+            }
             // The rename has landed, so the bytes are on disk; syncing the folder only makes the
             // rename itself durable. A failure there is warned about, not reported as a failed
             // save (F11): every failure before the rename still returns `Err` below as before.
-            if let Err(e) = self.fs.sync_dir(&dir) {
-                crate::warn::emit(&format!(
-                    "warning: saved {} but syncing its folder failed ({e}); the file is on disk",
-                    target.display()
-                ));
+            let sync = {
+                let (fs, dir, target) = (self.fs.clone(), dir.clone(), target.to_path_buf());
+                move || {
+                    if let Err(e) = fs.sync_dir(&dir) {
+                        crate::warn::emit(&format!(
+                            "warning: saved {} but syncing its folder failed ({e}); the file is on disk",
+                            target.display()
+                        ));
+                    }
+                }
+            };
+            // A save whose file was made ahead must not wait here either.
+            if ahead {
+                std::thread::spawn(sync);
+            } else {
+                sync();
             }
-            Ok(())
+            Ok(true)
         })();
-        if let Err(e) = result {
+        if !matches!(result, Ok(true)) {
             // Best effort: under a real failure this removes the leftover; after a crash it cannot run.
             let _ = self.fs.remove_file(&temp);
-            return Err(io_err(e));
         }
-        Ok(())
+        result.map_err(io_err)
     }
 
     fn relative_to_root(&self, abs: &Path) -> Option<String> {
@@ -444,7 +511,7 @@ impl VaultImpl {
         // created outside the vault, and an escaped existing file must not be overwritten.
         self.ensure_intermediate_contained(path)?;
         let abs = self.abs(path);
-        let (target, mode) = match expected {
+        let (target, mode, over) = match expected {
             Some(expected) => {
                 let (canonical, meta) = self.target_of(path)?;
                 let current_bytes = self.fs.read(&canonical).map_err(io_err)?;
@@ -452,7 +519,7 @@ impl VaultImpl {
                 if !same_content(&current, expected) {
                     return Ok(SaveOutcome::Conflict { on_disk: current });
                 }
-                (canonical, meta.mode)
+                (canonical, meta.mode, Over::Seen(meta.size, meta.mtime_ns))
             }
             None => {
                 if self.fs.metadata(&abs).is_ok() {
@@ -463,10 +530,19 @@ impl VaultImpl {
                 {
                     self.fs.create_dir_all(parent).map_err(io_err)?;
                 }
-                (abs, None)
+                (abs, None, Over::Nothing)
             }
         };
-        self.write_atomic(&target, bytes, mode)?;
+        if !self.write_atomic(&target, bytes, mode, over)? {
+            if expected.is_none() {
+                return Err(VaultError::AlreadyExists(path.clone()));
+            }
+            let (canonical, meta) = self.target_of(path)?;
+            let now = self.fs.read(&canonical).map_err(io_err)?;
+            return Ok(SaveOutcome::Conflict {
+                on_disk: self.fingerprint_of(&canonical, &meta, &now),
+            });
+        }
         let meta = self.fs.metadata(&target).map_err(io_err)?;
         let fp = self.fingerprint_of(&target, &meta, bytes);
         // The application's own write must not come back as an event (REQ-VLT-4).
@@ -552,6 +628,22 @@ impl Vault for VaultImpl {
             });
         }
         Ok(out)
+    }
+
+    fn stager(&self, path: &VaultPath) -> Option<Stager> {
+        self.ensure_intermediate_contained(path).ok()?;
+        let (target, _) = self.target_of(path).ok()?;
+        let stem = target.file_name()?.to_string_lossy().into_owned();
+        Some(Stager::new(
+            self.fs.clone(),
+            target.parent()?.to_path_buf(),
+            stem,
+        ))
+    }
+
+    fn offer_staged(&mut self, staged: Staged) {
+        self.staged.retain(|s| !s.same_file(&staged));
+        self.staged.push(staged);
     }
 
     fn read(&self, path: &VaultPath) -> Result<NoteFile, VaultError> {

@@ -38,6 +38,9 @@ pub enum TextBoxEvent {
 /// A one-line text box. Create it with `cx.new(|cx| TextBox::new("Find", window, cx))`.
 pub struct TextBox {
     editor: Entity<EditorState>,
+    /// Enter makes a line and Up and Down move between lines, as in a note. Escape is still
+    /// [`TextBoxEvent::Cancel`].
+    many_lines: bool,
 }
 
 impl EventEmitter<TextBoxEvent> for TextBox {}
@@ -68,19 +71,49 @@ impl TextBox {
             },
         )
         .detach();
-        TextBox { editor }
+        TextBox {
+            editor,
+            many_lines: false,
+        }
     }
 
-    /// The text in the box, on one line.
+    /// A box that keeps its line breaks, for a source text such as a diagram's. The caller gives it a
+    /// height and scrolls it.
+    pub fn many_lines(
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        TextBox {
+            many_lines: true,
+            ..TextBox::new(placeholder, window, cx)
+        }
+    }
+
+    /// The text in the box; on one line unless the box has many.
     pub fn text(&self, cx: &App) -> String {
+        if self.many_lines {
+            return self.editor.read(cx).text().to_string();
+        }
         one_line(self.editor.read(cx).text())
     }
 
     /// Replaces the text. This does not send [`TextBoxEvent::Changed`].
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let text = one_line(text);
+        let text = if self.many_lines {
+            text.to_string()
+        } else {
+            one_line(text)
+        };
         self.editor
             .update(cx, |editor, cx| editor.set_text(text, cx));
+    }
+
+    /// Selects a part of the text, so that typing replaces it.
+    pub fn select(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selection(range.start, range.end, cx);
+        });
     }
 
     /// Puts the cursor in the box.
@@ -107,10 +140,16 @@ impl Render for TextBox {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The listeners are on the capture phase, so they run before the editor inside sees the key (GPUI runs the
         // capture listeners from the window down to the focused element, then the bubble listeners back up).
-        div()
-            .size_full()
-            .overflow_hidden()
-            .capture_action(cx.listener(|_this, _: &Newline, _window, cx| {
+        let frame = if self.many_lines {
+            div().w_full()
+        } else {
+            div().size_full().overflow_hidden()
+        };
+        frame
+            .capture_action(cx.listener(|this, _: &Newline, _window, cx| {
+                if this.many_lines {
+                    return;
+                }
                 cx.emit(TextBoxEvent::Submit);
                 cx.stop_propagation();
             }))
@@ -118,11 +157,17 @@ impl Render for TextBox {
                 cx.emit(TextBoxEvent::Cancel);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|_this, _: &Up, _window, cx| {
+            .capture_action(cx.listener(|this, _: &Up, _window, cx| {
+                if this.many_lines {
+                    return;
+                }
                 cx.emit(TextBoxEvent::Previous);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|_this, _: &Down, _window, cx| {
+            .capture_action(cx.listener(|this, _: &Down, _window, cx| {
+                if this.many_lines {
+                    return;
+                }
                 cx.emit(TextBoxEvent::Next);
                 cx.stop_propagation();
             }))

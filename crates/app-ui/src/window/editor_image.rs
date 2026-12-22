@@ -31,9 +31,8 @@
 //! Recorded non-goals for this slice (D353): markdown size-in-alt
 //! (`![alt|300x200](src)`) never reaches the host — the engine passes only `src`
 //! (`element.rs:2910`), so honouring it needs an engine change, and the standalone
-//! `{width=N}` form the engine already handles keeps working. Wiki embeds
-//! (`![[image.png]]`) stay with the engine's chip: they ride the view-based embed
-//! seam, and routing raster embeds there is a separate slice. Remote (`http…`,
+//! `{width=N}` form the engine already handles keeps working. A standalone wiki embed
+//! (`![[image.png|320]]`) comes through the same seam (D360). Remote (`http…`,
 //! `data:`) and undecodable sources (PDF, SVG, GIF…) are never requested at all —
 //! the media dispatch decodes PNG/JPEG/JXL/WebP only, and a PDF's inline paint is
 //! the unset chip provider's business, unchanged.
@@ -90,14 +89,20 @@ fn clean_editor_image_src(src: &str) -> String {
             None => rest,
         }
     } else {
-        trimmed.split_whitespace().next().unwrap_or_default()
+        // The engine hands over the destination alone, so a space belongs to the name (D360);
+        // only a quoted title may follow it.
+        let title = trimmed
+            .match_indices([' ', '\t'])
+            .map(|(at, _)| at)
+            .find(|at| trimmed[at + 1..].starts_with(['"', '\'']));
+        trimmed[..title.unwrap_or(trimmed.len())].trim_end()
     };
     let path = target.split(['#', '?']).next().unwrap_or_default();
     percent_decode(path)
 }
 
 /// Decode `%XX` escapes to bytes, lossily: a malformed escape stays literal.
-fn percent_decode(text: &str) -> String {
+pub(super) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -170,7 +175,8 @@ pub(super) fn find_editor_image_file(files: &[VaultPath], target: &str) -> Optio
 /// moved on by the time the job finishes; the landing apply decides what is
 /// still wanted.
 fn produce_editor_image(cache: &ThumbnailCache, disk: &Path) -> Result<Raster, String> {
-    let bytes = std::fs::read(disk).map_err(|e| format!("{}: {e}", disk.display()))?;
+    let bytes =
+        read_regular(disk, MAX_ATTACHMENT_BYTES).map_err(|e| format!("{}: {e}", disk.display()))?;
     let path = cache
         .get_or_create(&bytes, EDITOR_IMAGE_MAX_SIDE)
         .map_err(|e| format!("{e:?}"))?;
@@ -480,6 +486,10 @@ mod tests {
         assert_eq!(
             clean_editor_image_src("<attachments/my photo.png> \"a title\""),
             "attachments/my photo.png"
+        );
+        assert_eq!(
+            clean_editor_image_src("attachments/my photo (1).png"),
+            "attachments/my photo (1).png"
         );
         assert_eq!(
             clean_editor_image_src("attachments/hello.png#page=2"),

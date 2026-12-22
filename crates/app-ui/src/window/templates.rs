@@ -45,6 +45,7 @@ impl RootView {
             panel: None,
             foreign: None,
             loose: None,
+            trail: Default::default(),
             view: TabView::Templates,
             collapsed: BTreeSet::new(),
         });
@@ -87,7 +88,9 @@ impl RootView {
                 self.log
                     .event("templates", &format!("inserted {}", path.as_str()));
             }
-            Some(Err(e)) => self.status = format!("Could not insert the template: {e:?}"),
+            Some(Err(e)) => {
+                self.status = format!("Could not insert the template: {}", self.failure_text(&e))
+            }
             None => self.status = "No vault is open".to_string(),
         }
         cx.notify();
@@ -117,14 +120,19 @@ impl RootView {
         };
         let result = self.with_session(|s| s.new_note_from_template(window_id, &target, &template));
         match result {
-            Some(Ok(_)) => {
+            Some(Ok(opened)) => {
+                self.refresh_files();
+                self.deferred
+                    .push(Deferred::OpenNote(opened.path.clone(), None));
                 self.status = format!("Created {} from the template", target.as_str());
                 self.log.event(
                     "templates",
                     &format!("created a note from {}", template.as_str()),
                 );
             }
-            Some(Err(e)) => self.status = format!("Could not create the note: {e:?}"),
+            Some(Err(e)) => {
+                self.status = format!("Could not create the note: {}", self.failure_text(&e))
+            }
             None => self.status = "No vault is open".to_string(),
         }
         cx.notify();

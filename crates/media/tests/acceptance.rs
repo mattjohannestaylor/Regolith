@@ -1652,3 +1652,51 @@ fn req_draw_1_svg_golden_scene_is_pixel_stable() {
     let r = rasterize_svg(GOLDEN_SVG, 160, 120).expect("the drawing renders at 160 by 120");
     golden_check("svg/shapes_160x120", &r);
 }
+
+#[cfg(unix)]
+#[test]
+fn req_img_5_a_cache_folder_that_is_a_link_is_never_pruned_or_written() {
+    use regolith_markdown_media::ThumbnailCache;
+    use regolith_markdown_testkit::tempdir::TempDir;
+    // Each part of the path can be the link: a vault from somebody else decides that.
+    for linked in [
+        ".regolith",
+        ".regolith/cache",
+        ".regolith/cache/thumbnails",
+        ".regolith/cache/thumbnails/thumb-v1",
+    ] {
+        let dir = TempDir::new("thumbs-link").expect("tempdir");
+        let vault = dir.path().join("vault");
+        let mine = dir.path().join("my pictures");
+        let deep = mine.join("cache/thumbnails/thumb-v1");
+        std::fs::create_dir_all(&deep).expect("the user's folder");
+        for folder in [
+            &mine,
+            &mine.join("cache"),
+            &mine.join("cache/thumbnails"),
+            &deep,
+        ] {
+            std::fs::write(folder.join("holiday.png"), vec![b'x'; 100]).expect("a picture");
+        }
+        let link = vault.join(linked);
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("vault");
+        std::os::unix::fs::symlink(&mine, &link).expect("the planted link");
+        let cache = ThumbnailCache::new(&vault);
+        let before = regolith_markdown_testkit::tempdir::tree_digest(&mine).expect("digest");
+        cache.prune_to_cap(1);
+        let raster = regolith_markdown_media::Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        let stored = cache.get_or_create_raster("aabb", &raster, 48);
+        let after = regolith_markdown_testkit::tempdir::tree_digest(&mine).expect("digest");
+        if linked.ends_with("thumb-v1") {
+            // Below the pruned folder a link is an entry, and entries are never followed.
+            assert_eq!(before, after, "{linked}: files outside the vault changed");
+            continue;
+        }
+        assert!(stored.is_err(), "{linked}: wrote through the link");
+        assert_eq!(before, after, "{linked}: files outside the vault changed");
+    }
+}

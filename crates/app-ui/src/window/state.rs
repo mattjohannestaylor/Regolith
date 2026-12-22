@@ -223,6 +223,7 @@ pub(super) struct FormatTooltip {
     pub(super) log: Arc<AppLog>,
     pub(super) hover: Rc<RefCell<HoverTrace>>,
     pub(super) logged_show: bool,
+    pub(super) size: Pixels,
 }
 
 impl Render for FormatTooltip {
@@ -247,6 +248,10 @@ impl Render for FormatTooltip {
             .border_color(rgb(self.palette.border))
             .bg(rgb(self.palette.surface))
             .text_color(rgb(self.palette.text))
+            // A tooltip is drawn outside the window's root, so it inherits neither font nor size.
+            .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
+            .font_weight(TypeRole::Caption.weight())
+            .text_size(self.size)
             .child(self.text.clone())
     }
 }
@@ -673,6 +678,65 @@ pub(super) fn vault_wide_name_match(files: &[VaultPath], target: &str) -> Option
     found
 }
 
+/// A wiki-link target in two parts: the note, and the heading or `^block` after the first `#`.
+/// The `#page=3` of a PDF is not a place in a note.
+pub(super) fn split_anchor(target: &str) -> (&str, Option<&str>) {
+    match target.split_once('#') {
+        Some((page, anchor))
+            if !anchor.trim().is_empty() && !page.to_ascii_lowercase().ends_with(".pdf") =>
+        {
+            (page.trim(), Some(anchor.trim()))
+        }
+        _ => (target, None),
+    }
+}
+
+/// A heading as a link can spell it: the characters that would end or split the link are spaces.
+fn heading_words(heading: &str) -> String {
+    heading
+        .replace(['#', '|', '^', '[', ']'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A wiki-link to a heading of the note at `path`.
+pub(super) fn heading_link(path: &str, heading: &str) -> String {
+    let note = path.strip_suffix(".md").unwrap_or(path);
+    let words = heading_words(heading);
+    if words.is_empty() {
+        format!("[[{note}]]")
+    } else {
+        format!("[[{note}#{words}]]")
+    }
+}
+
+/// Where the heading or `^block` a link names starts in `text`. `A#B` is the heading B below A.
+pub(super) fn anchor_offset(text: &str, anchor: &str) -> Option<usize> {
+    let found = scan(text);
+    if let Some(id) = anchor.strip_prefix('^') {
+        return found
+            .block_ids
+            .iter()
+            .find(|b| b.id.eq_ignore_ascii_case(id.trim()))
+            .map(|b| text[..b.range.start].rfind('\n').map_or(0, |at| at + 1));
+    }
+    let mut headings = found.headings.iter();
+    let mut at = None;
+    for part in anchor.split('#') {
+        let wanted = heading_words(part).to_lowercase();
+        if wanted.is_empty() {
+            continue;
+        }
+        at = Some(headings.find(|h| {
+            [&h.text, &h.plain]
+                .iter()
+                .any(|t| heading_words(t).to_lowercase() == wanted)
+        })?);
+    }
+    at.map(|h| h.range.start)
+}
+
 /// The accessibility role of a card (REQ-BLK-13, REQ-QRY-14), from the role word `BlockOutput::role`
 /// gives: a query list is a list, a query table is a table, a count is a status, a failed block is an
 /// alert, and a picture is an image with its text alternative as its label.
@@ -928,10 +992,73 @@ pub(super) struct PanelDrag {
     pub(super) start_pos: f32,
 }
 
+/// Where a rename typed as `typed` goes, or the message that says why it cannot (D13). A name without
+/// an extension keeps the old one, so a note cannot vanish from the note list by losing its `.md`.
+/// A name alone stays in the folder it is in; `/name` names the top of the vault.
+pub(super) fn rename_target(
+    from: &str,
+    typed: &str,
+    folder: bool,
+) -> Result<VaultPath, &'static str> {
+    let typed = typed.trim();
+    let name = typed.rsplit('/').next().unwrap_or(typed);
+    if name.is_empty() {
+        return Err("rename.invalid");
+    }
+    // These end or split a wiki link, so no link to the note could be written.
+    if name.contains(['#', '|', '^', '[', ']']) || name.contains("%%") {
+        return Err("rename.link_characters");
+    }
+    let old_ext = from
+        .rsplit('/')
+        .next()
+        .and_then(|n| n.rsplit_once('.'))
+        .map(|(_, ext)| ext)
+        .filter(|_| !folder);
+    let target = match old_ext {
+        Some(ext)
+            if !name
+                .to_lowercase()
+                .ends_with(&format!(".{}", ext.to_lowercase())) =>
+        {
+            format!("{typed}.{ext}")
+        }
+        _ => typed.to_string(),
+    };
+    let target = match (target.strip_prefix('/'), from.rsplit_once('/')) {
+        (Some(from_top), _) => from_top.to_string(),
+        (None, Some((parent, _))) if !target.contains('/') => format!("{parent}/{target}"),
+        _ => target,
+    };
+    if target.split('/').any(|part| part.starts_with('.')) {
+        return Err("rename.hidden");
+    }
+    VaultPath::new(&target).map_err(|_| "rename.invalid")
+}
+
+/// Where the name without its extension is in a path; a folder has no extension.
+pub(super) fn name_range(path: &str, folder: bool) -> std::ops::Range<usize> {
+    let start = path.rfind('/').map_or(0, |at| at + 1);
+    let end = path[start..]
+        .rfind('.')
+        .filter(|at| *at > 0 && !folder)
+        .map_or(path.len(), |at| start + at);
+    start..end
+}
+
+impl ImageEditorState {
+    /// Whether closing would lose an edit: something can be undone, and it is not in the last copy.
+    pub(super) fn unsaved(&self) -> bool {
+        self.session.can_undo() && self.session.revision() != self.saved_revision
+    }
+}
+
 /// The rename command's state (REQ-VLT-7, REQ-WIN-8): the path being typed, and the plan once it was shown.
 pub(super) struct RenameState {
     pub(super) from: VaultPath,
-    pub(super) text: String,
+    pub(super) input: Entity<crate::textbox::TextBox>,
+    /// Focus the box again on the next frame (D307).
+    pub(super) focus_pending: bool,
     pub(super) plan: Option<RenamePlan>,
     pub(super) error: Option<String>,
     /// Canvas cards the rename will rewrite, counted when the plan is shown (D341): the
@@ -1003,6 +1130,8 @@ pub(super) struct OverlayState {
     pub(super) input: Entity<TextBox>,
     pub(super) rows: Vec<OverlayRow>,
     pub(super) selected: usize,
+    /// Keeps the selected row in view.
+    pub(super) scroll: ScrollHandle,
     /// The group a `GroupBackground` picker's choice lands on (C6 groups, slice 1b): captured
     /// when the menu command opens the picker, read when a row is chosen. `None` for every
     /// other overlay kind, and dead with the overlay on cancel.
@@ -1016,6 +1145,10 @@ pub(super) struct OverlayState {
 /// An action from a text box that needs a `Window` to finish (D121).
 pub(super) enum Deferred {
     OpenNote(VaultPath, Option<usize>),
+    /// A followed `[[Note#Heading]]` or `[[Note#^block]]`: the note, then the place in it.
+    OpenAnchor(VaultPath, String),
+    /// A clicked `#tag`: the Tags panel, showing its notes.
+    OpenTag(String),
     /// A cross-vault link followed from the editor, which has no `Window` in its event callback (item 16).
     OpenForeignNote {
         path: PathBuf,
@@ -1081,6 +1214,8 @@ pub(super) struct NoteFind {
     pub(super) editor: Entity<EditorState>,
     pub(super) open: bool,
     pub(super) query: Option<Entity<TextBox>>,
+    /// The box of the replace row while that row is shown.
+    pub(super) replace: Option<Entity<TextBox>>,
     pub(super) matches: Vec<std::ops::Range<usize>>,
     pub(super) current: Option<usize>,
     /// The document version the matches were computed at (vault notes); the tick recomputes the
@@ -1297,6 +1432,8 @@ pub(super) enum PdfToolCluster {
 pub(super) struct ImageEditorState {
     pub(super) path: VaultPath,
     pub(super) session: regolith_markdown_media::EditSession,
+    /// The session's revision when a copy was last saved (D23).
+    pub(super) saved_revision: u64,
     pub(super) tool: ImageTool,
     /// The first corner/point of a pending drag, in raster pixels.
     pub(super) drag_from: Option<(f32, f32)>,
@@ -4454,7 +4591,14 @@ pub(super) fn history_read_error(action: &str, error: &WorkspaceError) -> String
         // than its `Debug` form; the pin refusal ("version history is off ...") reaches the status
         // bar this way.
         WorkspaceError::Vcs(VcsError::Git(message)) => message.clone(),
-        other => format!("Could not {action} version history: {other:?}"),
+        WorkspaceError::Vcs(error) => format!(
+            "Could not {action} version history: {}",
+            super::safety::vcs_reason(error)
+        ),
+        WorkspaceError::Vault(VaultError::Io(why)) | WorkspaceError::Io(why) => {
+            format!("Could not {action} version history: {why}")
+        }
+        _ => format!("Could not {action} version history"),
     }
 }
 
@@ -4602,6 +4746,8 @@ pub(super) struct NoteTab {
     pub(super) foreign: Option<ForeignNoteState>,
     /// This tab's editable loose file, while another tab is active (D279, REQ-WIN-12).
     pub(super) loose: Option<LooseState>,
+    /// The notes this tab showed before and after this one (Back and Forward).
+    pub(super) trail: Trail,
     /// What this tab shows (A1).
     pub(super) view: TabView,
     /// This tab's folded outline entries, while another tab is active (the active tab's is `RootView::collapsed`).

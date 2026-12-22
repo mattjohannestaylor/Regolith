@@ -85,19 +85,23 @@ fn parse_item(line: &str) -> Option<Item> {
 }
 
 /// Whether the line `index` is inside a fenced code block that opened on an earlier line.
-fn in_code_fence(text: &str, lines: &[Line], index: usize) -> bool {
-    let mut open: Option<char> = None;
+pub(crate) fn in_code_fence(text: &str, lines: &[Line], index: usize) -> bool {
+    // Closed only by its own character, at least as long as it opened, with nothing after it.
+    let mut open: Option<(char, usize)> = None;
     for l in lines.iter().take(index) {
         let t = text[l.start..l.end].trim_start();
-        for fence in ['`', '~'] {
-            if t.starts_with(&fence.to_string().repeat(3)) {
-                match open {
-                    None => open = Some(fence),
-                    Some(o) if o == fence => open = None,
-                    Some(_) => {}
-                }
-                break;
-            }
+        let Some(mark) = t.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+            continue;
+        };
+        let len = t.chars().take_while(|c| *c == mark).count();
+        let rest = &t[len..];
+        if len < 3 || (mark == '`' && rest.contains('`')) {
+            continue;
+        }
+        match open {
+            None => open = Some((mark, len)),
+            Some((m, n)) if m == mark && len >= n && rest.trim().is_empty() => open = None,
+            Some(_) => {}
         }
     }
     open.is_some()

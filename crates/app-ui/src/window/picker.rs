@@ -130,7 +130,7 @@ impl RootView {
                     "error",
                     &format!("the recent vault was not removed: {error:?}"),
                 );
-                self.status = format!("{error:?}");
+                self.status = self.failure_text(&error);
             }
         }
         let count = self.ws.borrow().recent_vault_entries().len();

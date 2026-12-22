@@ -457,10 +457,10 @@ impl RootView {
                         let label = format!("{} %", (value * 100.0).round() as i32);
                         row = row.child(self.button(
                             ("settings-text-scale", i),
-                            Content::Label(label.clone()),
-                            Variant::Secondary,
+                            Content::Label(label),
+                            Variant::Toggle,
                             Size::Sm,
-                            ButtonState::on(chosen).tip(label),
+                            ButtonState::on(chosen),
                             act(move |this, _window, cx| {
                                 this.set_interface_scale(Some(value), None, cx)
                             }),
@@ -487,10 +487,10 @@ impl RootView {
                         let label = format!("{} %", (value * 100.0).round() as i32);
                         row = row.child(self.button(
                             ("settings-ui-scale", i),
-                            Content::Label(label.clone()),
-                            Variant::Secondary,
+                            Content::Label(label),
+                            Variant::Toggle,
                             Size::Sm,
-                            ButtonState::on(chosen).tip(label),
+                            ButtonState::on(chosen),
                             act(move |this, _window, cx| {
                                 this.set_interface_scale(None, Some(value), cx)
                             }),
@@ -708,36 +708,7 @@ impl RootView {
                     label
                 )),
                 act(move |this, _window, cx| {
-                    match crate::themepref::set_trash_ttl_secs(secs) {
-                        Ok(()) => {
-                            this.status =
-                                this.msgf("settings.trash_updated", &[("interval", &label)]);
-                            this.log
-                                .event("settings", &format!("trash retention {label}"));
-                            // Purge anything that is now past the new retention period.
-                            let now = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_secs() as i64)
-                                .unwrap_or(0);
-                            match crate::trash::purge_expired(&this.vault_root, now, secs) {
-                                Ok(removed) if !removed.is_empty() => {
-                                    this.log.event(
-                                        "trash",
-                                        &format!("timer purged {} notes", removed.len()),
-                                    );
-                                    this.refresh_trash_state();
-                                }
-                                Ok(_) => {}
-                                Err(e) => {
-                                    this.log.event("error", &format!("trash purge failed: {e}"))
-                                }
-                            }
-                        }
-                        Err(reason) => {
-                            this.status = format!("Could not save the setting: {reason}")
-                        }
-                    }
-                    cx.notify();
+                    this.choose_trash_retention(secs, label.clone(), cx);
                 }),
                 cx,
             ));
@@ -1005,7 +976,10 @@ impl RootView {
                 );
             }
             Some(Err(error)) => {
-                self.status = format!("Version history could not be applied: {error:?}");
+                self.status = format!(
+                    "Version history could not be applied: {}",
+                    self.failure_text(&error)
+                );
                 self.log
                     .event("error", &format!("history settings failed: {error:?}"));
             }
@@ -1028,7 +1002,10 @@ impl RootView {
                     self.with_session(|s| s.set_history_options(history_options()))
                 };
                 if let Some(Err(error)) = result {
-                    self.status = format!("Version history could not be applied: {error:?}");
+                    self.status = format!(
+                        "Version history could not be applied: {}",
+                        self.failure_text(&error)
+                    );
                     self.log
                         .event("error", &format!("history settings failed: {error:?}"));
                 }
@@ -1057,7 +1034,10 @@ impl RootView {
         if self.with_session(|s| !s.has_vcs()) == Some(true)
             && let Some(Err(error)) = self.with_session(|s| s.enable_history())
         {
-            self.status = format!("Version history could not be turned on: {error:?}");
+            self.status = format!(
+                "Version history could not be turned on: {}",
+                self.failure_text(&error)
+            );
             self.log
                 .event("error", &format!("history repository failed: {error:?}"));
             cx.notify();

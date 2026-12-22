@@ -321,6 +321,8 @@ fn roman(mut n: u32) -> String {
 #[derive(Debug, PartialEq, Clone)]
 pub enum LinkHit {
     Page(String),
+    /// A `#tag`, without its `#`: a tag is not a page of that name.
+    Tag(String),
     Url(String),
     /// A `((id))` block reference (Logseq-style frontend form) — the host
     /// resolves the id to its page + anchor.
@@ -667,14 +669,14 @@ pub fn links(line: &str) -> Vec<(std::ops::Range<usize>, LinkHit)> {
             i = rp + 1;
             continue;
         }
-        // Tag: #tag → the page of that name (Logseq semantics).
+        // Tag: #tag.
         if c == b'#' && (i == 0 || !is_word_char(b[i - 1])) {
             let mut j = i + 1;
             while j < end && is_tag_char(b[j]) {
                 j += 1;
             }
             if j > i + 1 {
-                out.push((i..j, LinkHit::Page(line[i + 1..j].to_string())));
+                out.push((i..j, LinkHit::Tag(line[i + 1..j].to_string())));
                 i = j;
                 continue;
             }
@@ -1659,7 +1661,7 @@ mod tests {
             vec![
                 &LinkHit::Page("Page".into()),
                 &LinkHit::Url("https://a.io".into()),
-                &LinkHit::Page("tag/sub".into()),
+                &LinkHit::Tag("tag/sub".into()),
                 &LinkHit::Url("https://b.io/p".into()), // trailing comma trimmed
             ]
         );
@@ -1671,7 +1673,7 @@ mod tests {
         assert_eq!(
             hits.iter().map(|(_, h)| h).collect::<Vec<_>>(),
             vec![
-                &LinkHit::Page("red".into()),
+                &LinkHit::Tag("red".into()),
                 &LinkHit::Url("https://a.io/#x".into()),
             ]
         );

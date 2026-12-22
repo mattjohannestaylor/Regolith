@@ -190,6 +190,34 @@ fn req_dgm_6_drawio_svg_embeds_are_kept_as_svg() {
 }
 
 #[test]
+fn req_dgm_6_a_drawio_svg_cannot_name_files_or_run_scripts() {
+    let dir = regolith_markdown_testkit::tempdir::TempDir::new("drawio-href").expect("temp dir");
+    // A red 1x1 picture that must not turn up in the export.
+    let red = to_png(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="#ff0000"/></svg>"##,
+        1,
+        1,
+    )
+    .expect("png");
+    dir.write("secret.png", &red).expect("write");
+    let secret = dir.path().join("secret.png");
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" content="&lt;mxfile&gt;"><script>x()</script><image href="{}" width="4" height="4"/><rect width="1" height="1" fill="#00ff00"/></svg>"##,
+        secret.display()
+    );
+    let diagram = detect("hostile.drawio", svg.as_bytes()).expect("detected");
+    assert!(matches!(diagram, Diagram::DrawioSvg { .. }));
+    let clean = to_svg(&diagram).expect("svg");
+    assert!(!clean.contains("script"), "{clean}");
+    let blank = to_png(&svg.replace(&*secret.to_string_lossy(), "none.png"), 4, 4).expect("png");
+    assert_eq!(
+        to_png(&svg, 4, 4).expect("png"),
+        blank,
+        "the export read a file from the disk"
+    );
+}
+
+#[test]
 fn req_dgm_6_unknown_files_and_damaged_input_fail_clearly() {
     assert_eq!(
         detect("note.md", b"just a note").err(),
@@ -229,4 +257,21 @@ fn req_dgm_6_hostile_input_never_panics() {
         };
         let _ = to_svg(&diagram);
     }
+}
+
+#[test]
+fn req_dgm_6_a_scene_that_was_only_scrolled_holds_the_same_drawing() {
+    let scene = |scroll: u32, x: u32| {
+        format!(
+            r#"{{"elements":[{{"id":"a","x":{x}}}],"appState":{{"scrollX":{scroll}}},"files":{{}}}}"#
+        )
+    };
+    let content =
+        |json: String| regolith_markdown_diagram_view::excalidraw_content(&json).expect("a scene");
+    assert_eq!(content(scene(0, 1)), content(scene(9, 1)));
+    assert_ne!(content(scene(0, 1)), content(scene(0, 2)));
+    assert_eq!(
+        regolith_markdown_diagram_view::excalidraw_content("not a scene"),
+        None
+    );
 }

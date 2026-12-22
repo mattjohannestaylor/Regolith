@@ -283,24 +283,49 @@ impl RootView {
                 MenuId::File,
                 "menu.file",
                 &[
+                    ("menu.new_note", |t, w, c| t.new_note(w, c)),
+                    ("menu.new_folder", |t, w, c| t.new_folder(w, c)),
                     ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
+                    ("menu.quick_open", |t, w, c| {
+                        t.open_overlay(OverlayKind::Switch, w, c)
+                    }),
                     ("menu.save", |t, _, c| t.save(c)),
                     ("menu.print", |t, w, c| t.print_note(w, c)),
                     ("menu.close_tab", |t, w, c| t.close_active_tab(w, c)),
+                    ("menu.reopen_tab", |t, w, c| t.reopen_closed_tab(w, c)),
                     // The visible developer button for the fixture vault (owner, D357): its
                     // label switches to Close test vault while this window shows the fixture
                     // or its copy (see the dropdown's label choice and `open_test_vault`).
                     ("menu.open_test_vault", |t, w, c| t.open_test_vault(w, c)),
+                    ("menu.quit", |t, w, c| t.quit(w, c)),
                 ],
             ),
             (
                 MenuId::Edit,
                 "menu.edit",
                 &[
-                    ("menu.rename", |t, _, c| t.begin_rename(c)),
+                    // The same handler as the toolbar's buttons, so a board's own history works too.
+                    ("menu.undo", |t, _, c| t.run_format_button("format.undo", c)),
+                    ("menu.redo", |t, _, c| t.run_format_button("format.redo", c)),
+                    ("menu.cut", |t, w, c| {
+                        t.edit_action(super::fileops::EditAction::Cut, w, c)
+                    }),
+                    ("menu.copy", |t, w, c| {
+                        t.edit_action(super::fileops::EditAction::Copy, w, c)
+                    }),
+                    ("menu.paste", |t, w, c| {
+                        t.edit_action(super::fileops::EditAction::Paste, w, c)
+                    }),
+                    ("menu.select_all", |t, w, c| {
+                        t.edit_action(super::fileops::EditAction::SelectAll, w, c)
+                    }),
                     ("menu.search", |t, w, c| {
                         t.open_overlay(OverlayKind::Search, w, c)
                     }),
+                    ("menu.command_palette", |t, w, c| {
+                        t.open_overlay(OverlayKind::Palette, w, c)
+                    }),
+                    ("menu.rename", |t, w, c| t.begin_rename(w, c)),
                     ("menu.formatting", |t, _, c| {
                         t.formatting_open = !t.formatting_open;
                         c.notify();
@@ -318,6 +343,7 @@ impl RootView {
                     ("menu.find_previous", |t, w, c| {
                         t.step_note_find(false, w, c)
                     }),
+                    ("menu.replace_note", |t, w, c| t.toggle_note_replace(w, c)),
                     ("menu.find_case", |t, _, c| {
                         t.toggle_note_find_option(NoteFindOption::Case, c)
                     }),
@@ -404,6 +430,8 @@ impl RootView {
                         t.split_active(SplitDirection::Vertical, None, w, c)
                     }),
                     ("menu.close_split", |t, w, c| t.close_split(w, c)),
+                    ("menu.back", |t, w, c| t.travel(Way::Back, w, c)),
+                    ("menu.forward", |t, w, c| t.travel(Way::Forward, w, c)),
                 ],
             ),
             (
@@ -693,14 +721,22 @@ impl RootView {
         matches!(
             row,
             "menu.insert_block"
+                | "menu.new_folder"
+                | "menu.quick_open"
+                | "menu.print"
+                | "menu.reopen_tab"
+                | "menu.open_test_vault"
+                | "menu.redo"
+                | "menu.select_all"
+                | "menu.command_palette"
                 | "menu.find_previous"
                 | "menu.canvas_menu"
                 | "menu.graph_filter_tag"
                 | "menu.bases"
                 | "menu.tags"
-                | "menu.close_split"
                 | "menu.templates"
                 | "menu.monthly_note"
+                | "menu.close_split"
         )
     }
 
@@ -762,8 +798,13 @@ impl RootView {
             // graph tab needs that tab open. `menu.graph` and `menu.graph_local` stay unguarded.
             // D357: in-note find acts on a note surface (vault note or loose file; the reason
             // below admits both, as Print admits two surfaces).
-            "menu.find_note"
+            "menu.cut"
+            | "menu.copy"
+            | "menu.paste"
+            | "menu.select_all"
+            | "menu.find_note"
             | "menu.find_next"
+            | "menu.replace_note"
             | "menu.find_previous"
             | "menu.find_case"
             | "menu.find_whole_word"
@@ -810,6 +851,10 @@ impl RootView {
             return (!matches!(view, TabView::Note | TabView::Pdf))
                 .then_some("menu.reason.no_printable");
         }
+        // A PDF's selected text can be copied as well as a note's.
+        if id == "menu.copy" && view == TabView::Pdf {
+            return None;
+        }
         // D357: in-note find belongs to the two note surfaces (a vault note and a loose file).
         if Self::menu_leaf_surface(id) == Some(TabView::Note)
             && matches!(view, TabView::Note | TabView::Loose)
@@ -837,7 +882,11 @@ impl RootView {
     /// the row and shows this reason in the hint slot where the shortcut would be. The action checks
     /// the same surface with `surface_ready`, because the palette reaches it without a menu.
     pub(super) fn menu_leaf_reason(&self, id: &str) -> Option<&'static str> {
-        Self::menu_leaf_reason_for(self.tab().view, id)
+        match id {
+            "menu.back" => (!self.can_travel(Way::Back)).then_some("status.no_back"),
+            "menu.forward" => (!self.can_travel(Way::Forward)).then_some("status.no_forward"),
+            _ => Self::menu_leaf_reason_for(self.tab().view, id),
+        }
     }
 
     /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
@@ -1017,7 +1066,12 @@ impl RootView {
                 .child(self.button(
                     "save-button",
                     Content::Label(self.msg("action.save")),
-                    Variant::Primary,
+                    // Filled only when there is something to save (U15).
+                    if self.is_dirty() {
+                        Variant::Primary
+                    } else {
+                        Variant::Secondary
+                    },
                     Size::Sm,
                     ButtonState::default().tip(self.msg("action.save_tip")),
                     act(|this, _window, cx| {
@@ -1221,7 +1275,7 @@ impl RootView {
             let disabled = (picker
                 && !matches!(
                     label_id,
-                    "menu.open_vault" | "menu.new_vault" | "menu.open_test_vault"
+                    "menu.open_vault" | "menu.new_vault" | "menu.open_test_vault" | "menu.quit"
                 ))
                 || reason.is_some();
             let hint = reason.map(|r| self.msg(r)).or_else(|| {

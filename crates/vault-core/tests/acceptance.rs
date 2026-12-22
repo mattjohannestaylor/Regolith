@@ -12,7 +12,9 @@
 use std::time::{Duration, Instant};
 
 use regolith_markdown_syntax::{LinkFragment, LinkKind, LinkRef, scan};
+use regolith_markdown_testkit::faults::StdFs;
 use regolith_markdown_testkit::tempdir::{TempDir, tree_digest};
+use regolith_markdown_vault_core::FileSystem;
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, FileKind, LinkCandidate, NameProblem,
     NewLinkFormat, NewLinkPath, NewLinkSyntax, RecoveryRelation, Resolution, SaveOutcome,
@@ -1273,7 +1275,7 @@ fn req_lnk_1_the_pure_resolver_applies_the_same_rules_as_the_vault() {
 // INV-ATOMIC: a save leaves the target file entirely old or entirely new, whatever step the crash comes at.
 #[test]
 fn req_vlt_3_a_crash_at_every_step_of_a_save_leaves_the_file_entirely_old_or_entirely_new() {
-    use regolith_markdown_testkit::faults::{FaultPlan, SharedFaultFs, StdFs};
+    use regolith_markdown_testkit::faults::{FaultPlan, SharedFaultFs};
     // First a clean run, to learn how many mutating operations a save takes.
     let steps = {
         let dir = TempDir::new("crash-count").expect("temp dir");
@@ -1829,5 +1831,240 @@ fn req_note_11_a_monthly_note_is_named_by_year_and_month() {
     assert!(
         monthly_note_path(date(2026, 2, 30)).is_err(),
         "an impossible date has no note"
+    );
+}
+
+// ---- Races with other programs (D360) ------------------------------------------------------------------
+
+type BeforeMove = dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync;
+
+/// The real disk, with one thing another program does just before a file is moved into place.
+struct Meddler {
+    before_move: Box<BeforeMove>,
+}
+
+impl FileSystem for Meddler {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        StdFs.read(path)
+    }
+    fn metadata(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<regolith_markdown_vault_core::FileMeta> {
+        StdFs.metadata(path)
+    }
+    fn read_dir(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<Vec<regolith_markdown_vault_core::DirEntryInfo>> {
+        StdFs.read_dir(path)
+    }
+    fn canonicalize(&self, path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        StdFs.canonicalize(path)
+    }
+    fn create_temp_file(
+        &self,
+        dir: &std::path::Path,
+        stem: &str,
+    ) -> std::io::Result<std::path::PathBuf> {
+        StdFs.create_temp_file(dir, stem)
+    }
+    fn write_all(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        StdFs.write_all(path, bytes)
+    }
+    // The last step before the target is looked at again.
+    fn sync_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        (self.before_move)(path)?;
+        StdFs.sync_file(path)
+    }
+    fn set_mode(&self, path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+        StdFs.set_mode(path, mode)
+    }
+    fn rename(&self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        StdFs.rename(from, to)
+    }
+    fn rename_new(&self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        (self.before_move)(to)?;
+        StdFs.rename_new(from, to)
+    }
+    fn sync_dir(&self, dir: &std::path::Path) -> std::io::Result<()> {
+        StdFs.sync_dir(dir)
+    }
+    fn remove_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        StdFs.remove_file(path)
+    }
+    fn create_dir_all(&self, path: &std::path::Path) -> std::io::Result<()> {
+        StdFs.create_dir_all(path)
+    }
+}
+
+fn meddled(
+    dir: &TempDir,
+    before_move: impl Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync + 'static,
+) -> Box<dyn Vault> {
+    let fs = Meddler {
+        before_move: Box::new(before_move),
+    };
+    open_vault_with(dir.path(), &VaultOptions::default(), Box::new(fs)).expect("open")
+}
+
+#[test]
+fn req_vlt_5_a_write_that_lands_during_the_save_is_a_conflict() {
+    let dir = TempDir::new("race-save").expect("temp dir");
+    dir.write("n.md", b"old\n").expect("write");
+    let other = dir.path().join("n.md");
+    let mut vault = meddled(&dir, move |_| {
+        std::fs::write(&other, b"from another program\n")
+    });
+    let seen = vault.read(&vp("n.md")).expect("read").fingerprint;
+    let outcome = vault
+        .save(&vp("n.md"), b"mine\n", Some(&seen))
+        .expect("save");
+    assert!(
+        matches!(outcome, SaveOutcome::Conflict { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(dir.read("n.md").expect("read"), b"from another program\n");
+    let left = std::fs::read_dir(dir.path()).expect("list").count();
+    assert_eq!(left, 1, "no temporary file stays");
+}
+
+#[test]
+fn req_vlt_5_a_new_note_never_replaces_a_file_that_appeared_during_the_save() {
+    let dir = TempDir::new("race-new").expect("temp dir");
+    let other = dir.path().join("n.md");
+    let mut vault = meddled(&dir, move |_| std::fs::write(&other, b"theirs\n"));
+    assert_eq!(
+        vault.save(&vp("n.md"), b"mine\n", None),
+        Err(VaultError::AlreadyExists(vp("n.md")))
+    );
+    assert_eq!(dir.read("n.md").expect("read"), b"theirs\n");
+}
+
+#[test]
+fn req_vlt_7_undoing_a_failed_rename_keeps_what_was_written_meanwhile() {
+    let dir = TempDir::new("race-rename").expect("temp dir");
+    dir.write("a.md", b"target\n").expect("write");
+    dir.write("one.md", b"[[a]] one\n").expect("write");
+    dir.write("two.md", b"[[a]] two\n").expect("write");
+    let one = dir.path().join("one.md");
+    let mut vault = meddled(&dir, move |to| {
+        if to.ends_with("b.md") {
+            std::fs::write(&one, b"written meanwhile\n")?;
+            return Err(std::io::Error::other("the disk said no"));
+        }
+        Ok(())
+    });
+    let plan = vault.plan_rename(&vp("a.md"), &vp("b.md")).expect("plan");
+    assert_eq!(plan.edits.len(), 2);
+    let Err(VaultError::Io(reason)) = vault.apply_rename(&plan) else {
+        panic!("the rename must fail");
+    };
+    assert!(reason.contains("the disk said no"), "{reason}");
+    assert!(reason.contains("one.md"), "{reason}");
+    assert_eq!(dir.read("a.md").expect("read"), b"target\n");
+    assert_eq!(dir.read("one.md").expect("read"), b"written meanwhile\n");
+    assert_eq!(dir.read("two.md").expect("read"), b"[[a]] two\n");
+}
+
+#[test]
+fn req_vlt_7_a_rename_never_replaces_a_file_that_appeared_meanwhile() {
+    let dir = TempDir::new("race-target").expect("temp dir");
+    dir.write("a.md", b"target\n").expect("write");
+    let mut vault = meddled(&dir, |to| std::fs::write(to, b"theirs\n"));
+    let plan = vault.plan_rename(&vp("a.md"), &vp("b.md")).expect("plan");
+    assert_eq!(
+        vault.apply_rename(&plan).expect_err("taken"),
+        VaultError::AlreadyExists(vp("b.md"))
+    );
+    assert_eq!(dir.read("a.md").expect("read"), b"target\n");
+    assert_eq!(dir.read("b.md").expect("read"), b"theirs\n");
+}
+
+#[test]
+fn req_vlt_3_a_note_with_the_longest_name_a_disk_takes_can_be_saved() {
+    let name = format!("{}.md", "é".repeat(126));
+    assert_eq!(name.len(), 255);
+    let (dir, mut vault) = vault_with(&[(&name, "old\n")]);
+    let seen = vault.read(&vp(&name)).expect("read").fingerprint;
+    vault.save(&vp(&name), b"new\n", Some(&seen)).expect("save");
+    assert_eq!(dir.read(&name).expect("read"), b"new\n");
+}
+
+#[test]
+fn req_vlt_3_a_save_written_ahead_on_another_thread_keeps_every_check() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = TempDir::new("ahead").expect("temp dir");
+    dir.write("a/n.md", b"old\n").expect("write");
+    let flushed = Arc::new(AtomicUsize::new(0));
+    let count = flushed.clone();
+    let mut vault = meddled(&dir, move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let note = vp("a/n.md");
+    let files = || {
+        std::fs::read_dir(dir.path().join("a"))
+            .expect("list")
+            .count()
+    };
+    let ahead = |vault: &dyn Vault, bytes: &'static [u8]| {
+        let stager = vault.stager(&note).expect("the note exists");
+        std::thread::spawn(move || stager.write(bytes.to_vec()))
+            .join()
+            .expect("the thread")
+            .expect("written ahead")
+    };
+    let mut seen = vault.read(&note).expect("read").fingerprint;
+
+    // The same bytes: the finished file is moved into place and nothing is flushed again.
+    let staged = ahead(&*vault, b"one\n");
+    assert_eq!(dir.read("a/n.md").expect("read"), b"old\n", "not yet saved");
+    vault.offer_staged(staged);
+    let before = flushed.load(Ordering::SeqCst);
+    match vault.save(&note, b"one\n", Some(&seen)).expect("save") {
+        SaveOutcome::Saved(now) => seen = now,
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(flushed.load(Ordering::SeqCst), before);
+    assert_eq!(dir.read("a/n.md").expect("read"), b"one\n");
+    assert_eq!(files(), 1);
+    assert!(vault.poll_events().is_empty(), "the vault's own write");
+
+    // Other bytes: the save writes what it was asked to write.
+    let staged = ahead(&*vault, b"stale\n");
+    vault.offer_staged(staged);
+    match vault.save(&note, b"two\n", Some(&seen)).expect("save") {
+        SaveOutcome::Saved(now) => seen = now,
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(dir.read("a/n.md").expect("read"), b"two\n");
+    assert_eq!(files(), 1, "the unused file is gone");
+
+    // Another program saved meanwhile: still a conflict, and its text stays.
+    let staged = ahead(&*vault, b"three\n");
+    dir.write("a/n.md", b"theirs, longer\n").expect("write");
+    vault.offer_staged(staged);
+    let outcome = vault.save(&note, b"three\n", Some(&seen)).expect("save");
+    assert!(
+        matches!(outcome, SaveOutcome::Conflict { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(dir.read("a/n.md").expect("read"), b"theirs, longer\n");
+
+    // Never taken: removed with the newer one, or with the vault.
+    let (first, second) = (ahead(&*vault, b"4\n"), ahead(&*vault, b"5\n"));
+    vault.offer_staged(first);
+    vault.offer_staged(second);
+    assert_eq!(files(), 2, "one for each file");
+    drop(vault);
+    assert_eq!(files(), 1);
+    assert!(
+        open_vault(dir.path(), &VaultOptions::default())
+            .expect("open")
+            .stager(&vp("a/none.md"))
+            .is_none()
     );
 }

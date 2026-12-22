@@ -16,9 +16,11 @@ mod glob;
 mod newlink;
 mod normalize;
 mod portable;
+mod read;
 mod recovery;
 mod rename;
 mod resolve;
+mod staged;
 mod stdfs;
 mod vault_impl;
 pub mod warn;
@@ -26,6 +28,7 @@ pub mod warn;
 pub use canonical::{canonical_path, validate_vault_root};
 pub use contract::*;
 pub use portable::{NameProblem, name_collisions, portable_name_problems};
+pub use read::{MAX_ATTACHMENT_BYTES, read_regular};
 pub use regolith_markdown_platform::path_is_local;
 
 /// Whether a vault-relative path is ignored by the built-in rules or by `ignore_globs` (REQ-VLT-9). For
@@ -57,6 +60,7 @@ pub fn ignore_file_globs(root: &std::path::Path) -> Vec<String> {
 /// Normalize a name for comparison: Unicode NFC, then lower case (REQ-VLT-8). The index uses the same
 /// folding so that the two never disagree about whether two spellings are the same name.
 pub use resolve::fold as fold_name;
+pub use staged::{Staged, Stager};
 
 /// Resolve the text of a wiki link target (what sits inside `[[...]]`) written in `from`, by the vault's rules
 /// (REQ-LNK-1). A target that does not read as a link is `Unresolved`. Lets a caller that holds only text ask the

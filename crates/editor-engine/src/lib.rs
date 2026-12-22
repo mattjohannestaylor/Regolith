@@ -40,6 +40,7 @@ pub mod syntax;
 use std::ops::Range;
 use std::sync::Arc;
 
+use buffer::Buffer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, ClipboardItem, Context, Corners, CursorStyle, Edges,
@@ -54,8 +55,12 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 mod a11y;
+mod buffer;
+mod edit_keys;
+mod emphasis;
 mod markdown_syntax;
 pub use a11y::{A11yProvider, A11yText, RUN_CHARS, position_in};
+pub use edit_keys::fenced_lines;
 pub use markdown_syntax::{AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle};
 
 mod tables;
@@ -95,6 +100,18 @@ actions!(
         WordRight,
         SelectWordLeft,
         SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        SelectHome,
+        SelectEnd,
+        DocStart,
+        DocEnd,
+        SelectDocStart,
+        SelectDocEnd,
+        PageUp,
+        PageDown,
+        SelectPageUp,
+        SelectPageDown,
         Indent,
         Outdent,
         Bold,
@@ -145,6 +162,27 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", WordRight, ctx),
         KeyBinding::new("alt-shift-left", SelectWordLeft, ctx),
         KeyBinding::new("alt-shift-right", SelectWordRight, ctx),
+        KeyBinding::new("ctrl-left", WordLeft, ctx),
+        KeyBinding::new("ctrl-right", WordRight, ctx),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, ctx),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, ctx),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, ctx),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, ctx),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, ctx),
+        KeyBinding::new("alt-delete", DeleteWordRight, ctx),
+        KeyBinding::new("shift-home", SelectHome, ctx),
+        KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new("ctrl-home", DocStart, ctx),
+        KeyBinding::new("cmd-up", DocStart, ctx),
+        KeyBinding::new("ctrl-end", DocEnd, ctx),
+        KeyBinding::new("cmd-down", DocEnd, ctx),
+        KeyBinding::new("ctrl-shift-home", SelectDocStart, ctx),
+        KeyBinding::new("ctrl-shift-end", SelectDocEnd, ctx),
+        KeyBinding::new("pageup", PageUp, ctx),
+        KeyBinding::new("pagedown", PageDown, ctx),
+        KeyBinding::new("shift-pageup", SelectPageUp, ctx),
+        KeyBinding::new("shift-pagedown", SelectPageDown, ctx),
+        KeyBinding::new("shift-backspace", Backspace, ctx),
         KeyBinding::new("cmd-b", Bold, ctx),
         KeyBinding::new("ctrl-b", Bold, ctx),
         KeyBinding::new("cmd-i", Italic, ctx),
@@ -502,9 +540,10 @@ pub enum EditorEvent {
     /// left-clicked — the host opens the `src`/url (http externally, files
     /// via its own resolution). A navigation hint; the text is untouched.
     OpenLink(SharedString),
-    /// A `[[wiki-link]]` or `#tag` was left-clicked — the host opens the page
-    /// with this title (Logseq semantics, matching the reading view).
+    /// A `[[wiki-link]]` was left-clicked — the host opens the page with this title.
     OpenWikiLink(SharedString),
+    /// A `#tag` was left-clicked (its name without the `#`) — the host lists its notes.
+    OpenTag(SharedString),
     /// The caret / selection moved without a text change — so a host can update a
     /// caret-anchored affordance (e.g. the table-alignment toolbar).
     SelectionChanged,
@@ -580,6 +619,8 @@ pub enum PresentationHit {
     Checkbox(String),
     /// A `[[wiki-link]]` / block reference: the page title to open.
     WikiLink(String),
+    /// A `#tag`, without its `#`.
+    Tag(String),
     /// A web/file link or file chip: the target to follow under the host's link policy.
     UrlLink(String),
     /// A fenced-block or embed overlay: the press belongs to the hosted view (its row
@@ -837,7 +878,7 @@ pub struct EditorState {
     /// Where a screen reader gets the text it reads (Regolith patch `regolith-a11y`, D123).
     a11y: a11y::A11ySource,
     /// The whole document, newline-separated. Byte offsets index into this.
-    content: String,
+    content: Buffer,
     placeholder: SharedString,
     /// Selection as a byte range; the caret is one end (see [`Self::cursor_offset`]).
     selected_range: Range<usize>,
@@ -1169,7 +1210,7 @@ impl EditorState {
         Self {
             focus_handle: cx.focus_handle(),
             a11y: a11y::A11ySource::None,
-            content: String::new(),
+            content: Buffer::default(),
             placeholder: SharedString::default(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -1285,7 +1326,7 @@ impl EditorState {
 
     /// Builder: start with the given text (caret at the start).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        self.content = normalize_loaded(text.into());
+        self.content.set(normalize_loaded(text.into()));
         self.pending_edits.clear();
         let caret = caret_off_marker_line(&self.content, 0);
         self.selected_range = caret..caret;
@@ -1617,7 +1658,7 @@ impl EditorState {
     /// Replace the whole document; resets the caret to the start.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content_gen += 1;
-        self.content = normalize_loaded(text.into());
+        self.content.set(normalize_loaded(text.into()));
         self.pending_edits.clear();
         // Never park the loaded caret on a collapsed marker line (`<!-- table/
         // math:… -->`): the first focus would reveal it raw mid-interaction.
@@ -1882,8 +1923,8 @@ impl EditorState {
         let abs = line_start + r.start..line_start + r.end;
         let delta = replacement.len() as isize - abs.len() as isize;
         self.record_edit(&abs, &replacement);
-        self.content =
-            self.content[..abs.start].to_owned() + &replacement + &self.content[abs.end..];
+        self.content
+            .set(self.content[..abs.start].to_owned() + &replacement + &self.content[abs.end..]);
         self.remap_diagnostics(&abs, replacement.len());
         let caret = (self.selected_range.start as isize + delta) as usize;
         self.selected_range = caret..caret;
@@ -2264,14 +2305,7 @@ impl EditorState {
             return data.clone();
         }
         let lines: Vec<&str> = self.content.split('\n').collect();
-        let mut fence_odd = Vec::with_capacity(lines.len());
-        let mut odd = false;
-        for l in &lines {
-            fence_odd.push(odd);
-            if l.trim_start().starts_with("```") {
-                odd = !odd;
-            }
-        }
+        let fence_odd = edit_keys::fenced_lines(&lines);
         let data = std::rc::Rc::new(ScanData {
             generation: self.content_gen,
             ordered: markdown_syntax::ordered_numbers(&lines),
@@ -2453,7 +2487,7 @@ impl EditorState {
     /// The document text as an owned [`SharedString`]; use [`Self::text`] for a
     /// borrowed `&str`.
     pub fn value(&self) -> SharedString {
-        self.content.clone().into()
+        self.content.to_string().into()
     }
 
     /// Focus the editor so it receives keyboard input. (`set_cursor` only moves
@@ -2464,6 +2498,30 @@ impl EditorState {
             return;
         }
         self.focus_handle.focus(window, cx);
+    }
+
+    /// A press on the page around the text: the keyboard goes to the note, and the caret to the end of the
+    /// text for a press below it or to the line beside the press. False for a press on the text itself.
+    pub fn press_beside(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(bounds) = self.last_bounds else {
+            return false;
+        };
+        if self.presentation_only || bounds.contains(&position) {
+            return false;
+        }
+        self.focus(window, cx);
+        let offset = if position.y >= bounds.bottom() {
+            self.content.len()
+        } else {
+            self.index_for_mouse_position(position)
+        };
+        self.move_to(offset, cx);
+        true
     }
 
     /// Keep diagnostics valid across an edit at `edited` (the replaced byte
@@ -2931,8 +2989,15 @@ impl EditorState {
         // List auto-continuation: Enter on a list/task item opens the next item
         // (same marker + indent; ordered numbers increment); Enter on an *empty*
         // item removes the marker, exiting the list. Only with a collapsed
-        // selection — a selection is just replaced by the newline.
-        if self.selected_range.is_empty() {
+        // selection — a selection is just replaced by the newline. Code is not a list (D360).
+        let (row, _) = self.row_col(self.cursor_offset());
+        let in_code = self
+            .scan_data()
+            .fence_odd
+            .get(row)
+            .copied()
+            .unwrap_or(false);
+        if self.selected_range.is_empty() && !in_code {
             let cursor = self.cursor_offset();
             let line_start = self.content[..cursor].rfind('\n').map_or(0, |i| i + 1);
             let line_end = self.content[line_start..]
@@ -2942,6 +3007,18 @@ impl EditorState {
             if let Some((prefix_len, indent, ordered, num)) = markdown_syntax::list_prefix(line) {
                 let task = markdown_syntax::task_prefix(line);
                 let content_start = task.map_or(prefix_len, |(l, ..)| l);
+                // Before the item's text there is no item to continue: the whole line moves down
+                // and the marker stays in one piece (D360).
+                if cursor - line_start < content_start {
+                    self.splice(
+                        line_start..line_start,
+                        "\n".to_string(),
+                        cursor + 1..cursor + 1,
+                    );
+                    cx.emit(EditorEvent::Changed);
+                    cx.notify();
+                    return;
+                }
                 let empty = line.get(content_start..).unwrap_or("").trim().is_empty();
                 let cont = if empty {
                     None
@@ -2951,7 +3028,12 @@ impl EditorState {
                     Some(if task.is_some() {
                         format!("\n{ws}{bullet} [ ] ")
                     } else if ordered {
-                        format!("\n{ws}{}. ", num + 1)
+                        // `1)` lists stay `)` lists.
+                        let end = line[indent..]
+                            .chars()
+                            .find(|c| !c.is_ascii_digit())
+                            .unwrap_or('.');
+                        format!("\n{ws}{}{end} ", num.saturating_add(1))
                     } else {
                         format!("\n{ws}{bullet} ")
                     })
@@ -2970,13 +3052,14 @@ impl EditorState {
         self.replace_text_in_range(None, "\n", window, cx);
     }
 
-    /// Toggle an inline wrapping marker (`**` bold, `*` italic, `` ` `` code)
-    /// around the selection — the symmetric case of [`Self::toggle_wrap_pair`].
+    /// Toggle an inline wrapping marker (`**` bold, `*` italic, `` ` `` code) around the selection,
+    /// or the word at the caret, without touching any other style (D360).
     fn toggle_wrap(&mut self, marker: &str, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
-        self.toggle_wrap_pair(marker, marker, cx);
+        let edit = edit_keys::toggle_marker(&self.content, &self.selected_range, marker);
+        self.apply_key_edit(edit, cx);
     }
 
     /// Toggle an open/close marker pair (`<u>`/`</u>`, or a symmetric `**`)
@@ -3256,9 +3339,9 @@ impl EditorState {
         self.toggle_wrap_pair("<u>", "</u>", cx);
     }
 
-    /// Tab: on a list/quote item, indent the whole item one level (`tab_indent`
-    /// spaces at the line start, caret shifts with it); elsewhere insert that many
-    /// spaces at the caret (replacing any selection).
+    /// Tab: with a selection, indent every selected line one level and keep the selection. With a
+    /// caret on a list/quote item, indent the whole item (`tab_indent` spaces at the line start,
+    /// caret shifts with it); elsewhere insert that many spaces at the caret.
     fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
@@ -3268,6 +3351,13 @@ impl EditorState {
             if let Some(offset) = self.table_cell_nav(true) {
                 self.move_to(offset, cx);
             }
+            return;
+        }
+        // D360: with text selected, Tab moves the selected lines; it never replaces them.
+        if !self.selected_range.is_empty() {
+            let edit =
+                edit_keys::indent_lines(&self.content, &self.selected_range, self.tab_indent);
+            self.apply_key_edit(edit, cx);
             return;
         }
         let cursor = self.cursor_offset();
@@ -3308,8 +3398,8 @@ impl EditorState {
         cx.notify();
     }
 
-    /// Shift+Tab: outdent the caret's line — remove up to `tab_indent` leading
-    /// spaces (or one leading tab) from the line start. No-op if there's none.
+    /// Shift+Tab: outdent the caret's line or every selected line — remove up to `tab_indent`
+    /// leading spaces (or one leading tab) from each. No-op if there's none.
     fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
@@ -3321,30 +3411,17 @@ impl EditorState {
             }
             return;
         }
-        let cursor = self.cursor_offset();
-        let line_start = self.content[..cursor].rfind('\n').map_or(0, |i| i + 1);
-        let line = &self.content[line_start..];
-        let removed = if line.starts_with('\t') {
-            1
-        } else {
-            line.bytes()
-                .take(self.tab_indent)
-                .take_while(|b| *b == b' ')
-                .count()
-        };
-        if removed == 0 {
-            return;
+        let edit = edit_keys::outdent_lines(&self.content, &self.selected_range, self.tab_indent);
+        self.apply_key_edit(edit, cx);
+    }
+
+    /// Apply one [`edit_keys`] result as a single undo step; `None` is a key with nothing to do.
+    fn apply_key_edit(&mut self, edit: Option<edit_keys::KeyEdit>, cx: &mut Context<Self>) {
+        if let Some(edit) = edit {
+            self.splice(edit.range, edit.text, edit.selection);
+            cx.emit(EditorEvent::Changed);
+            cx.notify();
         }
-        let range = line_start..line_start + removed;
-        self.record_edit(&range, "");
-        self.content.replace_range(range.clone(), "");
-        let caret = cursor.saturating_sub(removed).max(line_start);
-        self.selected_range = caret..caret;
-        self.selection_reversed = false;
-        self.goal_x = None;
-        self.remap_diagnostics(&range, 0);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
@@ -3404,29 +3481,18 @@ impl EditorState {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            let range = self.copy_range();
-            // Ordered markers copy at their DISPLAYED positions (still digit
-            // markdown), so a paste counts the way the screen did.
-            let text = if self.markdown_style.is_some() {
-                markdown_syntax::renumber_copy(&self.content, range)
-            } else {
-                self.content[range].to_string()
-            };
+            // Exactly the buffer's bytes (INV-ED-3): copy and cut must agree.
+            let text = self.content[self.copy_range()].to_string();
             self.write_clipboard(text, cx);
         }
     }
 
     /// Copy the selection as the raw markdown ONLY — no host clipboard
     /// flavors — for pasting literal source into rich surfaces (the context
-    /// menu's "Copy as Markdown"). Same selection/renumber rules as `copy`.
+    /// menu's "Copy as Markdown"). Same selection rules as `copy`.
     pub fn copy_plain(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            let range = self.copy_range();
-            let text = if self.markdown_style.is_some() {
-                markdown_syntax::renumber_copy(&self.content, range)
-            } else {
-                self.content[range].to_string()
-            };
+            let text = self.content[self.copy_range()].to_string();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -3524,7 +3590,7 @@ impl EditorState {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            content: self.content.clone(),
+            content: self.content.to_string(),
             // The forward caret (selection end), so undoing a backspace lands the
             // caret after the restored text rather than inside it.
             caret: self.selected_range.end,
@@ -3536,7 +3602,7 @@ impl EditorState {
         // A snapshot restore is not an edit with a range: the queue cannot describe it. A host that needs exact
         // deltas turns on `set_host_history(true)`, so this path is never taken.
         self.pending_edits.clear();
-        self.content = s.content;
+        self.content.set(s.content);
         let caret = s.caret.min(self.content.len());
         self.selected_range = caret..caret;
         self.selection_reversed = false;
@@ -3811,8 +3877,9 @@ impl EditorState {
                 markdown_syntax::toggle_task_checkbox(&self.content[range.clone()])
             {
                 self.record_edit(&range, &new_line);
-                self.content =
-                    self.content[..range.start].to_owned() + &new_line + &self.content[range.end..];
+                self.content.set(
+                    self.content[..range.start].to_owned() + &new_line + &self.content[range.end..],
+                );
                 self.remap_diagnostics(&range, new_line.len());
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
@@ -3935,6 +4002,7 @@ impl EditorState {
                 crate::syntax::LinkHit::Page(t) => {
                     cx.emit(EditorEvent::OpenWikiLink(t.clone().into()))
                 }
+                crate::syntax::LinkHit::Tag(t) => cx.emit(EditorEvent::OpenTag(t.clone().into())),
                 crate::syntax::LinkHit::BlockRef(id) => {
                     cx.emit(EditorEvent::OpenWikiLink(format!("#^{id}").into()))
                 }
@@ -3989,6 +4057,10 @@ impl EditorState {
             match markdown_syntax::link_at(line, offset - start) {
                 Some(markdown_syntax::LinkHit::Page(title)) => {
                     cx.emit(EditorEvent::OpenWikiLink(title.into()));
+                    return;
+                }
+                Some(markdown_syntax::LinkHit::Tag(tag)) => {
+                    cx.emit(EditorEvent::OpenTag(tag.into()));
                     return;
                 }
                 Some(markdown_syntax::LinkHit::BlockRef(id)) => {
@@ -4387,7 +4459,8 @@ impl EditorState {
         let range = start..end;
         let delta = new_line.len() as isize - (end - start) as isize;
         self.record_edit(&range, &new_line);
-        self.content = self.content[..start].to_owned() + &new_line + &self.content[end..];
+        self.content
+            .set(self.content[..start].to_owned() + &new_line + &self.content[end..]);
         self.remap_diagnostics(&range, new_line.len());
         // The line just grew/shrank by `delta` — shift a caret at/after its old
         // end with the text (the drop path parks it on the line below), else its
@@ -4628,8 +4701,8 @@ impl EditorState {
         let old_caret = self.selected_range.start;
         let delta = normalized.len() as isize - (span.end - span.start) as isize;
         self.record_edit(&span, &normalized);
-        self.content =
-            self.content[..span.start].to_owned() + &normalized + &self.content[span.end..];
+        self.content
+            .set(self.content[..span.start].to_owned() + &normalized + &self.content[span.end..]);
         self.remap_diagnostics(&span, normalized.len());
         // Typing happens at/after the paragraph's tail — shifting by the whole
         // delta keeps the caret on its text for the common case.
@@ -4776,7 +4849,9 @@ impl EditorState {
                 };
                 let first = reg.range.start;
                 let last = reg.range.end.saturating_sub(1).max(first);
-                let body = ((first + 1)..last).map(line_at).collect();
+                // Not the lines between the fences: `$$x$$` has them on one line, and an unclosed
+                // block has no last one (E6).
+                let body = reg.source.split('\n').map(str::to_string).collect();
                 (first, last, body)
             }
             TurnKind::Quote | TurnKind::Callout => {
@@ -5109,14 +5184,31 @@ impl EditorState {
 
     /// Byte offset where each visual line starts (line 0 starts at 0; each line
     /// after a `\n`). Always has at least one entry.
-    fn line_starts(&self) -> Vec<usize> {
-        let mut starts = vec![0];
-        for (i, b) in self.content.bytes().enumerate() {
-            if b == b'\n' {
-                starts.push(i + 1);
-            }
-        }
-        starts
+    fn line_starts(&self) -> std::rc::Rc<Vec<usize>> {
+        self.content.line_starts()
+    }
+
+    /// End a composition without its text: `base_text`, what it was replacing, comes back selected. The
+    /// host still holds that text, so nothing is queued.
+    fn cancel_composition(
+        &mut self,
+        marked: Range<usize>,
+        base_text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.content_gen += 1;
+        self.content.replace_range(marked.clone(), base_text);
+        self.selected_range = marked.start..marked.start + base_text.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.composition_base = None;
+        self.composition_base_text = None;
+        self.composition_reveal = None;
+        self.goal_x = None;
+        self.last_edit = EditKind::Other;
+        self.remap_diagnostics(&marked, base_text.len());
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
     }
 
     /// The `(row, byte-column)` of a byte offset.
@@ -5341,6 +5433,82 @@ impl EditorState {
         self.select_to(self.next_word(self.cursor_offset()), cx);
     }
 
+    /// Delete back to the start of the word, but never past the start of the line in one step.
+    fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let off = self.cursor_offset();
+        let (row, col) = self.row_col(off);
+        // A selection, a line break, a picture and a formula are one unit already.
+        if !self.selected_range.is_empty()
+            || col == 0
+            || self.image_row_range(row).is_some()
+            || self
+                .inline_math_span_at(self.previous_boundary(off))
+                .is_some()
+        {
+            return self.backspace(&Backspace, window, cx);
+        }
+        if !self.read_only {
+            let to = self.prev_word(off).max(off - col);
+            self.replace_range(to..off, "", cx);
+            cx.emit(EditorEvent::Changed);
+        }
+    }
+
+    /// Delete to the end of the word, but never past the end of the line in one step.
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let off = self.cursor_offset();
+        let row = self.row_col(off).0;
+        let end = self.line_end(row);
+        if !self.selected_range.is_empty()
+            || off == end
+            || self.image_row_range(row).is_some()
+            || self.inline_math_span_at(self.next_boundary(off)).is_some()
+        {
+            return self.delete(&Delete, window, cx);
+        }
+        if !self.read_only {
+            let to = self.next_word(off).min(end);
+            self.replace_range(off..to, "", cx);
+            cx.emit(EditorEvent::Changed);
+        }
+    }
+
+    /// Move the caret about a screen up or down, a little less than the window so that some lines
+    /// stay in view. The host scrolls the caret into view.
+    fn page(&mut self, dir: i32, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.line_height.max(px(1.));
+        let rows = ((window.viewport_size().height * 0.7) / line).max(1.) as usize;
+        let before = (self.selected_range.clone(), self.selection_reversed);
+        let mut to = self.cursor_offset();
+        for _ in 0..rows {
+            let next = self.move_vertical(dir);
+            if next == to {
+                break;
+            }
+            to = next;
+            self.selected_range = to..to;
+            self.selection_reversed = false;
+        }
+        let goal = self.goal_x;
+        if select {
+            (self.selected_range, self.selection_reversed) = before;
+            self.select_to(to, cx);
+        } else {
+            self.move_to(to, cx);
+        }
+        self.goal_x = goal;
+    }
+
     /// The `src` of a file chip on the row at window `position`, if that row is a
     /// chip (from the last paint) — left-click opens it, right-click edits.
     fn chip_at(&self, position: Point<Pixels>) -> Option<(SharedString, bool)> {
@@ -5519,6 +5687,7 @@ impl EditorState {
         {
             return Some(match hit {
                 crate::syntax::LinkHit::Page(t) => PresentationHit::WikiLink(t.clone()),
+                crate::syntax::LinkHit::Tag(t) => PresentationHit::Tag(t.clone()),
                 crate::syntax::LinkHit::BlockRef(id) => {
                     PresentationHit::WikiLink(format!("#^{id}"))
                 }
@@ -5533,6 +5702,9 @@ impl EditorState {
             match markdown_syntax::link_at(line, offset - start) {
                 Some(markdown_syntax::LinkHit::Page(title)) => {
                     return Some(PresentationHit::WikiLink(title));
+                }
+                Some(markdown_syntax::LinkHit::Tag(tag)) => {
+                    return Some(PresentationHit::Tag(tag));
                 }
                 Some(markdown_syntax::LinkHit::BlockRef(id)) => {
                     return Some(PresentationHit::WikiLink(format!("#^{id}")));
@@ -5961,20 +6133,7 @@ impl EntityInputHandler for EditorState {
             None
         };
         if let Some(base_text) = cancel_base_text {
-            self.content_gen += 1;
-            self.content =
-                self.content[0..range.start].to_owned() + &base_text + &self.content[range.end..];
-            self.selected_range = range.start..range.start + base_text.len();
-            self.selection_reversed = false;
-            self.marked_range = None;
-            self.composition_base = None;
-            self.composition_base_text = None;
-            self.composition_reveal = None;
-            self.goal_x = None;
-            self.last_edit = EditKind::Other;
-            self.remap_diagnostics(&range, base_text.len());
-            cx.emit(EditorEvent::Changed);
-            cx.notify();
+            self.cancel_composition(range, &base_text, cx);
             return;
         }
         // An IME commit replaces the marked preedit in this text, but the host's
@@ -5990,8 +6149,8 @@ impl EntityInputHandler for EditorState {
         self.record_edit_queued(&range, new_text, &queue_range);
         self.composition_base = None;
         self.composition_base_text = None;
-        self.content =
-            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        self.content
+            .set(self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]);
         let caret = range.start + new_text.len();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
@@ -6025,24 +6184,29 @@ impl EntityInputHandler for EditorState {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
         // R4: freeze reveal before the preedit changes the selection. An empty
-        // preedit ends the composition; the marked range is cleared below.
+        // preedit ends the composition.
         self.set_composition(!new_text.is_empty());
+        if new_text.is_empty() {
+            // D360: no edit is queued for a preedit, so removing text here left the host with text the
+            // view no longer showed, and every later edit landed in the wrong place of the saved note.
+            // Without a composition there is nothing to end: input methods send this on focus.
+            if self.marked_range.as_ref() == Some(&range) {
+                let base_text = self.composition_base_text.clone().unwrap_or_default();
+                self.cancel_composition(range, &base_text, cx);
+            }
+            return;
+        }
         // The first preedit of a composition replaces `range` in the host's
         // document; remember it for the commit's queued edit (see
         // `replace_text_in_range`). Later preedits replace the marked range.
-        if self.marked_range.is_none() && !new_text.is_empty() {
+        if self.marked_range.is_none() {
             self.composition_base = Some(range.clone());
             self.composition_base_text = Some(self.content[range.clone()].to_string());
         }
-        if new_text.is_empty() {
-            self.composition_base = None;
-            self.composition_base_text = None;
-        }
         self.content_gen += 1;
-        self.content =
-            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
-        self.marked_range =
-            (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        self.content
+            .set(self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]);
+        self.marked_range = Some(range.start..range.start + new_text.len());
         // The selection inside a composition counts UTF-16 units from the start
         // of `new_text`, not of the document (Windows sends the IME caret this
         // way; AppKit's `setMarkedText` defines it so too). Converting it
@@ -6178,6 +6342,35 @@ impl Render for EditorState {
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(|this, _: &SelectHome, _, cx| {
+                let row = this.row_col(this.cursor_offset()).0;
+                let start = this.line_starts()[row];
+                this.goal_x = None;
+                this.select_to(start, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectEnd, _, cx| {
+                let end = this.line_end(this.row_col(this.cursor_offset()).0);
+                this.goal_x = None;
+                this.select_to(end, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DocStart, _, cx| this.move_to(0, cx)))
+            .on_action(cx.listener(|this, _: &DocEnd, _, cx| {
+                this.move_to(this.content.len(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| {
+                this.goal_x = None;
+                this.select_to(0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| {
+                this.goal_x = None;
+                this.select_to(this.content.len(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &PageUp, w, cx| this.page(-1, false, w, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, w, cx| this.page(1, false, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectPageUp, w, cx| this.page(-1, true, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectPageDown, w, cx| this.page(1, true, w, cx)))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::bold))
@@ -7478,10 +7671,23 @@ fn set_image_width(line: &str, width: u32) -> String {
     // existing `{width=…}`), with the original trailing run re-appended.
     let trimmed_end = line.trim_end_matches([' ', '\t']);
     let trailing_ws = &line[trimmed_end.len()..];
-    // The image body always ends at the first `)` after the list marker; an
-    // existing `{width=…}` (only valid right after it) is dropped.
-    let close = marker_len + line[marker_len..].find(')').map_or(0, |i| i + 1);
-    let body = trimmed_end[..close.min(trimmed_end.len())].trim_end();
+    let picture = &trimmed_end[marker_len..];
+    if let Some(inner) = crate::syntax::embed_line(picture) {
+        // `![[a.png|alt|200]]`: only a last part that is a size gives way to the new one.
+        let kept = match inner.rsplit_once('|') {
+            Some((rest, size)) if markdown_syntax::wiki_width(size).is_some() => rest,
+            _ => inner,
+        };
+        let marker = &line[..marker_len];
+        return format!("{marker}![[{kept}|{width}]]{trailing_ws}");
+    }
+    // An existing `{width=…}` (only valid right after the destination) is dropped. A name may
+    // hold parentheses, so the first `)` need not be the end.
+    let indent = picture.len() - picture.trim_start().len();
+    let Some(end) = markdown_syntax::image_end(picture.trim_start()) else {
+        return line.to_string();
+    };
+    let body = &trimmed_end[..marker_len + indent + end];
     format!("{body}{{width={width}}}{trailing_ws}")
 }
 
@@ -8312,10 +8518,101 @@ mod tests {
             .unwrap();
     }
 
-    /// D313 follow-up (residuals H4): an empty preedit ends the composition via the
-    /// mark path — the preedit text leaves the view, the base capture is dropped, and
-    /// nothing is queued (the host keeps the composed-over text, exactly as a cancel,
-    /// but the view does not restore it as a selection).
+    /// D360: the keys that used to lose or rewrite the user's text, through the real actions.
+    #[gpui::test]
+    fn tab_enter_and_copy_never_lose_or_rewrite_text(cx: &mut gpui::TestAppContext) {
+        let editor = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx))
+            })
+            .unwrap()
+        });
+        editor
+            .update(cx, |e, window, cx| {
+                e.set_text("alpha\nbeta", cx);
+                e.selected_range = 0..e.content.len();
+                e.indent(&super::Indent, window, cx);
+                let pad = " ".repeat(e.tab_indent);
+                assert_eq!(e.content, format!("{pad}alpha\n{pad}beta"));
+                e.outdent(&super::Outdent, window, cx);
+                assert_eq!(e.content, "alpha\nbeta");
+
+                e.set_text("- abc", cx);
+                e.selected_range = 0..0;
+                e.newline(&super::Newline, window, cx);
+                assert_eq!(e.content, "\n- abc", "one marker, moved down whole");
+                e.selected_range = e.content.len()..e.content.len();
+                e.newline(&super::Newline, window, cx);
+                assert_eq!(e.content, "\n- abc\n- ", "the end still continues the list");
+
+                for (math, text) in [("$$x^2$$", "x^2"), ("$$\na\nb", "a\nb"), ("$$\na\n$$", "a")] {
+                    e.set_text(math, cx);
+                    e.selected_range = 0..0;
+                    e.turn_into(super::TurnKind::Text, window, cx);
+                    assert_eq!(e.content, text, "the formula of {math:?} stays");
+                }
+
+                e.set_text("```\n- x\n```", cx);
+                e.selected_range = 7..7;
+                e.newline(&super::Newline, window, cx);
+                assert_eq!(e.content, "```\n- x\n\n```", "code is not a list");
+
+                let year = "2026. The year it shipped.";
+                e.set_text(year, cx);
+                e.selected_range = 0..year.len();
+                e.copy(&super::Copy, window, cx);
+                let copied = cx.read_from_clipboard().and_then(|i| i.text());
+                assert_eq!(copied.as_deref(), Some(year), "INV-ED-3");
+            })
+            .unwrap();
+    }
+
+    /// D360: the keys every desktop editor has, through the real bindings.
+    #[gpui::test]
+    fn word_line_page_and_document_keys_move_select_and_delete(cx: &mut gpui::TestAppContext) {
+        cx.update(super::bind_keys);
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text("one two\nthree four"))
+            })
+            .unwrap()
+        });
+        window
+            .update(cx, |e, window, cx| {
+                e.focus(window, cx);
+                e.set_cursor(7, cx);
+            })
+            .unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut press = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            window
+                .update(&mut cx, |e, _, _| {
+                    (e.content.to_string(), e.selected_range.clone())
+                })
+                .unwrap()
+        };
+        assert_eq!(press("ctrl-left").1, 4..4);
+        assert_eq!(press("shift-home").1, 0..4);
+        assert_eq!(press("ctrl-end").1, 18..18);
+        assert_eq!(press("ctrl-shift-left").1, 14..18);
+        assert_eq!(press("ctrl-home").1, 0..0);
+        assert_eq!(press("ctrl-shift-end").1, 0..18);
+        assert_eq!(press("ctrl-home").1, 0..0);
+        assert_eq!(press("shift-end").1, 0..7);
+        assert_eq!(press("pagedown").1.end, press("ctrl-end").1.end);
+        assert_eq!(press("ctrl-backspace").0, "one two\nthree ");
+        assert_eq!(press("ctrl-backspace").0, "one two\n");
+        assert_eq!(press("ctrl-backspace").0, "one two", "then the line break");
+        press("ctrl-home");
+        assert_eq!(press("ctrl-delete").0, " two");
+        assert_eq!(press("ctrl-z").0, "one two");
+    }
+
+    /// D313 follow-up (residuals H4), corrected in D360: an empty preedit ends the composition and
+    /// queues nothing, so the view must show what the host still holds. It used to delete the
+    /// composed-over text from the view only, and the next key then went to the wrong place of the
+    /// saved note; the replay at the end is that case.
     #[gpui::test]
     fn ime_empty_preedit_ends_the_composition_and_queues_nothing(cx: &mut gpui::TestAppContext) {
         let editor = cx.update(|cx| {
@@ -8328,22 +8625,30 @@ mod tests {
             .update(cx, |e, window, cx| {
                 e.selected_range = 3..6; // "XYZ", composed over
                 e.selection_reversed = false;
+                e.replace_and_mark_text_in_range(None, "", None, window, cx);
+                assert_eq!(e.content, "abcXYZdef", "no composition: nothing to end");
+                assert_eq!(e.selected_range, 3..6);
                 e.replace_and_mark_text_in_range(None, "かな", Some(2..2), window, cx);
                 assert_eq!(e.content, "abcかなdef");
                 e.replace_and_mark_text_in_range(None, "", None, window, cx);
-                assert_eq!(
-                    e.content, "abcdef",
-                    "the empty preedit replaces the marked text with nothing"
-                );
+                assert_eq!(e.content, "abcXYZdef", "the composed-over text is back");
                 assert_eq!(e.marked_range, None);
                 assert_eq!(e.composition_base, None);
                 assert_eq!(e.composition_base_text, None);
                 assert!(e.composition_reveal.is_none(), "the reveal freeze ends");
-                assert_eq!(e.selected_range, 3..3, "the caret lands at the range start");
+                assert_eq!(e.selected_range, 3..6, "and selected again");
                 assert!(
                     e.pending_edits.is_empty(),
                     "no mark-path edit is ever queued"
                 );
+                e.selected_range = 9..9;
+                e.replace_text_in_range(None, "!", window, cx);
+                let mut host = "abcXYZdef".to_string();
+                for (range, text) in &e.pending_edits {
+                    host.replace_range(range.clone(), text);
+                }
+                assert_eq!(host, "abcXYZdef!");
+                assert_eq!(host, e.content);
             })
             .unwrap();
     }
@@ -8711,6 +9016,16 @@ mod tests {
             set_image_width("![a](b.png)  ", 80),
             "![a](b.png){width=80}  "
         );
+        // Parentheses in the name, a title and the wiki form keep all their bytes (D360).
+        for (line, wanted) in [
+            ("![a](my(1).png)", "![a](my(1).png){width=80}"),
+            ("![a](<b c.png> \"t)\")", "![a](<b c.png> \"t)\"){width=80}"),
+            ("![[a b.png]]", "![[a b.png|80]]"),
+            ("- ![[a.png|300x200]] ", "- ![[a.png|80]] "),
+            ("![[a.png|the view]]", "![[a.png|the view|80]]"),
+        ] {
+            assert_eq!(set_image_width(line, 80), wanted);
+        }
         // Not an image row: returned unchanged.
         assert_eq!(set_image_width("just text", 100), "just text");
     }

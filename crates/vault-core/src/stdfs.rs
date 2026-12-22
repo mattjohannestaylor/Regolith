@@ -94,6 +94,8 @@ impl FileSystem for StdFileSystem {
     }
 
     fn create_temp_file(&self, dir: &Path, stem: &str) -> io::Result<PathBuf> {
+        // The suffix must fit: a note may use the whole 255 bytes a name can have (D12).
+        let stem = &stem[..stem.floor_char_boundary(150)];
         loop {
             let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!(".{stem}.regolith-tmp-{}-{n}", std::process::id()));
@@ -139,6 +141,22 @@ impl FileSystem for StdFileSystem {
             is_busy_rename_error,
             std::thread::sleep,
         )
+    }
+
+    fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        // A second name for the file refuses a taken one in a single step, which a check followed by
+        // a rename does not. Where the file system has no hard links (FAT), or for a folder, the
+        // check is all there is.
+        match std::fs::hard_link(from, to) {
+            Ok(()) => std::fs::remove_file(from).inspect_err(|_| {
+                let _ = std::fs::remove_file(to);
+            }),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+            Err(_) if std::fs::symlink_metadata(to).is_ok() => {
+                Err(io::ErrorKind::AlreadyExists.into())
+            }
+            Err(_) => self.rename(from, to),
+        }
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {

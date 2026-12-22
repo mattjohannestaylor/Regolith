@@ -32,7 +32,7 @@ impl RootView {
                         .flatten();
                     let message = reason
                         .map(|error| history_read_error("load", &WorkspaceError::Vcs(error)))
-                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                        .unwrap_or_else(|| self.msg("history.off"));
                     self.status = message.clone();
                     (Vec::new(), Some(message))
                 }
@@ -50,6 +50,7 @@ impl RootView {
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
+            trail: Default::default(),
             open: None,
             editor,
             scroll: ScrollHandle::new(),
@@ -111,7 +112,7 @@ impl RootView {
                         .flatten();
                     let message = reason
                         .map(|error| history_read_error("preview", &WorkspaceError::Vcs(error)))
-                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                        .unwrap_or_else(|| self.msg("history.off"));
                     self.status = message.clone();
                     (None, Some(message))
                 }
@@ -274,23 +275,28 @@ impl RootView {
         }
         list = list.child(header);
         if let Some(error) = &load_error {
-            list = list.child(
-                div()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .text_color(rgb(p.error))
-                    .child(error.clone()),
-            );
-            // No repository: offer the turn-on from the empty state (D268 §6.2, §8.6).
-            if !has_vcs
+            // Not turned on is an ordinary state, not a failure (U65).
+            let off = !has_vcs
                 && matches!(
                     state,
                     HistoryAvailability::NeedsAsk
                         | HistoryAvailability::Declined
                         | HistoryAvailability::Off
-                )
-            {
-                list = list.child(self.button(
+                );
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_color(rgb(if off { p.muted } else { p.error }))
+                    .child(if off {
+                        self.msg("history.off")
+                    } else {
+                        error.clone()
+                    }),
+            );
+            // No repository: offer the turn-on from the empty state (D268 §6.2, §8.6).
+            if off {
+                list = list.child(div().px(px(10.)).flex().child(self.button(
                     "history-enable",
                     Content::Label(self.msg("history.enable")),
                     Variant::Primary,
@@ -298,7 +304,7 @@ impl RootView {
                     ButtonState::default(),
                     act(|this, _window, cx| this.enable_history_from_pane(cx)),
                     cx,
-                ));
+                )));
             }
         }
         let visible: Vec<usize> = history
@@ -581,7 +587,7 @@ impl RootView {
                         .flatten();
                     let message = reason
                         .map(|error| history_read_error("load", &WorkspaceError::Vcs(error)))
-                        .unwrap_or_else(|| "Git history is unavailable.".to_string());
+                        .unwrap_or_else(|| self.msg("history.off"));
                     (Vec::new(), Some(message))
                 }
                 Some((true, Err(error))) => {
@@ -649,19 +655,18 @@ impl RootView {
     /// asked (D268 §6.2). Derived from the session state, so answering it removes it.
     pub(super) fn history_ask_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.with_session(|s| s.history_state())?;
-        if state != HistoryAvailability::NeedsAsk {
+        // It waits while something else asks for an answer (U11).
+        if state != HistoryAvailability::NeedsAsk || self.overlay.is_some() {
             return None;
         }
         let p = self.palette;
         Some(
             div()
                 .absolute()
-                .top(px(0.))
-                .left(px(0.))
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
+                // A notice in the corner, not a card over the note: the window keeps the keyboard, and
+                // what is typed must stay in sight.
+                .right(px(16.))
+                .bottom(px(40.))
                 .child(
                     div()
                         .id("history-ask")
@@ -672,8 +677,8 @@ impl RootView {
                         .capture_any_mouse_down(
                             cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
                         )
-                        .w(px(440.))
-                        .p_5()
+                        .w(px(360.))
+                        .p_4()
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -682,12 +687,12 @@ impl RootView {
                         .bg(rgb(p.surface))
                         .child(
                             div()
-                                .text_size(TypeRole::PageTitle.size(&self.metrics))
-                                .font_weight(TypeRole::PageTitle.weight())
+                                .text_size(TypeRole::Editor.size(&self.metrics))
                                 .child(self.msg("history.turn_on_title")),
                         )
                         .child(
                             div()
+                                .text_size(TypeRole::Row.size(&self.metrics))
                                 .text_color(rgb(p.muted))
                                 .child(self.msg("history.turn_on_body")),
                         )
@@ -730,29 +735,87 @@ impl RootView {
     /// `.regolith/trash/` with the original path and the deletion time; the note file is only removed after the
     /// copy is safe.
     pub(super) fn trash_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, doc)) = self.open_ref().map(|o| (o.path.clone(), o.doc)) else {
+        let Some(path) = self.open_ref().map(|o| o.path.clone()) else {
             self.status = "Open a note to move it to the trash".to_string();
             cx.notify();
             return;
         };
+        self.trash_path(&path, window, cx);
+    }
+
+    /// Move any file of the vault to the trash, open or not (D360).
+    pub(super) fn trash_path(
+        &mut self,
+        path: &VaultPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = path.clone();
+        if self.shown_outside_notes(&path) {
+            self.status = self.msgf("trash.close_first", &[("name", path.file_name())]);
+            self.log
+                .event("trash", &format!("refused: {} is open", path.as_str()));
+            cx.notify();
+            return;
+        }
+        // The document of any tab that shows it, in either pane.
+        let shown: Vec<(DocumentId, Entity<EditorState>)> = self
+            .all_tabs()
+            .filter_map(|t| {
+                let open = t.open.as_ref().filter(|o| o.path == path)?;
+                Some((open.doc, t.editor.clone()))
+            })
+            .collect();
         // D358: push the editor's queued edits first and snapshot the session buffer, not the
         // stale disk file. A dirty note must be trashed with its unsaved edits intact.
-        let source = self.editor();
-        self.push_editor_edits(&source, cx);
+        for (_, source) in &shown {
+            self.push_editor_edits(source, cx);
+        }
+        let doc = shown.first().map(|(doc, _)| *doc);
         let disk = self.vault_root.join(path.as_str());
-        let bytes = self
-            .with_session(|s| s.editor(doc).map(|e| e.to_bytes()))
-            .flatten()
-            .or_else(|| std::fs::read(&disk).ok());
+        let bytes = doc
+            .and_then(|doc| {
+                self.with_session(|s| s.editor(doc).map(|e| e.to_bytes()))
+                    .flatten()
+            })
+            .or_else(|| {
+                regolith_markdown_vault_core::read_regular(
+                    &disk,
+                    regolith_markdown_vault_core::MAX_ATTACHMENT_BYTES,
+                )
+                .ok()
+            });
         let Some(bytes) = bytes else {
             self.status = format!("Could not read {}: it may already be gone", path.as_str());
             cx.notify();
             return;
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let now = now_secs();
+        // The file can hold a version this window never loaded (a sync tool, another editor). It is
+        // about to be removed, so it goes to the trash as its own entry (D4).
+        let unseen = self
+            .with_session(|s| {
+                // A file no tab shows was just read from the disk, so nothing is unseen.
+                let seen = s.document(doc?).and_then(|d| d.disk);
+                s.read_file(&path).ok().filter(|file| {
+                    file.bytes != bytes && seen.is_none_or(|f| f.hash != file.fingerprint.hash)
+                })
+            })
+            .flatten();
+        if let Some(file) = unseen {
+            if let Err(e) =
+                crate::trash::trash_file(&self.vault_root, path.as_str(), &file.bytes, now)
+            {
+                self.status = format!("Could not move the note to the trash: {e}");
+                self.log.event("error", &format!("trash failed: {e:?}"));
+                cx.notify();
+                return;
+            }
+            self.log.event(
+                "trash",
+                &format!("kept the version of {} found on disk", path.as_str()),
+            );
+        }
         match crate::trash::trash_file(&self.vault_root, path.as_str(), &bytes, now) {
             Ok(entry) => {
                 if let Err(e) = std::fs::remove_file(&disk) {
@@ -763,6 +826,7 @@ impl RootView {
                     // D358: the file is gone; drop its open views without saving the buffer back
                     // into existence, and discard any recovery snapshot for the path.
                     self.close_trashed_tabs(&path, window, cx);
+                    self.refresh_files();
                 }
                 self.log.event(
                     "trash",
@@ -787,27 +851,25 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids: Vec<TabId> = self
-            .tabs
-            .tabs()
-            .iter()
-            .filter(|t| t.payload.open.as_ref().is_some_and(|o| &o.path == path))
-            .map(|t| t.id)
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
         let active = self.tabs.active().map(|t| t.id);
-        for id in ids {
-            let view = self
-                .tabs
-                .get(id)
-                .and_then(|t| t.open.as_ref().map(|o| o.view));
-            if self.tabs.take(id).is_some()
-                && let Some(view) = view
-            {
-                self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Discard)));
-            }
+        // Both panes: a copy left open in the other one would write the file back (U55).
+        let mut views = take_tabs_of(&mut self.tabs, path);
+        if let Some(other) = self.other.as_mut() {
+            views.extend(take_tabs_of(&mut other.tabs, path));
+        }
+        for view in views {
+            self.with_session(|s| s.close_view(view, Some(UnsavedChoice::Discard)));
+        }
+        if self.other.as_ref().is_some_and(|o| o.tabs.is_empty()) {
+            self.other = None;
+            self.log
+                .event("pane", "split closed: its last note went to the trash");
+        } else if self.tabs.is_empty()
+            && let Some(other) = self.other.take()
+        {
+            self.tabs = other.tabs;
+            self.log
+                .event("pane", "split closed: its last note went to the trash");
         }
         if self.tabs.is_empty() {
             self.show_start(window, cx);
@@ -817,9 +879,26 @@ impl RootView {
         cx.notify();
     }
 
+    /// The trashed notes that can be read. A damaged entry is logged and left where it is; it does not
+    /// hide the others (D20).
+    fn trash_entries(&self) -> Vec<crate::trash::TrashEntry> {
+        match crate::trash::list_readable(&self.vault_root) {
+            Ok((entries, problems)) => {
+                for problem in problems {
+                    self.log.event("error", &format!("trash: {problem}"));
+                }
+                entries
+            }
+            Err(e) => {
+                self.log.event("error", &format!("trash list failed: {e}"));
+                Vec::new()
+            }
+        }
+    }
+
     /// Refresh the recycle bin in the active pane and in every stashed Trash tab (D179 audit).
     pub(super) fn refresh_trash_state(&mut self) {
-        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        let entries = self.trash_entries();
         let refresh = |state: &mut TrashState| {
             state.entries = entries.clone();
             state.selected = None;
@@ -861,6 +940,7 @@ impl RootView {
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
+            trail: Default::default(),
             open: None,
             editor,
             scroll: ScrollHandle::new(),
@@ -877,7 +957,7 @@ impl RootView {
             view: TabView::Trash,
             collapsed: BTreeSet::new(),
         });
-        let entries = crate::trash::list(&self.vault_root).unwrap_or_default();
+        let entries = self.trash_entries();
         self.trash_state = Some(TrashState {
             entries,
             selected: None,
@@ -914,7 +994,7 @@ impl RootView {
                 self.status = format!("Restored {original} from the trash");
                 self.log.event("trash", &format!("restored {original}"));
                 self.trash_state = Some(TrashState {
-                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    entries: self.trash_entries(),
                     selected: None,
                     empty_armed: None,
                 });
@@ -941,7 +1021,7 @@ impl RootView {
                 self.status = "Deleted the note permanently".to_string();
                 self.log.event("trash", "permanently deleted a note");
                 self.trash_state = Some(TrashState {
-                    entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+                    entries: self.trash_entries(),
                     selected: None,
                     empty_armed: None,
                 });
@@ -989,7 +1069,7 @@ impl RootView {
             }
         }
         self.trash_state = Some(TrashState {
-            entries: crate::trash::list(&self.vault_root).unwrap_or_default(),
+            entries: self.trash_entries(),
             selected: None,
             empty_armed: None,
         });
@@ -1078,11 +1158,15 @@ impl RootView {
             );
             list = list.child(
                 div()
-                    .px(px(8.))
+                    .px(self.metrics.space(2))
+                    .py(self.metrics.space(1))
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(self.metrics.space(2))
+                    .border_b_1()
+                    .border_color(rgb(p.border_subtle))
                     .child(
                         self.list_row(
                             format!("trash-entry-{i}"),
@@ -1162,4 +1246,18 @@ fn timeline_tip(history: &HistoryState, key: &(Option<String>, String)) -> Strin
         Some(Err(message)) => message.clone(),
         None => "Changed notes are not loaded".to_string(),
     }
+}
+
+/// Take every tab showing `path` out of one pane, and return their views.
+fn take_tabs_of(tabs: &mut TabList<NoteTab>, path: &VaultPath) -> Vec<ViewId> {
+    let ids: Vec<TabId> = tabs
+        .tabs()
+        .iter()
+        .filter(|t| t.payload.open.as_ref().is_some_and(|o| &o.path == path))
+        .map(|t| t.id)
+        .collect();
+    ids.into_iter()
+        .filter_map(|id| tabs.take(id))
+        .filter_map(|t| t.payload.open.map(|o| o.view))
+        .collect()
 }

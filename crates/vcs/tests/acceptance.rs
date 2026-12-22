@@ -333,6 +333,19 @@ fn req_git_1_excluding_the_applications_files_is_idempotent_and_never_edits_git_
     );
 }
 
+/// D15: the exclude file is the user's own. Lines that are not UTF-8 stay as they are.
+#[test]
+fn req_git_1_an_exclude_file_that_is_not_utf8_keeps_every_byte() {
+    let dir = repo_with(&[("n.md", "x\n")]);
+    let path = dir.path().join(".git/info/exclude");
+    let theirs = b"caf\xe9.txt\nbuild/";
+    std::fs::write(&path, theirs).expect("write");
+    let mut v = open(dir.path());
+    assert!(v.ensure_excluded(&["/.regolith/cache/"]).expect("exclude"));
+    let now = std::fs::read(&path).expect("read");
+    assert_eq!(now, [&theirs[..], b"\n/.regolith/cache/\n"].concat());
+}
+
 #[test]
 fn req_git_1_warnings_for_autocrlf_lfs_and_large_files() {
     let dir = repo_with(&[("n.md", "x\n")]);

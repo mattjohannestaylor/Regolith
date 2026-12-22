@@ -110,6 +110,89 @@ fn is_allowlisted_external_url(url: &str) -> bool {
         })
 }
 
+/// A `mailto:` address with only the parameters a link needs. Some mail programs attach a file named
+/// by `attach`, so a note could make a mail carry one (C16). Any other address is returned as it is.
+pub fn plain_mail_address(url: &str) -> String {
+    let is_mail = url
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("mailto:"));
+    let Some((address, query)) = url.split_once('?').filter(|_| is_mail) else {
+        return url.to_string();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|parameter| {
+            let name = parameter.split('=').next().unwrap_or_default();
+            ["to", "cc", "bcc", "subject", "body"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        })
+        .collect();
+    if kept.is_empty() {
+        address.to_string()
+    } else {
+        format!("{address}?{}", kept.join("&"))
+    }
+}
+
+/// Whether the system would run this file instead of showing it (C5). A vault can come from anyone,
+/// so its programs are never started from here.
+pub fn is_program(name: &str) -> bool {
+    const PROGRAMS: [&str; 44] = [
+        "exe",
+        "com",
+        "scr",
+        "pif",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "ws",
+        "wsf",
+        "wsh",
+        "wsc",
+        "sct",
+        "hta",
+        "msi",
+        "msp",
+        "mst",
+        "msc",
+        "cpl",
+        "lnk",
+        "url",
+        "reg",
+        "inf",
+        "scf",
+        "gadget",
+        "application",
+        "appref-ms",
+        "chm",
+        "jar",
+        "jnlp",
+        "desktop",
+        "appimage",
+        "run",
+        "sh",
+        "bash",
+        "py",
+        "pyw",
+        "pl",
+        "rb",
+        "iso",
+    ];
+    // Windows ignores dots and spaces at the end of a name.
+    let name = name.trim_end_matches(['.', ' ']);
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        PROGRAMS
+            .iter()
+            .any(|program| extension.eq_ignore_ascii_case(program))
+    })
+}
+
 /// Whether `url` begins with a syntactically valid scheme (`alpha *( alnum / "+" / "-" / "." )`)
 /// followed by `:`, looking only at the head before the first `/`, `?`, or `#`. A one-letter
 /// head followed by a path separator is a Windows drive (`C:/…`), not a scheme.
@@ -259,6 +342,32 @@ mod tests {
         std::fs::write(&from, "see [Friend](../other/Friend.md)\n").unwrap();
         std::fs::write(root.join("other/Friend.md"), "# Friend\n").unwrap();
         (from, root)
+    }
+
+    #[test]
+    fn a_mail_link_cannot_attach_a_file() {
+        assert_eq!(
+            plain_mail_address("mailto:a@b.c?subject=Hi&attach=/etc/passwd&BODY=x"),
+            "mailto:a@b.c?subject=Hi&BODY=x"
+        );
+        assert_eq!(
+            plain_mail_address("MAILTO:a@b.c?attachment=x"),
+            "MAILTO:a@b.c"
+        );
+        assert_eq!(
+            plain_mail_address("https://a.b/?attach=1"),
+            "https://a.b/?attach=1"
+        );
+    }
+
+    #[test]
+    fn programs_are_told_from_documents() {
+        for name in ["setup.EXE", "a/run.bat. ", "x.pdf.lnk", "tool.desktop"] {
+            assert!(is_program(name), "{name}");
+        }
+        for name in ["a.docx", "exe", "notes.exe/a.png", "song.mp3", "a.md"] {
+            assert!(!is_program(name), "{name}");
+        }
     }
 
     #[test]

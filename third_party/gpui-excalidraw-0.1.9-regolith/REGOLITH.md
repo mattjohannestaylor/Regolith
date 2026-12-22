@@ -13,14 +13,28 @@ Excalidraw tab remains the real upstream editor required by D161 and D179.
   Excalidraw source's generated metadata comment at
   `packages/excalidraw/fonts/Excalifont/index.ts`, which contains the copyright and full OFL text. That notice
   is retained beside the font as `assets/fonts/LICENSE-Excalifont.txt`; the crate's MIT licence is not used
-  as evidence for the font.
+  as evidence for the font. Virgil's notice, from its name table, is `assets/fonts/LICENSE-Virgil.txt`.
 
-## Only functional change (D184 / REQ-OFF-1)
+## Build change
+
+`build.rs` names the icons through `CARGO_MANIFEST_DIR` when the generated code is compiled, instead of writing absolute
+paths, so a copied build cache still works on another machine. The icons are the same.
+
+Compared with the crates.io archive on 2026-12-22 (D360): apart from this file and the two font licences, nothing else differs.
+
+## Functional changes
+
+### No sign-up link (D184 / REQ-OFF-1)
 
 `src/ui/editor.rs::render_welcome` no longer renders the `wl-signup` row. Its click handler spawned
 `xdg-open https://excalidraw.com`, which violates Regolith's zero-network rule. The 23-line row was deleted;
 the local Open, Help and Collaboration rows remain. The editor, scene model, tools, history, serialization,
-exporters, icons and fonts are otherwise unchanged.
+exporters, icons and fonts are otherwise unchanged by this.
 
 `req_off_1_excalidraw_welcome_has_no_sign_up_or_url_opener` in `crates/app-ui/tests/acceptance.rs` guards
 this patch. The existing real-editor acceptance test and XTEST scenarios continue to exercise D161/D179.
+
+### Pictures in an export stay inside the file (D360)
+
+`src/render/export.rs` writes a picture's `dataURL` into the SVG only when it is a `data:image/` address. Upstream writes any
+text, so a drawing could make an export read a local file or name a remote address.

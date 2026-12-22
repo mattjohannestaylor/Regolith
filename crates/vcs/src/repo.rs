@@ -641,7 +641,8 @@ fn write_file_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .unwrap_or(Path::new("."));
     let stem = target
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+        // Short enough that a long note name still leaves room for the suffix.
+        .map(|n| n.to_string_lossy().chars().take(40).collect::<String>())
         .unwrap_or_default();
     let temp = dir.join(format!(
         ".{stem}.regolith-tmp-{}-{}",
@@ -1073,24 +1074,36 @@ impl Vcs for Repo {
             return Err(failure(&out, "rev-parse"));
         }
         let path = git_reported_path(&self.info.root, &out.text(), "info/exclude path")?;
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let have: HashSet<&str> = existing.lines().map(str::trim).collect();
-        let missing: Vec<&&str> = patterns.iter().filter(|p| !have.contains(**p)).collect();
+        // The user's own file, kept byte for byte: it need not be UTF-8, and one that cannot be read
+        // is an error, not an empty file to write over (D15).
+        let existing = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(VcsError::Io(e.to_string())),
+        };
+        let have: HashSet<&[u8]> = existing
+            .split(|b| *b == b'\n')
+            .map(<[u8]>::trim_ascii)
+            .collect();
+        let missing: Vec<&&str> = patterns
+            .iter()
+            .filter(|p| !have.contains(p.as_bytes()))
+            .collect();
         if missing.is_empty() {
             return Ok(false);
         }
         let mut text = existing.clone();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        if !text.is_empty() && !text.ends_with(b"\n") {
+            text.push(b'\n');
         }
         for p in missing {
-            text.push_str(p);
-            text.push('\n');
+            text.extend_from_slice(p.as_bytes());
+            text.push(b'\n');
         }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| VcsError::Io(e.to_string()))?;
         }
-        write_file_atomic(&path, text.as_bytes()).map_err(|e| VcsError::Io(e.to_string()))?;
+        write_file_atomic(&path, &text).map_err(|e| VcsError::Io(e.to_string()))?;
         Ok(true)
     }
 

@@ -368,6 +368,19 @@ pub trait Vault {
         expected: Option<&Fingerprint>,
     ) -> Result<SaveOutcome, VaultError>;
 
+    /// What writes the temporary file of a save of `path` ahead of it, on any thread. `None` when
+    /// the file does not exist yet or may not be written.
+    fn stager(&self, path: &VaultPath) -> Option<crate::Stager> {
+        let _ = path;
+        None
+    }
+
+    /// Give the next save of the same file its finished temporary file. The save uses it when it
+    /// writes the same bytes, and otherwise writes its own.
+    fn offer_staged(&mut self, staged: crate::Staged) {
+        drop(staged);
+    }
+
     /// Changes since the last call, debounced, without the application's own writes.
     fn poll_events(&mut self) -> Vec<VaultEvent>;
 
@@ -454,6 +467,13 @@ pub trait FileSystem: Send + Sync {
     fn set_mode(&self, path: &Path, mode: u32) -> std::io::Result<()>;
     /// Atomically rename `from` over `to`.
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Rename `from` to `to`, failing with `AlreadyExists` when `to` is taken.
+    fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        if self.metadata(to).is_ok() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        self.rename(from, to)
+    }
     /// Flush a directory so a rename in it is durable (a no-op where the platform cannot).
     fn sync_dir(&self, dir: &Path) -> std::io::Result<()>;
     /// Remove a file.

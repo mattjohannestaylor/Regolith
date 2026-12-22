@@ -76,6 +76,7 @@ impl FileSystem for StdFs {
     }
 
     fn create_temp_file(&self, dir: &Path, stem: &str) -> io::Result<PathBuf> {
+        let stem = &stem[..stem.floor_char_boundary(150)];
         loop {
             let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!(".{stem}.regolith-tmp-{}-{n}", std::process::id()));

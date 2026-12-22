@@ -905,3 +905,42 @@ fn corpus() -> Vec<(DiagramKind, &'static str)> {
         ),
     ]
 }
+
+#[test]
+fn req_dgm_6_deleting_a_node_or_an_edge_keeps_the_other_nodes_and_their_labels() {
+    let delete = |source: &str, edit: Edit| {
+        let result = apply(source, edit);
+        assert_eq!(apply_source_edits(source, &result.edits), result.source);
+        result.source
+    };
+    let node = |id: &str| Edit::DeleteNode { id: id.into() };
+    assert_eq!(
+        delete(
+            "flowchart TD\n  A[Start] --> B[Middle] --> C[End]\n",
+            node("B")
+        ),
+        "flowchart TD\n  A[Start]\n  C[End]\n"
+    );
+    assert_eq!(
+        delete(
+            "flowchart TD\n  A --> B:::hot --> C{Ok?} -->|yes| D\n",
+            node("B")
+        ),
+        "flowchart TD\n  A\n  C{Ok?} -->|yes| D\n",
+        "the edge between two other nodes stays"
+    );
+    assert_eq!(
+        delete("flowchart TD\n  A[see B here] --> B\n", node("B")),
+        "flowchart TD\n  A[see B here]\n"
+    );
+    assert_eq!(
+        delete(
+            "flowchart TD\r\n  A[Start] -->|go| B[End]\r\n",
+            Edit::DeleteEdge {
+                from: "A".into(),
+                to: "B".into(),
+            }
+        ),
+        "flowchart TD\r\n  A[Start]\r\n  B[End]\r\n"
+    );
+}

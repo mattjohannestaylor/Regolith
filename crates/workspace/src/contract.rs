@@ -25,8 +25,8 @@ use regolith_markdown_index::Index;
 use regolith_markdown_media::BatchOp;
 use regolith_markdown_vault_core::{
     CivilDate, CivilDateTime, DailySettings, DayDirection, FileEntry, Fingerprint, LinkCandidate,
-    NoteFile, RecoveryEntry, RenamePlan, RenameReport, Resolution, VaultError, VaultOptions,
-    VaultPath,
+    NoteFile, RecoveryEntry, RenamePlan, RenameReport, Resolution, Staged, Stager, VaultError,
+    VaultOptions, VaultPath,
 };
 use regolith_markdown_vcs::{
     CommitId, HistoryEntry, Snapshot, SnapshotTrigger, VcsError, VcsOptions,
@@ -784,6 +784,26 @@ pub trait Session {
     /// Recovery snapshots waiting for the user.
     fn pending_recovery(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError>;
 
+    /// The snapshots an earlier run left because it ended before it saved (REQ-VLT-6, D360), without
+    /// those whose text is already in the file. Saving a note never removes one of these; only
+    /// [`Session::discard_recovery`] does.
+    fn left_behind(&mut self) -> Result<Vec<RecoveryEntry>, WorkspaceError>;
+
+    /// Remove one recovery snapshot, after its text was restored or the user let it go.
+    fn discard_recovery(&mut self, id: u64) -> Result<(), WorkspaceError>;
+
+    /// Write `bytes` to a new file next to `path`, named `<stem> (<label>).<ext>` with a number when
+    /// that name is taken. It never overwrites. Returns the path written (D360).
+    fn save_text_beside(
+        &mut self,
+        path: &VaultPath,
+        label: &str,
+        bytes: &[u8],
+    ) -> Result<VaultPath, WorkspaceError>;
+
+    /// Every document with unsaved changes, whichever tab, pane or window shows it (D360).
+    fn dirty_documents(&self) -> Vec<DocumentId>;
+
     // -- bulk operations (REQ-WIN-8) --
 
     /// What a rename would do, without doing it (REQ-VLT-7: the preview). Writes nothing.
@@ -881,6 +901,15 @@ pub trait Session {
         template: &VaultPath,
     ) -> Result<Applied, WorkspaceError>;
 
+    /// Create `path` holding `text` and open it in `window` (D360). Fails with `AlreadyExists` if the
+    /// file exists.
+    fn new_note(
+        &mut self,
+        window: WindowId,
+        path: &VaultPath,
+        text: &str,
+    ) -> Result<OpenedNote, WorkspaceError>;
+
     /// "New note from template" (REQ-TPL-3): create `path` with the expanded template and open it
     /// in `window`. The user chose a name, so the file is written now. Fails with `AlreadyExists`
     /// if the note exists `[A]`.
@@ -957,6 +986,16 @@ pub trait Session {
     /// Store the layout in `.regolith/state.toml` (untracked). Opening a vault never writes it; this
     /// does.
     fn save_layout(&mut self, layout: &VaultLayout) -> Result<(), WorkspaceError>;
+
+    /// What to write ahead of the next save of a dirty document or of this layout, on another
+    /// thread ([`Stager`]); hand the result to [`offer_staged`](Self::offer_staged) and save as
+    /// usual. `None` when there is nothing to write or the file does not exist yet.
+    fn stage_document(&self, doc: DocumentId) -> Option<(Stager, Vec<u8>)>;
+
+    /// See [`stage_document`](Self::stage_document).
+    fn stage_layout(&self, layout: &VaultLayout) -> Option<(Stager, Vec<u8>)>;
+
+    fn offer_staged(&mut self, staged: Staged);
 
     /// Read the stored layout, `None` if there is none.
     fn load_layout(&self) -> Result<Option<VaultLayout>, WorkspaceError>;

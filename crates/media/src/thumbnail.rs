@@ -81,6 +81,27 @@ fn decode_thumbnail(bytes: &[u8]) -> Result<Raster, MediaError> {
 /// extract cache's sequenced temp, `crates/extract/src/queue.rs`).
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Whether `dir`, which is below `root`, is reached without following a link: every part that exists
+/// is a real folder.
+pub fn stays_inside(root: &Path, dir: &Path) -> bool {
+    let Ok(below) = dir.strip_prefix(root) else {
+        return false;
+    };
+    let mut at = root.to_path_buf();
+    for part in below.components() {
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
+        at.push(name);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// A thumbnail cache for one vault.
 #[derive(Clone, Debug)]
 pub struct ThumbnailCache {
@@ -147,6 +168,11 @@ impl ThumbnailCache {
         };
         let io_err = |e: io::Error| ThumbnailError::Io(e.to_string());
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        if !stays_inside(&self.root, dir) {
+            return Err(ThumbnailError::Io(
+                "the cache folder is a link out of the vault".to_string(),
+            ));
+        }
         fs::create_dir_all(dir).map_err(io_err)?;
         let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("thumb");
@@ -168,6 +194,11 @@ impl ThumbnailCache {
             return;
         }
         let base = self.root.join(THUMBNAIL_DIR);
+        // The vault can come from someone else. A cache folder that is a link would lead this
+        // delete into the user's own files (D360).
+        if !stays_inside(&self.root, &base) {
+            return;
+        }
         fn collect(dir: &Path, out: &mut Vec<(SystemTime, u64, PathBuf)>) {
             let Ok(entries) = fs::read_dir(dir) else {
                 return;
@@ -182,6 +213,8 @@ impl ThumbnailCache {
                 if file_type.is_dir() {
                     collect(&path, out);
                 } else if file_type.is_file()
+                    // Only what this cache writes.
+                    && path.extension().is_some_and(|e| e == "png" || e == "tmp")
                     && let Ok(meta) = entry.metadata()
                 {
                     let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);

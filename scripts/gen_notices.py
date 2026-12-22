@@ -56,6 +56,18 @@ BUNDLED = (
         "https://github.com/eigilnikolajsen/commit-mono",
         "crates/app-ui/assets/fonts/LICENSE-CommitMono.txt",
     ),
+    (
+        "Excalifont (embedded for Excalidraw drawings)",
+        "SIL Open Font License 1.1",
+        "https://github.com/excalidraw/excalidraw",
+        "third_party/gpui-excalidraw-0.1.9-regolith/assets/fonts/LICENSE-Excalifont.txt",
+    ),
+    (
+        "Virgil (embedded for Excalidraw drawings)",
+        "SIL Open Font License 1.1",
+        "https://github.com/excalidraw/virgil",
+        "third_party/gpui-excalidraw-0.1.9-regolith/assets/fonts/LICENSE-Virgil.txt",
+    ),
 )
 EXPRESSION_WORDS = {"OR", "AND", "WITH"}
 WORKERS = 12  # crates looked up at the same time

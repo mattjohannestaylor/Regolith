@@ -358,10 +358,25 @@ impl Element for EditorElement {
         let (reveal_caret, selection) = editor.reveal_state(focused);
         let caret_row = reveal_caret.map(|o| editor.row_col(o).0);
         let sf = window.scale_factor();
+        // A jump (Back, a heading link, a restored place) can move the page past everything the
+        // last frame's band covers. The lines now on screen would be drawn as their empty
+        // placeholders until something else asked for a frame, so shape again with this one.
+        let view = (
+            -f32::from(bounds.origin.y),
+            f32::from(window.viewport_size().height).max(1.),
+        );
+        let jumped = editor
+            .shape_band
+            .get()
+            .is_some_and(|band| !band_covers(band, view, f32::from(bounds.size.height)));
+        if jumped {
+            editor.shape_band.set(Some(shape_band(view)));
+        }
         // The measure pass already shaped these exact inputs this frame — use
         // its result instead of shaping the whole document a second time.
         let memo = editor.shape_memo.borrow_mut().take().filter(|m| {
-            m.wrap_width == wrap_width
+            !jumped
+                && m.wrap_width == wrap_width
                 && m.caret_row == caret_row
                 && m.selection == selection
                 && m.font_size == font_size
@@ -443,19 +458,9 @@ impl Element for EditorElement {
             )
         };
 
-        // Publish NEXT frame's shaping window: the viewport band in
-        // element-local y with a viewport of margin each side, quantized so
-        // the band (and with it the measure→prepaint memo) stays stable
-        // across small scrolls. Read back one frame stale — both passes of a
-        // frame always shape with the same band.
-        {
-            let vh = f32::from(window.viewport_size().height).max(1.);
-            let top = -f32::from(bounds.origin.y);
-            let q = 512.0;
-            let lo = (((top - vh) / q).floor() * q).max(0.);
-            let hi = ((top + 2. * vh) / q).ceil() * q;
-            editor.shape_band.set(Some((lo, hi)));
-        }
+        // Publish NEXT frame's shaping window. Read back one frame stale — both passes of a
+        // frame shape with the same band, except after a jump (above).
+        editor.shape_band.set(Some(shape_band(view)));
 
         // Top offset of each logical line (running sum of variable wrap heights),
         // reserving a gap above/below each code block so its padded box has its
@@ -3547,6 +3552,7 @@ fn shape_document(
         };
         let widget: Option<Block> = if let Some(st) = md.filter(|_| !is_code)
             && let Some(inner) = crate::syntax::embed_line(line)
+            && !img_row.is_some_and(|(src, ..)| block_image.is_some_and(|f| f(src).is_some()))
         {
             // A standalone `![[target]]` transclusion renders as a clickable
             // chip (`⧉ Note → anchor`) that opens/jumps to the source — the
@@ -4714,6 +4720,23 @@ fn paint_prop_panel(
     }
 }
 
+/// The lines worth shaping, in element-local y, for a view `(top, height)`: the viewport with a
+/// viewport of margin each side, quantized so the band (and with it the measure→prepaint memo)
+/// stays stable across small scrolls.
+fn shape_band((top, height): (f32, f32)) -> (f32, f32) {
+    let q = 512.0;
+    let lo = (((top - height) / q).floor() * q).max(0.);
+    let hi = ((top + 2. * height) / q).ceil() * q;
+    (lo, hi)
+}
+
+/// Whether everything on screen of an element `total` high was shaped with `band`.
+fn band_covers((lo, hi): (f32, f32), (top, height): (f32, f32), total: f32) -> bool {
+    let first = top.clamp(0., total.max(0.));
+    let last = (top + height).clamp(0., total.max(0.));
+    first >= last || (lo <= first && last <= hi)
+}
+
 /// The label of an `![[target]]` embed chip: an alias verbatim, else the
 /// anchor-link display (`Note → id` / `Note → Heading`), else the page name —
 /// each behind a transclusion glyph.
@@ -4799,4 +4822,24 @@ fn paint_chip(
 /// reference-count badge that rides along in the same loop.
 fn hit_target(hit: &Option<crate::syntax::LinkHit>) -> Option<crate::syntax::LinkHit> {
     hit.clone()
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::*;
+
+    #[test]
+    fn a_jump_leaves_the_band_and_a_small_scroll_does_not() {
+        let total = 9000.;
+        let band = shape_band((0., 700.));
+        for (top, covered) in [(-100., true), (0., true), (600., true), (5000., false)] {
+            assert_eq!(band_covers(band, (top, 700.), total), covered, "{top}");
+        }
+        let far = shape_band((5000., 700.));
+        assert!(band_covers(far, (5000., 700.), total));
+        assert!(!band_covers(far, (0., 700.), total));
+        // The page's end, and an element that is not on screen at all.
+        assert!(band_covers(far, (5000., 700.), 5200.));
+        assert!(band_covers(band, (-900., 700.), total));
+    }
 }

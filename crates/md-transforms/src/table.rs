@@ -228,7 +228,10 @@ pub(crate) fn locate(text: &str, offset: usize) -> Option<Located> {
         let head = lines[i];
         let head_text = &text[head.start..head.end];
         let delim = lines[i + 1];
-        if has_pipe(head_text) && is_delimiter_row(&text[delim.start..delim.end]) {
+        if !crate::typing::in_code_fence(text, &lines, i)
+            && has_pipe(head_text)
+            && is_delimiter_row(&text[delim.start..delim.end])
+        {
             let mut last = i + 1;
             while last + 1 < lines.len() {
                 let l = lines[last + 1];

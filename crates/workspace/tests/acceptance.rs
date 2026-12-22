@@ -1494,6 +1494,114 @@ fn req_win_3_recovery_snapshots_are_per_document_and_survive_closing_a_window() 
     assert!(String::from_utf8_lossy(&pending[0].bytes).starts_with("unsaved alpha"));
 }
 
+#[test]
+fn req_vlt_6_a_snapshot_from_an_earlier_run_waits_for_the_user() {
+    let dir = vault_with(&[("a.md", "alpha\n"), ("b.md", "beta\n")]);
+    {
+        let mut e = env();
+        let w = open(&mut e, &dir);
+        let s = sess(&mut *e.ws, w.session);
+        for name in ["a.md", "b.md"] {
+            let doc = s.open_document(&vp(name)).expect("open");
+            let v = s.attach_view(w.window, doc).expect("view");
+            insert(s, v, 0, "lost ");
+        }
+        assert_eq!(s.flush_recovery(), Ok(2));
+        assert_eq!(
+            s.left_behind(),
+            Ok(vec![]),
+            "this run's own are not offered"
+        );
+        // The process ends here without closing the window: a crash.
+    }
+    dir.write("b.md", b"lost beta\n")
+        .expect("b was saved after all");
+    let mut e = env();
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let left = s.left_behind().expect("left behind");
+    assert_eq!(left.len(), 1, "a snapshot equal to its file is not offered");
+    assert_eq!(left[0].path, vp("a.md"));
+    // Editing, snapshotting and saving the note again must not eat the older text.
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "new ");
+    s.flush_recovery().expect("snapshot");
+    s.save(doc).expect("save");
+    let left = s.left_behind().expect("left behind");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].bytes, b"lost alpha\n");
+    let copy = s
+        .save_text_beside(&left[0].path, "recovered", &left[0].bytes)
+        .expect("copy");
+    assert_eq!(copy, vp("a (recovered).md"));
+    assert_eq!(dir.read("a (recovered).md").expect("read"), b"lost alpha\n");
+    assert_eq!(dir.read("a.md").expect("read"), b"new alpha\n");
+    let again = s
+        .save_text_beside(&left[0].path, "recovered", b"x")
+        .expect("a second copy");
+    assert_eq!(again, vp("a (recovered 2).md"), "never overwrites");
+    s.discard_recovery(left[0].id).expect("discard");
+    assert_eq!(s.left_behind(), Ok(vec![]));
+}
+
+#[test]
+fn req_vlt_6_an_undone_edit_leaves_no_snapshot() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "X");
+    assert_eq!(s.flush_recovery(), Ok(1));
+    s.undo(v).expect("undo");
+    assert_eq!(s.flush_recovery(), Ok(0));
+    assert_eq!(s.pending_recovery(), Ok(vec![]));
+}
+
+#[test]
+fn req_vlt_5_text_written_while_its_file_was_deleted_is_saved_again() {
+    let mut e = env();
+    let dir = vault_with(&[("sub/a.md", "alpha\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("sub/a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "kept ");
+    std::fs::remove_dir_all(dir.path().join("sub")).expect("delete the folder outside");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(dir.read("sub/a.md").expect("read"), b"kept alpha\n");
+    assert!(!s.document(doc).expect("doc").dirty);
+    assert_eq!(s.dirty_documents(), vec![]);
+}
+
+#[test]
+fn req_win_1_a_failed_save_keeps_the_window_open_and_still_saves_the_others() {
+    let mut e = env();
+    let dir = vault_with(&[("a.md", "alpha\n"), ("b.md", "beta\n"), ("c.md", "gamma\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let mut docs = Vec::new();
+    for name in ["a.md", "b.md", "c.md"] {
+        let doc = s.open_document(&vp(name)).expect("open");
+        let v = s.attach_view(w.window, doc).expect("view");
+        insert(s, v, 0, "mine ");
+        docs.push(doc);
+    }
+    // The first document cannot be saved: the same line changed on disk.
+    dir.write("a.md", b"theirs alpha\n").expect("write");
+    assert!(
+        e.ws.close_window(w.window, Some(UnsavedChoice::Save))
+            .is_err()
+    );
+    assert_eq!(dir.read("b.md").expect("read"), b"mine beta\n");
+    assert_eq!(dir.read("c.md").expect("read"), b"mine gamma\n");
+    let s = sess(&mut *e.ws, w.session);
+    assert_eq!(s.dirty_documents(), vec![docs[0]], "the text is still here");
+    assert_eq!(dir.read("a.md").expect("read"), b"theirs alpha\n");
+}
+
 // ---- REQ-WIN-5: window commands ------------------------------------------------------------------
 
 #[test]
@@ -5128,4 +5236,53 @@ fn req_vlt_11_the_retained_vcs_refusal_survives_event_pruning() {
         Some(reason),
         "the retained refusal state survives pruning"
     );
+}
+
+#[test]
+fn req_vlt_5_a_file_that_is_half_written_is_not_merged_as_a_deletion() {
+    let mut e = env();
+    let before = "first\n\nmiddle\n\nlast\n";
+    let dir = vault_with(&[("a.md", before)]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s.open_document(&vp("a.md")).expect("open");
+    let v = s.attach_view(w.window, doc).expect("view");
+    insert(s, v, 0, "mine ");
+    // Another program empties the file and writes the rest a moment later, as many do.
+    let path = dir.path().join("a.md");
+    let mut file = std::fs::File::create(&path).expect("truncate");
+    file.write_all(b"first\n\nmid").expect("the first half");
+    file.sync_all().expect("sync");
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        file.write_all(b"dle\n\nlast\n").expect("the second half");
+    });
+    let result = s.save(doc);
+    writer.join().expect("writer");
+    assert_eq!(result, Ok(SaveResult::SavedAfterMerge));
+    assert_eq!(
+        dir.read("a.md").expect("read"),
+        format!("mine {before}").into_bytes()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_vlt_1_one_bad_file_does_not_keep_the_vault_from_opening() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let mut e = env();
+    let dir = vault_with(&[("good.md", "readable words\n"), ("locked.md", "secret\n")]);
+    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.md");
+    std::fs::write(dir.path().join(odd), b"latin-1 name\n").expect("write");
+    let locked = dir.path().join("locked.md");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let hits = s
+        .index()
+        .search(&parse_query("readable"), &SearchOptions::default())
+        .expect("search");
+    assert_eq!(hits.len(), 1);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).expect("unlock");
 }

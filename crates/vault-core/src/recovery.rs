@@ -1,6 +1,7 @@
 //! Recovery snapshots under `.regolith/recovery/` (REQ-VLT-6).
 //!
-//! One file per note, named by a hash of the note's path, so a newer snapshot replaces the older one.
+//! One file per note and run, named by a hash of both, so a newer snapshot replaces the older one of
+//! the same run and never one that an earlier run left behind.
 //! The file is a small text header followed by the raw bytes:
 //!
 //! ```text
@@ -49,7 +50,9 @@ pub(crate) fn snapshot(
     bytes: &[u8],
     base: Option<Fingerprint>,
 ) -> Result<(), VaultError> {
-    let id = hash_bytes(path.as_str().as_bytes());
+    // The id is per run as well as per note (D360): a snapshot from a run that crashed is never
+    // overwritten by the next run before the user has decided about it.
+    let id = hash_bytes(format!("{}\n{}", vault.run_stamp(), path.as_str()).as_bytes());
     let dir = dir_of(vault);
     if vault.fs().metadata(&dir).is_err() {
         vault.fs().create_dir_all(&dir).map_err(io_err)?;
@@ -62,7 +65,9 @@ pub(crate) fn snapshot(
         format!("{MAGIC}\npath {}\n{base_line}\ndata\n", hex(path.as_str())).into_bytes();
     content.extend_from_slice(bytes);
     let target = dir.join(file_name(id));
-    vault.write_atomic(&target, &content, None)
+    vault
+        .write_atomic(&target, &content, None, crate::vault_impl::Over::Anything)
+        .map(|_| ())
 }
 
 struct Parsed {

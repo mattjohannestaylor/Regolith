@@ -255,6 +255,21 @@ impl RenderService {
     pub fn in_flight(&self) -> usize {
         self.running.len()
     }
+
+    /// Whether a submit now would be refused.
+    pub fn is_full(&self) -> bool {
+        self.running.len() + self.detached >= MAX_RENDER_THREADS
+    }
+}
+
+type Work = Box<dyn FnOnce(&AtomicBool) -> BlockOutput + Send>;
+
+/// A block that waits for a free thread.
+struct Queued {
+    key: BlockKey,
+    kind: String,
+    source: String,
+    work: Work,
 }
 
 /// What to draw for a block now (6.18.12 WP 8).
@@ -274,6 +289,8 @@ pub struct BlockRenderer {
     service: RenderService,
     cache: BlockCache,
     waiting: HashMap<BlockKey, JobId>,
+    /// Blocks asked for while every thread was busy, first come first drawn (C9).
+    queue: VecDeque<Queued>,
 }
 
 impl BlockRenderer {
@@ -283,6 +300,7 @@ impl BlockRenderer {
             service: RenderService::new(timeout),
             cache: BlockCache::new(capacity),
             waiting: HashMap::new(),
+            queue: VecDeque::new(),
         }
     }
 
@@ -300,12 +318,34 @@ impl BlockRenderer {
         source: &str,
         work: impl FnOnce(&AtomicBool) -> BlockOutput + Send + 'static,
     ) -> bool {
-        if matches!(self.cache.lookup(&key), Lookup::Fresh(_)) || self.waiting.contains_key(&key) {
+        if matches!(self.cache.lookup(&key), Lookup::Fresh(_))
+            || self.waiting.contains_key(&key)
+            || self.queue.iter().any(|queued| queued.key == key)
+        {
             return false;
         }
-        let id = self.service.submit(key.clone(), kind, source, work);
-        self.waiting.insert(key, id);
+        self.queue.push_back(Queued {
+            key,
+            kind: kind.to_string(),
+            source: source.to_string(),
+            work: Box::new(work),
+        });
+        self.start_queued();
         true
+    }
+
+    /// Start what waits while there is a free thread. When every thread belongs to a drawing that was
+    /// given up, none will be free soon, and the service refuses the block with its reason.
+    fn start_queued(&mut self) {
+        while !self.service.is_full() || self.service.in_flight() == 0 {
+            let Some(next) = self.queue.pop_front() else {
+                return;
+            };
+            let id = self
+                .service
+                .submit(next.key.clone(), &next.kind, &next.source, next.work);
+            self.waiting.insert(next.key, id);
+        }
     }
 
     /// Move finished and timed-out outputs into the cache. Returns true when something arrived,
@@ -317,6 +357,7 @@ impl BlockRenderer {
             self.waiting.remove(&report.key);
             self.cache.insert(report.key, report.output);
         }
+        self.start_queued();
         changed
     }
 
@@ -329,13 +370,14 @@ impl BlockRenderer {
         }
     }
 
-    /// Jobs being drawn.
+    /// Blocks being drawn or waiting for a thread.
     pub fn in_flight(&self) -> usize {
-        self.waiting.len()
+        self.waiting.len() + self.queue.len()
     }
 
     /// Stop everything being drawn, for example when the note is closed.
     pub fn cancel_all(&mut self) {
+        self.queue.clear();
         for (_, id) in self.waiting.drain() {
             self.service.cancel(id);
         }
