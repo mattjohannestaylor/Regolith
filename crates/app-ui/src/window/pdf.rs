@@ -718,7 +718,7 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.button(
+        let button = self.button(
             id,
             Content::Icon("chevron-down"),
             Variant::Toggle,
@@ -736,8 +736,23 @@ impl RootView {
                 cx.notify();
             }),
             cx,
-        )
-        .into_any_element()
+        );
+        let menu = (self.pdf_tool_menu == Some(cluster)).then(|| {
+            div().absolute().left_0().top_full().child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .offset(gpui::point(px(0.), px(2.)))
+                        .snap_to_window()
+                        .child(self.pdf_tool_dropdown(cluster, cx)),
+                )
+                .with_priority(1),
+            )
+        });
+        div()
+            .relative()
+            .child(button)
+            .children(menu)
+            .into_any_element()
     }
 
     /// A row inside a toolbar dropdown. It closes the dropdown before running the command.
@@ -1171,7 +1186,6 @@ impl RootView {
         let outline_label = self.msg("pdf.outline");
         let outline_empty = self.msg("pdf.outline_empty");
         let remove_label = self.msg("pdf.annotation_delete");
-        let edit_title_label = self.msg("pdf.edit_title");
         let form_hint_label = self.msg("pdf.form_hint");
         let form_set_label = self.msg("pdf.form_set");
         let edit_labels = [
@@ -1190,85 +1204,73 @@ impl RootView {
             self.msg("pdf.copy_pages"),
             self.msg("pdf.form_fields"),
         ];
-        // D171: a real toolbar — labelled buttons, a small chevron beside each group, and short
-        // dropdowns — instead of a flat wall of buttons or a separate Tools menu. All 14 commands
-        // stay reachable by mouse and keep their `pdf-edit <op>` log markers.
-        let mut edit_bar = div()
+        // D171: the edit commands. Each group has its most used command as a button and the rest behind a
+        // chevron; the groups look like the ones in the row above.
+        let direct = |op: PdfEditOp, id: SharedString, label: &str, cx: &mut Context<Self>| {
+            self.pdf_edit_button(op, label.to_string().into(), id, cx)
+        };
+        let page = vec![
+            direct(
+                PdfEditOp::DeletePage,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::DeletePage)),
+                &edit_labels[0],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Page,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Page)),
+                cx,
+            ),
+        ];
+        let markup = vec![
+            direct(
+                PdfEditOp::AddHighlight,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::AddHighlight)),
+                &edit_labels[3],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Markup,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Markup)),
+                cx,
+            ),
+        ];
+        let objects = vec![
+            direct(
+                PdfEditOp::Flatten,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::Flatten)),
+                &edit_labels[9],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Objects,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Objects)),
+                cx,
+            ),
+        ];
+        // Form fields toggles the field editor panel (D170).
+        let forms = vec![direct(
+            PdfEditOp::FormFields,
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::FormFields)),
+            &edit_labels[13],
+            cx,
+        )];
+        let edit_bar = div()
             .id("pdf-edit-bar")
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px(px(12.))
-            .py(px(3.))
+            .items_end()
+            .gap_y(px(4.))
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(6.))
             .border_b_1()
-            .border_color(rgb(p.border));
-        let group = |name: SharedString| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(2.))
-                .px(px(4.))
-                .border_1()
-                .border_color(rgb(p.border))
-                .child(div().text_color(rgb(p.muted)).child(name))
-        };
-        edit_bar = edit_bar.child(div().text_color(rgb(p.muted)).child(edit_title_label));
-
-        // Page: delete directly; crop and copy in the dropdown.
-        let mut page = group(self.msg("pdf.page_group").into());
-        page = page.child(self.pdf_edit_button(
-            PdfEditOp::DeletePage,
-            SharedString::from(edit_labels[0].clone()),
-            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::DeletePage)),
-            cx,
-        ));
-        page = page.child(self.pdf_cluster_chevron(
-            PdfToolCluster::Page,
-            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Page)),
-            cx,
-        ));
-        edit_bar = edit_bar.child(page);
-
-        // Markup: highlight directly; the other five annotation kinds in the dropdown.
-        let mut markup = group(self.msg("pdf.markup_group").into());
-        markup = markup.child(self.pdf_edit_button(
-            PdfEditOp::AddHighlight,
-            SharedString::from(edit_labels[3].clone()),
-            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::AddHighlight)),
-            cx,
-        ));
-        markup = markup.child(self.pdf_cluster_chevron(
-            PdfToolCluster::Markup,
-            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Markup)),
-            cx,
-        ));
-        edit_bar = edit_bar.child(markup);
-
-        // Objects: flatten directly; delete annotation, attach and detach in the dropdown.
-        let mut objects = group(self.msg("pdf.objects_group").into());
-        objects = objects.child(self.pdf_edit_button(
-            PdfEditOp::Flatten,
-            SharedString::from(edit_labels[9].clone()),
-            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::Flatten)),
-            cx,
-        ));
-        objects = objects.child(self.pdf_cluster_chevron(
-            PdfToolCluster::Objects,
-            SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Objects)),
-            cx,
-        ));
-        edit_bar = edit_bar.child(objects);
-
-        // Form fields toggles the field editor panel (D170).
-        edit_bar = edit_bar.child(self.pdf_edit_button(
-            PdfEditOp::FormFields,
-            SharedString::from(edit_labels[13].clone()),
-            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::FormFields)),
-            cx,
-        ));
+            .border_color(rgb(p.border_subtle))
+            .child(self.toolbar_group(&self.msg("pdf.page_group"), page, false))
+            .child(self.toolbar_group(&self.msg("pdf.markup_group"), markup, true))
+            .child(self.toolbar_group(&self.msg("pdf.objects_group"), objects, true))
+            .child(self.toolbar_group(&self.msg("pdf.form_group"), forms, true));
 
         // SURF-6: the page-number box shows `n / N` and is editable. It is made once; its text
         // follows the page the pane is showing, except while it has the cursor (so typing is never
@@ -1319,14 +1321,33 @@ impl RootView {
             }
         }
 
+        // SURF-6: fit width uses the real pages area, recorded by a canvas at the end of the pages
+        // column. The first frame has no measurement yet, so it uses the estimate and the page is
+        // fitted on the next one. This is done before the toolbar reads the zoom, or it shows the last one.
+        if let Some(pane) = self.pdf.as_mut() {
+            let (area_w, area_h) = *pane.area.borrow();
+            if area_w > 1.0 && area_h > 1.0 {
+                pane.view.set_viewport(area_w, area_h);
+                if pane.fit_width && pane.area_last != Some((area_w, area_h)) {
+                    let page = pane.view.current_page();
+                    pane.view.fit(page, FitMode::Width);
+                    pane.area_last = Some((area_w, area_h));
+                }
+            } else {
+                pane.view
+                    .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+            }
+        }
+
         // SURF-6 / D255: the toolbar is built before the pane is borrowed: PAGE (previous, page box,
         // next), ZOOM (out, %, in, fit width, fit page) and DOCUMENT (find, highlight, outline,
         // rotate, save a copy), then Close. The file name is the tab's title and is not repeated.
-        let Some((page_input, zoom_pct, find_open, outline_open, form_inputs)) =
+        let Some((page_input, zoom_pct, fit_on, find_open, outline_open, form_inputs)) =
             self.pdf.as_ref().map(|pane| {
                 (
                     pane.page_input.clone(),
                     format!("{:.0}%", pane.view.zoom() * 100.0),
+                    pane.fit_width,
                     pane.find_open,
                     pane.outline_open,
                     pane.form_inputs.clone(),
@@ -1337,15 +1358,16 @@ impl RootView {
         };
         let plain = |this: &Self,
                      id: &'static str,
+                     icon: &'static str,
                      label: String,
                      action: OnClick,
                      cx: &mut Context<Self>| {
             this.button(
                 id,
-                Content::Label(label),
+                Content::Icon(icon),
                 Variant::Secondary,
                 Size::Md,
-                ButtonState::default(),
+                ButtonState::default().tip(label),
                 action,
                 cx,
             )
@@ -1353,16 +1375,17 @@ impl RootView {
         };
         let toggle = |this: &Self,
                       id: &'static str,
+                      icon: &'static str,
                       label: String,
                       on: bool,
                       action: OnClick,
                       cx: &mut Context<Self>| {
             this.button(
                 id,
-                Content::Label(label),
+                Content::Icon(icon),
                 Variant::Toggle,
                 Size::Md,
-                ButtonState::on(on),
+                ButtonState::on(on).tip(label),
                 action,
                 cx,
             )
@@ -1397,6 +1420,7 @@ impl RootView {
             plain(
                 self,
                 "pdf-page-previous",
+                "chevron-left",
                 prev_page_label,
                 act(|this, _window, cx| {
                     this.pdf_page_step(false, cx);
@@ -1407,6 +1431,7 @@ impl RootView {
             plain(
                 self,
                 "pdf-page-next",
+                "chevron-right",
                 next_page_label,
                 act(|this, _window, cx| {
                     this.pdf_page_step(true, cx);
@@ -1418,6 +1443,7 @@ impl RootView {
             plain(
                 self,
                 "pdf-zoom-out",
+                "minus",
                 zoom_out_label,
                 act(|this, _window, cx| {
                     this.pdf_zoom_out(cx);
@@ -1428,16 +1454,19 @@ impl RootView {
             plain(
                 self,
                 "pdf-zoom-in",
+                "plus",
                 zoom_in_label,
                 act(|this, _window, cx| {
                     this.pdf_zoom_in(cx);
                 }),
                 cx,
             ),
-            plain(
+            toggle(
                 self,
                 "pdf-fit-width",
+                "fit-width",
                 fit_label,
+                fit_on,
                 act(|this, _window, cx| {
                     this.pdf_fit_width(cx);
                 }),
@@ -1446,6 +1475,7 @@ impl RootView {
             plain(
                 self,
                 "pdf-fit-page",
+                "fit-page",
                 fit_page_label,
                 act(|this, _window, cx| {
                     this.pdf_fit_page(cx);
@@ -1457,6 +1487,7 @@ impl RootView {
             toggle(
                 self,
                 "pdf-find",
+                "search",
                 find_label,
                 find_open,
                 act(|this, window, cx| this.pdf_toggle_find(window, cx)),
@@ -1465,6 +1496,7 @@ impl RootView {
             plain(
                 self,
                 "pdf-highlight",
+                "highlight",
                 highlight_label,
                 act(|this, _window, cx| this.add_pdf_highlight(cx)),
                 cx,
@@ -1472,6 +1504,7 @@ impl RootView {
             toggle(
                 self,
                 "pdf-outline",
+                "outline",
                 outline_label.clone(),
                 outline_open,
                 act(|this, _window, cx| {
@@ -1483,24 +1516,28 @@ impl RootView {
             plain(
                 self,
                 "pdf-rotate-page",
+                "rotate-right",
                 rotate_label,
                 act(|this, _window, cx| this.rotate_pdf_page(cx)),
                 cx,
             ),
-            plain(
-                self,
+            self.button(
                 "pdf-save-copy",
-                save_copy_label,
+                Content::Label(save_copy_label),
+                Variant::Secondary,
+                Size::Md,
+                ButtonState::default(),
                 act(|this, _window, cx| this.save_pdf_copy(cx)),
                 cx,
-            ),
+            )
+            .into_any_element(),
         ];
         let close_button = self.button(
             "pdf-close",
-            Content::Label(close_label),
+            Content::Icon("close"),
             Variant::Ghost,
             Size::Md,
-            ButtonState::default(),
+            ButtonState::default().tip(close_label),
             act(|this, window, cx| {
                 this.log.event("pdf", "closed the PDF tab");
                 this.pdf_close_tab(window, cx);
@@ -1590,21 +1627,6 @@ impl RootView {
         let Some(pane) = self.pdf.as_mut() else {
             return div().into_any_element();
         };
-        // SURF-6: fit width uses the real pages area, recorded by a canvas at the end of the pages
-        // column. The first frame has no measurement yet, so it uses the estimate and the page is
-        // fitted on the next one.
-        let (area_w, area_h) = *pane.area.borrow();
-        if area_w > 1.0 && area_h > 1.0 {
-            pane.view.set_viewport(area_w, area_h);
-            if pane.fit_width && pane.area_last != Some((area_w, area_h)) {
-                let page = pane.view.current_page();
-                pane.view.fit(page, FitMode::Width);
-                pane.area_last = Some((area_w, area_h));
-            }
-        } else {
-            pane.view
-                .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
-        }
         // REQ-WIN-11: this window's scale factor, so a page on a HiDPI monitor is drawn sharp.
         pane.view.set_device_scale(window.scale_factor());
         // The Find bar (REQ-PDF-2): the text box, how many finds there are, and the two buttons that step through them.

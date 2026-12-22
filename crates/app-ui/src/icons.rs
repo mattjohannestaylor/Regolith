@@ -19,6 +19,91 @@ pub const ICON_GRID: f32 = 16.0;
 /// Every icon.
 pub const ICONS: &[Icon] = &[
     Icon {
+        name: "minus",
+        path: "M 3 8 H 13",
+        glyph: "\u{2212}",
+    },
+    Icon {
+        name: "rotate-left",
+        path: "M 3 8 C 3 10.8 5.2 13 8 13 C 10.8 13 13 10.8 13 8 C 13 5.2 10.8 3 8 3 C 6.2 3 4.6 4 3.7 5.4 M 3.5 2.5 V 5.6 H 6.6",
+        glyph: "\u{21ba}",
+    },
+    Icon {
+        name: "rotate-right",
+        path: "M 13 8 C 13 10.8 10.8 13 8 13 C 5.2 13 3 10.8 3 8 C 3 5.2 5.2 3 8 3 C 9.8 3 11.4 4 12.3 5.4 M 12.5 2.5 V 5.6 H 9.4",
+        glyph: "\u{21bb}",
+    },
+    Icon {
+        name: "flip-h",
+        path: "M 8 2 V 14 M 6 4 L 2 12 H 6 Z M 10 4 L 14 12 H 10 Z",
+        glyph: "\u{21c4}",
+    },
+    Icon {
+        name: "flip-v",
+        path: "M 2 8 H 14 M 4 6 L 12 2 V 6 Z M 4 10 L 12 14 V 10 Z",
+        glyph: "\u{21c5}",
+    },
+    Icon {
+        name: "shrink",
+        path: "M 2 2 L 6.5 6.5 M 6.5 3 V 6.5 H 3 M 14 14 L 9.5 9.5 M 9.5 13 V 9.5 H 13",
+        glyph: "\u{bd}",
+    },
+    Icon {
+        name: "enlarge",
+        path: "M 7 7 L 2.5 2.5 M 2.5 6 V 2.5 H 6 M 9 9 L 13.5 13.5 M 13.5 10 V 13.5 H 10",
+        glyph: "2\u{d7}",
+    },
+    Icon {
+        name: "line",
+        path: "M 3 13 L 13 3",
+        glyph: "/",
+    },
+    Icon {
+        name: "rectangle",
+        path: "M 2.5 4 H 13.5 V 12 H 2.5 Z",
+        glyph: "\u{25ad}",
+    },
+    Icon {
+        name: "ellipse",
+        path: "M 8 4 C 11.5 4 14 5.8 14 8 C 14 10.2 11.5 12 8 12 C 4.5 12 2 10.2 2 8 C 2 5.8 4.5 4 8 4 Z",
+        glyph: "\u{2b2d}",
+    },
+    Icon {
+        name: "pen",
+        path: "M 3 13 L 4 9.5 L 11 2.5 L 13.5 5 L 6.5 12 Z M 9.5 4 L 12 6.5",
+        glyph: "\u{270e}",
+    },
+    Icon {
+        name: "marker",
+        path: "M 8 2 C 11.3 2 14 4.7 14 8 C 14 11.3 11.3 14 8 14 C 4.7 14 2 11.3 2 8 C 2 4.7 4.7 2 8 2 Z M 6.8 6.2 L 8.3 5 V 11",
+        glyph: "\u{2460}",
+    },
+    Icon {
+        name: "text",
+        path: "M 3 3.5 H 13 M 8 3.5 V 13 M 3 3.5 V 5.5 M 13 3.5 V 5.5 M 6.5 13 H 9.5",
+        glyph: "T",
+    },
+    Icon {
+        name: "soften",
+        path: "M 8 2 C 10 5 12 7 12 9.8 C 12 12.2 10.2 14 8 14 C 5.8 14 4 12.2 4 9.8 C 4 7 6 5 8 2 Z",
+        glyph: "\u{25cc}",
+    },
+    Icon {
+        name: "pixelate",
+        path: "M 2.5 2.5 H 6.5 V 6.5 H 2.5 Z M 9.5 2.5 H 13.5 V 6.5 H 9.5 Z M 2.5 9.5 H 6.5 V 13.5 H 2.5 Z M 9.5 9.5 H 13.5 V 13.5 H 9.5 Z",
+        glyph: "\u{25a6}",
+    },
+    Icon {
+        name: "fit-width",
+        path: "M 2 3 V 13 M 14 3 V 13 M 4.5 8 H 11.5 M 6.5 6 L 4.5 8 L 6.5 10 M 9.5 6 L 11.5 8 L 9.5 10",
+        glyph: "\u{2194}",
+    },
+    Icon {
+        name: "fit-page",
+        path: "M 4 2 H 12 V 14 H 4 Z M 8 4.5 V 11.5 M 6.3 6 L 8 4.5 L 9.7 6 M 6.3 10 L 8 11.5 L 9.7 10",
+        glyph: "\u{2195}",
+    },
+    Icon {
         name: "close",
         path: "M 3 3 L 13 13 M 13 3 L 3 13",
         glyph: "\u{d7}",

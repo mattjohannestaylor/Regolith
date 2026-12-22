@@ -38,6 +38,8 @@ def row_heights(source: str | None = None) -> dict[str, int]:
         if "insert_rows!" not in body:
             body = _body(source, f"static {table}: &[MenuRow] =", "\n];")
         rows = re.findall(r'"([\w.]+)"', body) if "insert_rows!" in body else ROW_ID.findall(body)
-        for i, row in enumerate(rows):
-            out.setdefault(row, out[parent] + SUBMENU_INSET + ROW * i)
+        y = out[parent] + SUBMENU_INSET
+        for row in rows:
+            out.setdefault(row, y)
+            y += ROW + (SEPARATOR if row in after else 0)
     return out

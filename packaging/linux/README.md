@@ -31,7 +31,9 @@ Common (run all commands from the repository root):
   <https://github.com/bblanchon/pdfium-binaries/releases>, for example
   `pdfium-linux-x64.tgz`; unpack it and take `lib/libpdfium.so`. Its licence file is already in this repository at
   `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` (BSD-3-Clause and Apache-2.0); if your PDFium build ships its own LICENSE,
-  point `REGOLITH_PDFIUM_LICENSE` at it.
+  point `REGOLITH_PDFIUM_LICENSE` at it. `build_deb.sh` and `tarball.sh` compare the library with
+  `pdfium.sha256`, the one the tests ran with, and refuse another; `REGOLITH_PDFIUM_UNTESTED=1` allows it
+  (needed for aarch64, which has no tested library yet).
 
 Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; Nix with flakes enabled for the flake. The tarball needs only `tar` and `sha256sum`. (`appimagetool` is not needed: AppImage is retired, D269.)
 

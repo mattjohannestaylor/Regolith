@@ -2374,7 +2374,7 @@ impl RootView {
         // D358: the bounds scale with the UI factor (14 rows at 26 px plus padding).
         let unit = self.metrics.ui_scale;
         let menu_width = 230.0 * unit + 8.0 * unit;
-        let menu_height = (14.0 * 26.0 + 8.0) * unit;
+        let menu_height = (14.0 * 26.0 + 2.0 * 9.0 + 8.0) * unit;
         let x = if menu.x + menu_width > width {
             (menu.x - menu_width).max(0.0)
         } else {
@@ -2385,19 +2385,20 @@ impl RootView {
         } else {
             menu.y
         };
+        // The heading first, then its note, then what removes the note.
         let items: [(&str, ContextAction); 14] = [
             ("context.jump", ContextAction::Jump),
+            ("context.toggle_fold", ContextAction::ToggleFold),
+            ("context.copy_heading", ContextAction::CopyHeading),
+            ("context.copy_link", ContextAction::CopyLink),
+            ("context.insert_link", ContextAction::InsertLink),
             ("context.open_note_tab", ContextAction::OpenNoteTab),
             ("context.open_split_right", ContextAction::OpenSplitRight),
             ("context.open_split_down", ContextAction::OpenSplitDown),
-            ("context.copy_link", ContextAction::CopyLink),
             ("context.copy_path", ContextAction::CopyPath),
             ("context.reveal_tree", ContextAction::RevealInTree),
-            ("context.insert_link", ContextAction::InsertLink),
-            ("context.toggle_fold", ContextAction::ToggleFold),
             ("context.rename", ContextAction::Rename),
             ("context.print", ContextAction::Print),
-            ("context.copy_heading", ContextAction::CopyHeading),
             ("context.history", ContextAction::History),
             ("context.trash_note", ContextAction::TrashNote),
         ];
@@ -2421,7 +2422,6 @@ impl RootView {
             let log_text = text.clone();
             let a = *action;
             let danger = matches!(action, ContextAction::TrashNote);
-            // MENU-1: context menus keep their rows and order; they only take the menu row look.
             column = column.child(self.menu_row(
                 format!("context-item-{i}"),
                 text,
@@ -2435,6 +2435,9 @@ impl RootView {
                 }),
                 cx,
             ));
+            if matches!(action, ContextAction::InsertLink | ContextAction::History) {
+                column = column.child(self.menu_separator());
+            }
         }
         Some(column.into_any_element())
     }
@@ -5780,6 +5783,38 @@ impl RootView {
         rows.into_iter().map(|(_, row)| row).collect()
     }
 
+    /// The slash menu: everything that puts a block in the note, in the order of the Insert menu until something
+    /// is typed (U48). It listed the four card blocks only.
+    fn slash_rows(&self, query: &str, ctx: &AppContext, keymap: &dyn Keymap) -> Vec<OverlayRow> {
+        let blocks: Vec<&str> = Self::submenu_definitions()
+            .iter()
+            .filter(|(parent, _)| {
+                matches!(
+                    *parent,
+                    "menu.insert_headings" | "menu.insert_lists" | "menu.insert_blocks"
+                )
+            })
+            .flat_map(|(_, rows)| rows.iter().map(|(id, _)| *id))
+            .chain([
+                "format.link",
+                "format.wikilink",
+                "format.image",
+                "format.footnote",
+                "format.math",
+            ])
+            .collect();
+        let place = |row: &OverlayRow| match row {
+            OverlayRow::Command { id, .. } => blocks.iter().position(|b| b == id),
+            _ => None,
+        };
+        let mut rows = self.palette_rows(query, ctx, keymap);
+        rows.retain(|row| place(row).is_some());
+        if query.trim().is_empty() {
+            rows.sort_by_key(place);
+        }
+        rows
+    }
+
     /// Recomputes the rows from what is typed. Each source is the one that already owns the model:
     /// the index for search and the switcher, the command registry for the palette and slash menu.
     fn refresh_overlay(&mut self, cx: &mut Context<Self>) {
@@ -5806,12 +5841,7 @@ impl RootView {
                 let keymap = new_keymap(&specs, &[]);
                 let ctx = AppContext::with(&["note.open"]);
                 if kind == OverlayKind::Slash {
-                    command_rows(&crate::contract::slash_items(
-                        &query,
-                        self.registry.as_ref(),
-                        keymap.as_ref(),
-                        &ctx,
-                    ))
+                    self.slash_rows(&query, &ctx, keymap.as_ref())
                 } else {
                     self.palette_rows(&query, &ctx, keymap.as_ref())
                 }
@@ -9511,6 +9541,7 @@ pub fn run_window(
                 KeyBinding::new("cmd-alt-b", ToggleFormatting, None),
                 KeyBinding::new("ctrl-alt-i", OpenSlashMenu, None),
                 KeyBinding::new("ctrl-alt-s", OpenSettings, None),
+                KeyBinding::new("ctrl-,", OpenSettings, None),
                 KeyBinding::new("ctrl-alt-h", OpenHistory, None),
                 KeyBinding::new("ctrl-alt-delete", TrashNote, None),
                 KeyBinding::new("ctrl-alt-r", OpenTrash, None),

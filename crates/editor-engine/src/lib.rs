@@ -3004,9 +3004,7 @@ impl EditorState {
                 .find('\n')
                 .map_or(self.content.len(), |i| line_start + i);
             let line = &self.content[line_start..line_end];
-            if let Some((prefix_len, indent, ordered, num)) = markdown_syntax::list_prefix(line) {
-                let task = markdown_syntax::task_prefix(line);
-                let content_start = task.map_or(prefix_len, |(l, ..)| l);
+            if let Some((content_start, marker)) = edit_keys::next_item(line) {
                 // Before the item's text there is no item to continue: the whole line moves down
                 // and the marker stays in one piece (D360).
                 if cursor - line_start < content_start {
@@ -3020,24 +3018,7 @@ impl EditorState {
                     return;
                 }
                 let empty = line.get(content_start..).unwrap_or("").trim().is_empty();
-                let cont = if empty {
-                    None
-                } else {
-                    let ws = &line[..indent];
-                    let bullet = line.as_bytes()[indent] as char;
-                    Some(if task.is_some() {
-                        format!("\n{ws}{bullet} [ ] ")
-                    } else if ordered {
-                        // `1)` lists stay `)` lists.
-                        let end = line[indent..]
-                            .chars()
-                            .find(|c| !c.is_ascii_digit())
-                            .unwrap_or('.');
-                        format!("\n{ws}{}{end} ", num.saturating_add(1))
-                    } else {
-                        format!("\n{ws}{bullet} ")
-                    })
-                };
+                let cont = (!empty).then(|| format!("\n{marker}"));
                 match cont {
                     // Empty item: clear the marker, leaving an empty line.
                     None => {
@@ -3046,6 +3027,10 @@ impl EditorState {
                     }
                     Some(text) => self.replace_text_in_range(None, &text, window, cx),
                 }
+                return;
+            }
+            if let Some(edit) = edit_keys::quote_newline(&self.content, cursor) {
+                self.apply_key_edit(Some(edit), cx);
                 return;
             }
         }

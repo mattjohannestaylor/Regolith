@@ -86,6 +86,16 @@ pub fn menu_shortcut(row: &str) -> Option<&'static str> {
     })
 }
 
+/// The keys the editor itself binds for the marks around text, by the id of their button.
+pub const TEXT_KEYS: [(&str, &str); 6] = [
+    ("format.bold", "ctrl-b"),
+    ("format.italic", "ctrl-i"),
+    ("format.underline", "ctrl-u"),
+    ("format.strike", "ctrl-shift-x"),
+    ("format.highlight", "ctrl-shift-h"),
+    ("format.code", "ctrl-e"),
+];
+
 /// A key as people read it: `ctrl-alt-shift-b` → `Ctrl+Alt+Shift+B`.
 pub fn display_key(key: &str) -> String {
     key.split('-')
@@ -111,6 +121,19 @@ pub fn display_key(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listed_text_keys_are_bound_in_the_editor() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let engine = std::fs::read_to_string(root.join("../editor-engine/src/lib.rs"))
+            .expect("the editor's source");
+        for (id, key) in TEXT_KEYS {
+            let action = id.trim_start_matches("format.");
+            let action = action[..1].to_uppercase() + &action[1..];
+            let binding = format!("KeyBinding::new(\"{key}\", {action}, ctx)");
+            assert!(engine.contains(&binding), "{binding} is missing");
+        }
+    }
 
     #[test]
     fn every_menu_shortcut_is_bound_in_the_window() {

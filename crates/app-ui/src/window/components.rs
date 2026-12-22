@@ -250,7 +250,11 @@ impl RootView {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .focus_visible(self.focus_ring())
             .role(Role::Button)
-            .aria_label(content.accessible())
+            // An icon alone is read out as its tooltip, not as the drawing's name.
+            .aria_label(match (&content, &state.tooltip) {
+                (Content::Icon(_), Some(tip)) => tip.clone(),
+                _ => content.accessible(),
+            })
             .h(px(h))
             .flex_none()
             .flex()

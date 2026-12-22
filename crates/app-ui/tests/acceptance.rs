@@ -3603,13 +3603,22 @@ fn req_qc_4_settings_is_a_popup_with_one_page_per_section() {
         modal.contains("settings-scrim"),
         "the backdrop closes the popup"
     );
-    let pdf = source
-        .find("children(self.pdf_tool_dropdown(cx))")
-        .expect("the pdf dropdown is drawn");
     let settings = source
         .find("children(self.settings_modal(window, cx))")
         .expect("the popup is drawn");
-    assert!(settings > pdf, "the popup is the last surface");
+    for layer in [
+        "children(self.context_menu_overlay(window, cx))",
+        "children(self.overlay_layer(window, cx))",
+        "children(self.history_ask_card(cx))",
+    ] {
+        let below = source.find(layer).expect(layer);
+        assert!(settings > below, "the popup is drawn after {layer}");
+    }
+    // D360: the PDF tool menu hangs under its button and paints late, so it may not be open here.
+    assert!(
+        open.contains("self.pdf_tool_menu = None"),
+        "opening the popup closes the pdf dropdown"
+    );
     for page in [
         "settings_appearance_page",
         "settings_editor_page",

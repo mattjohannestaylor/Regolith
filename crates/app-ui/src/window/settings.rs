@@ -955,6 +955,56 @@ impl RootView {
                     .child(self.msg(&format!("settings.help_{key}"))),
             );
         }
+        help_section = help_section.child(
+            div()
+                .mt(self.metrics.space(3))
+                .text_size(TypeRole::SectionTitle.size(&self.metrics))
+                .font_weight(TypeRole::SectionTitle.weight())
+                .child(self.msg("settings.shortcuts").to_uppercase()),
+        );
+        let row_of = |label: String, key: String| {
+            div()
+                .max_w(px(480. * self.metrics.ui_scale))
+                .h(px(26. * self.metrics.ui_scale))
+                .px(px(10. * self.metrics.ui_scale))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(rgb(p.border_subtle))
+                .text_size(TypeRole::Row.size(&self.metrics))
+                .child(label)
+                .child(div().text_color(rgb(p.muted)).child(key))
+        };
+        let submenus = Self::submenu_definitions();
+        for (_, title, rows) in Self::menu_definitions() {
+            // A submenu's rows are listed after the row that opens it.
+            let keys: Vec<(&str, &str)> = rows
+                .iter()
+                .flat_map(|(id, _)| {
+                    let inner = submenus
+                        .iter()
+                        .find(|(parent, _)| parent == id)
+                        .map_or(&[][..], |(_, rows)| *rows);
+                    std::iter::once(*id).chain(inner.iter().map(|(id, _)| *id))
+                })
+                .filter_map(|id| Some((id, crate::shortcuts::menu_shortcut(id)?)))
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
+            help_section = help_section.child(self.menu_caption(&self.msg(title)));
+            for (id, key) in keys {
+                help_section =
+                    help_section.child(row_of(self.msg(id), crate::shortcuts::display_key(key)));
+            }
+        }
+        help_section = help_section.child(self.menu_caption(&self.msg("settings.shortcuts_text")));
+        for (id, key) in crate::shortcuts::TEXT_KEYS {
+            help_section =
+                help_section.child(row_of(self.msg(id), crate::shortcuts::display_key(key)));
+        }
         help_section.into_any_element()
     }
     /// Apply the saved Version history settings to the open session (D268), without reopening.

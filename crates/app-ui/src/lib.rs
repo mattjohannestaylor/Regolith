@@ -13,6 +13,7 @@ mod applog;
 pub mod blockviews;
 mod catalog;
 pub mod clock;
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 mod completion;
 pub mod contract;
 pub mod crossvault;

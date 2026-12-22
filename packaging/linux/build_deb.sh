@@ -69,6 +69,11 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 [[ -x "$BIN_DIR/regolith" ]] || die "expected an executable '$BIN_DIR/regolith'"
 [[ -f "$PDFIUM_LIB" ]] || die "PDFium library '$PDFIUM_LIB' is missing; put libpdfium.so in BIN_DIR or set REGOLITH_PDFIUM_LIB (see README.md)"
 [[ "$(basename -- "$PDFIUM_LIB")" == "libpdfium.so" ]] || die "the library must be named libpdfium.so (crates/pdf-core/src/pdfium_backend.rs looks for that name)"
+PINNED="$(awk '$2 == "libpdfium.so" { print $1 }' "$HERE/pdfium.sha256")"
+FOUND="$(sha256sum -- "$PDFIUM_LIB" | cut -d ' ' -f 1)"
+if [[ "$FOUND" != "$PINNED" && "${REGOLITH_PDFIUM_UNTESTED:-0}" != "1" ]]; then
+    die "'$PDFIUM_LIB' is not the PDFium this repository was tested with (sha256 $FOUND, expected $PINNED in packaging/linux/pdfium.sha256); set REGOLITH_PDFIUM_UNTESTED=1 to package it anyway"
+fi
 
 for required in \
     "$HERE/regolith.desktop" \

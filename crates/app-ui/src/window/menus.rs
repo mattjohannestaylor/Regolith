@@ -140,48 +140,20 @@ static VIEW_DRAWIO: &[MenuRow] = &[
     }),
 ];
 
+/// Grouped by what a row does: put something on the board, change the chosen cards, the chosen group's picture,
+/// then the view and the file. Every leaf below the opener is in `menu_leaf_surface`'s canvas guard, and every
+/// handler guards itself again, so the palette refuses on another surface just as the greyed row does.
 static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
     ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
-    // C4 (ticket §11, ruling 9): the split add-file row and the zoom rows from the reserved
-    // catalog keys. Every leaf below the opener joins `menu_leaf_surface`'s canvas guard, and
-    // every handler re-guards with `surface_ready` (the zoom methods already do), so the
-    // palette — which registers these rows as commands from this same table — refuses on any
-    // other surface exactly as the greyed row does. Export PNG stays C6: no row here.
     ("menu.canvas_add_file", |t, w, c| {
         t.canvas_add_file_card(w, c)
     }),
-    ("menu.canvas_link", |t, _, c| t.canvas_link(c)),
-    ("menu.canvas_delete", |t, _, c| t.canvas_delete_card(c)),
-    ("menu.canvas_zoom_in", |t, _, c| t.canvas_zoom_in(c)),
-    ("menu.canvas_zoom_out", |t, _, c| t.canvas_zoom_out(c)),
-    ("menu.canvas_zoom_fit", |t, _, c| t.canvas_zoom_fit(c)),
-    ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
-    // C6 groups (slice 1a, D334): Add group is appended after the rows above, deliberately
-    // not with the other adds — every row above it keeps its proven 26 px-pitch XTEST anchor,
-    // and this row's own anchor is new. No toolbar button in this slice (the XTEST toolbar
-    // anchors must not move); this row, and the palette command the one menu table registers
-    // from it, are the entry points.
-    ("menu.canvas_add_group", |t, _, c| t.canvas_add_group(c)),
-    // C6 groups, slice 1b: Set/Clear group background appended after Add group, at the very
-    // end for the same reason (no existing row may shift its proven anchor). Set opens the
-    // image picker for the selected group; Clear needs no picker. The set writes `cover`;
-    // restyling a picture afterwards is the three rows appended at the very end (D344).
-    ("menu.canvas_group_background", |t, w, c| {
-        t.canvas_set_group_background(w, c)
-    }),
-    ("menu.canvas_group_background_clear", |t, _, c| {
-        t.canvas_clear_group_background(c)
-    }),
-    // C6 link cards (D337): Add link card appended after Clear group background, at the
-    // very end for the same no-anchor-shift reason as every row above it. It opens the
-    // address prompt over the board (hence `window`), like Set group background.
     ("menu.canvas_link_card", |t, w, c| {
         t.canvas_open_link_prompt(w, c)
     }),
-    // C6 colours + z-order (D338): appended after Add link card, at the very end for the
-    // same no-anchor-shift reason. Set node colour opens the floating popover on the
-    // selected node (hence `window`); bring/send act on the selection immediately.
+    ("menu.canvas_add_group", |t, _, c| t.canvas_add_group(c)),
+    ("menu.canvas_link", |t, _, c| t.canvas_link(c)),
     ("menu.canvas_node_colour", |t, w, c| {
         t.canvas_set_node_colour(w, c)
     }),
@@ -191,12 +163,10 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_send_to_back", |t, _, c| {
         t.canvas_send_to_back(c)
     }),
-    // C6 export (D339): Export PNG appended after Send to back, at the very end for the
-    // same no-anchor-shift reason. It writes beside the board file; no picker.
-    ("menu.canvas_export_png", |t, _, c| t.canvas_export_png(c)),
-    // C6 group background styles (D344): the three style rows appended after Export PNG, at
-    // the very end for the same no-anchor-shift reason. Each acts immediately on the
-    // selected group through the one parameterized handler; no picker.
+    ("menu.canvas_delete", |t, _, c| t.canvas_delete_card(c)),
+    ("menu.canvas_group_background", |t, w, c| {
+        t.canvas_set_group_background(w, c)
+    }),
     ("menu.canvas_group_background_cover", |t, _, c| {
         t.canvas_set_group_background_style(BackgroundStyle::Cover, c)
     }),
@@ -206,6 +176,14 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_group_background_repeat", |t, _, c| {
         t.canvas_set_group_background_style(BackgroundStyle::Repeat, c)
     }),
+    ("menu.canvas_group_background_clear", |t, _, c| {
+        t.canvas_clear_group_background(c)
+    }),
+    ("menu.canvas_zoom_in", |t, _, c| t.canvas_zoom_in(c)),
+    ("menu.canvas_zoom_out", |t, _, c| t.canvas_zoom_out(c)),
+    ("menu.canvas_zoom_fit", |t, _, c| t.canvas_zoom_fit(c)),
+    ("menu.canvas_export_png", |t, _, c| t.canvas_export_png(c)),
+    ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
 ];
 
 /// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
@@ -731,6 +709,9 @@ impl RootView {
                 | "menu.command_palette"
                 | "menu.find_previous"
                 | "menu.canvas_menu"
+                | "menu.canvas_link"
+                | "menu.canvas_delete"
+                | "menu.canvas_group_background_clear"
                 | "menu.graph_filter_tag"
                 | "menu.bases"
                 | "menu.tags"
@@ -885,8 +866,27 @@ impl RootView {
         match id {
             "menu.back" => (!self.can_travel(Way::Back)).then_some("status.no_back"),
             "menu.forward" => (!self.can_travel(Way::Forward)).then_some("status.no_forward"),
-            _ => Self::menu_leaf_reason_for(self.tab().view, id),
+            _ => Self::menu_leaf_reason_for(self.tab().view, id)
+                .or_else(|| Self::canvas_row_reason(id, self.canvas.as_ref()?)),
         }
+    }
+
+    /// What a Canvas row still needs on an open board: a chosen card, or a chosen group.
+    fn canvas_row_reason(id: &str, board: &CanvasTab) -> Option<&'static str> {
+        let (ready, reason) = match id {
+            "menu.canvas_delete" => (board.selected.is_some(), "menu.reason.no_card"),
+            "menu.canvas_link"
+            | "menu.canvas_node_colour"
+            | "menu.canvas_bring_to_front"
+            | "menu.canvas_send_to_back" => {
+                (board.selected_node().is_some(), "menu.reason.no_card")
+            }
+            _ if id.starts_with("menu.canvas_group_background") => {
+                (board.selected_group().is_some(), "menu.reason.no_group")
+            }
+            _ => return None,
+        };
+        (!ready).then_some(reason)
     }
 
     /// The visible menu bar (A2). Only the top-level buttons live here; the dropdown is rendered last by
@@ -902,9 +902,8 @@ impl RootView {
             .flex_row()
             .items_center()
             .gap_1()
-            // D358: menus clip before pushing the right-hand controls off a narrow or scaled window.
-            .min_w(px(0.))
-            .overflow_hidden();
+            .flex_none()
+            .h(px(31. * self.metrics.ui_scale));
         for (i, (id, label_id, _)) in Self::menu_definitions().iter().enumerate() {
             let open = self.open_menu == Some(*id);
             let label = self.msg(label_id);
@@ -995,15 +994,18 @@ impl RootView {
             };
             menus = menus.child(title);
         }
+        // One line when it fits. In a narrow or scaled window the right-hand controls move to a second line:
+        // before, the last menus were cut off and could not be reached.
         let mut row = div()
             .id("top-row")
-            .h(px(32. * self.metrics.ui_scale))
+            .min_h(px(32. * self.metrics.ui_scale))
             .flex_none()
             .px(self.metrics.space(2))
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
-            .gap(self.metrics.space(2))
+            .gap_x(self.metrics.space(2))
             .bg(rgb(p.background))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
@@ -1019,8 +1021,14 @@ impl RootView {
             )
             .child(menus);
         if !self.picker_active() {
-            row = row
-                .child(self.note_path_label())
+            let controls = div()
+                .ml_auto()
+                .h(px(31. * self.metrics.ui_scale))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(self.metrics.space(2))
                 // 2026-12-10: the two mutually exclusive save toggles, beside Save. The toolbar is
                 // shared by every tab, so each shows its state through the Toggle variant's fill.
                 .child(self.button(
@@ -1092,6 +1100,7 @@ impl RootView {
                     }),
                     cx,
                 ));
+            row = row.child(self.note_path_label()).child(controls);
         }
         row.into_any_element()
     }
@@ -1149,83 +1158,75 @@ impl RootView {
             )
     }
 
-    /// The small dropdown of one PDF toolbar group, painted last so it sits above the panes (D171).
-    pub(super) fn pdf_tool_dropdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The dropdown of one PDF toolbar group (D171), hung under its chevron.
+    pub(super) fn pdf_tool_dropdown(
+        &self,
+        cluster: PdfToolCluster,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
-        let cluster = self.pdf_tool_menu?;
-        let (left, rows): (f32, Vec<(PdfEditOp, SharedString, &str)>) = match cluster {
-            PdfToolCluster::Page => (
-                470.0,
-                vec![
-                    (
-                        PdfEditOp::CropPage,
-                        self.msg("pdf.crop_page").into(),
-                        "pdf-tool-page-0",
-                    ),
-                    (
-                        PdfEditOp::CopyPages,
-                        self.msg("pdf.copy_pages").into(),
-                        "pdf-tool-page-1",
-                    ),
-                ],
-            ),
-            PdfToolCluster::Markup => (
-                683.0,
-                vec![
-                    (
-                        PdfEditOp::AddText,
-                        self.msg("pdf.add_text").into(),
-                        "pdf-tool-markup-0",
-                    ),
-                    (
-                        PdfEditOp::AddInk,
-                        self.msg("pdf.add_ink").into(),
-                        "pdf-tool-markup-1",
-                    ),
-                    (
-                        PdfEditOp::AddSquare,
-                        self.msg("pdf.add_square").into(),
-                        "pdf-tool-markup-2",
-                    ),
-                    (
-                        PdfEditOp::AddUnderline,
-                        self.msg("pdf.add_underline").into(),
-                        "pdf-tool-markup-3",
-                    ),
-                    (
-                        PdfEditOp::AddPopup,
-                        self.msg("pdf.add_popup").into(),
-                        "pdf-tool-markup-4",
-                    ),
-                ],
-            ),
-            PdfToolCluster::Objects => (
-                845.0,
-                vec![
-                    (
-                        PdfEditOp::DeleteAnnotation,
-                        self.msg("pdf.delete_annotation").into(),
-                        "pdf-tool-objects-0",
-                    ),
-                    (
-                        PdfEditOp::Attach,
-                        self.msg("pdf.attach").into(),
-                        "pdf-tool-objects-1",
-                    ),
-                    (
-                        PdfEditOp::Detach,
-                        self.msg("pdf.detach").into(),
-                        "pdf-tool-objects-2",
-                    ),
-                ],
-            ),
+        let rows: Vec<(PdfEditOp, SharedString, &str)> = match cluster {
+            PdfToolCluster::Page => vec![
+                (
+                    PdfEditOp::CropPage,
+                    self.msg("pdf.crop_page").into(),
+                    "pdf-tool-page-0",
+                ),
+                (
+                    PdfEditOp::CopyPages,
+                    self.msg("pdf.copy_pages").into(),
+                    "pdf-tool-page-1",
+                ),
+            ],
+            PdfToolCluster::Markup => vec![
+                (
+                    PdfEditOp::AddText,
+                    self.msg("pdf.add_text").into(),
+                    "pdf-tool-markup-0",
+                ),
+                (
+                    PdfEditOp::AddInk,
+                    self.msg("pdf.add_ink").into(),
+                    "pdf-tool-markup-1",
+                ),
+                (
+                    PdfEditOp::AddSquare,
+                    self.msg("pdf.add_square").into(),
+                    "pdf-tool-markup-2",
+                ),
+                (
+                    PdfEditOp::AddUnderline,
+                    self.msg("pdf.add_underline").into(),
+                    "pdf-tool-markup-3",
+                ),
+                (
+                    PdfEditOp::AddPopup,
+                    self.msg("pdf.add_popup").into(),
+                    "pdf-tool-markup-4",
+                ),
+            ],
+            PdfToolCluster::Objects => vec![
+                (
+                    PdfEditOp::DeleteAnnotation,
+                    self.msg("pdf.delete_annotation").into(),
+                    "pdf-tool-objects-0",
+                ),
+                (
+                    PdfEditOp::Attach,
+                    self.msg("pdf.attach").into(),
+                    "pdf-tool-objects-1",
+                ),
+                (
+                    PdfEditOp::Detach,
+                    self.msg("pdf.detach").into(),
+                    "pdf-tool-objects-2",
+                ),
+            ],
         };
         let mut column = div()
             .id("pdf-tool-dropdown")
-            .absolute()
-            .left(px(left))
-            .top(px(195.))
-            .min_w(px(210.))
+            .occlude()
+            .min_w(px(210. * self.metrics.ui_scale))
             .flex()
             .flex_col()
             .border_1()
@@ -1234,7 +1235,7 @@ impl RootView {
         for (op, label, id) in rows {
             column = column.child(self.pdf_dropdown_row(op, label, SharedString::from(id), cx));
         }
-        Some(column.into_any_element())
+        column.into_any_element()
     }
 
     /// The open menu's dropdown, painted last so it is always on top of the panes (A2). Each row is a real action
@@ -1251,7 +1252,7 @@ impl RootView {
             .id("menu-dropdown")
             .role(Role::Menu)
             .mt(px(4.))
-            .min_w(px(220.))
+            .min_w(px(220. * self.metrics.ui_scale))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -1360,10 +1361,7 @@ impl RootView {
         let mut column = div()
             .id("menu-submenu")
             .role(Role::Menu)
-            .absolute()
-            .left_full()
-            .top(px(0.))
-            .min_w(px(220.))
+            .min_w(px(220. * self.metrics.ui_scale))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -1405,8 +1403,17 @@ impl RootView {
                 }),
                 cx,
             ));
+            if Self::menu_separator_after(label_id) {
+                column = column.child(self.menu_separator());
+            }
         }
-        column.into_any_element()
+        // Moved up or left when there is no room below or beside the parent row.
+        div()
+            .absolute()
+            .left_full()
+            .top(px(0.))
+            .child(gpui::anchored().snap_to_window().child(column))
+            .into_any_element()
     }
 
     /// The Vault menu's Recent block (D251): a separator, the caption and up to ten recent vaults

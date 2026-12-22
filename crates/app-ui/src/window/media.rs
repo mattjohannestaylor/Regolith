@@ -864,130 +864,180 @@ impl RootView {
             ImageTool::Text => Some(self.msg("image.text")),
         };
         let name = ed.path.file_name().to_string();
-        let mut bar = div()
+        let mut button =
+            |id: &'static str, icon: Option<&'static str>, label: String, action: ImageAction| {
+                let on = matches!(action, ImageAction::Tool(t) if t == tool);
+                self.button(
+                    id,
+                    icon.map_or_else(|| Content::Label(label.clone()), Content::Icon),
+                    if matches!(action, ImageAction::Tool(_)) {
+                        Variant::Toggle
+                    } else {
+                        Variant::Secondary
+                    },
+                    Size::Md,
+                    if icon.is_some() {
+                        ButtonState::on(on).tip(label)
+                    } else {
+                        ButtonState::on(on)
+                    },
+                    act(move |this, window, cx| match action {
+                        ImageAction::Transform(k) => this.image_editor_transform(k, cx),
+                        ImageAction::Tool(t) => this.image_editor_tool(t, window, cx),
+                    }),
+                    cx,
+                )
+                .into_any_element()
+            };
+        let change = vec![
+            button(
+                "img-rot-l",
+                Some("rotate-left"),
+                self.msg("image.rotate_left"),
+                ImageAction::Transform("rotate-15"),
+            ),
+            button(
+                "img-rot-r",
+                Some("rotate-right"),
+                self.msg("image.rotate_right"),
+                ImageAction::Transform("rotate+15"),
+            ),
+            button(
+                "img-flip-h",
+                Some("flip-h"),
+                self.msg("image.flip_h"),
+                ImageAction::Transform("flip-h"),
+            ),
+            button(
+                "img-flip-v",
+                Some("flip-v"),
+                self.msg("image.flip_v"),
+                ImageAction::Transform("flip-v"),
+            ),
+            button(
+                "img-half",
+                Some("shrink"),
+                self.msg("image.half"),
+                ImageAction::Transform("half"),
+            ),
+            button(
+                "img-double",
+                Some("enlarge"),
+                self.msg("image.double"),
+                ImageAction::Transform("double"),
+            ),
+        ];
+        let draw = vec![
+            button(
+                "img-line",
+                Some("line"),
+                self.msg("image.line"),
+                ImageAction::Tool(ImageTool::Line),
+            ),
+            button(
+                "img-rect",
+                Some("rectangle"),
+                self.msg("image.rectangle"),
+                ImageAction::Tool(ImageTool::Rectangle),
+            ),
+            button(
+                "img-ellipse",
+                Some("ellipse"),
+                self.msg("image.ellipse"),
+                ImageAction::Tool(ImageTool::Ellipse),
+            ),
+            button(
+                "img-pen",
+                Some("pen"),
+                self.msg("image.pen"),
+                ImageAction::Tool(ImageTool::Pen),
+            ),
+            button(
+                "img-highlight",
+                Some("highlight"),
+                self.msg("image.highlighter"),
+                ImageAction::Tool(ImageTool::Highlighter),
+            ),
+            button(
+                "img-marker",
+                Some("marker"),
+                self.msg("image.marker"),
+                ImageAction::Tool(ImageTool::Marker),
+            ),
+            button(
+                "img-text",
+                Some("text"),
+                self.msg("image.text"),
+                ImageAction::Tool(ImageTool::Text),
+            ),
+        ];
+        let hide = vec![
+            button(
+                "img-soften",
+                Some("soften"),
+                self.msg("image.soften"),
+                ImageAction::Tool(ImageTool::Soften),
+            ),
+            button(
+                "img-pixelate",
+                Some("pixelate"),
+                self.msg("image.pixelate"),
+                ImageAction::Tool(ImageTool::Pixelate),
+            ),
+        ];
+        let history = vec![
+            button(
+                "img-undo",
+                Some("undo"),
+                self.msg("image.undo"),
+                ImageAction::Transform("undo"),
+            ),
+            button(
+                "img-redo",
+                Some("redo"),
+                self.msg("image.redo"),
+                ImageAction::Transform("redo"),
+            ),
+        ];
+        let file = vec![
+            button(
+                "img-save",
+                None,
+                self.msg("image.save_copy"),
+                ImageAction::Transform("save"),
+            ),
+            button(
+                "img-save-jxl",
+                None,
+                self.msg("image.save_jxl"),
+                ImageAction::Transform("save-jxl"),
+            ),
+            button(
+                "img-replace",
+                None,
+                self.msg("image.replace"),
+                ImageAction::Transform("replace"),
+            ),
+        ];
+        let bar = div()
             .flex()
             .flex_row()
             .flex_wrap()
-            .gap_1()
-            .px(px(12.))
-            .py(px(6.))
+            .items_end()
+            .gap_y(px(4.))
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(6.))
             .border_b_1()
-            .border_color(rgb(p.border));
-        let mut button = |id: &'static str, label: String, action: ImageAction| {
-            self.button(
-                id,
-                Content::Label(label),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
-                act(move |this, window, cx| match action {
-                    ImageAction::Transform(k) => this.image_editor_transform(k, cx),
-                    ImageAction::Tool(t) => this.image_editor_tool(t, window, cx),
-                }),
-                cx,
+            .border_color(rgb(p.border_subtle))
+            .child(self.toolbar_group(&self.msg("image.group_change"), change, false))
+            .child(self.toolbar_group(&self.msg("image.group_draw"), draw, true))
+            .child(self.toolbar_group(&self.msg("image.group_hide"), hide, true))
+            .child(
+                self.toolbar_group(&self.msg("image.group_history"), history, true)
+                    .mr(self.metrics.space(3)),
             )
-        };
-        bar = bar
-            .child(button(
-                "img-rot-l",
-                self.msg("image.rotate_left"),
-                ImageAction::Transform("rotate-15"),
-            ))
-            .child(button(
-                "img-rot-r",
-                self.msg("image.rotate_right"),
-                ImageAction::Transform("rotate+15"),
-            ))
-            .child(button(
-                "img-flip-h",
-                self.msg("image.flip_h"),
-                ImageAction::Transform("flip-h"),
-            ))
-            .child(button(
-                "img-flip-v",
-                self.msg("image.flip_v"),
-                ImageAction::Transform("flip-v"),
-            ))
-            .child(button(
-                "img-half",
-                self.msg("image.half"),
-                ImageAction::Transform("half"),
-            ))
-            .child(button(
-                "img-double",
-                self.msg("image.double"),
-                ImageAction::Transform("double"),
-            ))
-            .child(button(
-                "img-line",
-                self.msg("image.line"),
-                ImageAction::Tool(ImageTool::Line),
-            ))
-            .child(button(
-                "img-rect",
-                self.msg("image.rectangle"),
-                ImageAction::Tool(ImageTool::Rectangle),
-            ))
-            .child(button(
-                "img-ellipse",
-                self.msg("image.ellipse"),
-                ImageAction::Tool(ImageTool::Ellipse),
-            ))
-            .child(button(
-                "img-pen",
-                self.msg("image.pen"),
-                ImageAction::Tool(ImageTool::Pen),
-            ))
-            .child(button(
-                "img-highlight",
-                self.msg("image.highlighter"),
-                ImageAction::Tool(ImageTool::Highlighter),
-            ))
-            .child(button(
-                "img-soften",
-                self.msg("image.soften"),
-                ImageAction::Tool(ImageTool::Soften),
-            ))
-            .child(button(
-                "img-pixelate",
-                self.msg("image.pixelate"),
-                ImageAction::Tool(ImageTool::Pixelate),
-            ))
-            .child(button(
-                "img-marker",
-                self.msg("image.marker"),
-                ImageAction::Tool(ImageTool::Marker),
-            ))
-            .child(button(
-                "img-undo",
-                self.msg("image.undo"),
-                ImageAction::Transform("undo"),
-            ))
-            .child(button(
-                "img-redo",
-                self.msg("image.redo"),
-                ImageAction::Transform("redo"),
-            ))
-            .child(button(
-                "img-save",
-                self.msg("image.save_copy"),
-                ImageAction::Transform("save"),
-            ))
-            .child(button(
-                "img-save-jxl",
-                self.msg("image.save_jxl"),
-                ImageAction::Transform("save-jxl"),
-            ))
-            .child(button(
-                "img-text",
-                self.msg("image.text"),
-                ImageAction::Tool(ImageTool::Text),
-            ))
-            .child(button(
-                "img-replace",
-                self.msg("image.replace"),
-                ImageAction::Transform("replace"),
-            ));
+            .child(self.toolbar_group(&self.msg("image.group_file"), file, false));
         // The label's own controls get a row of their own, so choosing the text tool never re-wraps
         // the toolbar above and moves the measured buttons.
         let style_row: Option<AnyElement> = if tool == ImageTool::Text {
@@ -1003,26 +1053,30 @@ impl RootView {
             row = row
                 .child(button(
                     "img-text-bigger",
+                    None,
                     self.msg("image.text_bigger"),
                     ImageAction::Transform("text-bigger"),
                 ))
                 .child(button(
                     "img-text-smaller",
+                    None,
                     self.msg("image.text_smaller"),
                     ImageAction::Transform("text-smaller"),
                 ))
                 .child(button(
                     "img-text-white",
+                    None,
                     self.msg("image.text_white"),
                     ImageAction::Transform("text-white"),
                 ))
                 .child(button(
                     "img-text-yellow",
+                    None,
                     self.msg("image.text_yellow"),
                     ImageAction::Transform("text-yellow"),
                 ));
             if let Some(input) = ed.text_input.as_ref() {
-                row = row.child(div().w(px(240.)).child(input.clone()));
+                row = row.child(self.find_box(input.clone(), cx));
             }
             Some(row.into_any_element())
         } else {
@@ -1112,10 +1166,17 @@ impl RootView {
             column = column.child(row);
         }
         column = column
-            .child(div().px(px(12.)).py(px(4.)).child(match tool_label {
-                Some(tool) => format!("{name}  {rw}x{rh}  {:.0}%  {tool}", zoom * 100.0),
-                None => format!("{name}  {rw}x{rh}  {:.0}%", zoom * 100.0),
-            }))
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(match tool_label {
+                        Some(tool) => format!("{name} · {tool}"),
+                        None => name,
+                    }),
+            )
             .child(board);
         column.into_any_element()
     }

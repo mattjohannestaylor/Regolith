@@ -3,6 +3,7 @@
 //! window. The one rule behind all of them: a key that formats or indents never removes the
 //! user's words.
 
+use crate::markdown_syntax::{blockquote_prefix, list_prefix, task_prefix};
 use std::ops::Range;
 
 /// One replacement and the selection that follows it.
@@ -97,6 +98,66 @@ pub(crate) fn outdent_lines(content: &str, sel: &Range<usize>, spaces: usize) ->
         };
         (dropped, String::new())
     })
+}
+
+/// Where a list item's text starts, and the marker of the item after it: same indent and bullet, the
+/// next number with the same `.` or `)`, an open box after a task.
+pub(crate) fn next_item(line: &str) -> Option<(usize, String)> {
+    let (marker_len, indent, ordered, number) = list_prefix(line)?;
+    let task = task_prefix(line);
+    let mut marker = if ordered {
+        let end = line[indent..]
+            .chars()
+            .find(|c| !c.is_ascii_digit())
+            .unwrap_or('.');
+        format!("{}{}{end} ", &line[..indent], number.saturating_add(1))
+    } else {
+        line[..marker_len].to_string()
+    };
+    if task.is_some() {
+        marker.push_str("[ ] ");
+    }
+    Some((task.map_or(marker_len, |(len, ..)| len), marker))
+}
+
+/// Enter in a quote or a callout: the next line is in the quote too, and in its list when there is one.
+/// On an empty quote line the marker goes, which ends the quote.
+pub(crate) fn quote_newline(content: &str, caret: usize) -> Option<KeyEdit> {
+    let line = selected_lines(content, &(caret..caret));
+    let text = &content[line.clone()];
+    let quote_len = blockquote_prefix(text)?;
+    let column = caret - line.start;
+    let edit = |range: Range<usize>, text: String| {
+        let after = range.start + text.len();
+        Some(KeyEdit {
+            range,
+            text,
+            selection: after..after,
+        })
+    };
+    // Inside the marker the whole line moves down, so the marker stays in one piece.
+    if column < quote_len {
+        return Some(KeyEdit {
+            range: line.start..line.start,
+            text: "\n".to_string(),
+            selection: caret + 1..caret + 1,
+        });
+    }
+    let body = &text[quote_len..];
+    if body.trim().is_empty() {
+        return edit(line, String::new());
+    }
+    let mut quote = text[..quote_len].to_string();
+    if !quote.ends_with(' ') {
+        quote.push(' ');
+    }
+    match next_item(body) {
+        Some((start, _)) if body[start..].trim().is_empty() => edit(line, quote),
+        Some((start, marker)) if column >= quote_len + start => {
+            edit(caret..caret, format!("\n{quote}{marker}"))
+        }
+        _ => edit(caret..caret, format!("\n{quote}")),
+    }
 }
 
 /// The length of the run of `marker` ending at `at` and of the run starting there.
@@ -339,6 +400,44 @@ mod tests {
         assert_eq!(out, "- a\n- é\ntab\nplain");
         assert_eq!(selected, out);
         assert_eq!(outdent_lines("plain", &(0..5), 4), None);
+    }
+
+    #[test]
+    fn the_next_list_item_keeps_the_marker() {
+        for (line, start, marker) in [
+            ("- a", 2, "- "),
+            ("  * a", 4, "  * "),
+            ("9) a", 3, "10) "),
+            ("- [x] a", 6, "- [ ] "),
+            ("1. [x] a", 7, "2. [ ] "),
+            ("4294967295. a", 12, "4294967295. "),
+        ] {
+            assert_eq!(next_item(line), Some((start, marker.to_string())), "{line}");
+        }
+        assert_eq!(next_item("plain"), None);
+    }
+
+    #[test]
+    fn enter_continues_a_quote_and_ends_an_empty_one() {
+        let enter = |doc: &str, caret: usize| {
+            let edit = quote_newline(doc, caret).expect("an edit");
+            let at = edit.selection.start;
+            (apply(doc, Some(edit)).0, at)
+        };
+        assert_eq!(enter("> one", 5), ("> one\n> ".into(), 8));
+        assert_eq!(enter("> one two", 6), ("> one \n> two".into(), 9));
+        assert_eq!(
+            enter("> [!note] Title", 15).0,
+            "> [!note] Title\n> ",
+            "a callout's text follows its title"
+        );
+        assert_eq!(enter(">tight", 6).0, ">tight\n> ");
+        assert_eq!(enter(">> deep", 7).0, ">> deep\n>> ");
+        assert_eq!(enter("> 1. a", 6).0, "> 1. a\n> 2. ");
+        assert_eq!(enter("> a\n> - ", 8), ("> a\n> ".into(), 6));
+        assert_eq!(enter("> a\n> ", 6), ("> a\n".into(), 4));
+        assert_eq!(enter("> a", 1), ("\n> a".into(), 2));
+        assert_eq!(quote_newline("plain", 3), None);
     }
 
     #[test]

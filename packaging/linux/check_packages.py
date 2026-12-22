@@ -150,6 +150,13 @@ def main() -> int:
         "appimage.sh puts the desktop entry at the AppDir root for appimagetool",
     )
 
+    for name in ("build_deb.sh", "tarball.sh"):
+        check("pdfium.sha256" in read(LINUX / name), f"{name} checks PDFium against pdfium.sha256")
+    pinned = [line.split() for line in read(LINUX / "pdfium.sha256").splitlines() if line and line[0] != "#"]
+    check(
+        len(pinned) == 1 and len(pinned[0][0]) == 64 and pinned[0][1] == "libpdfium.so",
+        "pdfium.sha256 pins one library",
+    )
     check(os.access(LINUX / "build_deb.sh", os.X_OK), "build_deb.sh is executable")
     check(os.access(LINUX / "appimage.sh", os.X_OK), "appimage.sh is executable")
     check(os.access(LINUX / "tarball.sh", os.X_OK), "tarball.sh is executable")

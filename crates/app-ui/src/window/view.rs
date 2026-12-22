@@ -1260,7 +1260,6 @@ impl Render for RootView {
             // panes and the overlay, below only the Settings modal that always paints last.
             .children(self.canvas_tree_drag_layer(cx))
             .children(self.history_ask_card(cx))
-            .children(self.pdf_tool_dropdown(cx))
             // SET-6: the Settings popup is the last surface, so nothing can paint over its card.
             .children(self.settings_modal(window, cx))
             // D360: a question about losing text is over everything else.

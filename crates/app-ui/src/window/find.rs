@@ -675,6 +675,7 @@ impl RootView {
         let find_row = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px(px(12.))
@@ -782,7 +783,7 @@ impl RootView {
 
     /// A text box of the bar. It gives up width first: five option buttons plus the count must
     /// still fit a 1280 px window at UI scale 110/125 %.
-    fn find_box(&self, input: Entity<TextBox>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn find_box(&self, input: Entity<TextBox>, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         div()
             .flex_1()

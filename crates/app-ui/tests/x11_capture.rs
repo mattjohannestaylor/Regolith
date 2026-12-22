@@ -2685,9 +2685,9 @@ fn closing_the_last_tab_shows_the_start_surface_and_new_note_opens_one() {
             "no tab open: showing the start surface",
             "no tab to close",
             "new note button",
-            "start open note button",
-            "start search button",
-            "start today's note button",
+            "start    open note button",
+            "start    search button",
+            "start    today's note button",
         ],
         &[
             "start-shown.png",

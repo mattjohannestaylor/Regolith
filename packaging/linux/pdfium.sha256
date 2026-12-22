@@ -1,0 +1,3 @@
+# The PDFium library Regolith is tested with (x86_64). The packaging scripts refuse any other file, so a
+# package cannot ship a PDF engine the test suite never ran. After testing a new one, replace this line.
+1142a56ba73b59095b561a3e77748a7be9bf07fdf4b33cc1038b58e2f0c30120  libpdfium.so
