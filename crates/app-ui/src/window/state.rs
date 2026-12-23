@@ -225,6 +225,9 @@ pub(super) struct FormatTooltip {
 
 impl Render for FormatTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hover.borrow().under_menu(&self.id) {
+            return div();
+        }
         if !self.logged_show {
             self.logged_show = true;
             let waited = self
@@ -255,6 +258,9 @@ impl Render for FormatTooltip {
 
 impl Drop for FormatTooltip {
     fn drop(&mut self) {
+        if !self.logged_show {
+            return;
+        }
         let hidden = self
             .hover
             .borrow()

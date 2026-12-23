@@ -209,6 +209,7 @@ impl FrameStats {
 pub struct HoverTrace {
     entered: HashMap<String, Instant>,
     left: HashMap<String, Instant>,
+    menu_opened: Option<Instant>,
 }
 
 impl HoverTrace {
@@ -221,6 +222,20 @@ impl HoverTrace {
     /// The pointer left `id`.
     pub fn leave(&mut self, id: &str, at: Instant) {
         self.left.insert(id.to_string(), at);
+    }
+
+    /// Tells at every frame whether a menu is open. Only the change from closed to open is timed.
+    pub fn menu_is_open(&mut self, open: bool, at: Instant) {
+        self.menu_opened = open.then(|| self.menu_opened.unwrap_or(at));
+    }
+
+    /// Whether a menu opened after the pointer came to `id`: the tooltip of the button that opened a
+    /// menu would cover the menu's rows. A row of the menu itself is entered later and keeps its tooltip.
+    pub fn under_menu(&self, id: &str) -> bool {
+        match (self.menu_opened, self.entered.get(id)) {
+            (Some(opened), Some(entered)) => *entered < opened,
+            _ => false,
+        }
     }
 
     /// When the pointer entered `id`, if it did.
@@ -376,6 +391,25 @@ mod tests {
         let frame = stats.begin(start + Duration::from_millis(1_200));
         assert!(stats.end(frame, FRAME_BUDGET * 2, None).slow);
         assert!(!stats.may_log_slow(start + Duration::from_millis(1_300)));
+    }
+
+    #[test]
+    fn the_button_that_opened_a_menu_keeps_its_tooltip_back_and_the_rows_do_not() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut trace = HoverTrace::default();
+        trace.enter("button", at(0));
+        assert!(!trace.under_menu("button"), "no menu is open");
+        trace.menu_is_open(true, at(10));
+        trace.enter("row", at(20));
+        trace.menu_is_open(true, at(30));
+        assert!(trace.under_menu("button"));
+        assert!(
+            !trace.under_menu("row"),
+            "the menu opened before the pointer came"
+        );
+        trace.menu_is_open(false, at(40));
+        assert!(!trace.under_menu("button"), "the menu is closed again");
     }
 
     #[test]

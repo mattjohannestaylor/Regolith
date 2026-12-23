@@ -7,6 +7,13 @@ use super::*;
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu_open = self.open_menu.is_some()
+            || self.context_menu.is_some()
+            || self.file_menu.is_some()
+            || self.pdf_tool_menu.is_some();
+        self.hover
+            .borrow_mut()
+            .menu_is_open(menu_open, Instant::now());
         // A card editor closed since the last frame: hand keyboard focus back to the
         // root here, the first place a `&Window` is available (see `canvas_refocus_root`).
         if self.canvas_refocus_root {
