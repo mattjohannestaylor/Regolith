@@ -1,8 +1,94 @@
+> **OWNER INSTRUCTION (verbatim, 2026-12-22):** you're running unattended for the rest of the night please do not stop until the task is completely finished. keep progress.md updated as your working memory and put this instruction at the very top on line 1.
+
 # PROGRESS — open work
 
-Completed work and decisions are in `CHANGELOG.md`; only still-open items are kept here.
+Completed work and decisions are in `CHANGELOG.md`; only still-open items are kept here. This file is the working memory of the running overhaul: read it first after a compaction.
 
-## Open items
+## Owner instruction (verbatim, 2026-12-22)
+
+> I'm pulling your frontier intelligence into this project. Treat EVERYTHING adversarially. This was done by dumber hy4, deepseek 1014, and a little deepseek
+> 1214. The problem is the
+> UI work isn't great which is largely where you come in. You're going to do a comprehensive audit of the entire application focusing on the UI, test suite,
+> backend functionality, and ops especially library safety. You have full architect and coding authority here and full gpu access. Do literally whatever you
+> need to do. The goal is to make this the best application to do this kind of markdown work and beat obsidian. Be thorough. Update progress.md with this instruction, then lay out your plan in progress.md so you have a long term
+> structure to work through and keep it updated as your working memory so it survives compaction. Be thorough and visually QC your work. Ensure test coverage
+> etc etc. Sounds good?
+
+Ground rules the owner sent with it (verbatim):
+
+> No subagents if you can help it ongoign but you may dispatch 5 initial auditing sonnet subagents to do that first bulk audit input since there's a LOT of code to check here. Please put my instructions at the top of PROGRESS.md verbatum and keep it updated as it's your working memory between compactions. Your whole plan and checklist should go in there so you have something to ground yourself as you're running largely unattended overnight. Any actual owner decisions without a clear correct answer (most are clearly correct one way and dont need my input then) please pick your recommended default and queue them in PROGRESS.md for us to review tomorrow when this is finished.
+
+(The first paste of the prompt described a Python/Slint/Iced app. The owner confirmed it was meant for another repository; nothing from it applies here.)
+
+Added by the owner mid-run (verbatim):
+
+> you as opus will probably want to do a second qc pass over the UI as well since that's the major issue i see. Missing buttons, incomplete menus, bad styling and position etc. then compare with the subagent so there's two sets of eyes.
+Later messages of the owner on 2026-12-22 (verbatim, in order):
+
+> /workspace/tmp should be your temp folder for anything not /tmp
+
+> present all decisions with a no jargon explanation now for me to override if necessary
+
+> 3 permission given. all other suggestions good and approved.
+
+> and you know what if we have LaTeX support lets make sure we have an equation/math input editor option yes? There are some simple rust libraries available look online.
+
+> make sure you're keeping progress.md up to date.
+
+> stop at the next convenient moment and update progress.md moving all finished work to the changelog entry.
+
+> continue
+
+## State: FINISHED and merged into `main` (owner, 2026-12-23: "yeah we should have the single main branch ready to go.")
+
+- **All work is in `CHANGELOG.md`, version 0.5.0, decision D360.** `main` was moved forward to the head of `overhaul-2026-12-22` (`c7c8494`). Not pushed: the repository has no remote.
+- **Full gate on `9c90e4d`** (the last commit that changes code): exit 0, 2117 passed, 3 approved stubs, 0 failures, 0 blocked. Report: `/workspace/tmp/audit-2026-12-22/verification.md`, log `gate7.log`.
+- **Release package** of the same commit: `/workspace/tmp/audit-2026-12-22/Regolith-0.5.0-x86_64.tar.gz` with its checksum. Unpacked and used in a private display (formula, PDF, vault search, draw.io): no error in its logs. Built on Fedora 45, needs glibc 2.44 or newer. This container has no `/etc/alternatives/ld`; `rel.sh` works around it.
+- The earlier text of this file, with every finding and its anchors, is `/workspace/tmp/audit-2026-12-22/PROGRESS.before-move.md`; the audit reports are in the same folder.
+
+## Open findings
+
+- [ ] X1 Seen once: keys handled about 4 s late right after the quick switcher opened. Five repeats gave 13 to 119 ms. Cause unknown.
+- [ ] D8 rest: link rename has no journal; a crash between the link edits and the move leaves links to the new name.
+- [ ] D15 rest: `gc --auto` runs on the user's repository (git starts it itself).
+- [ ] D18 rest: a save still separates hard links.
+- [ ] C6 rest: all attachments of a PDF are unpacked at once.
+- [ ] E16 rest: lazy continuation (`> quote`, then a line without `>`) is a paragraph of its own in the editor and in print.
+- [ ] E18 rest: the parse and the shape list cover the whole note at each key: about 30 ms at 1 MB, 60 to 120 ms with 8,700 headings.
+- [ ] E22 structural: three markdown recognisers (`md-syntax`, the engine, `md-transforms`) can disagree.
+- [ ] E23 rest, missing against Obsidian: vim mode, several carets, folding of code.
+- [ ] U37 rest: a column chooser for Bases. U31: the first zoom of a PDF.
+- [ ] U46: some English texts are not in the message catalog; no user sees a difference while there is one language.
+- [ ] U62 rest: a save by key and the first save of a note still wait for the disk on the window's thread.
+- [ ] U71 structural: per-tab state is mirrored on the window and moved by hand; the split is proposed in `1-ui.md`.
+- [ ] T6 rest: the corrected CI file has never run, because no remote is set.
+- [ ] T8: about 16 acceptance functions assert on source text.
+- [ ] T14 rest: the gate passes with a dirty tree (it names the number of paths); fuzz targets need a nightly toolchain and are not run.
+- [ ] T17: `req_ocr_5_a_failed_extraction_surfaces_as_one_operation_failed_event` fails instead of saying NOT RUN without `REGOLITH_PDFIUM`. The gate sets it.
+- [ ] Small: a stray separator before a wrapped toolbar group; the rows of Backlinks and Tags are all built at once; the PDF find bar has larger text; image editing has no undo limit check; crate comments and `deny.toml` still name the design document that is not in the repository; AGENTS.md was not changed.
+- [ ] Not yet looked at live: mouse side buttons, unsaved diagrams and pictures at closing (D23), dropping files, scales above 125 %, notes of other vaults, Tags panel, picture editor with JPEG and WebP.
+
+## Owner decisions
+
+All fifteen questions are answered and built (D360), and the branch is merged (Q15).
+
+## Incidents (tell the owner again in the final summary)
+
+- About 12:52 UTC, my mistake: `x11_capture.py --update-references --out ...` deleted the parent folder of `--out` and emptied `/workspace/tmp/audit-2026-12-22/`. Nothing outside it was touched. The reports were restored from the session transcripts; the logs `tests2`, `tests4` and `tests5` and old captures are lost. The script is fixed and tested.
+- During gate 2, a print test wrote `Welcome.pdf` into a new folder under `/home/agent/kspace/`. It held only that file and was removed; the harness now has a home folder of its own. Earlier harness runs also added entries to the "Recent" list of file dialogs in that home, which are not cleaned.
+
+## How to work here
+
+- `unset WAYLAND_DISPLAY DISPLAY` before cargo, the app or a harness: `wayland-1`, `:0` and `:1` belong to the owner's desktop. Never open windows or take captures there.
+- One cargo command at a time, through `cargo xtask logged`; `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`.
+- Tools in `/workspace/tmp/audit-2026-12-22/`: `quick.sh` (app build and main suites, result in `quick.log`), `cap4.sh a,b` (window scenarios; allow 540 s), `gate.sh N`, `live/restart.sh VAULT SIZE` and `live/live.py do ...` (private window on the GPU). Edit scripts `f1.py` to `f9.py` are applied; do not run them again.
+- Everything temporary goes in `/workspace/tmp`. The capture harness draws in software, so a gate run is no proof for the GPU.
+
+## Not covered by any audit so far
+
+`editor-engine` bidi, a11y, `syntax.rs` and most of `element.rs`; a 1 MB single line; `editor-core` display, decor and regex; `md-syntax/yaml.rs`; `app-ui/src/sync.rs`; most of `window/diagram.rs` and `window/state.rs`; `workspace/src/instance.rs`; index query code; the later parts of `vcs/src/git.rs`; Windows behaviour; most acceptance-test bodies; `testkit`; `xtask/src/main.rs`; `media` ops, edit and batch; `blocks` query spec, data and schema; most of `render-diagrams`; `printing.rs`, `blockviews.rs`, `embed.rs`, `sidebar.rs` and `graph.rs` in full; `docs/user`; GPUI and the other third-party sources.
+
+## Open items carried over from before this run
 
 - Owner D155 visual review and sign-off, including the recorded judgement calls in `docs/contributor/visual-review.md` (duplicated note name in header/tab, 55-icon formatting bar density).
 - Desktop-only checks this container cannot run: the Orca screen-reader walkthrough, fractional scaling on the owner's Fedora desktop, and Windows.
