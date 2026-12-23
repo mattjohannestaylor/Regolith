@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Assemble the Regolith tarball (D201): a relocatable directory containing the binary, the bundled
-# PDFium library beside it, the licences and the desktop entry.
+# PDFium library beside it and the licences under Licenses/. The layout is the one AGENTS.md pins
+# ("Release tarball layout"); do not add, move or drop files there without the owner.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -10,7 +11,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.4.1 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.5.1 [output.tar.gz]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -69,7 +70,6 @@ if [[ "$FOUND" != "$PINNED" && "${REGOLITH_PDFIUM_UNTESTED:-0}" != "1" ]]; then
 fi
 
 for required in \
-    "$HERE/regolith.desktop" \
     "$ROOT/LICENSE-GPL-3.0-or-later" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
@@ -101,12 +101,11 @@ trap cleanup EXIT
 install -Dm 0755 "$BIN_DIR/regolith" "$STAGE/$PKG/regolith"
 install -Dm 0755 "$PDFIUM_LIB" "$STAGE/$PKG/libpdfium.so"
 
-install -Dm 0644 "$PDFIUM_LICENSE" "$STAGE/$PKG/PDFIUM-LICENSE.txt"
-install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$STAGE/$PKG/LICENSE-GPL-3.0-or-later"
-install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$STAGE/$PKG/LICENSE-CommitMono.txt"
-install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/$PKG/THIRD_PARTY_NOTICES.md"
+install -Dm 0644 "$PDFIUM_LICENSE" "$STAGE/$PKG/Licenses/PDFIUM-LICENSE.txt"
+install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$STAGE/$PKG/Licenses/LICENSE-GPL-3.0-or-later"
+install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$STAGE/$PKG/Licenses/LICENSE-CommitMono.txt"
+install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/$PKG/Licenses/THIRD_PARTY_NOTICES.md"
 
-install -Dm 0644 "$HERE/regolith.desktop" "$STAGE/$PKG/share/applications/regolith.desktop"
 for size in "${SIZES[@]}"; do
     install -Dm 0644 \
         "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
@@ -116,7 +115,7 @@ install -Dm 0644 \
     "$ICONS/hicolor/scalable/apps/regolith.svg" \
     "$STAGE/$PKG/share/icons/hicolor/scalable/apps/regolith.svg"
 
-cat > "$STAGE/$PKG/README.txt" <<'README'
+cat > "$STAGE/$PKG/Licenses/README.txt" <<'README'
 Regolith
 ========
 
@@ -124,18 +123,14 @@ Run it:
 
     ./regolith [FILE]
 
-`libpdfium.so` must stay in this directory; it is the PDF engine and is found next to the
-executable. If it is moved or deleted the app opens PDFs with a clear "PDF engine missing" message
-instead of half-working.
+`libpdfium.so` must stay beside the executable; it is the PDF engine and is found next to it.
+If it is moved or deleted the app opens PDFs with a clear "PDF engine missing" message instead of
+half-working.
 
-Logs: every run writes its own `regolith-*.log` (actions, opens, saves, errors) to
-`~/.local/state/regolith/logs/` on Linux. The path is printed to stderr at start-up, and
-Settings shows the log folder with a Reveal button. Pass `--log-dir DIR` to log elsewhere;
-`REGOLITH_LOG_DIR` does the same by environment.
-
-Optional desktop integration: copy share/applications/regolith.desktop to
-~/.local/share/applications/ and share/icons/hicolor to ~/.local/share/icons/, then edit Exec= in
-the desktop file to the absolute path of this directory's regolith binary.
+Logs: every run writes its own `regolith-*.log` (actions, opens, saves, errors) to the `Logs`
+folder beside the executable. The path is printed to stderr at start-up, and Settings shows the
+log folder with a Reveal button. Pass `--log-dir DIR` to log elsewhere; `REGOLITH_LOG_DIR` does
+the same by environment.
 
 Licences: GPL-3.0-or-later (the app), PDFIUM-LICENSE.txt (the bundled PDF engine), and
 LICENSE-CommitMono.txt; THIRD_PARTY_NOTICES.md lists the rest.
@@ -149,8 +144,9 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
 
 # The archive is only useful if the loader will find the library, so prove the layout.
 members="$(tar -tzf "$OUT")"
-for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/PDFIUM-LICENSE.txt" \
-    "$PKG/LICENSE-GPL-3.0-or-later" "$PKG/LICENSE-CommitMono.txt" "$PKG/THIRD_PARTY_NOTICES.md"; do
+for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/Licenses/PDFIUM-LICENSE.txt" \
+    "$PKG/Licenses/LICENSE-GPL-3.0-or-later" "$PKG/Licenses/LICENSE-CommitMono.txt" \
+    "$PKG/Licenses/THIRD_PARTY_NOTICES.md" "$PKG/Licenses/README.txt"; do
     grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 done
 

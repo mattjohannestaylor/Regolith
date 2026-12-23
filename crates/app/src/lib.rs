@@ -13,14 +13,28 @@ use regolith_markdown_workspace::{
 /// Validate and anchor a launch vault before IPC, logging or window I/O (REQ-OFF-1 / D184).
 /// The `Logs` folder at the root of the source tree `manifest_dir` (a crate's `CARGO_MANIFEST_DIR`, two levels
 /// below the root) if that tree is still there: a `Cargo.toml` and a `crates` folder at the root. A binary that has
-/// left its source tree — an installed one, or one whose tree was removed — gets `None` and logs to the platform's
-/// state folder instead (REL-3). The binary's caller gates this dev convenience behind `debug_assertions`
-/// (audit F4, D356), so a release binary logs to the state folder even on a machine where the builder's
-/// tree still exists; this function itself stays the pure probe its tests pin.
+/// left its source tree — an installed one, or one whose tree was removed — gets `None` and logs elsewhere
+/// (REL-3). The binary's caller gates this dev convenience behind `debug_assertions` (audit F4, D356), so
+/// only a debug build uses the builder's tree; a release binary logs beside its own executable
+/// ([`exe_logs_at`], owner 2026-12-23) or, when that folder cannot be written, to the platform's state
+/// folder. This function itself stays the pure probe its tests pin.
 pub fn repo_logs_at(manifest_dir: &Path) -> Option<PathBuf> {
     let repo =
         regolith_markdown_vault_core::canonical_path(manifest_dir.join("..").join("..")).ok()?;
     (repo.join("Cargo.toml").is_file() && repo.join("crates").is_dir()).then(|| repo.join("Logs"))
+}
+
+/// The `Logs` folder beside the executable `exe` (owner, 2026-12-23: "There should be a /Logs
+/// folder right beside the executable"): a shipped binary keeps its log in the application
+/// folder it was unpacked into, so whoever runs it finds the log next to it instead of in a
+/// hidden state folder. `None` when the folder cannot be made there (a read-only system install
+/// such as `/usr/bin`); the caller then falls back to the platform state folder. `exe` is a
+/// parameter so the probe is testable without a running binary.
+pub fn exe_logs_at(exe: &Path) -> Option<PathBuf> {
+    let parent = exe.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let dir = parent.join("Logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 pub fn local_vault_root(root: &Path) -> Result<PathBuf, WorkspaceError> {

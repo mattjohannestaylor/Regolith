@@ -8,8 +8,9 @@
 //! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The
 //! current folder is never opened unless it is named, for example as `.`.
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors). A debug build logs to
-//! the `Logs` folder in the repository root (see `repo_logs`); a release build always logs to the platform
-//! state folder, so a shipped binary's log home never depends on the builder's tree (audit F4, D356). The
+//! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `Logs` beside its
+//! executable, falling back to the platform state folder when that cannot be written (owner, 2026-12-23).
+//! A shipped binary's log home never depends on the builder's tree (audit F4, D356). The
 //! launch order is deliberate (D356, adversarial review): the vault root is validated first (REQ-OFF-1,
 //! before IPC or logging I/O), then the single-instance handoff decides — a forwarded launch creates no
 //! log file and prunes nothing — and only a primary opens its log, before the window, so every refusal
@@ -30,17 +31,33 @@ use regolith_markdown_app_ui::AppLog;
 
 /// The `Logs` folder at the root of the source tree this binary was built from, if that tree is still
 /// there — debug builds only (audit F4, D356). Gating on `debug_assertions` means a release binary made
-/// on a machine whose builder tree still exists (the owner's own tarball testing) logs to the platform
-/// state folder like any stranger's install, instead of to the builder's `Logs/`.
+/// on a machine whose builder tree still exists (the owner's own tarball testing) never logs to the
+/// builder's `Logs/`.
 #[cfg(all(feature = "window", debug_assertions))]
 fn repo_logs() -> Option<PathBuf> {
     regolith_markdown_app::repo_logs_at(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
-/// Release builds never use the builder's source tree as the log home (audit F4, D356).
+/// The `Logs` folder beside the release binary itself (owner, 2026-12-23), so an unpacked tarball
+/// keeps its log in the application folder the owner is looking at. `None` when that folder cannot be
+/// written (a system install), and the platform state folder is used instead.
 #[cfg(all(feature = "window", not(debug_assertions)))]
-fn repo_logs() -> Option<PathBuf> {
-    None
+fn exe_logs() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| regolith_markdown_app::exe_logs_at(&exe))
+}
+
+/// Where this run's log goes when neither `--log-dir` nor `REGOLITH_LOG_DIR` names a folder.
+#[cfg(all(feature = "window", debug_assertions))]
+fn launch_logs() -> Option<PathBuf> {
+    repo_logs()
+}
+
+/// Where this run's log goes when neither `--log-dir` nor `REGOLITH_LOG_DIR` names a folder.
+#[cfg(all(feature = "window", not(debug_assertions)))]
+fn launch_logs() -> Option<PathBuf> {
+    exe_logs()
 }
 
 /// Open this primary run's log after the vault validation and single-instance handoff have decided
@@ -58,7 +75,7 @@ fn early_log(explicit: Option<PathBuf>) -> Arc<AppLog> {
                 .filter(|d| !d.is_empty())
                 .map(PathBuf::from)
         })
-        .or_else(repo_logs)
+        .or_else(launch_logs)
         .unwrap_or_else(regolith_markdown_app_ui::default_log_dir);
     let log = Arc::new(AppLog::open_degraded(&dir));
     regolith_markdown_app_ui::install_panic_hook(Arc::clone(&log));
@@ -146,9 +163,10 @@ fn main() -> ExitCode {
             }
         }
     }
-    // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then (debug builds) `Logs` in the
-    // repository root, then the platform's state folder. Resolving it is pure path computation; the
-    // log itself opens only after validation and the handoff below (D356 review).
+    // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` (the source tree's for a
+    // debug build, the executable's for a release build; owner, 2026-12-23), then the platform's state
+    // folder. Resolving it is pure path computation; the log itself opens only after validation and
+    // the handoff below (D356 review).
     #[cfg(feature = "window")]
     let log_dir = log_dir
         .or_else(|| {
@@ -156,7 +174,7 @@ fn main() -> ExitCode {
                 .filter(|d| !d.is_empty())
                 .map(PathBuf::from)
         })
-        .or_else(repo_logs);
+        .or_else(launch_logs);
     // D250: no argument means no root here; the window reopens the newest recent vault or shows the
     // picker. A file argument names its vault and the note to focus. A file with no vault marker is a
     // loose file (D279, REQ-WIN-12): open in the running window, not as a new vault.

@@ -126,7 +126,11 @@ def main() -> int:
         text = read(LINUX / name)
         found = declared_sizes(text)
         check(found == sizes, f"{name} icon sizes match gen_icons.SIZES {sorted(sizes)} (found {sorted(found)})")
-        check("hicolor" in text and "regolith.desktop" in text, f"{name} installs the icons and desktop entry")
+        check("hicolor" in text, f"{name} installs the icons")
+        # The tarball ships no desktop entry: AGENTS.md's release layout has only share/icons
+        # under share/, and the Licenses/ README no longer points at one.
+        if name != "tarball.sh":
+            check("regolith.desktop" in text, f"{name} installs the desktop entry")
 
     for name, needles in {
         "build_deb.sh": ("set -euo pipefail", "DEBIAN/control", "Architecture:", "dpkg-deb", "/usr/bin/regolith"),
@@ -143,6 +147,11 @@ def main() -> int:
     check(
         '"$STAGE/$PKG/regolith"' in tarball and '"$STAGE/$PKG/libpdfium.so"' in tarball,
         "tarball.sh puts libpdfium.so beside the binary",
+    )
+    check(
+        '"$STAGE/$PKG/Licenses/PDFIUM-LICENSE.txt"' in tarball
+        and '"$STAGE/$PKG/Licenses/README.txt"' in tarball,
+        "tarball.sh keeps the licences and README under Licenses/ (AGENTS.md release layout)",
     )
     appimage = read(LINUX / "appimage.sh")
     check(

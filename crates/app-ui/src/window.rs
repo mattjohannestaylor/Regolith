@@ -9433,9 +9433,10 @@ impl RootView {
 }
 
 /// The newest recent vault that is still a directory and passes the locality check (D250).
-/// The repository's fixture vault and its copies are skipped (D357): they are a developer tool,
-/// opened only on an explicit ask, never as the default vault of a no-argument launch — otherwise
-/// one dev session with `test-vault` would make every later launch open it.
+/// Developer vaults are skipped: the repository's fixture vault and its copies (D357), and the
+/// Regolith checkout itself (owner, 2026-12-23). They are opened only on an explicit ask, never
+/// as the default vault of a no-argument launch - otherwise one dev session with `test-vault` or
+/// the repository would make every later launch open it.
 fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
     first_existing_recent_from(recent, &crate::fixture::fixture_copy_bases())
 }
@@ -9445,7 +9446,9 @@ fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
 fn first_existing_recent_from(recent: &[PathBuf], bases: &[PathBuf]) -> Option<PathBuf> {
     recent.iter().find_map(|root| {
         let anchored = regolith_markdown_vault_core::validate_vault_root(root).ok()?;
-        if crate::fixture::is_fixture_vault_with_bases(&anchored, bases) {
+        if crate::fixture::is_fixture_vault_with_bases(&anchored, bases)
+            || crate::fixture::is_regolith_checkout(&anchored)
+        {
             return None;
         }
         anchored.is_dir().then_some(anchored)
@@ -10354,6 +10357,8 @@ mod vault_management_tests {
 
         // D357: the fixture vault is opened only on an explicit ask, never as the no-argument
         // default — neither the committed vault nor its copy, however-newest in the recent list.
+        // The checkout that holds it is skipped too (owner, 2026-12-23): a release launch must not
+        // reopen the repository after a dev session.
         let repo = TempDir::new("default-recent-fixture").expect("temp dir");
         repo.write("Cargo.toml", b"[workspace]\n")
             .expect("manifest");
@@ -10361,6 +10366,7 @@ mod vault_management_tests {
         repo.write("test-vault/README.md", b"# Regolith test vault\n")
             .expect("marker");
         let fixture_root = repo.path().join("test-vault");
+        let checkout_root = repo.path().to_path_buf();
 
         // The copy sits under a testkit temp root named as a base (rule 12; D357 review):
         // `first_existing_recent_from` takes the bases, so the test does not depend on the
@@ -10386,7 +10392,15 @@ mod vault_management_tests {
             "the committed fixture vault is never the default vault"
         );
         assert_eq!(
-            first_existing_recent_from(&[copy_root, fixture_root, real_root], &bases),
+            first_existing_recent_from(std::slice::from_ref(&checkout_root), &bases),
+            None,
+            "the Regolith checkout itself is never the default vault"
+        );
+        assert_eq!(
+            first_existing_recent_from(
+                &[copy_root, fixture_root, checkout_root, real_root],
+                &bases
+            ),
             Some(real_anchored),
             "the newest real recent wins behind the fixture entries"
         );

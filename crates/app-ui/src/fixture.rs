@@ -17,10 +17,18 @@ use std::path::{Path, PathBuf};
 /// The first line of the fixture vault's `README.md`: how the folder names itself.
 pub const MARKER: &str = "# Regolith test vault";
 
+/// True when `root` is a Regolith source checkout: a `Cargo.toml` and a `crates` folder at its
+/// root. The checkout itself is a developer vault (owner, 2026-12-23): a no-argument launch
+/// reopened the repository after a dev session, so it is skipped like the fixture beside it and
+/// opened only on an explicit ask.
+pub fn is_regolith_checkout(root: &Path) -> bool {
+    root.join("Cargo.toml").is_file() && root.join("crates").is_dir()
+}
+
 /// True when `root` is the repository's fixture vault.
 ///
 /// Three things together: the folder is named `test-vault`, it sits directly beside a Regolith
-/// source tree (`Cargo.toml` and `crates/`), and its `README.md` carries [`MARKER`]. The source-tree
+/// source tree ([`is_regolith_checkout`]), and its `README.md` carries [`MARKER`]. The source-tree
 /// test keeps a user's own `test-vault` folder, and this module's copies (whose parent is the state
 /// folder), out of it.
 pub fn is_repository_fixture(root: &Path) -> bool {
@@ -30,7 +38,7 @@ pub fn is_repository_fixture(root: &Path) -> bool {
     let Some(parent) = root.parent() else {
         return false;
     };
-    if !parent.join("Cargo.toml").is_file() || !parent.join("crates").is_dir() {
+    if !is_regolith_checkout(parent) {
         return false;
     }
     fs::read_to_string(root.join("README.md"))
