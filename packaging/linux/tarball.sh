@@ -154,6 +154,7 @@ for member in "$PKG/regolith" "$PKG/libpdfium.so" "$PKG/PDFIUM-LICENSE.txt" \
     grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 done
 
-sha256sum "$OUT" > "$OUT.sha256"
+# The name alone, so that `sha256sum -c` works wherever the two files are copied.
+(cd -- "$(dirname -- "$OUT")" && sha256sum -- "$(basename -- "$OUT")") > "$OUT.sha256"
 printf 'wrote %s\n' "$OUT"
 printf 'wrote %s\n' "$OUT.sha256"

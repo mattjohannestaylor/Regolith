@@ -42,8 +42,8 @@ Later messages of the owner on 2026-12-22 (verbatim, in order):
 ## State: FINISHED and merged into `main` (owner, 2026-12-23: "yeah we should have the single main branch ready to go.")
 
 - **All work is in `CHANGELOG.md`, version 0.5.0, decision D360.** `main` was moved forward to the head of `overhaul-2026-12-22` (`c7c8494`). Not pushed: the repository has no remote.
-- **Full gate on `9c90e4d`** (the last commit that changes code): exit 0, 2117 passed, 3 approved stubs, 0 failures, 0 blocked. Report: `/workspace/tmp/audit-2026-12-22/verification.md`, log `gate7.log`.
-- **Release package** of the same commit: `/workspace/tmp/audit-2026-12-22/Regolith-0.5.0-x86_64.tar.gz` with its checksum. Unpacked and used in a private display (formula, PDF, vault search, draw.io): no error in its logs. Built on Fedora 45, needs glibc 2.44 or newer. This container has no `/etc/alternatives/ld`; `rel.sh` works around it.
+- **Full gate on `9c90e4d`** (the last commit that changes the app): exit 0, 2117 passed, 3 approved stubs, 0 failures, 0 blocked. Evidence: `Logs/20261223-000212/`, and `verification.md` in `/workspace/tmp/audit-2026-12-22/`.
+- **Release package for testing:** `/workspace/release/Regolith-0.5.0-x86_64.tar.gz` with its `.sha256`. Unpacked and used in a private display (formula, PDF, vault search, draw.io): no error in its logs. Packed again from `main`: byte for byte the same. Built on Fedora 45, needs glibc 2.44 or newer. In this container `/etc/alternatives/ld` is missing, so a release build needs a folder with a link `ld` to `/usr/bin/ld.bfd` in front of `PATH`.
 - The earlier text of this file, with every finding and its anchors, is `/workspace/tmp/audit-2026-12-22/PROGRESS.before-move.md`; the audit reports are in the same folder.
 
 ## Open findings
@@ -81,7 +81,7 @@ All fifteen questions are answered and built (D360), and the branch is merged (Q
 
 - `unset WAYLAND_DISPLAY DISPLAY` before cargo, the app or a harness: `wayland-1`, `:0` and `:1` belong to the owner's desktop. Never open windows or take captures there.
 - One cargo command at a time, through `cargo xtask logged`; `REGOLITH_PDFIUM=/workspace/tmp/lib/libpdfium.so`.
-- Tools in `/workspace/tmp/audit-2026-12-22/`: `quick.sh` (app build and main suites, result in `quick.log`), `cap4.sh a,b` (window scenarios; allow 540 s), `gate.sh N`, `live/restart.sh VAULT SIZE` and `live/live.py do ...` (private window on the GPU). Edit scripts `f1.py` to `f9.py` are applied; do not run them again.
+- The scripts, builds and worktrees of the overhaul are deleted. `/workspace/tmp/audit-2026-12-22/` keeps the reports, the last gate log and `notices.py` (runs `gen_notices.py` without the project's name in its requests).
 - Everything temporary goes in `/workspace/tmp`. The capture harness draws in software, so a gate run is no proof for the GPU.
 
 ## Not covered by any audit so far
