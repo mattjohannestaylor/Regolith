@@ -167,7 +167,21 @@ impl WorkspaceImpl {
             .map_err(|e| WorkspaceError::Io(e.to_string()))
     }
 
+    fn is_transient(&self, root: &Path) -> bool {
+        let Some(dir) = &self.options.transient_vaults_dir else {
+            return false;
+        };
+        let canonical =
+            |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        canonical(root).starts_with(canonical(dir))
+    }
+
     fn touch_recent(&mut self, root: &Path) {
+        // A temporary test-vault copy is deleted when its vault closes; it must never sit in the
+        // recent list as a dangling or permanently recreated path (owner, 2026-12-24).
+        if self.is_transient(root) {
+            return;
+        }
         self.recent.retain(|r| r.root != root);
         self.recent.insert(
             0,
@@ -230,7 +244,7 @@ impl WorkspaceImpl {
                     canonical.clone(),
                     options.clone(),
                     self.options.clock.clone(),
-                    &self.options.state_dir,
+                    &self.options.cache_dir,
                     &vcs_options_for(&self.options),
                 )?;
                 self.sessions.insert(id, session);

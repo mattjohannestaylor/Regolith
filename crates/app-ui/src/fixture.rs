@@ -1,21 +1,42 @@
-//! The repository's fixture vault is opened as a copy (D266).
+//! The repository's fixture vault is opened as a temporary copy, deleted when the vault is closed
+//! (D266; owner, 2026-12-24).
 //!
 //! `test-vault/` is a committed fixture: the tests read it, and a manual launch
 //! (`cargo run --bin regolith -- test-vault`) used to open it in place. The editor autosaves, so a
 //! note typed into that window landed in a tracked file and `git status` did not warn, because the
 //! only other thing the app wrote there (`.regolith/`) is ignored.
 //!
-//! Every path that opens a vault now calls [`open_path`]: it returns a copy of the repository's
-//! fixture vault, and the vault itself for anything else. The copy is made once and reused, so notes
-//! edited in a manual session survive a restart; deleting the copy starts again from the committed
-//! files. The copy lives in the application's state folder, not in the repository.
+//! Every path that opens a vault now calls [`open_path`] or [`open_path_in_state_copy`]: it returns
+//! a fresh temporary copy of the repository's fixture vault, and the vault itself for anything else.
+//! The copy lives under the application's cache folder (`<Data>/Cache/test-vaults`), never in the
+//! repository and never permanently: closing the vault releases the session and deletes the copy,
+//! and stale copies left by an interrupted run are swept at start-up. While a copy is open in the
+//! running application, another request for the fixture reuses it so windows share one session.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The first line of the fixture vault's `README.md`: how the folder names itself.
 pub const MARKER: &str = "# Regolith test vault";
+
+/// The folder under `<Data>/Cache` holding temporary test-vault copies.
+const COPIES_DIR: &str = "test-vaults";
+
+/// A fixture copy made by this process and still open, keyed by the canonical fixture source.
+static ACTIVE: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
+
+fn active() -> std::sync::MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
+    ACTIVE.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
 
 /// True when `root` is a Regolith source checkout: a `Cargo.toml` and a `crates` folder at its
 /// root. The checkout itself is a developer vault (owner, 2026-12-23): a no-argument launch
@@ -29,8 +50,7 @@ pub fn is_regolith_checkout(root: &Path) -> bool {
 ///
 /// Three things together: the folder is named `test-vault`, it sits directly beside a Regolith
 /// source tree ([`is_regolith_checkout`]), and its `README.md` carries [`MARKER`]. The source-tree
-/// test keeps a user's own `test-vault` folder, and this module's copies (whose parent is the state
-/// folder), out of it.
+/// test keeps a user's own `test-vault` folder, and this module's copies, out of it.
 pub fn is_repository_fixture(root: &Path) -> bool {
     if root.file_name().and_then(|name| name.to_str()) != Some("test-vault") {
         return false;
@@ -45,41 +65,51 @@ pub fn is_repository_fixture(root: &Path) -> bool {
         .is_ok_and(|text| text.lines().next().map(str::trim_end) == Some(MARKER))
 }
 
-/// True when `root` is a copy [`open_path`] made, sitting directly under `base` with the
-/// `test-vault-` prefix [`copy_path`] gives it. The parent comparison canonicalizes both sides,
-/// so a symlinked state or temp folder does not hide a copy.
+fn copy_name_suffix(name: &str) -> Option<&str> {
+    name.strip_prefix("test-vault-")
+}
+
+fn is_hex16(suffix: &str) -> bool {
+    suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Only the exact `test-vault-<16 hex>` shape [`fresh_copy_path`] writes; a user folder that
+/// merely shares the prefix (or a test directory named `test-vault-notes`) is not a fixture copy.
+fn is_copy_name(name: &str) -> bool {
+    copy_name_suffix(name).is_some_and(is_hex16)
+}
+
+fn is_staging_name(name: &str) -> bool {
+    copy_name_suffix(name)
+        .and_then(|suffix| suffix.strip_suffix(".partial"))
+        .is_some_and(is_hex16)
+}
+
+/// True when `root` is a copy made under `base` with the `test-vault-<16 hex>` shape. The parent
+/// comparison canonicalizes both sides, so a symlinked data folder does not hide a copy.
 pub fn is_fixture_copy_at(root: &Path, base: &Path) -> bool {
     let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    // Only the exact `test-vault-<16 hex>` shape `copy_path` writes; a user folder that merely
-    // shares the prefix (or a test directory named `test-vault-notes`) is not a fixture copy.
-    if !name
-        .strip_prefix("test-vault-")
-        .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
+    if !is_copy_name(name) {
         return false;
     }
     let Some(parent) = root.parent() else {
         return false;
     };
-    let canon = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    canon(parent) == canon(base)
+    canonical(parent) == canonical(base)
 }
 
-/// Every folder a fixture copy can sit under: the state folder's `vault-copies`, and the temp
-/// fallback [`open_path_in_state`] uses when there is no state folder — the temp folder itself,
-/// plus a `vault-copies` inside it (D357 review: checking only the joined form missed copies
-/// made by the fallback, which puts them directly in the temp folder).
+/// The folder holding temporary fixture copies: `<Data>/Cache/test-vaults` (owner, 2026-12-24).
+/// `None` when the application has no data folder.
+pub fn copies_base() -> Option<PathBuf> {
+    crate::applog::cache_dir().map(|cache| cache.join(COPIES_DIR))
+}
+
+/// Every folder a fixture copy can sit under: only the cache folder's `test-vaults`. There is no
+/// permanent copy and no temp-folder fallback: nothing lives outside the application's data folder.
 pub fn fixture_copy_bases() -> Vec<PathBuf> {
-    let mut bases = vec![
-        std::env::temp_dir(),
-        std::env::temp_dir().join("vault-copies"),
-    ];
-    if let Some(state) = crate::applog::state_dir() {
-        bases.push(state.join("vault-copies"));
-    }
-    bases
+    copies_base().into_iter().collect()
 }
 
 /// True when `root` is a fixture copy under any of [`fixture_copy_bases`].
@@ -94,7 +124,7 @@ pub fn is_fixture_copy(root: &Path) -> bool {
 /// default (it would otherwise stay the newest recent forever after one dev session). Only an
 /// explicit ask opens it — a positional argument, the hidden `--test-vault` flag, File → Open
 /// test vault, or choosing it in the picker. `bases` is a parameter so tests can name the
-/// copies folder they made instead of depending on the process's real state and temp folders.
+/// copies folder they made instead of depending on the process's real data folder.
 pub fn is_fixture_vault_with_bases(root: &Path, bases: &[PathBuf]) -> bool {
     is_repository_fixture(root) || bases.iter().any(|base| is_fixture_copy_at(root, base))
 }
@@ -113,36 +143,165 @@ pub fn test_vault_beside(cwd: &Path) -> Option<PathBuf> {
     beside.is_dir().then_some(beside)
 }
 
-/// Where the copy of `root` lives under `base`: stable for a source folder, so a second launch opens
-/// the same copy.
-pub fn copy_path(root: &Path, base: &Path) -> PathBuf {
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    base.join(format!(
-        "test-vault-{:016x}",
-        fnv1a64(canonical.to_string_lossy().as_bytes())
-    ))
+/// A fresh unique path for a temporary copy under `base`. The `test-vault-<16 hex>` shape is what
+/// [`is_fixture_copy_at`] recognises; the value is unique for every open, so no permanent copy is
+/// ever reused.
+fn fresh_copy_path(base: &Path) -> PathBuf {
+    loop {
+        let n = NEXT_COPY.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seed = format!("{}-{n}-{nanos}", std::process::id());
+        let path = base.join(format!("test-vault-{:016x}", fnv1a64(seed.as_bytes())));
+        if !path.exists() && !staging_path(&path).exists() {
+            return path;
+        }
+    }
 }
 
-/// The folder to open for `root`: a scratch copy of the repository's fixture vault, made on first
-/// use, or `root` itself for every other vault.
+fn staging_path(copy: &Path) -> PathBuf {
+    copy.with_extension("partial")
+}
+
+/// The folder to open for `root`: a fresh temporary copy of the repository's fixture vault, or
+/// `root` itself for every other vault. The copy is unique to this call; the caller deletes it when
+/// the vault is closed ([`remove_copy`]).
 pub fn open_path(root: &Path, base: &Path) -> io::Result<PathBuf> {
     if !is_repository_fixture(root) {
         return Ok(root.to_path_buf());
     }
-    let copy = copy_path(root, base);
-    if !copy.is_dir() {
-        copy_vault(root, &copy)?;
-    }
+    fs::create_dir_all(base)?;
+    let copy = fresh_copy_path(base);
+    copy_vault(root, &copy)?;
     Ok(copy)
 }
 
-/// [`open_path`] with the application's state folder as the base (`<state>/vault-copies`), or the
-/// platform's temp folder when there is no state folder.
+/// The path of an opened fixture request, and whether this call created the temporary copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedCopy {
+    /// The vault folder to open (the copy, or `root` itself for an ordinary vault).
+    pub path: PathBuf,
+    /// True when this call made a new temporary copy that the caller owns on failure.
+    pub fresh: bool,
+}
+
+/// [`open_path`] into `<Data>/Cache/test-vaults`, reusing an already-open copy for the same
+/// fixture in this process (so a second launch joins the session instead of making a second copy).
+pub fn open_path_in_state_copy(root: &Path) -> io::Result<OpenedCopy> {
+    if !is_repository_fixture(root) {
+        return Ok(OpenedCopy {
+            path: root.to_path_buf(),
+            fresh: false,
+        });
+    }
+    let base = copies_base().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "the application has no data folder for the test vault copy",
+        )
+    })?;
+    let key = canonical(root);
+    {
+        let active = active();
+        if let Some((_, copy)) = active
+            .iter()
+            .find(|(source, copy)| *source == key && copy.is_dir())
+        {
+            return Ok(OpenedCopy {
+                path: copy.clone(),
+                fresh: false,
+            });
+        }
+    }
+    fs::create_dir_all(&base)?;
+    let copy = fresh_copy_path(&base);
+    copy_vault(root, &copy)?;
+    let mut active = active();
+    active.retain(|(source, _)| *source != key);
+    active.push((key, copy.clone()));
+    Ok(OpenedCopy {
+        path: copy,
+        fresh: true,
+    })
+}
+
+/// [`open_path_in_state_copy`] without the fresh flag.
 pub fn open_path_in_state(root: &Path) -> io::Result<PathBuf> {
-    let base = crate::applog::state_dir()
-        .map(|dir| dir.join("vault-copies"))
-        .unwrap_or_else(std::env::temp_dir);
-    open_path(root, &base)
+    Ok(open_path_in_state_copy(root)?.path)
+}
+
+fn remove_active_copy(copy: &Path) {
+    active().retain(|(_, held)| held != copy);
+}
+
+/// Delete a temporary fixture copy under `base`. A path that is not a fixture copy is left alone
+/// (`Ok(false)`).
+pub fn remove_copy_at(root: &Path, base: &Path) -> io::Result<bool> {
+    if !is_fixture_copy_at(root, base) || fs::symlink_metadata(root).is_err() {
+        return Ok(false);
+    }
+    let metadata = fs::symlink_metadata(root)?;
+    if metadata.is_dir() {
+        fs::remove_dir_all(root)?;
+    } else {
+        fs::remove_file(root)?;
+    }
+    remove_active_copy(root);
+    Ok(true)
+}
+
+/// Delete a temporary fixture copy under any of [`fixture_copy_bases`]. A vault or arbitrary folder
+/// is never deleted (`Ok(false)`).
+pub fn remove_copy(root: &Path) -> io::Result<bool> {
+    for base in fixture_copy_bases() {
+        if is_fixture_copy_at(root, &base) {
+            return remove_copy_at(root, &base);
+        }
+    }
+    Ok(false)
+}
+
+/// Delete stale test-vault copies and half-made staging folders under `base`; returns how many
+/// entries were removed. Unrelated folders are never touched.
+pub fn cleanup_stale_test_vaults_at(base: &Path) -> io::Result<usize> {
+    let entries = match fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_copy_name(&name) && !is_staging_name(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if metadata.is_dir() {
+            fs::remove_dir_all(&path)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+        remove_active_copy(&path);
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// Sweep stale test-vault copies from `<Data>/Cache/test-vaults` at application start-up. Returns
+/// how many entries were removed; `0` when there is no data folder or no copies folder yet.
+pub fn cleanup_stale_test_vaults() -> io::Result<usize> {
+    match copies_base() {
+        Some(base) => cleanup_stale_test_vaults_at(&base),
+        None => Ok(0),
+    }
 }
 
 /// The note to focus, moved onto the copy when the vault was copied; unchanged otherwise. A note
@@ -162,13 +321,13 @@ pub fn map_note(note: Option<&Path>, from: &Path, to: &Path) -> Option<PathBuf> 
 /// must not decide the copied session) or `.git/` (a fixture vault has no history to carry).
 ///
 /// The copy is built beside its destination and renamed into place, so a failure part-way leaves
-/// nothing that the next [`open_path`] would mistake for a complete copy.
+/// nothing that the next open would mistake for a complete copy.
 fn copy_vault(from: &Path, to: &Path) -> io::Result<()> {
-    let staging = to.with_extension("partial");
+    let staging = staging_path(to);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
-    copy_tree(from, &staging)?;
-    if let Err(error) = fs::rename(&staging, to) {
+    let result = copy_tree(from, &staging).and_then(|()| fs::rename(&staging, to));
+    if let Err(error) = result {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
@@ -209,8 +368,8 @@ fn copy_symlink(source: &Path, target: &Path) -> io::Result<()> {
     fs::copy(source, target).map(|_| ())
 }
 
-/// FNV-1a, 64 bit: a stable name for a source folder across runs and machines (std's hasher is not
-/// promised to stay the same between releases).
+/// FNV-1a, 64 bit: a stable name helper (std's hasher is not promised to stay the same between
+/// releases).
 fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in bytes {
@@ -222,7 +381,10 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{MARKER, fnv1a64, map_note, test_vault_beside};
+    use super::{
+        MARKER, cleanup_stale_test_vaults_at, fnv1a64, is_fixture_copy_at, map_note, open_path,
+        remove_copy_at, test_vault_beside,
+    };
     use std::path::Path;
 
     #[test]
@@ -256,7 +418,7 @@ mod tests {
     #[test]
     fn a_note_inside_the_vault_follows_the_copy() {
         let from = Path::new("/repo/test-vault");
-        let to = Path::new("/state/vault-copies/test-vault-1");
+        let to = Path::new("/data/Cache/test-vaults/test-vault-0123456789abcdef");
         assert_eq!(
             map_note(Some(&from.join("notes/a.md")), from, to),
             Some(to.join("notes/a.md"))
@@ -269,6 +431,80 @@ mod tests {
         assert_eq!(
             map_note(Some(&from.join("a.md")), from, from),
             Some(from.join("a.md"))
+        );
+    }
+
+    #[test]
+    fn opening_a_fixture_twice_makes_two_independent_copies_that_can_be_removed() {
+        use regolith_markdown_testkit::tempdir::TempDir;
+
+        let repo = TempDir::new("fixture-fresh").expect("repo");
+        repo.write("Cargo.toml", b"[workspace]\n")
+            .expect("manifest");
+        repo.write("crates/app/x", b"").expect("crates");
+        repo.write("test-vault/README.md", b"# Regolith test vault\n")
+            .expect("marker");
+        repo.write("test-vault/One.md", b"# One\n").expect("note");
+        let root = repo.path().join("test-vault");
+        let base = TempDir::new("fixture-fresh-base").expect("base");
+
+        let first = open_path(&root, base.path()).expect("first copy");
+        let second = open_path(&root, base.path()).expect("second copy");
+        assert_ne!(first, second, "every open gets its own temporary copy");
+        assert!(is_fixture_copy_at(&first, base.path()));
+        assert!(is_fixture_copy_at(&second, base.path()));
+
+        std::fs::write(first.join("One.md"), b"# Edited\n").expect("edit copy");
+        assert_eq!(
+            std::fs::read(second.join("One.md")).expect("second note"),
+            b"# One\n",
+            "the other copy starts from the committed bytes"
+        );
+        assert_eq!(
+            std::fs::read(root.join("One.md")).expect("source note"),
+            b"# One\n"
+        );
+
+        assert!(remove_copy_at(&first, base.path()).expect("remove first"));
+        assert!(!first.exists());
+        assert!(second.is_dir(), "removing one copy leaves the other");
+        assert!(remove_copy_at(&second, base.path()).expect("remove second"));
+        assert!(!second.exists());
+        assert!(
+            !remove_copy_at(&root, base.path()).expect("not a copy"),
+            "the repository vault is never removed"
+        );
+        assert!(root.is_dir());
+    }
+
+    #[test]
+    fn stale_copies_and_partial_folders_are_swept_but_unrelated_folders_stay() {
+        use regolith_markdown_testkit::tempdir::TempDir;
+
+        let base = TempDir::new("fixture-sweep-base").expect("base");
+        for name in [
+            "test-vault-0123456789abcdef",
+            "test-vault-fedcba9876543210.partial",
+        ] {
+            std::fs::create_dir_all(base.path().join(name).join("inner")).expect("stale dir");
+        }
+        let keep = base.path().join("test-vault-notes");
+        std::fs::create_dir_all(&keep).expect("unrelated folder");
+        let loose = base.path().join("notes.md");
+        std::fs::write(&loose, b"keep").expect("unrelated file");
+        assert_eq!(cleanup_stale_test_vaults_at(base.path()).expect("sweep"), 2);
+        assert!(!base.path().join("test-vault-0123456789abcdef").exists());
+        assert!(
+            !base
+                .path()
+                .join("test-vault-fedcba9876543210.partial")
+                .exists()
+        );
+        assert!(keep.is_dir(), "a folder merely sharing the prefix stays");
+        assert!(loose.is_file(), "unrelated files stay");
+        assert_eq!(
+            cleanup_stale_test_vaults_at(&base.path().join("missing")).expect("absent base"),
+            0
         );
     }
 }

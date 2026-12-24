@@ -6,7 +6,8 @@ CC-BY-SA-4.0 (see `fixtures/ocr/README.md`). They are not in this repository, so
 downloads them once, checks the SHA-256 the repository has tested, and puts them where the app
 looks without any settings edit:
 
-    $XDG_STATE_HOME/regolith/models   (or ~/.local/state/regolith/models)
+    $REGOLITH_DATA_DIR/Models, else $XDG_STATE_HOME/regolith/Models
+    (or ~/.local/state/regolith/Models)
 
     python3 scripts/fetch_ocr_models.py              # download or verify the default folder
     python3 scripts/fetch_ocr_models.py --check      # verify only, never download
@@ -38,14 +39,18 @@ BASE_URL = "https://ocrs-models.s3-accelerate.amazonaws.com/"
 
 
 def models_dir(env: dict[str, str] | None = None) -> pathlib.Path | None:
-    """The app's default model folder, from XDG_STATE_HOME or HOME. `None` when neither is set."""
+    """The app's fixed Models folder: `REGOLITH_DATA_DIR/Models` when set, else the debug data
+    root's `Models` folder from XDG_STATE_HOME or HOME. `None` when none is set."""
     env = os.environ if env is None else env
+    data = env.get("REGOLITH_DATA_DIR")
+    if data:
+        return pathlib.Path(data) / "Models"
     state = env.get("XDG_STATE_HOME")
     if state:
-        return pathlib.Path(state) / "regolith" / "models"
+        return pathlib.Path(state) / "regolith" / "Models"
     home = env.get("HOME")
     if home:
-        return pathlib.Path(home) / ".local" / "state" / "regolith" / "models"
+        return pathlib.Path(home) / ".local" / "state" / "regolith" / "Models"
     return None
 
 

@@ -966,9 +966,13 @@ mod portal {
 
     use ashpd::desktop::print::{PageSetup, PrintProxy, Settings};
 
-    /// Write the PDF to a temporary file, prepare the dialog, and print the file through it.
+    /// Write the PDF into the application cache folder, prepare the dialog, and print the file
+    /// through it. Nothing is written outside `<Data>`.
     pub fn deliver(bytes: &[u8], title: &str) -> Result<PathBuf, String> {
-        let path = std::env::temp_dir().join(format!("regolith-print-{}.pdf", std::process::id()));
+        let dir = crate::applog::cache_dir()
+            .ok_or_else(|| "there is no application data folder for the print file".to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("regolith-print-{}.pdf", std::process::id()));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
         let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
         futures_lite::future::block_on(async {

@@ -561,7 +561,7 @@ impl SessionImpl {
     }
 }
 
-/// A name for the vault at `root` in the state folder.
+/// A name for the vault at `root` in the cache folder.
 fn vault_key(root: &Path) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in root.to_string_lossy().bytes() {
@@ -572,13 +572,14 @@ fn vault_key(root: &Path) -> String {
 }
 
 /// Where the texts read out of the PDFs and pictures of the vault at `root` are kept.
-pub fn extract_cache_dir(state_dir: &Path, root: &Path) -> PathBuf {
-    vault_cache_dir(state_dir, root).join("extract")
+pub fn extract_cache_dir(cache_dir: &Path, root: &Path) -> PathBuf {
+    vault_cache_dir(cache_dir, root).join("extract")
 }
 
-/// The folder in the state folder for what can be made again from the files of the vault at `root`.
-pub fn vault_cache_dir(state_dir: &Path, root: &Path) -> PathBuf {
-    state_dir.join("vault-caches").join(vault_key(root))
+/// The folder in the application's cache folder for what can be made again from the files of the
+/// vault at `root`.
+pub fn vault_cache_dir(cache_dir: &Path, root: &Path) -> PathBuf {
+    cache_dir.join("vault-caches").join(vault_key(root))
 }
 
 impl SessionImpl {
@@ -587,16 +588,17 @@ impl SessionImpl {
         root: PathBuf,
         options: SessionOptions,
         clock: Arc<dyn Clock>,
-        state_dir: &Path,
+        cache_dir: &Path,
         vcs_options: &regolith_markdown_vcs::VcsOptions,
     ) -> Result<SessionImpl, WorkspaceError> {
         let vault = open_vault(&root, &options.vault).map_err(WorkspaceError::Vault)?;
         let key = vault_key(&root);
-        // The extract queue reads PDFs and images for the index (Media-8). Its cache is in the state folder,
-        // not in the vault (owner, D360): a vault from somebody else could bring a cache with false text.
+        // The extract queue reads PDFs and images for the index (Media-8). Its cache is in the application's
+        // cache folder, not in the vault (owner, D360; install layout owner, 2026-12-24): a vault from
+        // somebody else could bring a cache with false text.
         let extractor = crate::extract_wire::build_extractor(
             &root,
-            &extract_cache_dir(state_dir, &root),
+            &extract_cache_dir(cache_dir, &root),
             &options.extract,
         );
         let source = FsSource::new(root.clone(), options.vault.ignore_globs.clone(), extractor);
@@ -605,7 +607,7 @@ impl SessionImpl {
         let mut index = open_index(
             Box::new(source),
             &IndexOptions {
-                cache_dir: Some(state_dir.join("index").join(key)),
+                cache_dir: Some(cache_dir.join("index").join(key)),
             },
         )
         .map_err(|e| WorkspaceError::Io(format!("{e:?}")))?;

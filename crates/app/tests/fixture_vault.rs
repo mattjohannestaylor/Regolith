@@ -98,24 +98,38 @@ fn req_vault_7_a_save_in_the_opened_vault_leaves_the_repository_copy_untouched()
 }
 
 #[test]
-fn req_vault_8_the_copy_is_reused_so_a_session_survives_a_restart() {
-    let (_repo, root) = source_tree("fixture-reuse");
-    let base = TempDir::new("fixture-reuse-base").expect("temp dir");
+fn req_vault_8_each_open_makes_a_fresh_temporary_copy_that_closing_deletes() {
+    let (_repo, root) = source_tree("fixture-temporary");
+    let base = TempDir::new("fixture-temporary-base").expect("temp dir");
 
     let first = fixture::open_path(&root, base.path()).expect("first open");
-    std::fs::write(first.join("Welcome.md"), b"# Welcome\n\nKept.\n").expect("edit");
+    assert!(
+        fixture::is_fixture_copy_at(&first, base.path()),
+        "the temporary copy lives under the application cache folder"
+    );
+    std::fs::write(first.join("Welcome.md"), b"# Welcome\n\nEdited.\n").expect("edit");
     let second = fixture::open_path(&root, base.path()).expect("second open");
-
-    assert_eq!(first, second, "a restart opens the same copy");
+    assert_ne!(first, second, "each open makes its own temporary copy");
     assert_eq!(
-        std::fs::read(second.join("Welcome.md")).expect("kept note"),
-        b"# Welcome\n\nKept.\n",
-        "the copy is not wiped and remade on every launch"
+        std::fs::read(second.join("Welcome.md")).expect("second copy"),
+        b"# Welcome\n\nCommitted.\n",
+        "a fresh copy starts from the committed fixture, never a permanent copy"
     );
     assert_eq!(
         std::fs::read(root.join("Welcome.md")).expect("source note"),
         b"# Welcome\n\nCommitted.\n"
     );
+
+    // Closing the vault deletes the temporary copy; an ordinary vault is never deleted.
+    assert!(fixture::remove_copy_at(&first, base.path()).expect("delete first copy"));
+    assert!(!first.exists(), "the closed vault's copy is deleted");
+    assert!(fixture::remove_copy_at(&second, base.path()).expect("delete second copy"));
+    assert!(!second.exists(), "the closed vault's copy is deleted");
+    assert!(
+        !fixture::remove_copy_at(&root, base.path()).expect("not a copy"),
+        "the repository's fixture folder is not a temporary copy"
+    );
+    assert!(root.is_dir(), "the repository's fixture stays");
 }
 
 #[test]

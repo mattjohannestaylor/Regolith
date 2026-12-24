@@ -28,16 +28,22 @@ class FakeResponse(io.BytesIO):
 
 
 class ModelsDirTests(unittest.TestCase):
+    def test_data_dir_wins(self):
+        self.assertEqual(
+            fetch.models_dir({"REGOLITH_DATA_DIR": "/app/Data", "XDG_STATE_HOME": "/state"}),
+            pathlib.Path("/app/Data/Models"),
+        )
+
     def test_xdg_state_home_wins(self):
         self.assertEqual(
             fetch.models_dir({"XDG_STATE_HOME": "/state", "HOME": "/home/a"}),
-            pathlib.Path("/state/regolith/models"),
+            pathlib.Path("/state/regolith/Models"),
         )
 
     def test_home_is_the_fallback(self):
         self.assertEqual(
             fetch.models_dir({"HOME": "/home/a"}),
-            pathlib.Path("/home/a/.local/state/regolith/models"),
+            pathlib.Path("/home/a/.local/state/regolith/Models"),
         )
 
     def test_no_folder_is_reported(self):

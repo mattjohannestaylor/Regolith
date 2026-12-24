@@ -312,13 +312,13 @@ pub fn set_history_save_coalesce_seconds(seconds: u64) -> Result<(), String> {
     set_history_value(HISTORY_SAVE_COALESCE_KEY, Value::Int(seconds as i64))
 }
 
-/// Where the two `ocrs` model files live (item 19). A missing path falls back to the matching environment
-/// variable, which the headless harness sets; no model is shipped with the application.
-pub const OCR_DETECTION_KEY: &str = "ocr.detection_model";
-pub const OCR_RECOGNITION_KEY: &str = "ocr.recognition_model";
+/// The setting that turns OCR on for newly opened vaults (owner, 2026-12-24). The models are never
+/// selectable: they always live in the fixed `<Data>/Models` folder (with `REGOLITH_OCR_DET` and
+/// `REGOLITH_OCR_REC` kept as developer overrides). Legacy `ocr.detection_model` and
+/// `ocr.recognition_model` keys are ignored.
 pub const OCR_ENABLED_KEY: &str = "ocr.enabled";
 
-/// The OCR configuration read from `settings.toml`, with environment fallbacks.
+/// The OCR configuration read from `settings.toml`, with the fixed model folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OcrSettings {
     /// OCR runs only when enabled and both models are present.
@@ -329,55 +329,43 @@ pub struct OcrSettings {
     pub recognition: Option<std::path::PathBuf>,
 }
 
-/// A model in the state folder's `models/` directory, when that file exists. `None` otherwise, so the
-/// caller can report the path the person configured rather than a path that is not there.
+/// A model in the fixed `<Data>/Models` folder, when that file exists.
 fn installed_model(name: &str) -> Option<std::path::PathBuf> {
     let path = crate::applog::models_dir()?.join(name);
     path.is_file().then_some(path)
 }
 
-/// Read the OCR settings; a missing or unparsable file is an empty configuration. The lookup order for a
-/// model is `REGOLITH_OCR_*`, then `settings.toml`, then the file `scripts/fetch_ocr_models.py` installs in
-/// the state folder's `models/` directory, so OCR works after the fetch without any settings edit.
+/// Read the OCR settings; a missing or unparsable file is an empty configuration. The model folder is
+/// fixed at `<Data>/Models`; `REGOLITH_OCR_DET` and `REGOLITH_OCR_REC` override it for the headless
+/// harnesses. The old settings paths are deliberately not read.
 pub fn ocr_settings() -> OcrSettings {
-    let mut out = OcrSettings {
-        enabled: false,
-        detection: std::env::var_os("REGOLITH_OCR_DET")
+    let mut enabled = false;
+    if let Some(path) = user_settings_path()
+        && let Ok(text) = std::fs::read_to_string(path)
+        && let Ok(doc) = parse_settings(&text)
+        && let Some(Value::Bool(b)) = doc.get(OCR_ENABLED_KEY)
+    {
+        enabled = b;
+    }
+    let env_model = |name: &str, file: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
             .map(std::path::PathBuf::from)
-            .or_else(|| installed_model("text-detection.onnx")),
-        recognition: std::env::var_os("REGOLITH_OCR_REC")
-            .map(std::path::PathBuf::from)
-            .or_else(|| installed_model("text-recognition.onnx")),
+            .or_else(|| installed_model(file))
     };
-    let Some(path) = user_settings_path() else {
-        return out;
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let Ok(doc) = parse_settings(&text) else {
-        return out;
-    };
-    if let Some(Value::Bool(b)) = doc.get(OCR_ENABLED_KEY) {
-        out.enabled = b;
+    OcrSettings {
+        enabled,
+        detection: env_model("REGOLITH_OCR_DET", "text-detection.onnx"),
+        recognition: env_model("REGOLITH_OCR_REC", "text-recognition.onnx"),
     }
-    if let Some(Value::Str(s)) = doc.get(OCR_DETECTION_KEY) {
-        out.detection = Some(std::path::PathBuf::from(s));
-    }
-    if let Some(Value::Str(s)) = doc.get(OCR_RECOGNITION_KEY) {
-        out.recognition = Some(std::path::PathBuf::from(s));
-    }
-    out
 }
 
-/// Write the OCR settings, preserving every other setting.
-pub fn set_ocr_settings(enabled: bool, detection: &str, recognition: &str) -> Result<(), String> {
+/// Write the OCR enabled flag, preserving every other setting. The models stay in `<Data>/Models`.
+pub fn set_ocr_enabled(enabled: bool) -> Result<(), String> {
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
     doc.set(OCR_ENABLED_KEY, Value::Bool(enabled));
-    doc.set(OCR_DETECTION_KEY, Value::Str(detection.to_string()));
-    doc.set(OCR_RECOGNITION_KEY, Value::Str(recognition.to_string()));
     write_atomic(&path, &doc.to_toml())
 }
 
@@ -881,22 +869,25 @@ pub fn custom_theme_path_at(settings: &Path) -> PathBuf {
         .join("custom-theme.toml")
 }
 
-/// The private copy of a loaded or edited theme, next to `settings.toml`.
+/// The private copy of a loaded or edited theme, inside the application state folder
+/// (`<Data>/State/custom-theme.toml`).
 pub fn custom_theme_path() -> Option<PathBuf> {
-    Some(custom_theme_path_at(&user_settings_path()?))
+    Some(crate::applog::state_dir()?.join("custom-theme.toml"))
 }
 
-/// Write a theme as its private copy beside `settings`, atomically. Returns the path written.
+/// Write a theme as its private copy beside `settings` (the pure helper tests use), atomically.
+/// Returns the path written.
 pub fn save_custom_theme_at(settings: &Path, text: &str) -> Result<PathBuf, String> {
     let path = custom_theme_path_at(settings);
     write_atomic(&path, text)?;
     Ok(path)
 }
 
-/// Write a theme as its private copy, atomically. Returns the path written.
+/// Write a theme as its private copy in `<Data>/State`, atomically. Returns the path written.
 pub fn save_custom_theme(text: &str) -> Result<PathBuf, String> {
-    let settings = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
-    save_custom_theme_at(&settings, text)
+    let path = custom_theme_path().ok_or_else(|| "there is no state folder".to_string())?;
+    write_atomic(&path, text)?;
+    Ok(path)
 }
 
 /// Remove a saved custom theme and its settings entry, going back to the built-ins (D150).
@@ -909,11 +900,15 @@ pub fn clear_custom_theme() -> Result<(), String> {
     save_theme_file(None)
 }
 
-/// Load the private custom theme beside `settings`. A missing file is no theme; a bad file is reported rather
-/// than silently replaced, so an invalid edit can never flip the appearance without the person seeing why.
+/// Load the private custom theme beside `settings` (the pure helper tests use).
 pub fn load_custom_theme_at(settings: &Path) -> Result<Option<Theme>, String> {
-    let path = custom_theme_path_at(settings);
-    let text = match std::fs::read_to_string(&path) {
+    load_theme_file(&custom_theme_path_at(settings))
+}
+
+/// Load the private custom theme at `path`. A missing file is no theme; a bad file is reported rather
+/// than silently replaced, so an invalid edit can never flip the appearance without the person seeing why.
+fn load_theme_file(path: &Path) -> Result<Option<Theme>, String> {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -932,12 +927,12 @@ pub fn problem_list(problems: &[regolith_markdown_app_model::ThemeProblem]) -> S
     texts.join("; ")
 }
 
-/// Load the private custom theme from the user's state folder.
+/// Load the private custom theme from `<Data>/State`.
 pub fn load_custom_theme() -> Result<Option<Theme>, String> {
-    let Some(settings) = user_settings_path() else {
+    let Some(path) = custom_theme_path() else {
         return Ok(None);
     };
-    load_custom_theme_at(&settings)
+    load_theme_file(&path)
 }
 
 /// Reads `#rrggbb`, `#rgb`, or the same with an alpha channel (`#rrggbbaa`, `#rgba`). `None` for anything
@@ -1355,6 +1350,7 @@ mod tests {
                 .env("LOCALAPPDATA", dir.path())
                 .env_remove("REGOLITH_OCR_DET")
                 .env_remove("REGOLITH_OCR_REC")
+                .env_remove("REGOLITH_DATA_DIR")
                 .output()
                 .expect("started");
             let said = String::from_utf8_lossy(&done.stdout);
@@ -1379,7 +1375,11 @@ mod tests {
 
         let ok = |result: Result<(), String>| result.expect("written");
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("made");
-        std::fs::write(&path, "# mine\n[own]\nkey = 1 # kept\n").expect("written");
+        std::fs::write(
+            &path,
+            "# mine\n[own]\nkey = 1 # kept\nocr.detection_model = \"/legacy/det.onnx\"\nocr.recognition_model = \"/legacy/rec.onnx\"\n",
+        )
+        .expect("written");
         ok(set_history_enabled(false));
         ok(set_history_repository(false));
         ok(set_history_versions(false));
@@ -1387,7 +1387,7 @@ mod tests {
         ok(set_history_sync_saves(false));
         ok(set_history_version_idle_minutes(500));
         ok(set_history_save_coalesce_seconds(1));
-        ok(set_ocr_settings(true, "/m/det.onnx", "/m/rec.onnx"));
+        ok(set_ocr_enabled(true));
         ok(set_autosave_ms(5_000));
         ok(set_spelling("en_GB"));
         ok(set_prose_font(" Charter "));
@@ -1408,8 +1408,21 @@ mod tests {
         );
         let ocr = ocr_settings();
         assert!(ocr.enabled);
-        assert_eq!(ocr.detection.as_deref(), Some(Path::new("/m/det.onnx")));
-        assert_eq!(ocr.recognition.as_deref(), Some(Path::new("/m/rec.onnx")));
+        assert_eq!(ocr.detection, None, "legacy model paths are ignored");
+        assert_eq!(ocr.recognition, None, "legacy model paths are ignored");
+        let models = crate::applog::models_dir().expect("a fixed models folder");
+        std::fs::create_dir_all(&models).expect("models folder");
+        std::fs::write(models.join("text-detection.onnx"), b"det").expect("det model");
+        std::fs::write(models.join("text-recognition.onnx"), b"rec").expect("rec model");
+        let ocr = ocr_settings();
+        assert_eq!(
+            ocr.detection.as_deref(),
+            Some(models.join("text-detection.onnx").as_path())
+        );
+        assert_eq!(
+            ocr.recognition.as_deref(),
+            Some(models.join("text-recognition.onnx").as_path())
+        );
         assert_eq!((autosave_ms(), trash_ttl_secs()), (5_000, 3_600));
         assert_eq!(
             (prose_font().as_str(), spelling().as_str()),
@@ -1432,6 +1445,13 @@ mod tests {
         let copy =
             save_custom_theme(&regolith_markdown_app_model::theme_to_toml(&theme)).expect("kept");
         assert!(copy.is_file());
+        assert_eq!(
+            copy,
+            crate::applog::state_dir()
+                .expect("a state folder")
+                .join("custom-theme.toml"),
+            "the custom theme lives inside Data/State"
+        );
         assert_eq!(load_custom_theme(), Ok(Some(theme)));
         ok(clear_custom_theme());
         assert_eq!(load_custom_theme(), Ok(None));
@@ -1440,7 +1460,7 @@ mod tests {
         std::fs::write(&path, "[history\nenabled = false").expect("written");
         for result in [
             set_history_enabled(true),
-            set_ocr_settings(false, "", ""),
+            set_ocr_enabled(false),
             set_autosave_ms(1_000),
             set_spelling("off"),
             set_prose_font("x"),

@@ -23,16 +23,16 @@ fn req_rel_3_a_binary_whose_source_tree_is_gone_has_no_repo_logs() {
         repo_logs_at(&tree.path().join("crates").join("app")).expect("a real tree has Logs/");
     assert!(logs.ends_with("Logs"), "{}", logs.display());
 
-    // Owner, 2026-12-23: a release binary keeps its log beside itself, in the application folder
-    // the binary was unpacked into, not in a hidden state folder on the system.
+    // Owner, 2026-12-24: a release binary keeps its log in `<exe folder>/Data/Logs`, inside the
+    // portable install directory (`LICENSE.md`, `Regolith`, `Data/`), not outside it.
     let app = TempDir::new("rel3-exe").expect("temp dir");
-    let exe = app.path().join("regolith");
+    let exe = app.path().join("Regolith");
     std::fs::write(&exe, b"").expect("write");
-    let beside = exe_logs_at(&exe).expect("a writable application folder gets Logs/");
-    assert_eq!(beside, app.path().join("Logs"));
+    let beside = exe_logs_at(&exe).expect("a writable application folder gets Data/Logs/");
+    assert_eq!(beside, app.path().join("Data").join("Logs"));
     assert!(beside.is_dir(), "{}", beside.display());
-    // A folder that cannot hold it (a read-only system install) falls back to the state folder.
+    // A folder that cannot hold it (a read-only system install) writes no log elsewhere.
     let blocked = app.path().join("blocked");
     std::fs::write(&blocked, b"").expect("write");
-    assert_eq!(exe_logs_at(&blocked.join("regolith")), None);
+    assert_eq!(exe_logs_at(&blocked.join("Regolith")), None);
 }

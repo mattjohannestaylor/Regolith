@@ -1,6 +1,69 @@
-> **OWNER INSTRUCTION (verbatim, 2026-12-22):** you're running unattended for the rest of the night please do not stop until the task is completely finished. keep progress.md updated as your working memory and put this instruction at the very top on line 1.
+> **OWNER INSTRUCTION (verbatim, 2026-12-24):** alright here is what were going to do. forget the selectable models folder. The install dir should look like this. LICENSE.md, Regolith, and /Data. 3 top level items. INSIDE the /Data folder we should have /Logs, /Models, /Cache, /State, settings.toml, and any other necessary data needed to operate this application. This install directory needs to be portable and self contained. NOTHING outside that folder structure on the system. NOTHING. When opening the test vault it should create a TEMPORARY copy in one of those folders wherever you want but when that vault is closed in regolith it gets deleted since it's just a test vault. There are no permenant vault copies vaults are folder locations on the users system.
 
 # PROGRESS — open work
+
+## Current work (2026-12-24): portable self-contained install directory
+
+Owner directive (verbatim above): install directory has exactly three top-level items: `LICENSE.md`, `Regolith`, `/Data`. Inside `/Data`: `/Logs`, `/Models`, `/Cache`, `/State`, `settings.toml`, and any other data needed to operate the app. Nothing may be written outside that folder. Test vault opens as a temporary copy under `/Data` and is deleted when that vault is closed in Regolith; no permanent vault copies. Keep AppImage (self-contained); AppImage and Windows release come after the tarball is fixed and rebuilt.
+
+Status: complete for the tarball release and committed on `main` (D362 in `CHANGELOG.md`). Implementation done; targeted fmt, clippy, test and script checks pass; release build finished clean with no warnings; `Regolith-0.5.2-x86_64.tar.gz` rebuilt (SHA-256 `4f2799d7cf5d6e2204a788836a94abf31d36a2b3e026ac0e631c0741e889158f`, 40 members, top level exactly `Data`, `LICENSE.md`, `Regolith`). Final Xvfb smoke run from the unpacked archive with isolated empty `HOME`/`XDG_*`/`TMPDIR` folders outside the install stayed alive until timeout, logged the vault picker in `Data/Logs`, placed single-instance files in `Data/State/run`, and put Mesa shader cache + NVIDIA GLCache in `Data/Cache`; every isolated outside folder stayed empty. Not run: `cargo xtask verify` and the real-window XTEST/Wayland suites (headless sway installed; suites not run). AppImage and the Windows release are deferred until after this tarball; AGENTS.md stays unchanged until the owner answers the question below.
+
+### Owner question: approve updating AGENTS.md's release tarball layout
+
+`AGENTS.md` still pins the old `Licenses/` + `share/` layout and cannot be edited without the owner's explicit approval. **Proposed exact replacement for the `## Release tarball layout` section** (everything from that heading through the closing code fence and nothing else):
+
+````markdown
+## Release tarball layout
+
+The release tarball is a portable, self-contained install directory. Do not add, move, rename or drop files without owner approval.
+
+```text
+Regolith-<version>-x86_64/
+├── LICENSE.md
+├── Regolith
+└── Data
+    ├── Cache
+    ├── Logs
+    ├── Models
+    ├── State
+    ├── libpdfium.so
+    ├── settings.toml
+    └── share
+        └── icons
+            └── hicolor
+                ├── 128x128
+                │   └── apps
+                │       └── regolith.png
+                ├── 16x16
+                │   └── apps
+                │       └── regolith.png
+                ├── 24x24
+                │   └── apps
+                │       └── regolith.png
+                ├── 256x256
+                │   └── apps
+                │       └── regolith.png
+                ├── 32x32
+                │   └── apps
+                │       └── regolith.png
+                ├── 48x48
+                │   └── apps
+                │       └── regolith.png
+                ├── 512x512
+                │   └── apps
+                │       └── regolith.png
+                ├── 64x64
+                │   └── apps
+                │       └── regolith.png
+                └── scalable
+                    └── apps
+                        └── regolith.svg
+```
+
+`LICENSE.md` is the repository's combined GPL-3.0-or-later, PDFium and CommitMono licence with `THIRD_PARTY_NOTICES.md` appended. `Regolith` is the application binary. The application keeps everything it needs and writes inside this folder: `Data/` holds `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the icons, and nothing is written outside the install directory. Vaults are ordinary folders on the user's system; a test vault opens as a temporary copy under `Data/Cache/test-vaults` and is deleted when closed. The tarball layout is produced and verified by `packaging/linux/tarball.sh`.
+````
+
+Answer: approve / edit / leave as is. Until then `AGENTS.md` remains unchanged and the packaging README notes the conflict. Debug builds keep the platform state root (`$XDG_STATE_HOME/regolith` on Linux) for development and tests, with `REGOLITH_DATA_DIR` as the override; release builds use `<executable folder>/Data`.
 
 Completed work and decisions are in `CHANGELOG.md`; only still-open items are kept here. This file is the working memory of the running overhaul: read it first after a compaction.
 

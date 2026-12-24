@@ -71,21 +71,30 @@ fn date(year: i32, month: u8, day: u8) -> CivilDate {
 
 struct Env {
     state: TempDir,
+    cache: TempDir,
     clock: Arc<TestClock>,
     ws: Box<dyn Workspace>,
 }
 
-/// A workspace whose state directory and clock are the test's own. Calls the entry point first.
+/// A workspace whose state/cache directories and clock are the test's own. Calls the entry point first.
 fn env() -> Env {
     let state = TempDir::new("ws-state").expect("temp dir");
+    let cache = TempDir::new("ws-cache").expect("temp dir");
     let clock = Arc::new(TestClock(Mutex::new(dt(2026, 10, 15, 9, 30))));
     let options = WorkspaceOptions {
         state_dir: state.path().to_path_buf(),
+        cache_dir: cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: clock.clone(),
         device: "test".to_string(),
     };
     let ws = new_workspace(options).expect("a workspace");
-    Env { state, clock, ws }
+    Env {
+        state,
+        cache,
+        clock,
+        ws,
+    }
 }
 
 fn vp(path: &str) -> VaultPath {
@@ -2039,6 +2048,8 @@ fn req_win_6_recent_vaults_live_in_the_state_directory_not_in_a_vault() {
     // A new process with the same state directory remembers.
     let options = WorkspaceOptions {
         state_dir: e.state.path().to_path_buf(),
+        cache_dir: e.cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: e.clock.clone(),
         device: "test".to_string(),
     };
@@ -2107,11 +2118,46 @@ fn req_vault_recent_2_last_opened_is_recorded() {
     // A new process with the same state directory reads the same time back.
     let fresh = new_workspace(WorkspaceOptions {
         state_dir: e.state.path().to_path_buf(),
+        cache_dir: e.cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: e.clock.clone(),
         device: "test".to_string(),
     })
     .expect("a second workspace");
     assert_eq!(fresh.recent_vault_entries(), entries);
+}
+
+#[test]
+fn req_vault_recent_4_transient_test_vault_copies_are_not_recent() {
+    // Owner, 2026-12-24: a temporary test-vault copy is deleted when its vault closes, so it
+    // must never be recorded in the recent list.
+    let state = TempDir::new("ws-state-transient").expect("temp dir");
+    let cache = TempDir::new("ws-cache-transient").expect("temp dir");
+    let copies = TempDir::new("ws-transient-copies").expect("temp dir");
+    let copy = copies.path().join("test-vault-0123456789abcdef");
+    std::fs::create_dir_all(&copy).expect("copy folder");
+    std::fs::write(copy.join("a.md"), b"temporary copy\n").expect("copy note");
+    let ordinary = vault_with(&[("b.md", "ordinary vault\n")]);
+    let mut ws = new_workspace(WorkspaceOptions {
+        state_dir: state.path().to_path_buf(),
+        cache_dir: cache.path().to_path_buf(),
+        transient_vaults_dir: Some(copies.path().to_path_buf()),
+        clock: Arc::new(TestClock(Mutex::new(dt(2026, 10, 15, 9, 30)))),
+        device: "test".to_string(),
+    })
+    .expect("workspace");
+    ws.open_vault(&copy, &SessionOptions::default())
+        .expect("temporary copy opens");
+    assert!(
+        ws.recent_vaults().is_empty(),
+        "a transient test-vault copy never enters the recent list"
+    );
+    ws.open_vault(ordinary.path(), &SessionOptions::default())
+        .expect("ordinary vault opens");
+    assert_eq!(
+        ws.recent_vaults(),
+        vec![std::fs::canonicalize(ordinary.path()).expect("canonical")]
+    );
 }
 
 #[test]
@@ -2126,6 +2172,8 @@ fn req_vault_recent_3_old_recent_file_still_loads() {
         .expect("write the old recent list");
     let mut ws = new_workspace(WorkspaceOptions {
         state_dir: e.state.path().to_path_buf(),
+        cache_dir: e.cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: e.clock.clone(),
         device: "test".to_string(),
     })
@@ -4589,8 +4637,11 @@ fn req_off_1_launch_without_a_root_refuses_a_non_local_recent_vault() {
         format!("{}\n", bad.display()),
     )
     .expect("persisted recent list");
+    let cache = TempDir::new("ws-cache-nonlocal-recent").expect("temp dir");
     let options = WorkspaceOptions {
         state_dir: state.path().to_path_buf(),
+        cache_dir: cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: Arc::new(TestClock(Mutex::new(dt(2026, 10, 15, 9, 30)))),
         device: "test".to_string(),
     };
@@ -5278,11 +5329,12 @@ fn req_ocr_1_real_pdfium_adapter_reads_a_text_layer() {
 #[test]
 fn req_ocr_2_extract_cache_is_pruned_to_the_cap_at_open() {
     // Media 2: opening a vault prunes its extract cache to the session cap, oldest first.
-    // Owner, 2026-12-22 (D360): the cache is in the state folder and not in the vault.
+    // Owner, 2026-12-22 (D360) and 2026-12-24: the cache is in the application cache folder and
+    // not in the vault.
     let dir = vault_with(&[("note.md", "# Note\n\nordinary searchable prose\n")]);
     let mut e = env();
     let root = std::fs::canonicalize(dir.path()).expect("canonical path");
-    let cache_dir = regolith_markdown_workspace::extract_cache_dir(e.state.path(), &root);
+    let cache_dir = regolith_markdown_workspace::extract_cache_dir(e.cache.path(), &root);
     assert!(!cache_dir.starts_with(&root));
     std::fs::create_dir_all(&cache_dir).expect("cache dir");
     for (i, name) in ["a.txt", "b.txt", "c.txt"].iter().enumerate() {

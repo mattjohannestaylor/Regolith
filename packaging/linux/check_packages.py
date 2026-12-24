@@ -127,8 +127,8 @@ def main() -> int:
         found = declared_sizes(text)
         check(found == sizes, f"{name} icon sizes match gen_icons.SIZES {sorted(sizes)} (found {sorted(found)})")
         check("hicolor" in text, f"{name} installs the icons")
-        # The tarball ships no desktop entry: AGENTS.md's release layout has only share/icons
-        # under share/, and the Licenses/ README no longer points at one.
+        # The tarball ships no desktop entry: its layout is exactly LICENSE.md, Regolith and Data/,
+        # with icons under Data/share/icons (owner, 2026-12-24).
         if name != "tarball.sh":
             check("regolith.desktop" in text, f"{name} installs the desktop entry")
 
@@ -145,13 +145,29 @@ def main() -> int:
 
     tarball = read(LINUX / "tarball.sh")
     check(
-        '"$STAGE/$PKG/regolith"' in tarball and '"$STAGE/$PKG/libpdfium.so"' in tarball,
-        "tarball.sh puts libpdfium.so beside the binary",
+        '"$STAGE/$PKG/Regolith"' in tarball
+        and '"$STAGE/$PKG/Data/libpdfium.so"' in tarball,
+        "tarball.sh puts the binary at the top level and libpdfium.so under Data/",
     )
     check(
-        '"$STAGE/$PKG/Licenses/PDFIUM-LICENSE.txt"' in tarball
-        and '"$STAGE/$PKG/Licenses/README.txt"' in tarball,
-        "tarball.sh keeps the licences and README under Licenses/ (AGENTS.md release layout)",
+        '"$STAGE/$PKG/LICENSE.md"' in tarball
+        and '"$STAGE/$PKG/Data/settings.toml"' in tarball
+        and '"$STAGE/$PKG/Data/Logs"' in tarball
+        and '"$STAGE/$PKG/Data/Models"' in tarball
+        and '"$STAGE/$PKG/Data/Cache"' in tarball
+        and '"$STAGE/$PKG/Data/State"' in tarball,
+        "tarball.sh keeps LICENSE.md at the top level and the runtime data under Data/",
+    )
+    check(
+        '"$top" == "Data LICENSE.md Regolith "' in tarball,
+        "tarball.sh validates exactly three top-level items: LICENSE.md, Regolith and Data/",
+    )
+    check(
+        (ROOT / "LICENSE.md").is_file()
+        and "GNU General Public License" in read(ROOT / "LICENSE.md")
+        and "PDFium" in read(ROOT / "LICENSE.md")
+        and "CommitMono" in read(ROOT / "LICENSE.md"),
+        "the repository LICENSE.md combines the GPL, PDFium and CommitMono licences",
     )
     appimage = read(LINUX / "appimage.sh")
     check(

@@ -48,8 +48,9 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
   targets are then explicitly set to `0`: Git 2.56.1 still honors system/global `trace2.*Target` when
   the corresponding variable is unset or empty. Global and system config remain visible to the safety
   fence, including authentication, but their effective paths must be local. The private temporary
-  snapshot index is the intentional `GIT_INDEX_FILE` exception. The Git binary, PATH candidates,
-  repository root and temporary index directory are local-only too (D186).
+  snapshot index is the intentional `GIT_INDEX_FILE` exception, written under
+  `VcsOptions.cache_dir/vcs` (`<Data>/Cache/vcs` in the application; owner, 2026-12-24). The Git
+  binary, PATH candidates, repository root and temporary index directory are local-only too (D186).
 - **Repository shape and reported paths**: gitfiles and `commondir` must name one local target.
   `objects/info/alternates` and `http-alternates` are refused rather than followed; hydrate a partial
   repository before reopening it. Git-reported absolute Git, pack and exclude paths are validated

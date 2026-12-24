@@ -44,6 +44,10 @@ pub struct VcsOptions {
     /// The `git` binary to use for all work, including explicit fetch and push; `None` looks it up on
     /// `PATH`. Local commands use the same binary under the offline policy (D185).
     pub git_binary: Option<PathBuf>,
+    /// Folder for the private temporary Git index files snapshots and checkpoints use. It lives in
+    /// the application's cache folder (`<Data>/Cache/vcs`), so a snapshot writes nothing outside
+    /// the application's data folder or the vault (owner, 2026-12-24).
+    pub cache_dir: PathBuf,
 }
 
 /// What opening found.

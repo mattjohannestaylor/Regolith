@@ -269,8 +269,8 @@ pub fn new_layout(
     crate::layout::create(data, previous, options)
 }
 
-/// Write positions as text for the disposable cache under `.regolith/cache/` (REQ-GRPH-7), one node
-/// per line. Reading it back gives the same numbers exactly.
+/// Write positions as text for the disposable cache in the application's cache folder (REQ-GRPH-7),
+/// one node per line. Reading it back gives the same numbers exactly.
 pub fn positions_to_text(positions: &Positions) -> String {
     crate::text::to_text(positions)
 }

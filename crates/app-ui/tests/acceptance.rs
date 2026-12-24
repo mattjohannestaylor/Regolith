@@ -1688,7 +1688,7 @@ fn req_log_3_never_records_what_is_typed() {
 fn req_log_4_default_folder_is_called_logs() {
     let dir = regolith_markdown_app_ui::default_log_dir();
     assert!(
-        dir.file_name().is_some_and(|n| n == "logs")
+        dir.file_name().is_some_and(|n| n == "Logs")
             || std::env::var_os("REGOLITH_LOG_DIR").is_some(),
         "{dir:?}"
     );
@@ -2288,11 +2288,15 @@ fn req_grph_7_the_cached_layout_key_is_stable_and_lives_under_the_cache_folder()
         "the order the notes came in does not matter"
     );
     let path = layout_cache_rel_path(&key);
-    assert!(
-        path.starts_with(".regolith/cache/"),
-        "the cache is derived data: {path}"
+    assert_eq!(
+        path,
+        format!("graph/{key}.positions"),
+        "the cache is derived data under the application's Cache folder: {path}"
     );
-    assert!(path.ends_with(".positions"));
+    assert!(
+        !path.contains(".regolith"),
+        "never written inside the vault"
+    );
 }
 
 // ---- REQ-TPL-5: daylight saving (0.2.27) -------------------------------------------------------------
@@ -4673,12 +4677,15 @@ fn d260_session(
 ) {
     use regolith_markdown_workspace::{SessionOptions, WorkspaceOptions, new_workspace};
     let state = regolith_markdown_testkit::tempdir::TempDir::new("d260-state").expect("temp dir");
+    let cache = regolith_markdown_testkit::tempdir::TempDir::new("d260-cache").expect("temp dir");
     let vault = regolith_markdown_testkit::tempdir::TempDir::new("d260-vault").expect("temp dir");
     for (path, text) in files {
         vault.write(path, text.as_bytes()).expect("write a fixture");
     }
     let mut ws = new_workspace(WorkspaceOptions {
         state_dir: state.path().to_path_buf(),
+        cache_dir: cache.path().to_path_buf(),
+        transient_vaults_dir: None,
         clock: std::sync::Arc::new(regolith_markdown_app_ui::clock::SystemClock),
         device: "test".to_string(),
     })

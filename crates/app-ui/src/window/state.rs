@@ -4980,16 +4980,18 @@ pub(super) fn layout_positions(
 }
 
 /// The cached layout of a graph (REQ-GRPH-7), or `None` when there is none or it is damaged. It is derived data
-/// under `.regolith/cache/`, so it is only ever a starting point for the layout.
+/// in the application's cache folder (`<Data>/Cache/vault-caches/<vault>`), never inside the vault, so it is
+/// only ever a starting point for the layout.
 pub(super) fn read_layout_cache(root: &std::path::Path, key: &str) -> Option<Positions> {
-    let text = std::fs::read_to_string(root.join(graphnav::layout_cache_rel_path(key))).ok()?;
+    let path = crate::applog::vault_cache_dir(root).join(graphnav::layout_cache_rel_path(key));
+    let text = std::fs::read_to_string(path).ok()?;
     let positions = positions_from_text(&text);
     (!positions.is_empty()).then_some(positions)
 }
 
 /// Writes a finished layout to the cache (REQ-GRPH-7). A failure is ignored: the cache is disposable.
 pub(super) fn write_layout_cache(root: &std::path::Path, key: &str, positions: &Positions) {
-    let path = root.join(graphnav::layout_cache_rel_path(key));
+    let path = crate::applog::vault_cache_dir(root).join(graphnav::layout_cache_rel_path(key));
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }

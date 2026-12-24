@@ -126,9 +126,12 @@ of a PNG keeps that PNG's lossless pixels.
 ## Extracted text (OCR)
 On a PNG attachment choose **Extract text (OCR)**. Regolith reads the image with the `ocrs` engine
 and shows the recognized text in its own tab. The two model files (`text-detection.onnx` and
-`text-recognition.onnx`) are not bundled: install them with `scripts/fetch_ocr_models.py`, or put
-their paths in `settings.toml` as `ocr.detection_model` and `ocr.recognition_model`, or set
-`REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`. Without them the tab explains what to set.
+`text-recognition.onnx`) are not bundled: they always live in `Data/Models` inside the install
+folder (the debug build's data root is `$XDG_STATE_HOME/regolith`, so its folder is
+`$XDG_STATE_HOME/regolith/Models`). `scripts/fetch_ocr_models.py` installs them there for a
+development checkout; copy them into `Data/Models` for a tarball install. There is no selectable
+models folder in Settings; `REGOLITH_OCR_DET` and `REGOLITH_OCR_REC` override the folder for the
+headless harnesses. Without them the tab explains where to put the models.
 
 ## Canvas (`Ctrl+Alt+Shift+C`)
 A `.canvas` file (JSON Canvas 1.0) clicked in the file tree opens as a canvas tab titled by its file stem, showing the board's text cards, file cards, link cards and groups plus the connections between them; the board is the user's own file, so it saves the way a note does (the Save button, `Ctrl+S`/`Cmd+S`, File → Save, and the Autosave or Instant save setting alike, whichever is switched on in Settings), the tab shows the same unsaved dot and the status bar the same Saved/Unsaved/Save failed state as a note's, a save refuses to overwrite a board another program changed on disk and says so instead, and a board with no file of its own is never written. Undo and redo are the board's own and belong to its tab, so `Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z` and Insert → History → Undo/Redo (the palette's Undo/Redo rows too) undo the add, move, link or delete on the board in front of you and leave the note in the next tab alone. **Canvas** in the View menu (or `Ctrl+Alt+Shift+C`) still opens an unsaved whiteboard tab, whose cards live only while that tab is open: **Add text card** places a text card in the next grid slot, dragging a card moves it, **Connect** connects the selected card to the next one selected, and **Delete card** removes the selected card and its arrows. Undo and redo for the board are in the Insert → History and undo submenu.
@@ -141,5 +144,5 @@ restore the built-in), the note font and the text/UI scaling; Editor the autosav
 its location, the log location and the trash retention; Version history its on/off switch, the
 repository choice (Create here or Don't use git), the version and save switches and their timing.
 D213 removed the light/high-contrast switch and the per-colour controls: the app is dark only.
-Changes are written to `settings.toml` and survive a restart. The Settings menu opens the popup,
+Changes are written to `Data/settings.toml` inside the install folder and survive a restart. The Settings menu opens the popup,
 and its Appearance row opens it on the Appearance page.

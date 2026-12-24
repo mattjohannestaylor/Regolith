@@ -95,9 +95,15 @@ pub trait Clock: Send + Sync {
 /// Settings of the whole process.
 #[derive(Clone)]
 pub struct WorkspaceOptions {
-    /// The platform state directory: the list of open and recent vaults lives here, never inside a
-    /// vault (REQ-WIN-6). Created on first write. Tests pass a temporary directory.
+    /// The application's state directory: the recent-vault list lives here, never inside a vault
+    /// (REQ-WIN-6). Created on first write. Tests pass a temporary directory.
     pub state_dir: PathBuf,
+    /// The application's cache directory: vault extract/index caches and temporary VCS index files
+    /// live here (owner, 2026-12-24), so vault metadata is never written into a user's vault.
+    pub cache_dir: PathBuf,
+    /// Folder holding temporary copies of the developer test vault. A vault opened from here is
+    /// never added to the recent list; `None` when the caller makes no temporary vaults.
+    pub transient_vaults_dir: Option<PathBuf>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
     /// This device's name, for git snapshot refs.
@@ -1248,12 +1254,13 @@ pub fn new_workspace(options: WorkspaceOptions) -> Result<Box<dyn Workspace>, Wo
     crate::workspace_impl::create(options)
 }
 
-/// Git settings are taken from the process options: the device name. A helper so the session and
-/// tests build the same value.
+/// Git settings are taken from the process options: the device name and the cache folder for the
+/// private temporary index files. A helper so the session and tests build the same value.
 pub fn vcs_options_for(options: &WorkspaceOptions) -> VcsOptions {
     VcsOptions {
         device: options.device.clone(),
         git_binary: None,
+        cache_dir: options.cache_dir.clone(),
     }
 }
 
@@ -1307,11 +1314,15 @@ mod tests {
             }
         }
         let o = WorkspaceOptions {
-            state_dir: PathBuf::from("/nonexistent"),
+            state_dir: PathBuf::from("/nonexistent/State"),
+            cache_dir: PathBuf::from("/nonexistent/Cache"),
+            transient_vaults_dir: None,
             clock: Arc::new(C),
             device: "laptop".to_string(),
         };
-        assert_eq!(vcs_options_for(&o).device, "laptop");
+        let vcs = vcs_options_for(&o);
+        assert_eq!(vcs.device, "laptop");
+        assert_eq!(vcs.cache_dir, PathBuf::from("/nonexistent/Cache"));
     }
 }
 

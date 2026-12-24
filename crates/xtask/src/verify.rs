@@ -387,7 +387,7 @@ fn ocr_models_installed() -> bool {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/state")));
-    state.is_some_and(|root| files(&root.join("regolith").join("models")))
+    state.is_some_and(|root| files(&root.join("regolith").join("Models")))
 }
 
 fn window_blockers(options: &Options) -> Vec<String> {

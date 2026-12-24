@@ -59,9 +59,17 @@ target/release/regolith /path/to/your/vault
 ```
 See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
+### Portable install directory
+
+The release tarball unpacks to one folder with exactly three top-level items: `LICENSE.md`, `Regolith` and `Data/`. Inside `Data/` are `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and `share/icons/`. Everything the application writes stays inside that folder: logs, settings, the recent-vault list, caches, dictionaries, optional OCR models in `Data/Models`, and the temporary copy of the developer test vault under `Data/Cache/test-vaults`, which is deleted when the test vault is closed. Vaults remain ordinary folders on your system; there are no permanent vault copies inside the install folder.
+
+```
+./Regolith [FILE]
+```
+
 ### Opening a Markdown file with Regolith ("Open With")
 
-The desktop entry lives in the repository as `packaging/linux/regolith.desktop`; the tarball ships only the icons under `share/icons` (its layout is pinned in `AGENTS.md`) and installs nothing. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache:
+The desktop entry lives in the repository as `packaging/linux/regolith.desktop`; the portable tarball ships only its icons under `Data/share/icons` and installs nothing into the system. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache:
 
 ```
 mkdir -p ~/.local/share/applications

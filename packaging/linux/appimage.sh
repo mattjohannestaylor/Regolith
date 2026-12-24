@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Assemble a Regolith AppImage from an already built binary directory (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
 #
-# RETIRED (D269, 2026-12-09): the AppImage is not a deliverable. The owner looked into what an
-# AppImage actually is, dropped the format, and keeps this script only for reference; the tarball
-# is the shipped bundle. `packaging/linux/check_packages.py` still syntax-checks it so it does not
-# rot, but nothing in the release path calls it.
+# KEPT FOR LATER (owner, 2026-12-24): the owner kept AppImage because it can also be self-contained;
+# the tarball is shipped first, and this script gets its self-contained layout later.
+# `packaging/linux/check_packages.py` still syntax-checks it so it does not rot, but nothing in the
+# tarball release path calls it.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.5.1 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.5.2 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.

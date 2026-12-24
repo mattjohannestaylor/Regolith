@@ -2539,6 +2539,9 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=typed-settled",
         "key:ctrl+s=save-pressed",
         "wait:1=saved",
+        # Owner, 2026-12-24: closing the test vault deletes its temporary copy.
+        "key:ctrl+alt+q=close-vault",
+        "waitlog:vault    deleted temporary test vault copy|30=copy-deleted",
     ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
     "pdf-tools": [
@@ -3983,14 +3986,16 @@ def run_capture_locked(args) -> dict:
             # editor/popover open), so both scenarios now run with default autosave —
             # the mid-popover autosave is the tested path. Their explicit ctrl+s still
             # saves and asserts on disk.
+            state_folder = settings.parent / "State"
             if args.scenario == "spelling":
-                words = settings.parent / "dictionaries"
-                words.mkdir()
+                words = state_folder / "dictionaries"
+                words.mkdir(parents=True)
                 (words / "en_US.aff").write_text("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\n", encoding="utf-8")
                 (words / "en_US.dic").write_text("4\nnotebook\nis\nopen\nStart\n", encoding="utf-8")
             recent = recent_lines(args.scenario, scratch_dir, work_vault)
             if recent is not None:
-                (settings.parent / "recent.txt").write_text(
+                state_folder.mkdir(parents=True, exist_ok=True)
+                (state_folder / "recent.txt").write_text(
                     "".join(f"{line}\n" for line in recent), encoding="utf-8")
             if args.scenario == "picker-portal":
                 (dest / "open-vault").mkdir(parents=True, exist_ok=True)

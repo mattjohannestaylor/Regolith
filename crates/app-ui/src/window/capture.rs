@@ -283,7 +283,9 @@ impl CaptureRig {
             ui_scale,
         };
         let workspace = new_workspace(WorkspaceOptions {
-            state_dir: scratch.join("state"),
+            state_dir: scratch.join("State"),
+            cache_dir: scratch.join("Cache"),
+            transient_vaults_dir: None,
             clock: Arc::new(SystemClock),
             device: "screenshots".to_string(),
         })

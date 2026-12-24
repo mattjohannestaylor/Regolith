@@ -108,8 +108,8 @@ use regolith_markdown_workspace::{
     ConflictChoice, DocumentId, EventSeq, ExtractSettings, Geometry, HistoryOptions, LaunchRequest,
     OpenedNote, OpenedWindow, PrimaryInstance, RepositoryChoice, SaveResult, Session, SessionEvent,
     SessionId, SessionOptions, SplitDirection, TabLayout, UnsavedChoice, VaultLayout,
-    VersionTrigger, ViewId, WindowId, WindowLayout, Workspace, WorkspaceError, WorkspaceOptions,
-    new_workspace,
+    VersionTrigger, ViewId, WindowClosed, WindowId, WindowLayout, Workspace, WorkspaceError,
+    WorkspaceOptions, new_workspace,
 };
 
 /// Ctrl+1 to Ctrl+9: the tab to show.
@@ -7020,9 +7020,11 @@ impl RootView {
             }
         };
         let root = regolith_markdown_vault_core::canonical_path(&root).unwrap_or(root);
-        // D266: the repository's fixture vault is never opened in place.
-        let root = match crate::fixture::open_path_in_state(&root) {
-            Ok(root) => root,
+        // D266, owner 2026-12-24: the repository's fixture vault is never opened in place. It is
+        // copied to `<Data>/Cache/test-vaults`, and that temporary copy is deleted when its last
+        // session closes.
+        let opened_copy = match crate::fixture::open_path_in_state_copy(&root) {
+            Ok(copy) => copy,
             Err(error) => {
                 self.log.event(
                     "error",
@@ -7033,6 +7035,7 @@ impl RootView {
                 return;
             }
         };
+        let root = opened_copy.path;
         if !here {
             let request = LaunchRequest {
                 vault: Some(root),
@@ -7071,25 +7074,32 @@ impl RootView {
                         .event("error", &format!("the vault did not open: {e:?}"));
                     self.status =
                         self.msgf("vault.switch_failed", &[("reason", &self.failure_text(&e))]);
+                    release_fixture_copy(&root, &self.ws, &self.log);
                     cx.notify();
                 }
             }
             return;
         };
         if !self.leave_active_tab(cx) {
+            release_fixture_copy(&root, &self.ws, &self.log);
             return;
         }
+        let old_root = self.vault_root.clone();
         let opened =
             self.ws
                 .borrow_mut()
                 .open_vault_in_window(window_id, &root, &session_options(&root));
         match opened {
-            Ok(opened) => self.adopt_session(opened, root, window, cx),
+            Ok(opened) => {
+                self.adopt_session(opened, root, window, cx);
+                release_fixture_copy(&old_root, &self.ws, &self.log);
+            }
             Err(e) => {
                 self.log
                     .event("error", &format!("the vault did not open: {e:?}"));
                 self.status =
                     self.msgf("vault.switch_failed", &[("reason", &self.failure_text(&e))]);
+                release_fixture_copy(&root, &self.ws, &self.log);
                 cx.notify();
             }
         }
@@ -9432,6 +9442,43 @@ impl RootView {
     }
 }
 
+/// Delete a temporary test-vault copy once no open session still uses it (owner, 2026-12-24).
+/// Ordinary vaults are never touched: only the exact `test-vault-<16 hex>` folder shape under
+/// `<Data>/Cache/test-vaults` qualifies.
+fn release_fixture_copy(root: &Path, ws: &SharedWorkspace, log: &AppLog) {
+    if !crate::fixture::is_fixture_copy(root) {
+        return;
+    }
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let still_open = {
+        let ws = ws.borrow();
+        ws.sessions().into_iter().any(|id| {
+            ws.session(id).is_some_and(|session| {
+                let held = session.root();
+                let held = std::fs::canonicalize(held).unwrap_or_else(|_| held.to_path_buf());
+                held == canonical
+            })
+        })
+    };
+    if still_open {
+        return;
+    }
+    match crate::fixture::remove_copy(root) {
+        Ok(true) => log.event(
+            "vault",
+            &format!("deleted temporary test vault copy at {}", root.display()),
+        ),
+        Ok(false) => {}
+        Err(error) => log.event(
+            "error",
+            &format!(
+                "the temporary test vault copy at {} could not be deleted: {error}",
+                root.display()
+            ),
+        ),
+    }
+}
+
 /// The newest recent vault that is still a directory and passes the locality check (D250).
 /// Developer vaults are skipped: the repository's fixture vault and its copies (D357), and the
 /// Regolith checkout itself (owner, 2026-12-23). They are opened only on an explicit ask, never
@@ -9632,22 +9679,24 @@ fn handle_vault_launch(
     options: &LaunchOptions,
     log: &Arc<AppLog>,
 ) {
-    // D266: a launch that names the repository's fixture vault opens a copy of it. The note follows
-    // the folder, or it would point at a file the vault copy does not hold.
+    // D266, owner 2026-12-24: a launch that names the repository's fixture vault opens a
+    // temporary copy of it. The note follows the folder, or it would point at a file the vault
+    // copy does not hold.
     if let Some(root) = request.vault.clone() {
-        match crate::fixture::open_path_in_state(&root) {
-            Ok(copy) if copy != root => {
+        match crate::fixture::open_path_in_state_copy(&root) {
+            Ok(copy) if copy.path != root => {
+                let path = copy.path;
                 log.event(
                     "vault",
-                    &format!("opened a copy of the fixture vault at {}", copy.display()),
+                    &format!("opened a copy of the fixture vault at {}", path.display()),
                 );
-                request.note = crate::fixture::map_note(request.note.as_deref(), &root, &copy);
+                request.note = crate::fixture::map_note(request.note.as_deref(), &root, &path);
                 request.files = request
                     .files
                     .iter()
-                    .filter_map(|note| crate::fixture::map_note(Some(note), &root, &copy))
+                    .filter_map(|note| crate::fixture::map_note(Some(note), &root, &path))
                     .collect();
-                request.vault = Some(copy);
+                request.vault = Some(path);
             }
             Ok(_) => {}
             Err(error) => {
@@ -9680,6 +9729,7 @@ fn handle_vault_launch(
             }
         }
         Ok(o) => {
+            let window_id = o.window;
             let mut options = options.clone();
             options.vault_root = request.vault.clone();
             options.open_note = request.note.clone();
@@ -9695,12 +9745,30 @@ fn handle_vault_launch(
                 layouts: layouts.clone(),
                 windows: windows.clone(),
             };
-            open_root_window(cx, options, shared, log.clone(), windows);
+            if !open_root_window(cx, options, shared, log.clone(), windows) {
+                if let Err(error) = ws
+                    .borrow_mut()
+                    .close_window(window_id, Some(UnsavedChoice::Discard))
+                {
+                    log.event(
+                        "error",
+                        &format!("the unopened window could not be released: {error:?}"),
+                    );
+                }
+                if let Some(root) = request.vault.as_deref() {
+                    release_fixture_copy(root, ws, log);
+                }
+            }
         }
-        Err(e) => log.event(
-            "error",
-            &format!("a second launch could not be handled: {e:?}"),
-        ),
+        Err(e) => {
+            log.event(
+                "error",
+                &format!("a second launch could not be handled: {e:?}"),
+            );
+            if let Some(root) = request.vault.as_deref() {
+                release_fixture_copy(root, ws, log);
+            }
+        }
     }
 }
 
@@ -9845,16 +9913,28 @@ pub fn run_window(
             }
         },
     };
-    // D250: without a vault the recent list is the only place to start from, and it lives in the
-    // state folder. Without one there is nothing to pick from and nowhere to remember a choice.
-    let state_dir = crate::applog::user_settings_path()
-        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-        .or_else(|| options.vault_root.as_ref().map(|r| r.join(".regolith")));
-    let Some(state_dir) = state_dir else {
-        log.event("error", "no state folder; pass a vault folder");
-        eprintln!("regolith: no state folder; pass a vault folder");
+    // Owner, 2026-12-24: one data folder holds everything the application writes. Everything else
+    // (`Logs`, `Models`, `Cache`, `State`, `settings.toml`) sits inside it; without one there is
+    // nothing to pick from, nowhere to remember a choice and nowhere to put a test-vault copy.
+    let Some(data_dir) = crate::applog::data_dir() else {
+        log.event("error", "no application data folder; pass a vault folder");
+        eprintln!("regolith: no application data folder; pass a vault folder");
         return std::process::ExitCode::FAILURE;
     };
+    let state_dir = data_dir.join("State");
+    let cache_dir = data_dir.join("Cache");
+    let transient_vaults_dir = cache_dir.join("test-vaults");
+    match crate::fixture::cleanup_stale_test_vaults() {
+        Ok(0) => {}
+        Ok(count) => log.event(
+            "vault",
+            &format!("removed {count} stale test vault copy(ies)"),
+        ),
+        Err(error) => log.event(
+            "error",
+            &format!("stale test vault copies could not be removed: {error}"),
+        ),
+    }
     let startup_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let startup_failed_in_app = Arc::clone(&startup_failed);
     gpui_platform::application()
@@ -10035,6 +10115,8 @@ pub fn run_window(
             // One workspace for the process; every window is a view onto a vault session in it (REQ-WIN-1, D99).
             let workspace = new_workspace(WorkspaceOptions {
                 state_dir,
+                cache_dir: cache_dir.clone(),
+                transient_vaults_dir: Some(transient_vaults_dir.clone()),
                 clock: Arc::new(SystemClock),
                 device: crate::applog::device_name(),
             });
@@ -10055,21 +10137,27 @@ pub fn run_window(
             if options.vault_root.is_none() {
                 options.vault_root = first_existing_recent(&ws.borrow().recent_vaults());
             }
-            // D266: the repository's fixture vault is opened as a copy, from the command line and
-            // from the recent list alike; a manual run must never edit the committed notes.
+            // D266, owner 2026-12-24: the repository's fixture vault is opened as a temporary
+            // copy under `<Data>/Cache/test-vaults`, from the command line and from the recent
+            // list alike; a manual run must never edit the committed notes.
+            let mut fresh_fixture_copy: Option<PathBuf> = None;
             if let Some(root) = options.vault_root.clone() {
-                match crate::fixture::open_path_in_state(&root) {
-                    Ok(copy) if copy != root => {
+                match crate::fixture::open_path_in_state_copy(&root) {
+                    Ok(copy) if copy.path != root => {
+                        let path = copy.path;
                         log.event(
                             "vault",
                             &format!(
                                 "opened a copy of the fixture vault at {}",
-                                copy.display()
+                                path.display()
                             ),
                         );
                         options.open_note =
-                            crate::fixture::map_note(options.open_note.as_deref(), &root, &copy);
-                        options.vault_root = Some(copy);
+                            crate::fixture::map_note(options.open_note.as_deref(), &root, &path);
+                        options.vault_root = Some(path.clone());
+                        if copy.fresh {
+                            fresh_fixture_copy = Some(path);
+                        }
                     }
                     Ok(_) => {}
                     Err(error) => {
@@ -10089,6 +10177,18 @@ pub fn run_window(
                 Some(root) => ws.borrow_mut().open_vault(root, &session_options(root)),
                 None => Err(WorkspaceError::Unknown("no vault".into())),
             };
+            if opened.is_err()
+                && let Some(copy) = fresh_fixture_copy
+                && let Err(error) = crate::fixture::remove_copy(&copy)
+            {
+                log.event(
+                    "error",
+                    &format!(
+                        "the temporary test vault copy at {} could not be deleted: {error}",
+                        copy.display()
+                    ),
+                );
+            }
             // The windows the vault had when it was last closed (REQ-WIN-6, AC-WIN-5): the first is this window.
             let saved: Vec<WindowLayout> = match &opened {
                 Ok(o) => ws
@@ -10100,6 +10200,7 @@ pub fn run_window(
                 Err(_) => Vec::new(),
             };
             let session = opened.as_ref().ok().map(|o| o.session);
+            let first_window = opened.as_ref().ok().map(|o| o.window);
             let mut saved = saved.into_iter();
             let first = Shared {
                 ws: ws.clone(),
@@ -10111,6 +10212,19 @@ pub fn run_window(
             if !open_root_window(cx, options.clone(), first, log.clone(), &windows) {
                 // No first window: the run is a startup failure however cleanly GPUI then ends (F1).
                 startup_failed_in_app.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(window) = first_window
+                    && let Err(error) = ws
+                        .borrow_mut()
+                        .close_window(window, Some(UnsavedChoice::Discard))
+                {
+                    log.event(
+                        "error",
+                        &format!("the unopened window could not be released: {error:?}"),
+                    );
+                }
+                if let Some(root) = options.vault_root.as_deref() {
+                    release_fixture_copy(root, &ws, &log);
+                }
             }
             if let Some(session) = session {
                 for layout in saved {
@@ -10137,7 +10251,16 @@ pub fn run_window(
                         layouts: layouts.clone(),
                         windows: windows.clone(),
                     };
-                    open_root_window(cx, options.clone(), shared, log.clone(), &windows);
+                    if !open_root_window(cx, options.clone(), shared, log.clone(), &windows)
+                        && let Err(error) = ws
+                            .borrow_mut()
+                            .close_window(window, Some(UnsavedChoice::Discard))
+                    {
+                        log.event(
+                            "error",
+                            &format!("the unopened window could not be released: {error:?}"),
+                        );
+                    }
                 }
             }
             // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already

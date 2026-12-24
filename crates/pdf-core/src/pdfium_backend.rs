@@ -5,9 +5,11 @@
 //! when the backend is created, from the first of these that works:
 //!
 //! 1. the file named by the environment variable `REGOLITH_PDFIUM`;
-//! 2. the folder the program is in;
-//! 3. the `../lib` folder beside the program (a package that keeps libraries there);
-//! 4. the system's library folders.
+//! 2. the system package folders (`/usr/lib/regolith`, `/usr/lib64/regolith`);
+//! 3. the program's portable `Data` folder (`<exe folder>/Data/libpdfium.so`), then the folder the
+//!    program is in;
+//! 4. the `../lib` folder beside the program (a package that keeps libraries there);
+//! 5. the system's library folders.
 //!
 //! When none of them works, [`PdfiumBackend::new`] says why. PDFium is required (D159): the program tells the
 //! person that it is broken for PDFs and does not silently use a backend with fewer features.
@@ -69,10 +71,10 @@ fn library_candidates() -> Vec<PathBuf> {
 }
 
 /// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, the folders the rpm and deb packages
-/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the executable's folder and `../lib` beside it (the
-/// AppImage and the tarball). The current folder is deliberately not a candidate: loading a library the
-/// launch directory happens to hold would run whatever that folder contains. The system's own search comes
-/// after all of them.
+/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the portable tarball's `<exe folder>/Data`
+/// folder, the executable's folder and `../lib` beside it (the AppImage). The current folder is deliberately
+/// not a candidate: loading a library the launch directory happens to hold would run whatever that folder
+/// contains. The system's own search comes after all of them.
 fn library_candidates_from(
     env: Option<PathBuf>,
     exe_dir: Option<&std::path::Path>,
@@ -85,9 +87,13 @@ fn library_candidates_from(
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
     }
     if let Some(dir) = exe_dir {
+        // The portable tarball keeps the library in `<exe folder>/Data` (owner, 2026-12-24).
+        out.push(Pdfium::pdfium_platform_library_name_at_path(
+            &dir.join("Data"),
+        ));
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
         // A package may keep the library one level up in `lib` (for example /usr/bin with
-        // /usr/lib); the AppImage and tarball put it next to the binary instead.
+        // /usr/lib); the AppImage puts it next to the binary instead.
         out.push(Pdfium::pdfium_platform_library_name_at_path(
             &dir.join("../lib"),
         ));
@@ -833,10 +839,11 @@ mod tests {
         assert_eq!(names[0], "/opt/x/libpdfium.so");
         assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
         assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
-        assert!(names[3].starts_with("/app/bin"), "{names:?}");
+        assert!(names[3].starts_with("/app/bin/Data"), "{names:?}");
+        assert!(names[4].starts_with("/app/bin"), "{names:?}");
         // The current folder is not a candidate (a library dropped in the launch directory must not
         // be loaded); the last candidate is the executable's `../lib` folder.
-        assert_eq!(names.len(), 5, "{names:?}");
+        assert_eq!(names.len(), 6, "{names:?}");
         assert!(names.iter().all(|n| !n.starts_with("./")), "{names:?}");
         assert!(
             names

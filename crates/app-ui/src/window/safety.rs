@@ -412,6 +412,7 @@ impl RootView {
             return false;
         };
         if unsaved.is_empty() {
+            let root = self.vault_root.clone();
             let closed = self
                 .ws
                 .borrow_mut()
@@ -420,6 +421,14 @@ impl RootView {
                 .event(leaving.log_kind(), &format!("closed: {closed:?}"));
             if closed.is_ok() {
                 self.windows.borrow_mut().remove(&id);
+                if matches!(
+                    closed,
+                    Ok(WindowClosed::Closed {
+                        session_released: true
+                    })
+                ) {
+                    release_fixture_copy(&root, &self.ws, &self.log);
+                }
                 return true;
             }
         } else {
@@ -769,6 +778,7 @@ impl RootView {
 
     /// Release the session without saving and close the window or the vault.
     fn leave_now(&mut self, leaving: Leaving, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.vault_root.clone();
         if let Some(id) = self.window_id {
             let closed = self
                 .ws
@@ -777,6 +787,14 @@ impl RootView {
             self.log
                 .event(leaving.log_kind(), &format!("closed: {closed:?}"));
             self.windows.borrow_mut().remove(&id);
+            if matches!(
+                closed,
+                Ok(WindowClosed::Closed {
+                    session_released: true
+                })
+            ) {
+                release_fixture_copy(&root, &self.ws, &self.log);
+            }
         }
         match leaving {
             Leaving::Window => window.remove_window(),

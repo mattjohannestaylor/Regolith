@@ -8,9 +8,11 @@
 //! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The
 //! current folder is never opened unless it is named, for example as `.`.
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors). A debug build logs to
-//! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `Logs` beside its
-//! executable, falling back to the platform state folder when that cannot be written (owner, 2026-12-23).
-//! A shipped binary's log home never depends on the builder's tree (audit F4, D356). The
+//! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `Data/Logs` beside its
+//! executable, inside the portable install folder (`LICENSE.md`, `Regolith`, `Data/`; owner, 2026-12-24).
+//! Nothing is written outside that folder: when `Data/Logs` cannot be opened the log becomes a stderr sink
+//! rather than falling back to a system folder. A shipped binary's log home never depends on the builder's
+//! tree (audit F4, D356). The
 //! launch order is deliberate (D356, adversarial review): the vault root is validated first (REQ-OFF-1,
 //! before IPC or logging I/O), then the single-instance handoff decides — a forwarded launch creates no
 //! log file and prunes nothing — and only a primary opens its log, before the window, so every refusal
@@ -38,9 +40,10 @@ fn repo_logs() -> Option<PathBuf> {
     regolith_markdown_app::repo_logs_at(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
-/// The `Logs` folder beside the release binary itself (owner, 2026-12-23), so an unpacked tarball
-/// keeps its log in the application folder the owner is looking at. `None` when that folder cannot be
-/// written (a system install), and the platform state folder is used instead.
+/// The `Data/Logs` folder beside the release binary itself (owner, 2026-12-23; install layout owner,
+/// 2026-12-24), so the unpacked install directory is self-contained and keeps its log inside the
+/// application folder the owner is looking at. `None` when that folder cannot be written; the caller
+/// then uses a stderr log rather than writing outside the install directory.
 #[cfg(all(feature = "window", not(debug_assertions)))]
 fn exe_logs() -> Option<PathBuf> {
     std::env::current_exe()
@@ -96,6 +99,27 @@ fn refuse(log: &Arc<AppLog>, detail: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Point the XDG cache root and the temporary folder at `<Data>/Cache` before any library starts a
+/// thread (owner, 2026-12-24: nothing is written outside the portable install directory). Mesa,
+/// NVIDIA's GLCache, fontconfig and standard temporary files otherwise write to `$HOME/.cache` or
+/// `/tmp`; inside the app they stay in the one data folder. `REGOLITH_DATA_DIR` overrides the root
+/// just as it does for the app's own state.
+fn localise_libraries() {
+    let Some(data) = regolith_markdown_app_ui::data_dir() else {
+        return;
+    };
+    let cache = data.join("Cache");
+    let _ = std::fs::create_dir_all(&cache);
+    // SAFETY: called first in `main`, before any thread or library starts, so no other thread can
+    // read or write the environment concurrently.
+    unsafe {
+        std::env::set_var("XDG_CACHE_HOME", &cache);
+        std::env::set_var("TMPDIR", &cache);
+        std::env::set_var("TMP", &cache);
+        std::env::set_var("TEMP", &cache);
+    }
+}
+
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so
 // `dark` and `log_dir` are assigned and never read there.
 #[cfg_attr(
@@ -108,6 +132,7 @@ fn main() -> ExitCode {
         println!("Regolith {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    localise_libraries();
     // `regolith [FOLDER|FILE...] [--dark] [--new-window] [--log-dir DIR]`. `%F` in the desktop entry
     // passes every selected file, so positionals are collected rather than only the first (D279).
     // An unknown `--` flag or a `--log-dir` with no path is a usage error, not a silent launch
@@ -164,9 +189,9 @@ fn main() -> ExitCode {
         }
     }
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` (the source tree's for a
-    // debug build, the executable's for a release build; owner, 2026-12-23), then the platform's state
-    // folder. Resolving it is pure path computation; the log itself opens only after validation and
-    // the handoff below (D356 review).
+    // debug build, `Data/Logs` beside the executable for a release build; owner, 2026-12-24), then
+    // `<Data>/Logs`. Resolving it is pure path computation; the log itself opens only after validation
+    // and the handoff below (D356 review).
     #[cfg(feature = "window")]
     let log_dir = log_dir
         .or_else(|| {
@@ -223,14 +248,19 @@ fn main() -> ExitCode {
     #[cfg(feature = "window")]
     let handoff = {
         use regolith_markdown_app::start_instance;
-        use regolith_markdown_workspace::{InstanceOptions, LaunchRequest, default_runtime_dir};
+        use regolith_markdown_workspace::{InstanceOptions, LaunchRequest};
         let user = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "user".to_string());
-        // A directory no other user can open: the lock file holds the secret that lets a program send this instance a
-        // request. The system's runtime directory on Linux, the profile on Windows (never the shared `/tmp`).
+        // The single-instance socket and secret live in `Data/State/run` inside the application's one
+        // data folder (owner, 2026-12-24: nothing outside it). The directory is private to this user;
+        // without a data folder the launch refuses rather than falling back to a system temp folder.
+        let Some(data_dir) = regolith_markdown_app_ui::data_dir() else {
+            eprintln!("regolith: no application data folder; refusing to start");
+            return ExitCode::FAILURE;
+        };
         let options = InstanceOptions {
-            runtime_dir: default_runtime_dir(&user),
+            runtime_dir: data_dir.join("State").join("run"),
             user,
         };
         let mut vault: Option<PathBuf> = None;

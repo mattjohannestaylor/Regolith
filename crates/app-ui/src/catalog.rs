@@ -1144,7 +1144,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("ocr.extract", "Extract text (OCR)"),
     (
         "ocr.no_models",
-        "Set ocr.detection_model and ocr.recognition_model in Settings, or REGOLITH_OCR_DET/REGOLITH_OCR_REC, to enable OCR.",
+        "Put text-detection.onnx and text-recognition.onnx in the application's Models folder, or set REGOLITH_OCR_DET/REGOLITH_OCR_REC, to enable OCR.",
     ),
     ("ocr.title", "Extracted text"),
     // Notes reached by an ordinary link to a Markdown file on disk (D172).

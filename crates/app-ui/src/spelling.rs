@@ -24,14 +24,14 @@ pub struct Found {
     pub dic: PathBuf,
 }
 
-/// Regolith's own dictionary folder, beside the settings file.
+/// Regolith's own dictionary folder, inside the application state folder (`<Data>/State/dictionaries`).
 pub fn own_folder() -> Option<PathBuf> {
-    Some(crate::user_settings_path()?.parent()?.join("dictionaries"))
+    Some(crate::applog::state_dir()?.join("dictionaries"))
 }
 
-/// The file with the words the user added, one on each line.
+/// The file with the words the user added, one on each line (`<Data>/State/words.txt`).
 pub fn words_file() -> Option<PathBuf> {
-    Some(crate::user_settings_path()?.parent()?.join("words.txt"))
+    Some(crate::applog::state_dir()?.join("words.txt"))
 }
 
 /// Where dictionaries are looked for: the user's own first.

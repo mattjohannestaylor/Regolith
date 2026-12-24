@@ -275,10 +275,10 @@ pub fn layout_cache_key(data: &GraphData) -> String {
     format!("{hash:016x}")
 }
 
-/// Where a cached layout lives, relative to the vault root (REQ-GRPH-7). It is derived data under
-/// `.regolith/cache/`, so deleting it is always safe.
+/// Where a cached layout lives, relative to the vault's cache folder under `<Data>/Cache`
+/// (REQ-GRPH-7). It is derived data, so deleting it is always safe.
 pub fn layout_cache_rel_path(key: &str) -> String {
-    format!(".regolith/cache/graph/{key}.positions")
+    format!("graph/{key}.positions")
 }
 
 #[cfg(test)]
@@ -493,7 +493,7 @@ mod tests {
         assert_eq!(layout_cache_key(&a).len(), 16);
         assert_eq!(
             layout_cache_rel_path(&layout_cache_key(&a)),
-            format!(".regolith/cache/graph/{}.positions", layout_cache_key(&a))
+            format!("graph/{}.positions", layout_cache_key(&a))
         );
     }
 }

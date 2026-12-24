@@ -20,7 +20,9 @@ once, `run_next` runs one job on the calling thread; the application drives it f
 - **The cache is keyed by content hash, and the engine name is part of the key**, so a different engine
   redoes the work. The key also carries the cache-format version (`extract-v1`), the PDF backend's name
   and a digest of the OCR model files, so an engine or model upgrade redoes the work instead of serving
-  stale text. The cache lives in `cache_dir` (`.regolith/cache/extract`); without one, nothing is written.
+  stale text. The cache lives in the caller's `cache_dir` (the application passes
+  `<Data>/Cache/vault-caches/<key>/extract`; the CLI uses `.regolith/cache/extract`); without one,
+  nothing is written.
   Image extraction covers PNG, JPEG and JPEG XL; WebP, GIF, BMP, AVIF and SVG are unsupported per file.
 - **Order**: opened files first, then the rest, in order of enqueueing. Cancelled jobs are reported by
   `run_next` in queue order without doing any work.

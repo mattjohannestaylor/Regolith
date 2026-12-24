@@ -182,7 +182,7 @@ fn ocr_models() -> Option<(PathBuf, PathBuf)> {
             .join(".local")
             .join("state"),
     };
-    let models = state.join("regolith").join("models");
+    let models = state.join("regolith").join("Models");
     let det = models.join("text-detection.onnx");
     let rec = models.join("text-recognition.onnx");
     (det.is_file() && rec.is_file()).then_some((det, rec))
@@ -3501,7 +3501,11 @@ fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
     let _turn = take_turn();
     run_scenario(
         "fixture-vault",
-        &["opened a copy of the fixture vault", "saved Welcome.md"],
+        &[
+            "opened a copy of the fixture vault",
+            "saved Welcome.md",
+            "deleted temporary test vault copy",
+        ],
         &["saved.png"],
     );
     let before = FIXTURE_BEFORE

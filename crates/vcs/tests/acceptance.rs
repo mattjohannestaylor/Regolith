@@ -105,10 +105,17 @@ fn repo_with(files: &[(&str, &str)]) -> TempDir {
     dir
 }
 
+fn cache_dir() -> PathBuf {
+    let dir = scratch_root().join(format!("vcs-test-cache-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn options() -> VcsOptions {
     VcsOptions {
         device: "laptop".to_string(),
         git_binary: None,
+        cache_dir: cache_dir(),
     }
 }
 
@@ -874,6 +881,7 @@ fn req_git_4_the_snapshot_tree_trailer_protects_after_the_referenced_commit_is_u
     let options = VcsOptions {
         device: "laptop".to_string(),
         git_binary: Some(wrapper),
+        cache_dir: cache_dir(),
     };
     let mut v = match detect_with_retry(dir.path(), &options) {
         Ok(Some(v)) => v,
@@ -1338,6 +1346,7 @@ fn req_git_10_without_the_git_binary_local_features_still_work() {
     let no_git = VcsOptions {
         device: "laptop".to_string(),
         git_binary: Some(PathBuf::from("/nonexistent/path/to/git")),
+        cache_dir: cache_dir(),
     };
     let mut v = match detect(dir.path(), &no_git) {
         Ok(Some(v)) => v,
@@ -1630,6 +1639,7 @@ fn req_git_5_a_version_does_not_overwrite_a_moved_branch() {
     let options = VcsOptions {
         device: "laptop".to_string(),
         git_binary: Some(wrapper),
+        cache_dir: cache_dir(),
     };
     let mut v = match detect_with_retry(dir.path(), &options) {
         Ok(Some(v)) => v,

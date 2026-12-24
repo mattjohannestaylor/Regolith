@@ -131,10 +131,17 @@ fn repo_with(files: &[(&str, &str)]) -> TempDir {
     dir
 }
 
+fn cache_dir() -> PathBuf {
+    let dir = scratch_root().join(format!("vcs-test-cache-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn options() -> VcsOptions {
     VcsOptions {
         device: "offline-test".to_string(),
         git_binary: None,
+        cache_dir: cache_dir(),
     }
 }
 
@@ -1020,6 +1027,7 @@ fn req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty() {
         let options = VcsOptions {
             device: "offline-test".to_string(),
             git_binary: Some(wrapper),
+            cache_dir: cache_dir(),
         };
         refusal(
             expect_refusal(
@@ -1357,6 +1365,7 @@ fn req_off_1_d186_detect_and_init_validate_roots_before_io() {
         let options = VcsOptions {
             device: "offline-test".to_string(),
             git_binary: Some(wrapper),
+            cache_dir: cache_dir(),
         };
         let result = if operation == "init" {
             init(&root, &options).map(|_| ())
@@ -1413,6 +1422,7 @@ fn req_off_1_d186_gitfile_and_commondir_are_validated_before_git() {
         let options = VcsOptions {
             device: "offline-test".to_string(),
             git_binary: Some(wrapper),
+            cache_dir: cache_dir(),
         };
         let message = refusal(
             expect_refusal(detect(&root, &options), "unsafe repository link"),
@@ -1548,6 +1558,7 @@ fn req_off_1_d186_git_reported_pack_and_exclude_paths_are_validated() {
         let git_options = VcsOptions {
             device: "offline-test".to_string(),
             git_binary: Some(wrapper),
+            cache_dir: cache_dir(),
         };
         if operation == "pack" {
             refusal(
@@ -1619,6 +1630,7 @@ fn req_off_1_d186_failed_history_and_blob_reads_are_errors() {
         let options = VcsOptions {
             device: "offline-test".to_string(),
             git_binary: Some(wrapper),
+            cache_dir: cache_dir(),
         };
         let v = detect(&source, &options)
             .expect("detect")
@@ -1674,7 +1686,14 @@ fn req_off_1_d186_failed_history_and_blob_reads_are_errors() {
 fn req_off_1_d186_temporary_index_directory_is_validated() {
     if std::env::var_os(CHILD_ENV).is_some() {
         let source = child_path("REGOLITH_TEST_SOURCE");
-        let mut v = open(&source);
+        let options = VcsOptions {
+            device: "offline-test".to_string(),
+            git_binary: None,
+            cache_dir: child_path("REGOLITH_TEST_CACHE_DIR"),
+        };
+        let mut v = detect(&source, &options)
+            .expect("detect")
+            .expect("a repository");
         refusal(
             expect_refusal(v.snapshot(&request(None)), "unsafe temporary index"),
             "temporary index",
@@ -1697,7 +1716,7 @@ fn req_off_1_d186_temporary_index_directory_is_validated() {
     assert_child(run_child(
         "req_off_1_d186_temporary_index_directory_is_validated",
         &[
-            ("TMPDIR", &unsafe_temp),
+            ("REGOLITH_TEST_CACHE_DIR", &unsafe_temp),
             ("REGOLITH_TEST_SOURCE", &source_path),
         ],
     ));
@@ -1724,6 +1743,7 @@ fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
                 git_binary: Some(PathBuf::from(
                     std::env::var_os("REGOLITH_TEST_BINARY").expect("binary"),
                 )),
+                cache_dir: cache_dir(),
             }
         } else {
             options()

@@ -545,8 +545,8 @@ fn req_ocr_2_missing_models_are_named_before_any_text_is_read() {
 }
 
 /// The two OCR models: `REGOLITH_OCR_*` when set, otherwise the folder
-/// `scripts/fetch_ocr_models.py` installs them into (`$XDG_STATE_HOME/regolith/models` or
-/// `~/.local/state/regolith/models`). The app reads the same two places.
+/// `scripts/fetch_ocr_models.py` installs them into (`$XDG_STATE_HOME/regolith/Models` or
+/// `~/.local/state/regolith/Models`). The app reads the same two places.
 fn ocr_models() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     if let (Some(det), Some(rec)) = (
         std::env::var_os("REGOLITH_OCR_DET"),
@@ -560,7 +560,7 @@ fn ocr_models() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
             .join(".local")
             .join("state"),
     };
-    let models = state.join("regolith").join("models");
+    let models = state.join("regolith").join("Models");
     let det = models.join("text-detection.onnx");
     let rec = models.join("text-recognition.onnx");
     (det.is_file() && rec.is_file()).then_some((det, rec))

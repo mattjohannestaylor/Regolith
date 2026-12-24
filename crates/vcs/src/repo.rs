@@ -34,6 +34,7 @@ pub(crate) struct Repo {
     local: PathBuf,
     device: String,
     git_dir: PathBuf,
+    cache_dir: PathBuf,
     log: Vec<String>,
 }
 
@@ -298,6 +299,7 @@ pub(crate) fn detect(
         local,
         device: sanitize_device(&options.device),
         git_dir,
+        cache_dir: options.cache_dir.clone(),
         log: Vec::new(),
     };
     repo.ensure_offline_safe()?;
@@ -725,13 +727,15 @@ impl Repo {
     }
 
     fn temp_index(&self) -> Result<PathBuf, VcsError> {
-        let dir = std::env::temp_dir();
-        ensure_local_path(&dir, "temporary index directory")?;
-        let dir = if dir.is_absolute() {
-            dir
+        let dir = if self.cache_dir.is_absolute() {
+            self.cache_dir.clone()
         } else {
-            absolute_path(&dir)
+            absolute_path(&self.cache_dir)
         };
+        ensure_local_path(&dir, "temporary index directory")?;
+        let dir = dir.join("vcs");
+        ensure_local_path(&dir, "temporary index directory")?;
+        std::fs::create_dir_all(&dir).map_err(|e| VcsError::Io(e.to_string()))?;
         ensure_local_path(&dir, "temporary index directory")?;
         let path = dir.join(format!(
             "regolith-index-{}-{}",

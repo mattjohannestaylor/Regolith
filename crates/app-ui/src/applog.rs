@@ -8,11 +8,14 @@
 //!
 //! Where: the binary chooses (`--log-dir`, then `REGOLITH_LOG_DIR`, then — in debug builds only — the `Logs`
 //! folder in the repository root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`]
-//! gives the platform's state folder: `<state>/regolith/logs` on Linux (`$XDG_STATE_HOME` or
-//! `~/.local/state`), `%LOCALAPPDATA%\Regolith\logs` on Windows, `~/Library/Application Support/Regolith/logs`
-//! on macOS. The newest [`KEEP_RUNS`] files are kept. [`AppLog::open_degraded`] never refuses to run: when the
-//! chosen folder cannot be opened it falls back to the temp folder, and then to a stderr sink, recording what
-//! happened either way (audit F8).
+//! gives [`logs_dir`], `<Data>/Logs` inside the application's one data folder (owner, 2026-12-24):
+//! a shipped binary keeps `<exe folder>/Data/{Logs,Models,Cache,State,settings.toml}`, so an unpacked install
+//! is portable and self-contained; a debug build uses the platform state folder as that same data root
+//! (`$XDG_STATE_HOME/regolith` or `~/.local/state/regolith` on Linux, `%LOCALAPPDATA%\Regolith` on Windows,
+//! `~/Library/Application Support/Regolith` on macOS), and `REGOLITH_DATA_DIR` overrides the root. The newest
+//! [`KEEP_RUNS`] files are kept. [`AppLog::open_degraded`] never refuses to run: when the chosen folder cannot
+//! be opened it becomes a stderr sink, recording what happened (audit F8), and never falls back to a system
+//! temp folder.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -70,13 +73,15 @@ pub struct AppLog {
     sink: bool,
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn state_dir() -> Option<PathBuf> {
+/// The platform's own application-folder name, used as the data root by debug builds and tests
+/// (a shipped binary uses `<executable folder>/Data` instead, [`data_dir`]).
+#[cfg(all(debug_assertions, target_os = "windows"))]
+fn platform_data_root() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Regolith"))
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn state_dir() -> Option<PathBuf> {
+#[cfg(all(debug_assertions, target_os = "macos"))]
+fn platform_data_root() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| {
         PathBuf::from(h)
             .join("Library")
@@ -85,8 +90,8 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
     })
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub(crate) fn state_dir() -> Option<PathBuf> {
+#[cfg(all(debug_assertions, not(any(target_os = "windows", target_os = "macos"))))]
+fn platform_data_root() -> Option<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .filter(|d| !d.is_empty())
         .map(|d| PathBuf::from(d).join("regolith"))
@@ -100,28 +105,67 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
         })
 }
 
+/// The application's one data folder (owner, 2026-12-24): an installed release keeps `Data` beside
+/// the executable, so the whole install directory (`LICENSE.md`, `Regolith`, `Data/`) is portable and
+/// self-contained; nothing is written elsewhere on the system. `REGOLITH_DATA_DIR` overrides the root
+/// for development, tests and the capture harnesses; a debug build falls back to the platform's state
+/// folder as that root, never to a shared temp directory.
+pub fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("REGOLITH_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|parent| parent.join("Data")))
+    }
+    #[cfg(debug_assertions)]
+    {
+        platform_data_root()
+    }
+}
+
+/// The application's state folder: `<Data>/State` (recent vault list, dictionaries, the user's
+/// words, the private custom theme and the single-instance run directory).
+pub fn state_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("State"))
+}
+
+/// The application's cache folder: `<Data>/Cache` (vault previews/extract caches, the index,
+/// temporary test-vault copies and print scratch files).
+pub fn cache_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("Cache"))
+}
+
+/// The application's log folder: `<Data>/Logs`.
+pub fn logs_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("Logs"))
+}
+
+/// The folder for optional data files the app looks for by itself, currently the OCR models:
+/// `<Data>/Models`. The models always live there; there is no selectable models folder.
+pub fn models_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("Models"))
+}
+
 /// The folder for previews and texts made from the files of the vault at `root` (owner, 2026-12-22, D360). It is in the
-/// state folder and not in the vault, so a vault from somebody else cannot bring its own. Without a state folder it
+/// cache folder and not in the vault, so a vault from somebody else cannot bring its own. Without a data folder it
 /// is the vault, as before.
 pub(crate) fn vault_cache_dir(root: &Path) -> PathBuf {
-    let Some(state) = user_settings_path().and_then(|p| p.parent().map(Path::to_path_buf)) else {
+    let Some(cache) = cache_dir() else {
         return root.to_path_buf();
     };
-    let dir = regolith_markdown_workspace::vault_cache_dir(&state, root);
+    let dir = regolith_markdown_workspace::vault_cache_dir(&cache, root);
     // The caches below check each folder they make; the first one has to be there.
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
-/// The user's settings file (REQ-SET-1): `settings.toml` in the state folder. `None` when there is no state folder.
+/// The user's settings file (REQ-SET-1): `settings.toml` directly in the data folder. `None` when
+/// there is no data folder.
 pub fn user_settings_path() -> Option<PathBuf> {
-    state_dir().map(|d| d.join("settings.toml"))
-}
-
-/// The folder for optional data files the app looks for by itself, currently the OCR models. It is separate
-/// from the settings file so that `scripts/fetch_ocr_models.py` can fill it without editing settings.
-pub fn models_dir() -> Option<PathBuf> {
-    state_dir().map(|d| d.join("models"))
+    data_dir().map(|d| d.join("settings.toml"))
 }
 
 /// The folder the logs go to when nothing else is said.
@@ -129,9 +173,7 @@ pub fn default_log_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("REGOLITH_LOG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
-    state_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("regolith"))
-        .join("logs")
+    logs_dir().unwrap_or_else(|| PathBuf::from("Data").join("Logs"))
 }
 
 fn civil_now() -> (String, String) {
@@ -233,54 +275,22 @@ impl AppLog {
         Err(last_error.unwrap_or_else(|| io::Error::other("no free log file name")))
     }
 
-    /// [`AppLog::open`] that never refuses to run (audit F8): when `dir` cannot be opened, the log falls
-    /// back to the temp folder's `regolith/logs`, and when that fails too it becomes a stderr sink whose
-    /// `path()` still names the intended file (so Settings shows the folder the user meant). Each fallback
-    /// is recorded in the log that survives, and the stderr sink announces itself on stderr.
+    /// [`AppLog::open`] that never refuses to run (audit F8): when `dir` cannot be opened, the log
+    /// becomes a stderr sink whose `path()` still names the intended file (so Settings shows the
+    /// folder the user meant), and announces itself on stderr. It never falls back to a system temp
+    /// folder (owner, 2026-12-24: nothing is written outside the install's `Data` folder).
     pub fn open_degraded(dir: &Path) -> AppLog {
         match AppLog::open(dir) {
             Ok(log) => log,
             Err(first) => {
-                let fallback = std::env::temp_dir().join("regolith").join("logs");
-                // When the chosen folder already IS the temp fallback (no state dir exists, or
-                // the user passed that very path), retrying it would just prune a second time
-                // and name the same path twice (D356 review): go straight to the sink.
-                let second = if fallback == dir {
-                    Err(first.to_string())
-                } else {
-                    AppLog::open(&fallback).map_err(|e| e.to_string())
-                };
-                match second {
-                    Ok(log) => {
-                        log.event(
-                            "error",
-                            &format!(
-                                "could not open the log in {} ({first}); logging to {} instead",
-                                dir.display(),
-                                fallback.display()
-                            ),
-                        );
-                        log
-                    }
-                    Err(second) => {
-                        if fallback == dir {
-                            eprintln!(
-                                "regolith: could not open the log in {} ({first}); logging to stderr",
-                                dir.display()
-                            );
-                        } else {
-                            eprintln!(
-                                "regolith: could not open the log in {} ({first}) or in {} ({second}); logging to stderr",
-                                dir.display(),
-                                fallback.display()
-                            );
-                        }
-                        AppLog {
-                            path: dir.join("regolith-unavailable.log"),
-                            file: Mutex::new(None),
-                            sink: true,
-                        }
-                    }
+                eprintln!(
+                    "regolith: could not open the log in {} ({first}); logging to stderr",
+                    dir.display()
+                );
+                AppLog {
+                    path: dir.join("regolith-unavailable.log"),
+                    file: Mutex::new(None),
+                    sink: true,
                 }
             }
         }

@@ -8,9 +8,10 @@ Tests: `crates/media/tests/acceptance.rs`.
 Plain data and pure functions around images: what a file is, where an ingested image goes and what it
 is called, link text and drag-resize, pixel operations for the image editor, the ingest pipeline, and the
 plan for a batch run. No workspace dependencies; it reads and writes no files, with one exception:
-the thumbnail cache (REQ-IMG-5) writes small PNG copies under `.regolith/cache/thumbnails/`, built
-from PNG, JPEG, JPEG XL and WebP sources, and app-ui draws them in its file-tree rows. `workspace`
-takes the snapshot, writes and rewrites links (REQ-WIN-8).
+the thumbnail cache (REQ-IMG-5) writes small PNG copies under its cache directory (the application
+passes `<Data>/Cache/vault-caches/<key>`; the value is that cache directory, not a hard-coded vault
+path), built from PNG, JPEG, JPEG XL and WebP sources, and app-ui draws them in its file-tree rows.
+`workspace` takes the snapshot, writes and rewrites links (REQ-WIN-8).
 
 ## Decisions `[A]`
 

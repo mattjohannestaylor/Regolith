@@ -68,7 +68,10 @@ is not a network exception (D184).
   actually made, so an unchanged tree does not push the next one out. Turning `sync_saves` off leaves
   saving to the file and git to its own schedule; pushing is neither path's job.
 - **Layout** is `.regolith/state.toml`, written only by `save_layout`; the recent-vault list lives in
-  the platform state directory. Unknown keys in `state.toml` are ignored.
+  the application state directory (`WorkspaceOptions.state_dir`, `<Data>/State` on disk). Derived
+  vault caches and temporary VCS index files live in `WorkspaceOptions.cache_dir` (`<Data>/Cache`),
+  never in a vault (owner, 2026-12-24). A vault root under `transient_vaults_dir` (temporary
+  test-vault copies) is never recorded in the recent list. Unknown keys in `state.toml` are ignored.
 - **Contract change D49**: `editor-core` re-exports the buffer types and `Editor` gains `to_bytes`,
   `is_dirty`, `mark_saved`, `reload`; `vault-core::Vault::save` creates missing parent folders `[A]`.
 - **Session-owned VCS access** (D185, D186): callers use `has_vcs`, `snapshots`, `note_history`,
