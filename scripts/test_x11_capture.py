@@ -134,6 +134,15 @@ class X11CaptureTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 x.session_display(Sway(pathlib.Path(tmp), ":7", "1 1"), "xdotool", timeout=0.3)
 
+    def test_an_app_working_folder_is_optional_and_must_exist(self):
+        self.assertIsNone(x.resolve_app_cwd(None))
+        self.assertIsNone(x.resolve_app_cwd(""))
+        with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
+            self.assertEqual(x.resolve_app_cwd(tmp), pathlib.Path(tmp).resolve())
+            missing = pathlib.Path(tmp) / "gone"
+            with self.assertRaises(ValueError):
+                x.resolve_app_cwd(str(missing))
+
     def test_the_app_uses_the_x11_backend_in_a_private_state_dir(self):
         with tempfile.TemporaryDirectory(dir=x.TMP_ROOT) as tmp:
             env = x.app_environment({"WAYLAND_DISPLAY": "wayland-1", "XAUTHORITY": "/host/auth"},

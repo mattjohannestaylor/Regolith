@@ -271,8 +271,9 @@ fn decode_path(value: &str) -> Option<Option<PathBuf>> {
     }
 }
 
-/// Five lines: `new_window`, `vault`, `note`, `loose` and `files` (D250, D279). The last two are
-/// new; see [`decode`] for what older peers send.
+/// Six lines: `new_window`, `vault`, `note`, `loose`, `files` and `test_vault` (D250, D279;
+/// `test_vault` added for the built-in fixture vault, owner bug fix 2026-12-24). The newer lines
+/// are optional; see [`decode`] for what older peers send.
 fn encode(request: &LaunchRequest) -> String {
     let files = request
         .files
@@ -281,17 +282,19 @@ fn encode(request: &LaunchRequest) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "new_window={}\nvault={}\nnote={}\nloose={}\nfiles={files}\n",
+        "new_window={}\nvault={}\nnote={}\nloose={}\nfiles={files}\ntest_vault={}\n",
         request.new_window,
         encode_path(request.vault.as_ref()),
         encode_path(request.note.as_ref()),
         request.loose,
+        request.test_vault,
     )
 }
 
-/// Two lines (an older client: no note), three (no loose flag), four (no files) or five. Anything
-/// else is refused. An absent `loose` line means `false` and absent `files` means empty, which is
-/// exactly what an older launcher meant, so an old sender never looks like a loose launch.
+/// Two lines (an older client: no note), three (no loose flag), four (no files), five (no
+/// test-vault flag) or six. Anything else is refused. An absent `loose` line means `false`, absent
+/// `files` means empty and absent `test_vault` means `false`, which is exactly what an older
+/// launcher meant, so an old sender never looks like a loose or test-vault launch.
 fn decode(text: &str) -> Option<LaunchRequest> {
     let mut lines = text.split_inclusive('\n');
     let new_window_line = lines.next()?.strip_suffix('\n')?;
@@ -305,6 +308,10 @@ fn decode(text: &str) -> Option<LaunchRequest> {
         None => None,
     };
     let files_line = match lines.next() {
+        Some(line) => Some(line.strip_suffix('\n')?),
+        None => None,
+    };
+    let test_vault_line = match lines.next() {
         Some(line) => Some(line.strip_suffix('\n')?),
         None => None,
     };
@@ -358,20 +365,31 @@ fn decode(text: &str) -> Option<LaunchRequest> {
         }
         None => Vec::new(),
     };
+    let test_vault = match test_vault_line {
+        Some(line) => {
+            let (key, value) = line.split_once('=')?;
+            if key != "test_vault" || !matches!(value, "true" | "false") {
+                return None;
+            }
+            value == "true"
+        }
+        None => false,
+    };
     Some(LaunchRequest {
         vault,
         new_window,
         note,
         loose,
         files,
+        test_vault,
     })
 }
 
 /// The number of newline-terminated lines [`encode`] writes. The read loop and the encoder share it
 /// so one cannot drift from the other (D279).
-const REQUEST_LINES: usize = 5;
+const REQUEST_LINES: usize = 6;
 /// How long the reader waits for more of a request after the first line arrived. A completed older
-/// request has no fifth line, and the sender waits for the acknowledgement, so the loop must stop on
+/// request has no sixth line, and the sender waits for the acknowledgement, so the loop must stop on
 /// a short silence rather than on EOF (D279 compatibility).
 const REQUEST_IDLE: Duration = Duration::from_millis(50);
 
@@ -817,6 +835,7 @@ mod tests {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         assert_eq!(decode(&encode(&r)), Some(r));
         let none = LaunchRequest {
@@ -825,6 +844,7 @@ mod tests {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         assert_eq!(decode(&encode(&none)), Some(none));
     }
@@ -844,6 +864,7 @@ mod tests {
             note: Some(PathBuf::from("/v/notes/x.md")),
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         let text = encode(&r);
         assert_eq!(decode(&text), Some(r));
@@ -853,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn req_win_4_a_five_line_request_carries_loose_files() {
+    fn req_win_4_a_six_line_request_carries_loose_files_and_the_test_vault_flag() {
         let r = LaunchRequest {
             vault: None,
             new_window: false,
@@ -863,10 +884,18 @@ mod tests {
                 PathBuf::from("/tmp/one-off/First file.md"),
                 PathBuf::from("/tmp/one-off/Second.md"),
             ],
+            test_vault: false,
         };
         let text = encode(&r);
-        assert_eq!(text.lines().count(), 5);
+        assert_eq!(text.lines().count(), 6);
         assert_eq!(decode(&text), Some(r));
+        // A five-line request (no test_vault line) still decodes: it is the format from before the
+        // built-in fixture vault fix and means an ordinary launch.
+        let five =
+            decode("new_window=false\nvault=\nnote=\nloose=true\nfiles=\n").expect("five lines");
+        assert!(five.loose);
+        assert!(five.files.is_empty());
+        assert!(!five.test_vault);
         // A four-line request (no files line) still decodes: it is the format from before D279.
         let four = decode("new_window=false\nvault=\nnote=\nloose=true\n").expect("four lines");
         assert!(four.loose);
@@ -877,9 +906,34 @@ mod tests {
     }
 
     #[test]
-    fn a_six_line_request_is_refused() {
+    fn a_test_vault_request_round_trips_over_the_wire() {
+        let r = LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: false,
+            files: Vec::new(),
+            test_vault: true,
+        };
+        let text = encode(&r);
+        assert!(text.ends_with("test_vault=true\n"), "{text}");
+        assert_eq!(decode(&text), Some(r));
+    }
+
+    #[test]
+    fn an_extra_or_malformed_line_is_refused() {
+        assert_eq!(
+            decode(
+                "new_window=false\nvault=\nnote=\nloose=false\nfiles=\ntest_vault=false\nextra=1\n"
+            ),
+            None
+        );
         assert_eq!(
             decode("new_window=false\nvault=\nnote=\nloose=false\nfiles=\nextra=1\n"),
+            None
+        );
+        assert_eq!(
+            decode("new_window=false\nvault=\nnote=\nloose=false\nfiles=\ntest_vault=yes\n"),
             None
         );
         assert_eq!(
@@ -915,6 +969,7 @@ mod tests {
             note: None,
             loose: true,
             files: vec![PathBuf::from("/tmp/one-off/First.md")],
+            test_vault: false,
         };
         let payload = format!("{token}\n{}", encode(&request));
         let split = payload.find("note=").expect("a note line");
@@ -951,6 +1006,7 @@ mod tests {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         match acquire(&options, &request) {
             Err(WorkspaceError::Ipc(_)) => {}
@@ -1078,6 +1134,7 @@ mod tests {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             };
             acquire(&options, &request)
         }

@@ -2488,9 +2488,11 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "menu Edit",
             "menu item menu.formatting",
             "menu item menu.open_test_vault",
+            "opened a copy of the test vault",
             "test vault opens",
             "this window shows another vault",
             "test vault closes",
+            "deleted temporary test vault copy",
             "vault picker shown",
         ],
         &[

@@ -262,6 +262,18 @@ def out_for(scenario: str, base: str, many: bool) -> pathlib.Path:
     return base.with_name(f"x11-screenshots-{scenario}")
 
 
+def resolve_app_cwd(value: str | None) -> pathlib.Path | None:
+    """The folder the app and a second launch run in, or None for the harness's own folder. A
+    non-existent folder is refused before anything starts: the release smoke uses an empty folder
+    outside the repository and install directory to prove neither is needed."""
+    if not value:
+        return None
+    cwd = pathlib.Path(value).resolve()
+    if not cwd.is_dir():
+        raise ValueError(f"the app working folder does not exist: {cwd}")
+    return cwd
+
+
 def click_probe_region(x: int, y: int, width: int, height: int, side: int = 360) -> str:
     """A grim geometry around the pointer, clamped to the screen. A click that opens a menu or
     changes a control visibly changes this region; a swallowed click leaves it identical."""
@@ -1485,9 +1497,11 @@ SCENARIOS: dict[str, list[str]] = {
         # switching vaults cannot disturb the rows above.
         "click:@menu.file=menu-file-test-vault",
         "click:@menurow.file.test_vault=file-test-vault",
+        "waitlog:vault    opened a copy of the test vault|30=test-vault-copy-opened",
         "wait:1=test-vault-opened",
         "click:@menu.file=menu-file-test-vault-again",
         "click:@menurow.file.test_vault=file-close-test-vault",
+        "waitlog:vault    deleted temporary test vault copy|30=test-vault-copy-deleted",
         "wait:1=test-vault-closed",
     ],
     # GUI audit: more File/View/Note dropdown rows. The Vault rows (vault-portal) and Rename
@@ -3907,6 +3921,7 @@ def run_capture_locked(args) -> dict:
     vault = pathlib.Path(args.vault).resolve()
     if not app.is_file() or not vault.is_dir():
         raise RuntimeError(f"app binary or vault missing: {app} / {vault}")
+    app_cwd = resolve_app_cwd(getattr(args, "app_cwd", None))
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     global TIMINGS
@@ -4720,6 +4735,7 @@ def run_capture_locked(args) -> dict:
                         stdout=(out / "app.log").open("w", encoding="utf-8"),
                         stderr=subprocess.STDOUT,
                         env=env,
+                        cwd=app_cwd,
                         start_new_session=True,
                     )
                     app_started = time.perf_counter()
@@ -5010,6 +5026,7 @@ def run_capture_locked(args) -> dict:
                                     stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE,
                                     env=env,
+                                    cwd=app_cwd,
                                     timeout=60,
                                 )
                                 if result.returncode != 0:
@@ -5376,6 +5393,10 @@ def main() -> int:
                              "--print-steps)")
     parser.add_argument("--vault", default=str(ROOT / "test-vault"))
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
+    parser.add_argument("--app-cwd", default=None,
+                        help="folder the app (and a second launch) runs in; default is the "
+                             "harness's own folder. The release smoke passes an empty folder "
+                             "outside the repository and install directory")
     parser.add_argument("--scenario", default="appearance-all", choices=sorted(SCENARIOS))
     parser.add_argument("--all", action="store_true",
                         help="run every scenario in one sway session instead of one process each "

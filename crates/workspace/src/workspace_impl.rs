@@ -438,6 +438,15 @@ impl Workspace for WorkspaceImpl {
                 "a loose file has no vault; open it as a tab in the running window".to_string(),
             ));
         }
+        // Owner bug fix, 2026-12-24: the built-in test vault is embedded in the binary and copied
+        // by the window before a request reaches the workspace. An unresolved request would try to
+        // open a vault that does not exist, so refuse it instead of guessing at a path.
+        if request.test_vault {
+            return Err(WorkspaceError::InvalidSetting(
+                "the built-in test vault must be copied before it reaches the workspace"
+                    .to_string(),
+            ));
+        }
         let root = match &request.vault {
             Some(p) => p.clone(),
             None => self

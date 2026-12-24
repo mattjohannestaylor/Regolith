@@ -71,10 +71,11 @@ pub struct LaunchArgs {
     pub new_window: bool,
     /// `--log-dir DIR`: where this run's log goes when the binary asks.
     pub log_dir: Option<PathBuf>,
-    /// `--test-vault` (D357): the hidden developer option. It names the repository's fixture
-    /// vault beside the current folder, exactly as passing that folder positionally does, but it
-    /// is deliberately absent from the usage line. A no-argument launch never opens the fixture
-    /// vault by default; this flag (or the positional) is the explicit ask.
+    /// `--test-vault` (D357; owner bug fix 2026-12-24): the hidden developer option. It asks for
+    /// the test vault embedded in the binary, opened as a temporary copy under
+    /// `<Data>/Cache/test-vaults` anywhere with no `test-vault` folder beside the launch folder,
+    /// but it is deliberately absent from the usage line. A no-argument launch never opens the
+    /// test vault by default; this flag (or File → Open test vault) is the explicit ask.
     pub test_vault: bool,
 }
 
@@ -100,8 +101,8 @@ pub fn parse_launch_args(args: &[String]) -> Result<LaunchArgs, String> {
             other => return Err(format!("unknown option {other}")),
         }
     }
-    // The hidden flag names its own folder; combining it with a positional would ask for two
-    // vaults at once, so it is an error rather than a silent choice (D357).
+    // The hidden flag names the built-in test vault; combining it with a positional would ask for
+    // two vaults at once, so it is an error rather than a silent choice (D357).
     if parsed.test_vault && !parsed.positionals.is_empty() {
         return Err("--test-vault cannot be combined with a folder or file argument".to_string());
     }

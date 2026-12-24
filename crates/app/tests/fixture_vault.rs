@@ -4,6 +4,7 @@
 //! editor autosaves, so a note typed in that session landed in a tracked file. Every test here saves
 //! into the opened vault and then compares the fixture's bytes with what was committed.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use regolith_markdown_app_ui::fixture;
@@ -215,4 +216,129 @@ fn req_vault_12_the_fixture_vault_and_its_copy_are_recognised_for_the_default_ex
         !fixture::is_fixture_copy_at(&other_root, base.path()),
         "and it is not a copy either"
     );
+}
+
+/// The files and folders under a test-vault tree, skipping the local runtime folders that are
+/// never part of the fixture (`.regolith` and `.git`).
+fn fixture_tree(root: &Path) -> (Vec<String>, BTreeMap<String, Vec<u8>>) {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        dirs: &mut Vec<String>,
+        files: &mut BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).expect("read fixture folder") {
+            let entry = entry.expect("fixture entry");
+            let name = entry.file_name();
+            if name == ".regolith" || name == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(root)
+                .expect("under fixture root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let kind = entry.file_type().expect("fixture file type");
+            if kind.is_dir() {
+                dirs.push(rel);
+                walk(root, &path, dirs, files);
+            } else {
+                files.insert(rel, std::fs::read(&path).expect("read fixture file"));
+            }
+        }
+    }
+    let mut dirs = Vec::new();
+    let mut files = BTreeMap::new();
+    walk(root, root, &mut dirs, &mut files);
+    dirs.sort();
+    (dirs, files)
+}
+
+#[test]
+fn req_vault_14_the_built_in_test_vault_opens_without_a_folder_beside_the_binary() {
+    // Owner bug report, 2026-12-24: a shipped install has no source checkout and no `test-vault`
+    // folder beside the executable. The fixture embedded in the binary must produce the same
+    // temporary copy the repository folder does, and closing it must delete that copy.
+    let base = TempDir::new("fixture-builtin-base").expect("temp dir");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("test-vault");
+    let (repo_dirs, repo_files) = fixture_tree(&repo);
+    assert!(
+        repo_files.contains_key("Welcome.md"),
+        "the committed test vault is the fixture source"
+    );
+
+    let copy = fixture::open_builtin_path(base.path()).expect("a built-in copy");
+    assert_ne!(copy, repo, "the built-in copy is not the repository folder");
+    assert!(
+        fixture::is_fixture_copy_at(&copy, base.path()),
+        "the built-in copy lives under the copies base with the temporary-copy name"
+    );
+    assert!(
+        !fixture::is_repository_fixture(&copy),
+        "the copy is not itself a repository fixture, or opening it would copy again"
+    );
+    assert!(
+        !copy.join(".regolith").exists(),
+        "a saved layout from a developer session must not follow the built-in copy"
+    );
+    let (copy_dirs, copy_files) = fixture_tree(&copy);
+    assert_eq!(
+        copy_dirs, repo_dirs,
+        "the built-in folder tree matches test-vault/"
+    );
+    assert_eq!(
+        copy_files.keys().collect::<Vec<_>>(),
+        repo_files.keys().collect::<Vec<_>>(),
+        "the built-in file list matches test-vault/"
+    );
+    for (path, bytes) in &repo_files {
+        assert_eq!(
+            copy_files.get(path),
+            Some(bytes),
+            "the built-in copy of {path} differs from the committed test vault"
+        );
+    }
+
+    // Editing the copy never reaches the committed fixture, and each open starts fresh.
+    std::fs::write(copy.join("Welcome.md"), b"# Edited built-in copy\n").expect("edit copy");
+    let fresh = fixture::open_builtin_path(base.path()).expect("another built-in copy");
+    assert_ne!(copy, fresh, "each open makes a fresh temporary copy");
+    assert_eq!(
+        std::fs::read(fresh.join("Welcome.md")).expect("fresh welcome"),
+        repo_files
+            .get("Welcome.md")
+            .expect("committed welcome")
+            .as_slice()
+    );
+    assert_eq!(
+        std::fs::read(repo.join("Welcome.md")).expect("committed welcome"),
+        repo_files
+            .get("Welcome.md")
+            .expect("committed welcome")
+            .as_slice(),
+        "the committed test vault was not modified"
+    );
+
+    assert!(
+        fixture::remove_copy_at(&copy, base.path()).expect("delete first copy"),
+        "the temporary built-in copy is recognised for deletion"
+    );
+    assert!(
+        !copy.exists(),
+        "closing the built-in test vault deletes its copy"
+    );
+    assert!(
+        fixture::remove_copy_at(&fresh, base.path()).expect("delete second copy"),
+        "every temporary built-in copy is recognised for deletion"
+    );
+    assert!(!fresh.exists());
+    assert!(
+        !fixture::remove_copy_at(&repo, base.path()).expect("not a copy"),
+        "the repository's test-vault folder is never deleted"
+    );
+    assert!(repo.is_dir());
 }

@@ -48,8 +48,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.5.2 /tmp/regolith_0.5.2_amd64.deb
-sudo dpkg -i /tmp/regolith_0.5.2_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.5.3 /tmp/regolith_0.5.3_amd64.deb
+sudo dpkg -i /tmp/regolith_0.5.3_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -70,12 +70,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.5.2.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.5.3.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.5.2/,' .
+    --transform='s,^,regolith-0.5.3/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.5.2-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.5.3-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -93,7 +93,7 @@ below for that later work.
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.5.2
+    bash packaging/linux/appimage.sh target/release 0.5.3
 ```
 
 The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr/share/icons/hicolor`,
@@ -101,20 +101,20 @@ The script builds `AppDir/usr/bin`, `AppDir/usr/share/applications`, `AppDir/usr
 `REGOLITH_PDFIUM=$APPDIR/usr/lib/regolith/libpdfium.so` before execing the binary. `.DirIcon` points at the 256-pixel
 PNG. It then calls `appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it
 and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it
-is removed on exit. Output defaults to `./Regolith-0.5.2-<arch>.AppImage`. AppImage files install by running them, so
+is removed on exit. Output defaults to `./Regolith-0.5.3-<arch>.AppImage`. AppImage files install by running them, so
 there is no system uninstall step; delete the file (and any desktop integration made by your AppImage launcher).
 
 ## tarball
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.5.2
+    bash packaging/linux/tarball.sh target/release 0.5.3
 ```
 
-The archive holds one top-level directory, `Regolith-0.5.2-<arch>/`, with exactly three top-level items:
+The archive holds one top-level directory, `Regolith-0.5.3-<arch>/`, with exactly three top-level items:
 
 ```
-Regolith-0.5.2-x86_64/
+Regolith-0.5.3-x86_64/
 ├── LICENSE.md      GPL, PDFium and CommitMono licences with THIRD_PARTY_NOTICES.md appended
 ├── Regolith        the application binary
 └── Data/
@@ -127,6 +127,16 @@ Regolith-0.5.2-x86_64/
     └── share/icons/hicolor/  all eight PNG sizes and the scalable SVG
 ```
 
+After the release build, run the portable-layout smoke (the release gate does this too):
+
+```
+python3 scripts/release_smoke.py --app target/release/regolith --pdfium /path/to/libpdfium.so
+```
+
+It stages `LICENSE.md`, `Regolith` and `Data/` outside the repository, runs the release binary from an empty working
+folder with isolated `HOME`/`XDG_*`/`TMPDIR`, and checks `--version`, CLI `--test-vault`, the real-window File -> Open
+test vault / Close test vault rows, the temporary copy's deletion and that nothing is written outside `Data/`.
+
 The install directory is portable and self-contained: the application writes nothing outside it, keeps its log in
 `Data/Logs`, and loads `Data/libpdfium.so` from beside the executable's `Data` folder. `Regolith` takes the same
 arguments as the development binary (`./Regolith [FILE]`; `--log-dir` still overrides the log folder). The script
@@ -134,7 +144,7 @@ checks that the top level is exactly `LICENSE.md`, `Regolith` and `Data/`, that 
 `libpdfium.so` and every icon are present, and that `LICENSE.md` carries the GPL and the third-party notices before
 reporting success, and it writes `<archive>.sha256` beside it. The archive is reproducible (sorted members, zero owner,
 fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output defaults to
-`./Regolith-0.5.2-<arch>.tar.gz`.
+`./Regolith-0.5.3-<arch>.tar.gz`.
 
 > Note: the old seven-entry `Licenses/` + `share/` layout pinned in `AGENTS.md` is superseded by this layout; the
 > owner's 2026-12-24 directive is recorded in `CHANGELOG.md` and `PROGRESS.md`, and `AGENTS.md` awaits the owner's

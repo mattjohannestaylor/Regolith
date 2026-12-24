@@ -6938,39 +6938,35 @@ impl RootView {
         self.window_id.is_some() && crate::fixture::is_fixture_vault(&self.vault_root)
     }
 
-    /// File → Open test vault, switching to Close test vault while the fixture vault is open
-    /// in this window (owner, D357): the button is the visible GUI ask beside the hidden
-    /// `--test-vault` launch flag, naming the same `./test-vault` beside the folder Regolith
-    /// was launched from. [`Self::open_vault_at`] turns the committed folder into its usual
-    /// copy; closing goes through [`Self::close_vault`] back to the picker. A launch folder
-    /// with no `test-vault` beside it — the tarball case — only says so.
+    /// File → Open test vault, switching to Close test vault while the test vault is open in
+    /// this window (owner, D357): the button is the visible GUI ask beside the hidden
+    /// `--test-vault` launch flag. The test vault is embedded in the binary
+    /// (`crates/app-ui/build.rs`), so this writes a temporary copy under
+    /// `<Data>/Cache/test-vaults` anywhere, with no `test-vault` folder beside the launch folder
+    /// (owner bug fix, 2026-12-24). Closing goes through [`Self::close_vault`] back to the
+    /// picker and deletes the copy.
     fn open_test_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.test_vault_is_open() {
             self.log.event("vault", "test vault closes");
             self.close_vault(window, cx);
             return;
         }
-        let cwd = match std::env::current_dir() {
-            Ok(cwd) => cwd,
-            Err(error) => {
+        match crate::fixture::open_builtin_in_state_copy() {
+            Ok(copy) => {
+                let root = copy.path;
                 self.log.event(
-                    "error",
-                    &format!("the test vault was not looked for: {error}"),
+                    "vault",
+                    &format!("opened a copy of the test vault at {}", root.display()),
                 );
-                self.status = self.msg("vault.test_vault_missing");
-                cx.notify();
-                return;
-            }
-        };
-        match crate::fixture::test_vault_beside(&cwd) {
-            Some(root) => {
                 self.log
                     .event("vault", &format!("test vault opens {}", root.display()));
                 self.open_vault_at(root, true, window, cx);
             }
-            None => {
-                self.log
-                    .event("error", "test vault not beside the launch folder");
+            Err(error) => {
+                self.log.event(
+                    "error",
+                    &format!("the built-in test vault could not be copied: {error}"),
+                );
                 self.status = self.msg("vault.test_vault_missing");
                 cx.notify();
             }
@@ -7015,6 +7011,7 @@ impl RootView {
                 self.log
                     .event("error", &format!("the vault root was refused: {error}"));
                 self.status = format!("Could not open the vault: {error}");
+                release_fixture_copy(&root, &self.ws, &self.log);
                 cx.notify();
                 return;
             }
@@ -7043,6 +7040,7 @@ impl RootView {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             };
             let (ws, windows, layouts) =
                 (self.ws.clone(), self.windows.clone(), self.layouts.clone());
@@ -9619,10 +9617,41 @@ fn handle_launch_request(
     options: &LaunchOptions,
     log: &Arc<AppLog>,
 ) {
+    let mut request = request.clone();
+    // Owner bug fix, 2026-12-24: `--test-vault` names the test vault embedded in the binary, not
+    // a folder beside the launch folder. Resolve it before the loose/vault branches so the
+    // workspace only ever sees the temporary copy under `<Data>/Cache/test-vaults`.
+    if request.test_vault {
+        if request.loose || request.vault.is_some() {
+            log.event(
+                "error",
+                "a launch cannot combine --test-vault with a vault or loose files",
+            );
+            return;
+        }
+        match crate::fixture::open_builtin_in_state_copy() {
+            Ok(copy) => {
+                let path = copy.path;
+                log.event(
+                    "vault",
+                    &format!("opened a copy of the test vault at {}", path.display()),
+                );
+                request.vault = Some(path);
+                request.test_vault = false;
+            }
+            Err(error) => {
+                log.event(
+                    "error",
+                    &format!("the built-in test vault could not be copied: {error}"),
+                );
+                return;
+            }
+        }
+    }
     // D279 / REQ-WIN-12: a loose file opens as an editable tab in the running window; it never
     // reaches the workspace, so no session, recent entry or `.regolith` folder is made for it.
     if request.loose {
-        handle_loose_launch(cx, request, ws, windows, layouts, options, log);
+        handle_loose_launch(cx, &request, ws, windows, layouts, options, log);
         return;
     }
     // D250: a plain second launch names no vault. It brings a window forward (or opens a picker
@@ -9633,6 +9662,7 @@ fn handle_launch_request(
             options.vault_root = None;
             options.open_note = None;
             options.open_notes.clear();
+            options.test_vault = false;
             let shared = Shared {
                 ws: ws.clone(),
                 opened: Err(WorkspaceError::Unknown("no vault".into())),
@@ -9666,7 +9696,7 @@ fn handle_launch_request(
         }
         return;
     }
-    handle_vault_launch(cx, request.clone(), ws, windows, layouts, options, log);
+    handle_vault_launch(cx, request, ws, windows, layouts, options, log);
 }
 
 /// Open (or focus) the window a vault request names, then the notes it named (D250, D279).
@@ -9824,6 +9854,7 @@ fn handle_loose_launch(
                         note: Some(path),
                         loose: false,
                         files: Vec::new(),
+                        test_vault: false,
                     },
                     ws,
                     windows,
@@ -10134,13 +10165,46 @@ pub fn run_window(
             // D250: the named vault, else the newest recent vault that still exists, else the
             // picker. The current folder is never a fallback.
             let mut options = options.clone();
+            let mut fresh_fixture_copy: Option<PathBuf> = None;
+            // Owner bug fix, 2026-12-24: `--test-vault` opens the fixture embedded in the binary
+            // as a temporary copy under `<Data>/Cache/test-vaults`; no folder beside the launch
+            // folder or source tree is needed. Clear the flag before any window receives options.
+            if options.test_vault {
+                options.test_vault = false;
+                options.vault_root = None;
+                options.open_note = None;
+                options.open_notes.clear();
+                match crate::fixture::open_builtin_in_state_copy() {
+                    Ok(copy) => {
+                        let path = copy.path;
+                        log.event(
+                            "vault",
+                            &format!("opened a copy of the test vault at {}", path.display()),
+                        );
+                        options.vault_root = Some(path.clone());
+                        if copy.fresh {
+                            fresh_fixture_copy = Some(path);
+                        }
+                    }
+                    Err(error) => {
+                        log.event(
+                            "error",
+                            &format!("the built-in test vault could not be copied: {error}"),
+                        );
+                        eprintln!(
+                            "regolith: --test-vault could not open the built-in test vault ({error})"
+                        );
+                        startup_failed_in_app.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
             if options.vault_root.is_none() {
                 options.vault_root = first_existing_recent(&ws.borrow().recent_vaults());
             }
             // D266, owner 2026-12-24: the repository's fixture vault is opened as a temporary
             // copy under `<Data>/Cache/test-vaults`, from the command line and from the recent
             // list alike; a manual run must never edit the committed notes.
-            let mut fresh_fixture_copy: Option<PathBuf> = None;
             if let Some(root) = options.vault_root.clone() {
                 match crate::fixture::open_path_in_state_copy(&root) {
                     Ok(copy) if copy.path != root => {

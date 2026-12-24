@@ -371,6 +371,7 @@ fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() 
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &HistoryOptions::default(),
         )
@@ -386,6 +387,7 @@ fn req_win_4_handle_launch_focuses_or_opens_a_window_without_a_second_session() 
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &HistoryOptions::default(),
         )
@@ -413,6 +415,7 @@ fn req_win_4_a_launch_for_a_closed_vault_opens_it() {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &HistoryOptions::default(),
         )
@@ -440,6 +443,7 @@ fn req_win_4_a_second_launch_creates_a_session_with_the_global_history_preferenc
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &refused,
         )
@@ -485,6 +489,7 @@ fn req_win_4_a_second_launch_applies_the_global_history_preferences_to_an_existi
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &off,
         )
@@ -512,6 +517,7 @@ fn req_win_4_a_second_launch_applies_the_global_history_preferences_to_an_existi
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
             &HistoryOptions::default(),
         )
@@ -544,6 +550,7 @@ fn req_win_12_a_loose_file_creates_no_session_and_no_folder() {
             note: None,
             loose: true,
             files: vec![loose],
+            test_vault: false,
         },
         &HistoryOptions::default(),
     );
@@ -558,6 +565,32 @@ fn req_win_12_a_loose_file_creates_no_session_and_no_folder() {
         before_digest,
         "no .regolith folder was written beside the loose file"
     );
+}
+
+#[test]
+fn req_vault_15_the_workspace_refuses_an_unresolved_built_in_test_vault() {
+    // Owner bug fix, 2026-12-24: the window resolves `--test-vault` to an embedded temporary copy
+    // before calling the workspace. An unresolved request must never open a nonexistent path.
+    let mut e = env();
+    let before_sessions = e.ws.sessions().len();
+    let before_recent = e.ws.recent_vaults().len();
+    let refused = e.ws.handle_launch(
+        &LaunchRequest {
+            vault: None,
+            new_window: false,
+            note: None,
+            loose: false,
+            files: Vec::new(),
+            test_vault: true,
+        },
+        &HistoryOptions::default(),
+    );
+    assert!(
+        matches!(refused, Err(WorkspaceError::InvalidSetting(_))),
+        "an unresolved test-vault request must be refused by the workspace: {refused:?}"
+    );
+    assert_eq!(e.ws.sessions().len(), before_sessions);
+    assert_eq!(e.ws.recent_vaults().len(), before_recent);
 }
 
 #[test]
@@ -608,6 +641,7 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     let mut primary = match acquire_instance(&options, &first).expect("acquire") {
         Instance::Primary(p) => p,
@@ -645,6 +679,7 @@ fn req_win_4_a_second_launch_is_handed_to_the_running_instance() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     let (sender, receiver) = mpsc::channel();
     let mut received = Vec::new();
@@ -696,6 +731,7 @@ fn req_win_4_concurrent_first_launches_create_exactly_one_primary() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     const LAUNCHES: usize = 6;
     let start = Arc::new(Barrier::new(LAUNCHES + 1));
@@ -802,6 +838,7 @@ fn req_win_4_a_rejected_token_is_not_reported_as_forwarded() {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
         ) {
             Err(error) => error,
@@ -834,6 +871,7 @@ fn req_win_4_malformed_and_unreadable_locks_fail_closed_without_unlinking_the_li
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         let mut primary = match acquire_instance(&options, &request).expect("first primary") {
             Instance::Primary(primary) => primary,
@@ -912,6 +950,7 @@ fn req_win_4_non_utf8_unix_vault_paths_round_trip_exactly() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
     )
     .expect("primary")
@@ -925,6 +964,7 @@ fn req_win_4_non_utf8_unix_vault_paths_round_trip_exactly() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     let expected = request.clone();
     let (sender, receiver) = mpsc::channel();
@@ -970,6 +1010,7 @@ fn req_win_4_poll_requests_has_one_overall_deadline() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
     )
     .expect("primary")
@@ -1040,6 +1081,7 @@ fn req_win_4_a_stale_valid_lock_is_still_replaced() {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
         ),
         Ok(Instance::Primary(_))
@@ -1065,6 +1107,7 @@ fn req_win_4_cleanup_never_blocks_on_the_acquisition_lock() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     let endpoint = endpoint_name("alice");
     let lock = runtime.path().join(format!("{endpoint}.lock"));
@@ -1122,6 +1165,7 @@ fn req_win_4_cleanup_never_blocks_on_the_acquisition_lock() {
                 note: None,
                 loose: false,
                 files: Vec::new(),
+                test_vault: false,
             },
         ),
         Ok(Instance::Primary(_))
@@ -1146,6 +1190,7 @@ fn req_win_4_an_overlong_socket_path_is_refused_before_binding() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
     ) {
         Err(WorkspaceError::Ipc(message)) => {
@@ -2090,6 +2135,7 @@ fn req_vault_recent_1_every_open_path_touches_recent() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
         &HistoryOptions::default(),
     )
@@ -4426,6 +4472,7 @@ fn req_win_4b_no_lock_file_is_written_into_a_directory_other_users_can_open() {
         note: None,
         loose: false,
         files: Vec::new(),
+        test_vault: false,
     };
     match acquire_instance(&options, &request) {
         Err(WorkspaceError::Ipc(why)) => assert!(why.contains("open to other users"), "{why}"),
@@ -4465,6 +4512,7 @@ fn req_win_4c_the_lock_file_is_readable_by_its_user_alone_and_its_secret_is_rand
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         };
         let primary = match acquire_instance(&options, &request).expect("acquire") {
             Instance::Primary(p) => p,
@@ -4589,6 +4637,7 @@ fn req_off_1_workspace_refuses_non_local_roots_on_every_open_path() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
         &HistoryOptions::default(),
     ) {
@@ -4653,6 +4702,7 @@ fn req_off_1_launch_without_a_root_refuses_a_non_local_recent_vault() {
             note: None,
             loose: false,
             files: Vec::new(),
+            test_vault: false,
         },
         &HistoryOptions::default(),
     ) {

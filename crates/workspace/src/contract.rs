@@ -277,6 +277,11 @@ pub struct LaunchRequest {
     /// is every file to open and the first is focused. For a vault launch they are further notes to
     /// open after [`LaunchRequest::note`], so `%F` opens one tab per file either way.
     pub files: Vec<PathBuf>,
+    /// The launch asked for the built-in test vault (`--test-vault` or File → Open test vault) with
+    /// no vault path (owner bug fix, 2026-12-24): the window resolves this to a temporary copy under
+    /// `<Data>/Cache/test-vaults` before the request reaches the workspace, which has no source
+    /// tree to copy. The workspace must refuse an unresolved request, like [`loose`].
+    pub test_vault: bool,
 }
 
 /// One entry of the recent-vault list (D251): the canonical root and when it was last opened.

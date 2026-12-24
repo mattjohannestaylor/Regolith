@@ -108,6 +108,22 @@ against the icon generator and the licence files. It caught that `build_deb.sh` 
 were committed without their executable bit even though the script itself claimed they had it; both
 now carry mode 100755, and the step is part of the gate so the mode cannot silently regress.
 
+## Release smoke
+
+`cargo xtask verify --release` also builds `target/release/regolith` (`cargo build --release --bin
+regolith --locked`) and runs `scripts/release_smoke.py --app target/release/regolith --pdfium PATH`.
+The smoke stages the portable install layout (`LICENSE.md`, `Regolith`, `Data/`) in a fresh folder
+outside the repository and runs the release binary from an empty working folder with isolated
+`HOME`/`XDG_*`/`TMPDIR` guards: `--version`, `--test-vault` (the embedded fixture's temporary copy
+under `Data/Cache/test-vaults`, compared file for file with `test-vault/`, deleted on close, log in
+`Data/Logs`), and the real-window File -> Open test vault / Close test vault rows through
+`scripts/x11_capture.py --scenario menu-rows --app-cwd <empty folder>`. It fails if the binary needs
+a `test-vault` folder beside it, writes outside `Data/`, leaves a test-vault copy behind, or exits
+non-zero on Quit. This is the release-only gap the 0.5.2 test vault bug slipped through: source-tree
+tests handed the repository fixture explicitly and never ran a shipped-layout binary. The pure parts
+(layout staging, fixture comparison, log parsing, isolated environment) are tested by
+`scripts/test_release_smoke.py` in the `python tests` step.
+
 ## Hard prerequisites
 
 The full gate needs:
@@ -115,6 +131,7 @@ The full gate needs:
 - `sway`, `swaymsg` (or `SWAY_BIN` / `SWAYMSG_BIN`), `grim`, `xdotool` (or `XDOTOOL_BIN`)
 - `gm` from GraphicsMagick for fast colour counts, or ImageMagick's `identify` as the fallback
 - `wtype` for the Wayland layer
+- `Xvfb` for the release smoke (`--release` only; `XVFB_BIN` overrides)
 - `xdg-desktop-portal` and `xdg-desktop-portal-gtk` for the portal scenarios (`print`, `theme-portal`,
   `vault-portal`): the harness starts a private D-Bus session, starts the GTK backend first and waits
   for its bus name, then starts the front-end and waits for `org.freedesktop.portal.Desktop`. A

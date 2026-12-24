@@ -542,7 +542,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("vault.switch_failed", "The vault did not open: {reason}"),
     (
         "vault.test_vault_missing",
-        "No test-vault folder beside where Regolith was launched",
+        "The test vault could not be opened",
     ),
     (
         "conflict.message",

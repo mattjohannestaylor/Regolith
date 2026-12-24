@@ -80,6 +80,10 @@ pub struct LaunchOptions {
     /// A fixed UI scale for a capture (D358 1.25 pass): `None` uses the saved scale (or 100% when
     /// `theme_override` fixes the appearance).
     pub ui_scale: Option<f32>,
+    /// `--test-vault` (owner bug fix, 2026-12-24): open the built-in test vault embedded in the
+    /// binary as a temporary copy under `<Data>/Cache/test-vaults`. Startup clears it after
+    /// resolving the copy into [`LaunchOptions::vault_root`]; it needs no folder beside the binary.
+    pub test_vault: bool,
 }
 
 /// The vault picker (D251): shown while the window has no vault, or over a vault after Switch vault.

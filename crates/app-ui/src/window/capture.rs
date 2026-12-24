@@ -281,6 +281,7 @@ impl CaptureRig {
             // The developer's saved theme file must not decide what a capture looks like (D137).
             theme_override: Some(ThemeMode::Dark),
             ui_scale,
+            test_vault: false,
         };
         let workspace = new_workspace(WorkspaceOptions {
             state_dir: scratch.join("State"),

@@ -408,6 +408,12 @@ fn window_blockers(options: &Options) -> Vec<String> {
     if options.wayland && find_tool("wtype", "WTYPE_BIN").is_none() {
         missing.push("wtype is not installed (dnf install wtype)".to_string());
     }
+    if options.release && find_tool("Xvfb", "XVFB_BIN").is_none() {
+        missing.push(
+            "Xvfb is not installed or XVFB_BIN is unset (dnf install xorg-x11-server-Xvfb)"
+                .to_string(),
+        );
+    }
     missing
 }
 
@@ -899,6 +905,28 @@ pub fn run(args: &[String]) -> ExitCode {
                 &[],
                 false,
             );
+            let release_built = if options.release {
+                harness.run_step(
+                    "release build",
+                    cmd(&[
+                        "cargo",
+                        "build",
+                        "--release",
+                        "--bin",
+                        "regolith",
+                        "--locked",
+                    ]),
+                    &[],
+                    false,
+                );
+                options.list
+                    || harness
+                        .steps
+                        .last()
+                        .is_some_and(|step| step.status == Status::Pass)
+            } else {
+                false
+            };
             harness.run_step(
                 "XTEST real window",
                 cmd(&[
@@ -927,6 +955,20 @@ pub fn run(args: &[String]) -> ExitCode {
                 runtime_check.push("ocr".to_string());
             }
             harness.run_step("ui control runtime", runtime_check, &[], false);
+            if options.release {
+                if !release_built {
+                    harness.skip("release smoke", "the release build did not succeed");
+                } else if let Some(lib) = &pdfium {
+                    let mut release_smoke = py("scripts/release_smoke.py");
+                    release_smoke.push("--app".to_string());
+                    release_smoke.push("target/release/regolith".to_string());
+                    release_smoke.push("--pdfium".to_string());
+                    release_smoke.push(lib.to_string_lossy().into_owned());
+                    harness.run_step("release smoke", release_smoke, &[], false);
+                } else {
+                    harness.blocked("release smoke", "blocked by the PDFium preflight");
+                }
+            }
             if options.wayland {
                 harness.run_step(
                     "Wayland capture",
@@ -951,6 +993,9 @@ pub fn run(args: &[String]) -> ExitCode {
         } else {
             harness.blocked("window preflight", &blockers.join("; "));
             harness.skip("window build + XTEST", "blocked by the window preflight");
+            if options.release {
+                harness.skip("release build + smoke", "blocked by the window preflight");
+            }
             harness.skip("Wayland capture", "blocked by the window preflight");
         }
     }

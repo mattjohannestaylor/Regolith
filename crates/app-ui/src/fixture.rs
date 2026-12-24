@@ -1,17 +1,20 @@
-//! The repository's fixture vault is opened as a temporary copy, deleted when the vault is closed
-//! (D266; owner, 2026-12-24).
+//! The test vault is shipped inside the binary and opened as a temporary copy, deleted when the
+//! vault is closed (D266; owner, 2026-12-24, bug fix 2026-12-24).
 //!
 //! `test-vault/` is a committed fixture: the tests read it, and a manual launch
 //! (`cargo run --bin regolith -- test-vault`) used to open it in place. The editor autosaves, so a
 //! note typed into that window landed in a tracked file and `git status` did not warn, because the
 //! only other thing the app wrote there (`.regolith/`) is ignored.
 //!
-//! Every path that opens a vault now calls [`open_path`] or [`open_path_in_state_copy`]: it returns
-//! a fresh temporary copy of the repository's fixture vault, and the vault itself for anything else.
-//! The copy lives under the application's cache folder (`<Data>/Cache/test-vaults`), never in the
-//! repository and never permanently: closing the vault releases the session and deletes the copy,
-//! and stale copies left by an interrupted run are swept at start-up. While a copy is open in the
-//! running application, another request for the fixture reuses it so windows share one session.
+//! A shipped install has no source checkout and no `test-vault` folder beside the executable, so
+//! `crates/app-ui/build.rs` embeds the pristine fixture (everything except `.regolith/` and `.git/`)
+//! in the binary. [`open_builtin_path`] and [`open_builtin_in_state_copy`] write that embedded
+//! fixture into a fresh temporary copy; [`open_path`] and [`open_path_in_state_copy`] do the same for
+//! the repository's own `test-vault` folder when tests hand it over explicitly. Every open is a
+//! fresh copy under `<Data>/Cache/test-vaults`, never the repository and never permanently: closing
+//! the vault releases the session and deletes the copy, and stale copies left by an interrupted run
+//! are swept at start-up. While a copy is open in the running application, another request for the
+//! same fixture reuses it so windows share one session.
 
 use std::fs;
 use std::io;
@@ -19,18 +22,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/embedded_fixture.rs"));
+}
+
 /// The first line of the fixture vault's `README.md`: how the folder names itself.
 pub const MARKER: &str = "# Regolith test vault";
 
 /// The folder under `<Data>/Cache` holding temporary test-vault copies.
 const COPIES_DIR: &str = "test-vaults";
 
-/// A fixture copy made by this process and still open, keyed by the canonical fixture source.
-static ACTIVE: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+/// A fixture copy made by this process and still open, keyed by the canonical repository source
+/// (`Some`) or the embedded built-in fixture (`None`).
+static ACTIVE: Mutex<Vec<(Option<PathBuf>, PathBuf)>> = Mutex::new(Vec::new());
 
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
 
-fn active() -> std::sync::MutexGuard<'static, Vec<(PathBuf, PathBuf)>> {
+fn active() -> std::sync::MutexGuard<'static, Vec<(Option<PathBuf>, PathBuf)>> {
     ACTIVE.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
@@ -119,12 +127,12 @@ pub fn is_fixture_copy(root: &Path) -> bool {
         .any(|base| is_fixture_copy_at(root, base))
 }
 
-/// True when `root` is the repository's fixture vault or a copy of it under one of `bases`
-/// (D357). The fixture vault is a developer tool: a no-argument launch must never reopen it by
-/// default (it would otherwise stay the newest recent forever after one dev session). Only an
+/// True when `root` is the repository's fixture vault or a copy of the test vault under one of
+/// `bases` (D357). The test vault is a developer tool: a no-argument launch must never reopen it
+/// by default (it would otherwise stay the newest recent forever after one dev session). Only an
 /// explicit ask opens it — a positional argument, the hidden `--test-vault` flag, File → Open
-/// test vault, or choosing it in the picker. `bases` is a parameter so tests can name the
-/// copies folder they made instead of depending on the process's real data folder.
+/// test vault, or choosing it in the picker. `bases` is a parameter so tests can name the copies
+/// folder they made instead of depending on the process's real data folder.
 pub fn is_fixture_vault_with_bases(root: &Path, bases: &[PathBuf]) -> bool {
     is_repository_fixture(root) || bases.iter().any(|base| is_fixture_copy_at(root, base))
 }
@@ -132,15 +140,6 @@ pub fn is_fixture_vault_with_bases(root: &Path, bases: &[PathBuf]) -> bool {
 /// [`is_fixture_vault_with_bases`] at the real [`fixture_copy_bases`].
 pub fn is_fixture_vault(root: &Path) -> bool {
     is_fixture_vault_with_bases(root, &fixture_copy_bases())
-}
-
-/// The fixture vault beside `cwd` (D357): the folder the hidden `--test-vault` launch flag
-/// names in `crates/app` and File → Open test vault opens in the window. `None` when no
-/// `test-vault` folder sits there — the usual case outside a source tree — so the button
-/// reports that instead of guessing at a path.
-pub fn test_vault_beside(cwd: &Path) -> Option<PathBuf> {
-    let beside = cwd.join("test-vault");
-    beside.is_dir().then_some(beside)
 }
 
 /// A fresh unique path for a temporary copy under `base`. The `test-vault-<16 hex>` shape is what
@@ -177,6 +176,16 @@ pub fn open_path(root: &Path, base: &Path) -> io::Result<PathBuf> {
     Ok(copy)
 }
 
+/// Write the embedded test vault into a fresh `test-vault-<16 hex>` copy under `base`. Unlike
+/// [`open_path`], this needs no source folder: it is how the shipped binary's File → Open test
+/// vault and `--test-vault` work anywhere.
+pub fn open_builtin_path(base: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(base)?;
+    let copy = fresh_copy_path(base);
+    write_embedded_vault(&copy)?;
+    Ok(copy)
+}
+
 /// The path of an opened fixture request, and whether this call created the temporary copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedCopy {
@@ -195,28 +204,36 @@ pub fn open_path_in_state_copy(root: &Path) -> io::Result<OpenedCopy> {
             fresh: false,
         });
     }
+    let key = canonical(root);
+    open_in_state_copy(Some(key), |copy| copy_vault(root, copy))
+}
+
+/// Open the embedded test vault as a temporary copy under `<Data>/Cache/test-vaults`, reusing the
+/// active built-in copy in this process. No source tree or folder beside the executable is needed.
+pub fn open_builtin_in_state_copy() -> io::Result<OpenedCopy> {
+    open_in_state_copy(None, write_embedded_vault)
+}
+
+fn open_in_state_copy(
+    key: Option<PathBuf>,
+    create: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<OpenedCopy> {
+    if let Some(path) = active()
+        .iter()
+        .find(|(source, copy)| *source == key && copy.is_dir())
+        .map(|(_, copy)| copy.clone())
+    {
+        return Ok(OpenedCopy { path, fresh: false });
+    }
     let base = copies_base().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "the application has no data folder for the test vault copy",
         )
     })?;
-    let key = canonical(root);
-    {
-        let active = active();
-        if let Some((_, copy)) = active
-            .iter()
-            .find(|(source, copy)| *source == key && copy.is_dir())
-        {
-            return Ok(OpenedCopy {
-                path: copy.clone(),
-                fresh: false,
-            });
-        }
-    }
     fs::create_dir_all(&base)?;
     let copy = fresh_copy_path(&base);
-    copy_vault(root, &copy)?;
+    create(&copy)?;
     let mut active = active();
     active.retain(|(source, _)| *source != key);
     active.push((key, copy.clone()));
@@ -317,6 +334,32 @@ pub fn map_note(note: Option<&Path>, from: &Path, to: &Path) -> Option<PathBuf> 
     )
 }
 
+/// Write the embedded fixture files and folders into a new copy at `to`, built in its staging
+/// folder and renamed into place like [`copy_vault`].
+fn write_embedded_vault(to: &Path) -> io::Result<()> {
+    let staging = staging_path(to);
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+    let result = (|| -> io::Result<()> {
+        for dir in embedded::DIRS {
+            fs::create_dir_all(staging.join(dir))?;
+        }
+        for (rel, bytes) in embedded::FILES {
+            let path = staging.join(rel);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&path, bytes)?;
+        }
+        fs::rename(&staging, to)
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Copy a vault: every file, symlink and folder under `from`, without `.regolith/` (a saved layout
 /// must not decide the copied session) or `.git/` (a fixture vault has no history to carry).
 ///
@@ -383,8 +426,9 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 mod tests {
     use super::{
         MARKER, cleanup_stale_test_vaults_at, fnv1a64, is_fixture_copy_at, map_note, open_path,
-        remove_copy_at, test_vault_beside,
+        remove_copy_at,
     };
+    use std::collections::BTreeMap;
     use std::path::Path;
 
     #[test]
@@ -398,20 +442,82 @@ mod tests {
         assert_ne!(fnv1a64(b"test-vault"), fnv1a64(b"test-vault "));
     }
 
-    #[test]
-    fn the_test_vault_beside_names_only_a_folder_that_is_there() {
-        use regolith_markdown_testkit::tempdir::TempDir;
+    fn repository_fixture_files(root: &Path) -> (Vec<String>, BTreeMap<String, Vec<u8>>) {
+        fn walk(
+            root: &Path,
+            dir: &Path,
+            dirs: &mut Vec<String>,
+            files: &mut BTreeMap<String, Vec<u8>>,
+        ) {
+            for entry in std::fs::read_dir(dir).expect("read fixture folder") {
+                let entry = entry.expect("fixture entry");
+                let name = entry.file_name();
+                if name == ".regolith" || name == ".git" {
+                    continue;
+                }
+                let path = entry.path();
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("under fixture root")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let kind = entry.file_type().expect("fixture file type");
+                if kind.is_dir() {
+                    dirs.push(rel);
+                    walk(root, &path, dirs, files);
+                } else {
+                    files.insert(rel, std::fs::read(&path).expect("read fixture file"));
+                }
+            }
+        }
+        let mut dirs = Vec::new();
+        let mut files = BTreeMap::new();
+        walk(root, root, &mut dirs, &mut files);
+        dirs.sort();
+        (dirs, files)
+    }
 
-        let root = TempDir::new("test-vault-beside").expect("temp dir");
-        assert_eq!(test_vault_beside(root.path()), None, "no folder, no vault");
-        // A file of that name is not a vault folder either.
-        std::fs::write(root.path().join("test-vault"), b"not a folder").expect("decoy file");
-        assert_eq!(test_vault_beside(root.path()), None, "a file is not beside");
-        std::fs::remove_file(root.path().join("test-vault")).expect("decoy removed");
-        std::fs::create_dir(root.path().join("test-vault")).expect("fixture dir");
+    #[test]
+    fn the_embedded_fixture_is_the_repository_test_vault() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("test-vault");
+        let (dirs, files) = repository_fixture_files(&root);
+        let embedded_dirs: Vec<String> = super::embedded::DIRS
+            .iter()
+            .map(|dir| (*dir).to_string())
+            .collect();
         assert_eq!(
-            test_vault_beside(root.path()),
-            Some(root.path().join("test-vault"))
+            embedded_dirs, dirs,
+            "the embedded test-vault folder list drifted from test-vault/; rebuild so build.rs embeds the current fixture"
+        );
+        let embedded_files: BTreeMap<String, Vec<u8>> = super::embedded::FILES
+            .iter()
+            .map(|(path, bytes)| ((*path).to_string(), bytes.to_vec()))
+            .collect();
+        assert_eq!(
+            embedded_files.keys().collect::<Vec<_>>(),
+            files.keys().collect::<Vec<_>>(),
+            "the embedded test-vault file list drifted from test-vault/"
+        );
+        for (path, bytes) in &files {
+            assert_eq!(
+                embedded_files.get(path),
+                Some(bytes),
+                "the embedded copy of {path} differs from test-vault/; rebuild so build.rs embeds the current fixture"
+            );
+        }
+        assert_eq!(
+            files.get("README.md").map(|bytes| {
+                String::from_utf8_lossy(bytes)
+                    .lines()
+                    .next()
+                    .map(str::trim_end)
+                    .map(str::to_string)
+            }),
+            Some(Some(MARKER.to_string())),
+            "the embedded fixture carries the test-vault marker"
         );
     }
 
