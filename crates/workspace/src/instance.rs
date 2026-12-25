@@ -6,13 +6,17 @@
 //!
 //! The file holds the secret that lets a program send this instance a request, so it is private to the user: it lives
 //! in a directory no other user can open (`default_runtime_dir`), is written with mode 0600 on Unix, and the secret is
-//! 128 random bits from the operating system, compared in constant time.
+//! 128 random bits from the operating system, compared in constant time. The socket file also lives in that runtime
+//! directory; on Linux, when a long portable install path would exceed the 107-byte AF_UNIX pathname limit, the
+//! bind/connect calls use the short `/proc/self/fd/<dirfd>/<endpoint>.sock` alias to the same directory.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
@@ -48,6 +52,69 @@ fn socket_path(runtime_dir: &Path, user: &str) -> PathBuf {
 
 fn socket_path_fits(runtime_dir: &Path, user: &str) -> bool {
     socket_path(runtime_dir, user).as_os_str().len() <= MAX_SOCKET_PATH_BYTES
+}
+
+/// The pathname passed to `bind`/`connect`, which may be a short alias for the real socket path.
+///
+/// A portable install can live under a long folder (the owner's host path is over 100 bytes before
+/// `Data/State/run`), while Linux AF_UNIX `sun_path` holds at most 107 bytes. `/proc/self/fd/<fd>`
+/// is a magic link to the open runtime directory, so binding or connecting through
+/// `/proc/self/fd/<fd>/regolith-<hash>.sock` keeps the socket file inside `Data/State/run` without
+/// depending on the install folder's length. `dir` keeps the directory descriptor open for the
+/// duration of the call and is unused on other platforms, where an overlong path is refused.
+struct EndpointPath {
+    real: PathBuf,
+    path: PathBuf,
+    dir: Option<File>,
+}
+
+impl EndpointPath {
+    fn new(runtime_dir: &Path, user: &str) -> Result<Self, String> {
+        let real = socket_path(runtime_dir, user);
+        if socket_path_fits(runtime_dir, user) {
+            return Ok(Self {
+                path: real.clone(),
+                real,
+                dir: None,
+            });
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if Path::new("/proc/self/fd").is_dir() {
+                let dir = File::open(runtime_dir).map_err(|error| {
+                    format!(
+                        "local socket directory {} could not be opened for a long path: {error}",
+                        runtime_dir.display()
+                    )
+                })?;
+                let alias = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+                    .join(format!("{}.sock", endpoint_name(user)));
+                if alias.as_os_str().len() <= MAX_SOCKET_PATH_BYTES {
+                    return Ok(Self {
+                        real,
+                        path: alias,
+                        dir: Some(dir),
+                    });
+                }
+            }
+        }
+        Err(format!(
+            "local socket path {} is {} bytes; AF_UNIX pathname sockets allow at most {MAX_SOCKET_PATH_BYTES}",
+            real.display(),
+            real.as_os_str().len()
+        ))
+    }
+
+    /// The short pathname passed to the socket calls; `self.dir` must stay alive while it is used.
+    fn path(&self) -> &Path {
+        let _keep_open = &self.dir;
+        &self.path
+    }
+
+    /// The real socket pathname inside the runtime directory, used for diagnostics and cleanup.
+    fn real(&self) -> &Path {
+        &self.real
+    }
 }
 
 /// The directory for the lock file of `user`: one that other users cannot open.
@@ -623,8 +690,8 @@ enum Handoff {
 /// The lock file is read again on every attempt. Only a missing/refused endpoint proves staleness. An
 /// invalid lock, a live socket without a readable lock, a rejected token, or a missing acknowledgement
 /// fails closed. Every connect/write/acknowledgement attempt shares one five-second deadline.
-fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
-    let socket = file.with_extension("sock");
+fn forward(file: &Path, address: &EndpointPath, request: &LaunchRequest) -> Handoff {
+    let socket = address.real();
     let mut attempts: Vec<String> = Vec::new();
     for attempt in 0..FORWARD_ATTEMPTS {
         if attempt > 0 {
@@ -636,7 +703,7 @@ fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
             }
             LockState::Missing => {
                 let started = Instant::now();
-                match connect_with_timeout(&socket, LOCAL_IO_TIMEOUT) {
+                match connect_with_timeout(address.path(), LOCAL_IO_TIMEOUT) {
                     Ok(_stream) => attempts.push(format!(
                         "attempt {attempt}: local socket {} accepts connections but its lock is missing \
                          after {} ms",
@@ -665,7 +732,7 @@ fn forward(file: &Path, request: &LaunchRequest) -> Handoff {
             LockState::Valid(token) => {
                 let started = Instant::now();
                 let deadline = started + LOCAL_IO_TIMEOUT;
-                let mut stream = match connect_with_timeout(&socket, LOCAL_IO_TIMEOUT) {
+                let mut stream = match connect_with_timeout(address.path(), LOCAL_IO_TIMEOUT) {
                     Ok(stream) => stream,
                     Err(e)
                         if matches!(
@@ -728,16 +795,11 @@ pub(crate) fn acquire(
     ensure_private_dir(&options.runtime_dir)?;
     let endpoint = endpoint_name(&options.user);
     let file = options.runtime_dir.join(format!("{endpoint}.lock"));
-    let socket = socket_path(&options.runtime_dir, &options.user);
-    if !socket_path_fits(&options.runtime_dir, &options.user) {
-        return Err(WorkspaceError::Ipc(format!(
-            "local socket path {} is {} bytes; AF_UNIX pathname sockets allow at most {MAX_SOCKET_PATH_BYTES}",
-            socket.display(),
-            socket.as_os_str().len()
-        )));
-    }
+    let address =
+        EndpointPath::new(&options.runtime_dir, &options.user).map_err(WorkspaceError::Ipc)?;
+    let socket = address.real().to_path_buf();
     let acquire_file = options.runtime_dir.join(format!("{endpoint}.acquire"));
-    match forward(&file, request) {
+    match forward(&file, &address, request) {
         Handoff::Sent => return Ok(Instance::Forwarded),
         Handoff::NoInstance(None) => {}
         Handoff::NoInstance(Some(why)) => eprintln!(
@@ -757,7 +819,7 @@ pub(crate) fn acquire(
     // found no instance takes this lock and checks again: simultaneous first launches can no longer unlink or
     // publish over each other. Cleanup takes the same lock before its token check and unlinks.
     let _acquisition = acquisition_lock(&acquire_file).map_err(io)?;
-    match forward(&file, request) {
+    match forward(&file, &address, request) {
         Handoff::Sent => return Ok(Instance::Forwarded),
         Handoff::NoInstance(_) => {}
         Handoff::Unreachable(why) => {
@@ -770,7 +832,7 @@ pub(crate) fn acquire(
     }
     // A stale socket can survive a crashed process. Only a missing or stale endpoint reaches this bind.
     let _ = std::fs::remove_file(&socket);
-    let listener = LocalListener::bind(&socket).map_err(io)?;
+    let listener = LocalListener::bind(address.path()).map_err(io)?;
     let token = random_token();
     let tmp = options.runtime_dir.join(format!("{endpoint}.lock.tmp"));
     let published = (|| -> std::io::Result<()> {

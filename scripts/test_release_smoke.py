@@ -51,6 +51,12 @@ class ReleaseSmokeTests(unittest.TestCase):
                 any("top level" in problem for problem in smoke.stage_problems(stage))
             )
 
+    def test_the_release_smoke_stages_under_a_long_host_path(self):
+        with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
+            root = smoke.stage_root(pathlib.Path(tmp))
+            probe = root / "cli-install" / "Data" / "State" / "run" / "regolith-0123456789abcdef.sock"
+            self.assertGreater(len(str(probe)), 107)
+
     def test_the_staged_binary_is_executable_and_settings_is_empty(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
             root = pathlib.Path(tmp)

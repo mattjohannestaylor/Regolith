@@ -4,7 +4,8 @@
 The 0.5.2 release could not open the test vault from File -> Open test vault or from `--test-vault`:
 both looked for a `test-vault` folder beside the launch folder, which a shipped install does not
 have, and the test suites only drove the source tree's copy. This smoke stages the portable layout
-(`LICENSE.md`, `Regolith`, `Data/`) in a fresh folder outside the repository, runs the release
+(`LICENSE.md`, `Regolith`, `Data/`) in a fresh folder outside the repository whose install path is
+longer than the 107-byte AF_UNIX pathname limit (the owner's host path is that long), runs the release
 binary from an empty working folder with isolated HOME/XDG/TMPDIR, and checks:
 
   * `--version` answers with the workspace version;
@@ -76,6 +77,18 @@ STAGE_DATA_ENTRIES = {
     "settings.toml",
     "share",
 }
+
+
+def stage_root(scratch: pathlib.Path) -> pathlib.Path:
+    """A staging parent whose install paths exceed the 107-byte AF_UNIX pathname limit.
+
+    Owner bug, 2026-12-25: the release binary extracted under the long host path exited before
+    opening its log because `<install>/Data/State/run/regolith-<hash>.sock` was longer than
+    `sun_path`. Staging under a long path in the smoke keeps that release-only failure covered.
+    """
+    root = scratch / ("portable-install-path-" + "p" * 60) / ("nested-host-folder-" + "h" * 20)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def fixture_tree(root: pathlib.Path) -> tuple[list[str], dict[str, bytes]]:
@@ -720,13 +733,17 @@ def main() -> int:
     succeeded = False
     try:
         version = workspace_version()
-        cli_stage = stage_install(scratch / "cli-install", app, pdfium)
-        menu_stage = stage_install(scratch / "menu-install", app, pdfium)
+        staged = stage_root(scratch)
+        cli_stage = stage_install(staged / "cli-install", app, pdfium)
+        menu_stage = stage_install(staged / "menu-install", app, pdfium)
         for stage in (cli_stage, menu_stage):
             problems = stage_problems(stage)
             if problems:
                 raise RuntimeError(f"staged install is wrong: {problems}")
-        print(f"release smoke: staged portable layout for Regolith {version} under {scratch}", flush=True)
+            probe = stage / "Data" / "State" / "run" / "regolith-0123456789abcdef.sock"
+            if len(str(probe)) <= 107:
+                raise RuntimeError(f"the smoke install path is not long enough: {probe}")
+        print(f"release smoke: staged portable layout for Regolith {version} under {staged}", flush=True)
         run_cli_smoke(cli_stage, scratch, base_env, xdotool, xvfb, version)
         run_menu_smoke(menu_stage, scratch, base_env, tools)
         succeeded = True

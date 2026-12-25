@@ -113,16 +113,18 @@ now carry mode 100755, and the step is part of the gate so the mode cannot silen
 `cargo xtask verify --release` also builds `target/release/regolith` (`cargo build --release --bin
 regolith --locked`) and runs `scripts/release_smoke.py --app target/release/regolith --pdfium PATH`.
 The smoke stages the portable install layout (`LICENSE.md`, `Regolith`, `Data/`) in a fresh folder
-outside the repository and runs the release binary from an empty working folder with isolated
-`HOME`/`XDG_*`/`TMPDIR` guards: `--version`, `--test-vault` (the embedded fixture's temporary copy
+outside the repository whose path is longer than the 107-byte AF_UNIX socket limit, and runs the
+release binary from an empty working folder with isolated `HOME`/`XDG_*`/`TMPDIR` guards: `--version`, `--test-vault` (the embedded fixture's temporary copy
 under `Data/Cache/test-vaults`, compared file for file with `test-vault/`, deleted on close, log in
 `Data/Logs`), and the real-window File -> Open test vault / Close test vault rows through
 `scripts/x11_capture.py --scenario menu-rows --app-cwd <empty folder>`. It fails if the binary needs
-a `test-vault` folder beside it, writes outside `Data/`, leaves a test-vault copy behind, or exits
-non-zero on Quit. This is the release-only gap the 0.5.2 test vault bug slipped through: source-tree
+a `test-vault` folder beside it, cannot start or write its log from the long install path, writes
+outside `Data/`, leaves a test-vault copy behind, or exits non-zero on Quit. The long path covers the
+0.5.3 launch bug where the host's 111-byte workspace prefix pushed the single-instance socket past
+the AF_UNIX limit; the 0.5.2 test vault gap was the earlier release-only failure, when source-tree
 tests handed the repository fixture explicitly and never ran a shipped-layout binary. The pure parts
-(layout staging, fixture comparison, log parsing, isolated environment) are tested by
-`scripts/test_release_smoke.py` in the `python tests` step.
+(layout staging, long staging path, fixture comparison, log parsing, isolated environment) are tested
+by `scripts/test_release_smoke.py` in the `python tests` step.
 
 ## Hard prerequisites
 

@@ -133,9 +133,10 @@ After the release build, run the portable-layout smoke (the release gate does th
 python3 scripts/release_smoke.py --app target/release/regolith --pdfium /path/to/libpdfium.so
 ```
 
-It stages `LICENSE.md`, `Regolith` and `Data/` outside the repository, runs the release binary from an empty working
-folder with isolated `HOME`/`XDG_*`/`TMPDIR`, and checks `--version`, CLI `--test-vault`, the real-window File -> Open
-test vault / Close test vault rows, the temporary copy's deletion and that nothing is written outside `Data/`.
+It stages `LICENSE.md`, `Regolith` and `Data/` outside the repository under a path longer than the AF_UNIX socket
+limit, runs the release binary from an empty working folder with isolated `HOME`/`XDG_*`/`TMPDIR`, and checks
+`--version`, CLI `--test-vault`, the real-window File -> Open test vault / Close test vault rows, the temporary copy's
+deletion, the log under `Data/Logs`, and that nothing is written outside `Data/`.
 
 The install directory is portable and self-contained: the application writes nothing outside it, keeps its log in
 `Data/Logs`, and loads `Data/libpdfium.so` from beside the executable's `Data` folder. `Regolith` takes the same

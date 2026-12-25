@@ -1172,6 +1172,88 @@ fn req_win_4_cleanup_never_blocks_on_the_acquisition_lock() {
     ));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn req_win_4_a_long_runtime_path_still_binds_and_forwards() {
+    // Owner bug, 2026-12-25: a portable install extracted under a long host folder made the
+    // socket path longer than AF_UNIX's 107 bytes, so the release binary exited before logging.
+    let temp = TempDir::new("runtime-long-ok").expect("temp dir");
+    let runtime = temp.path().join("r".repeat(120));
+    std::fs::create_dir_all(&runtime).expect("long runtime directory");
+    make_private(&runtime);
+    let endpoint = endpoint_name("alice");
+    let lock = runtime.join(format!("{endpoint}.lock"));
+    let socket = lock.with_extension("sock");
+    assert!(
+        socket.as_os_str().len() > 107,
+        "the test must exceed the AF_UNIX pathname limit: {}",
+        socket.display()
+    );
+    let options = InstanceOptions {
+        runtime_dir: runtime,
+        user: "alice".to_string(),
+    };
+    let first = LaunchRequest {
+        vault: None,
+        new_window: false,
+        note: None,
+        loose: false,
+        files: Vec::new(),
+        test_vault: false,
+    };
+    let mut primary = match acquire_instance(&options, &first).expect("long runtime path binds") {
+        Instance::Primary(primary) => primary,
+        Instance::Forwarded => panic!("nothing was running, so the first launch is the instance"),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        assert!(
+            std::fs::metadata(&socket)
+                .expect("the socket file lives at the real long path")
+                .file_type()
+                .is_socket()
+        );
+    }
+    let second = LaunchRequest {
+        vault: None,
+        new_window: true,
+        note: None,
+        loose: false,
+        files: Vec::new(),
+        test_vault: false,
+    };
+    let (sender, receiver) = mpsc::channel();
+    let mut received = Vec::new();
+    std::thread::scope(|scope| {
+        let options = options.clone();
+        let second = second.clone();
+        scope.spawn(move || {
+            let outcome = acquire_instance(&options, &second).map(|instance| {
+                assert!(matches!(instance, Instance::Forwarded));
+            });
+            sender.send(outcome).expect("report the second launch");
+        });
+        let start = Instant::now();
+        let outcome = loop {
+            received.extend(primary.poll_requests());
+            if let Ok(outcome) = receiver.try_recv() {
+                break outcome;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the acknowledged handoff did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        outcome.expect("the second launch is forwarded through the long runtime directory");
+    });
+    assert_eq!(received, vec![second], "the request arrives intact");
+    drop(primary);
+    assert!(!socket.exists(), "the primary removes its real socket path");
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn req_win_4_an_overlong_socket_path_is_refused_before_binding() {
     let temp = TempDir::new("runtime-long").expect("temp dir");

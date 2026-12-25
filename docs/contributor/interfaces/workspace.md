@@ -23,10 +23,13 @@ only after queueing it, or `reject\n` for a bad token/request. A missing or malf
 is never reported as forwarded. Each connect/write/ack attempt has one five-second budget, and each
 `poll_requests` call has one overall 300 ms budget. Malformed/unreadable locks and live sockets without
 a readable lock fail closed; stale valid locks still recover. Unix vault paths travel as raw `OsStr`
-bytes. Acquisition and cleanup share an inter-process file lock, socket paths above the 107-byte
-AF_UNIX limit are refused, and an overlong system runtime path falls back to the shorter private
-per-user directory. The MIT OR Apache-2.0 `socket2` crate is used only for bounded `Domain::UNIX`
-client connects. On Windows the final directory is created with an explicit inheritable Owner Rights
+bytes. Acquisition and cleanup share an inter-process file lock. On Linux, a runtime directory whose
+real socket path exceeds the 107-byte AF_UNIX limit is reached through the short
+`/proc/self/fd/<dirfd>/<endpoint>.sock` alias to the same directory, so the socket still lives inside
+the data folder while the portable install path can be arbitrarily long; on other platforms an
+overlong socket path is refused before binding, and an overlong system runtime path falls back to the
+shorter private per-user directory. The MIT OR Apache-2.0 `socket2` crate is used only for bounded
+`Domain::UNIX` client connects. On Windows the final directory is created with an explicit inheritable Owner Rights
 DACL. Existing directories are refused unless their owner matches the process token owner; the
 replacement protected DACL is read back and compared before any lock, token or socket is written
 (D186). The narrow FFI lives in `platform`, so `workspace` retains `forbid(unsafe_code)`.
