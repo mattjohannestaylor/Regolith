@@ -619,6 +619,27 @@ impl RootView {
         self.clear_menu_hover_deadlines();
     }
 
+    /// Close whatever menu is open. Returns whether there was one, so the key goes no further.
+    pub(super) fn escape_closes_menus(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.context_menu.is_some()
+            || self.file_menu.is_some()
+            || self.open_menu.is_some()
+            || self.pdf_tool_menu.is_some()
+            || self.vault_menu_open
+            || self.format_overflow_open;
+        if open {
+            self.context_menu = None;
+            self.file_menu = None;
+            self.close_menu();
+            self.pdf_tool_menu = None;
+            self.format_overflow_open = false;
+            self.vault_menu_open = false;
+            self.log.event("menu", "closed by Escape");
+            cx.notify();
+        }
+        open
+    }
+
     /// Record the pointer entering or leaving one part of the menu area, and re-arm the
     /// deadlines (D357): any part occupied clears its deadline; none occupied arms it.
     fn menu_hover(&mut self, zone: MenuHoverZone, inside: bool) {

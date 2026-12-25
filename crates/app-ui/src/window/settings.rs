@@ -264,7 +264,10 @@ impl RootView {
                     .w_full()
                     .max_w(px(900. * self.metrics.ui_scale))
                     .h_full()
-                    .max_h(px(620. * self.metrics.ui_scale))
+                    .max_h(px(card_height(
+                        f32::from(window.viewport_size().height),
+                        self.metrics.ui_scale,
+                    )))
                     .flex()
                     .flex_row()
                     .overflow_hidden()
@@ -1291,6 +1294,12 @@ impl RootView {
     }
 }
 
+/// The tallest the Settings card gets: 620 px, or four fifths of a window that has more room, so a page needs less
+/// scrolling at 1920x1080.
+fn card_height(window_height: f32, ui_scale: f32) -> f32 {
+    (620. * ui_scale).max(window_height * 0.8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1310,5 +1319,9 @@ mod tests {
             );
             assert_eq!(SettingsPage::ALL[page.index()], page);
         }
+        // The card uses a 1080p window's room, and stays as it was in a small one.
+        assert_eq!(card_height(720., 1.), 620.);
+        assert_eq!(card_height(1080., 1.), 864.);
+        assert_eq!(card_height(720., 1.25), 775.);
     }
 }

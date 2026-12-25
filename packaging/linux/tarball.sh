@@ -12,7 +12,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.5.4 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.5.5 [output.tar.gz]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.

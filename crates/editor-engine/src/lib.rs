@@ -1111,6 +1111,8 @@ pub struct EditorState {
     /// See [`MeasureCache`]: the last measure, so taffy's repeat probes and a
     /// repaint with no edit do not re-shape the whole note (D225).
     measure_cache: std::cell::RefCell<MeasureCache>,
+    /// The painted height another frame was asked for (see `element::height_is_stale`).
+    height_asked: std::cell::Cell<Option<Pixels>>,
     /// The height the last shaped measure produced, for the intrinsic probes
     /// taffy asks before any paint exists (min/max-content, 0 px).
     last_measure_height: std::cell::Cell<Option<Pixels>>,
@@ -1309,6 +1311,7 @@ impl EditorState {
             table_resize_hover: None,
             shape_memo: std::cell::RefCell::new(None),
             measure_cache: std::cell::RefCell::new(MeasureCache::default()),
+            height_asked: std::cell::Cell::new(None),
             last_measure_height: std::cell::Cell::new(None),
             scan_cache: std::cell::RefCell::new(None),
             scroll_compensator: None,
@@ -8284,6 +8287,11 @@ impl MeasureCache {
             .then_some(self.height)
     }
 
+    /// The height the running frame was laid out with, until `painted` replaces it.
+    fn height(&self) -> Pixels {
+        self.height
+    }
+
     fn new(key: u64, height: Pixels) -> Self {
         Self {
             key,
@@ -8359,6 +8367,16 @@ mod tests {
             None,
             "a paint that disagreed with the measure misses"
         );
+        // A card arrived after the measure: one more frame. A pair that never agrees is not asked for
+        // twice, and once they agree a later change is asked for again.
+        let asked = std::cell::Cell::new(None);
+        let stale = |measured, painted| {
+            super::element::height_is_stale(gpui::px(measured), gpui::px(painted), &asked)
+        };
+        assert!(stale(764., 904.));
+        assert!(!stale(764., 904.), "asked once");
+        assert!(!stale(904., 904.));
+        assert!(stale(764., 904.), "a new change after they agreed");
     }
 
     #[test]

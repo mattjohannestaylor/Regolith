@@ -1,8 +1,13 @@
 # PROGRESS — open work
 
-## Current work
+## Current work: 0.5.5, 1920x1080 first
 
-None. 0.5.4 is finished; its record is in `CHANGELOG.md` (D365 to D367).
+Owner, 2026-12-25, verbatim: "the real important ratio / size is 1080p" and "lets make sure the 1920x1080 preview is the default one to test and examine going forward. not sure if we need to update documentation, code, or someting else?"
+
+- [x] F1 Look at the main screens at 1920x1080. Found and fixed: Escape left a menu open while a note had the keyboard; the end of a note was cut off when a card arrived between measuring and drawing; Settings kept its 620 px in a window with room for more; a PDF page action could take the page before the one shown.
+- [x] F2 The real-window harnesses (XTEST and Wayland) run at 1920x1080 by default: every fixed click position measured again, reference images made again and looked at. A scenario that is about a narrow window says so and keeps 1280x720.
+- [x] F3 Docs name 1920x1080 as the size to test and look at. `AGENTS.md` needs the owner's approval: propose the wording in chat.
+- [ ] F4 Version 0.5.5, changelog, full gate, commit. A new release build needs the owner's word.
 
 ## Open findings
 

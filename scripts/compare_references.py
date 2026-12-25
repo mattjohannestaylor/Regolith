@@ -7,7 +7,7 @@ Each reference `fixtures/visual-reference/x11/<name>.png` names the capture it i
 `REFERENCES` below: a scenario's output folder and a capture inside it. The comparison is ImageMagick's
 count of pixels whose largest colour-channel difference is over 3 % (ImageMagick's difference image, thresholded;
 ImageMagick 7.1's `compare -metric AE` reports a weighted figure, not this count). A capture fails when
-more than 0.5 % of its pixels differ (4,608 of 1280 x 720); the difference image is written beside the
+more than 0.5 % of its pixels differ (10,368 of 1920 x 1080); the difference image is written beside the
 capture as `<capture>.diff.png`. A missing reference or capture is a failure, never a skip.
 
 Output, one line per reference: `OK <name> <pixels>`, `DIFFERENT <name> <pixels> > <limit>`,
@@ -45,10 +45,10 @@ REFERENCES = {
 # recent-vault path lines render the random scratch path, so a scratch-root change (D317:
 # system temp instead of /workspace/tmp) shifted 5,734 glyph pixels past the 0.5 % limit while
 # the surface stayed identical. Measured on that capture: the three path lines occupy
-# y352-364, y392-404 and y432-444; the bands pad them by 2 px. Vault names, dates and layout
+# y414-426, y458-470 and y502-514; the bands pad them by 2 px. Vault names, dates and layout
 # above and below the lines are still compared.
 MASK_BANDS = {
-    "vault-picker": [(350, 366), (390, 406), (430, 446)],
+    "vault-picker": [(412, 428), (456, 472), (500, 516)],
 }
 
 

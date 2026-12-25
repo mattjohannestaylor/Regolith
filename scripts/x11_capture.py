@@ -56,12 +56,23 @@ import wayland_capture as wayland
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 OUTPUT = "HEADLESS-1"
-SIZE = "1280 720"
+# Owner, 2026-12-25: 1920x1080 is the size that counts, so it is the one to test and look at.
+SIZE = "1920 1080"
+# Scenarios about a window with too little room. Their points are measured at this size.
+SMALL_SIZE = "1280 720"
+SMALL_WINDOW = frozenset({"toolbar-overflow"})
+
+
+def window_size(scenario: str | None) -> str:
+    """The size of the harness window for a scenario, as `WIDTH HEIGHT`."""
+    return SMALL_SIZE if scenario in SMALL_WINDOW else SIZE
+
+
 # Every scenario starts on the same note. The source vault's layout file is mutable test state,
 # so it must not decide what the capture opens (D193).
 STARTUP_LAYOUT = (
     "# Regolith window layout. Written by the application.\n\n"
-    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n'
+    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n'
     '[[node]]\nkind = "leaf"\nactive = 0\n\n'
     '[[tab]]\npath = "blocks/Rich blocks.md"\nmode = "live"\n'
     'selections = "0:0"\nscroll = 0.0\nfolds = ""\n'
@@ -295,7 +306,7 @@ def pixels_differ(before: pathlib.Path, after: pathlib.Path) -> bool:
 def sway_config() -> str:
     """Xwayland must stay on: XTEST is an X11 extension. The virtual output is black until the
     window maps, so a solid-colour capture means nothing drew."""
-    return "xwayland enable\noutput HEADLESS-1 mode 1280x720\n"
+    return f"xwayland enable\noutput {OUTPUT} mode {SIZE.replace(' ', 'x')}\n"
 
 
 # D249: `@NAME`, `@NAME~DX,DY` or (for drag) `@A>@B`. The name is looked up in ANCHORS at parse
@@ -482,10 +493,26 @@ def scenario_actions(scenario: str, dest: pathlib.Path,
     return actions
 
 
+def resize_output(sway, xdotool: str, display: str, size: str, timeout: float = 20.0) -> None:
+    """Give the session's output the size a scenario needs. The session is shared, so every scenario
+    asks for its own size and none depends on which one ran before it."""
+    env = dict(sway.env, DISPLAY=display)
+    deadline = time.monotonic() + timeout
+    asked = False
+    while time.monotonic() < deadline:
+        if sway.run([xdotool, "getdisplaygeometry"], env=env).stdout.strip() == size:
+            return
+        if not asked:
+            sway.run([wayland.SWAYMSG, "output", OUTPUT, "mode", size.replace(" ", "x")])
+            asked = True
+        time.sleep(0.1)
+    raise RuntimeError(f"the harness output never became {size}")
+
+
 def session_display(sway, xdotool: str, timeout: float = 20.0) -> str:
     """The X display of this session's own Xwayland, asked from its sway (D360).
 
-    The displays used to be probed from :0 up and the first one 1280x720 in size was taken. That can
+    The displays used to be probed from :0 up and the first one of the right size was taken. That can
     be the desktop of whoever runs the suite, which shares the network namespace, or another shard's
     window, and the clicks and keys would go there. Sway passes its own display to what it starts."""
     answer = sway.runtime / "display"
@@ -628,7 +655,7 @@ def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path)
 
 _MENU_ROWS = row_heights()
 
-# D249: every screen point the scenarios use, by name, at the 1280x720 harness window.
+# D249: every screen point the scenarios use, by name, at the harness window's size (`window_size`).
 # Each point is a fixed harness constant, verified at run time by the app log marker the
 # scenario waits on (the runtime control-rect manifest was declined in D247). Comment = what
 # is under the point.
@@ -648,13 +675,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.find.regex": (223, 295),  # 28 px rows
     "menurow.find.wrap": (223, 323),  # 28 px rows
     # D357: the find bar's buttons, measured from find-matches.png (bar centre y 160).
-    "findbox.previous": (602, 228),
-    "findbox.next": (673, 228),
-    "findbox.case": (728, 228),
-    "findbox.whole_word": (808, 228),
-    "findbox.regex": (891, 228),
-    "findbox.wrap": (954, 228),
-    "findbox.close": (1002, 228),
+    "findbox.previous": (742, 228),
+    "findbox.next": (813, 228),
+    "findbox.case": (868, 228),
+    "findbox.whole_word": (948, 228),
+    "findbox.regex": (1031, 228),
+    "findbox.wrap": (1094, 228),
+    "findbox.close": (1178, 228),
     "findbox.replace": (678, 252),
     "findbox.replace_all": (775, 252),
     "menu.insert": (248, 41),  # MENU-3: the Insert title, between Find and View
@@ -665,87 +692,87 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.insert.lists": (286, 202),  # 26 px rows
     "menurow.insert.blocks": (286, 230),  # 26 px rows
     "menurow.insert.table": (286, 286),  # 26 px rows
-    "menurow.insert.history.undo": (529, 122),  # a submenu hangs beside its parent row; D357: +60, the Insert dropdown moved right with Find inserted
-    "menurow.insert.text.bold": (529, 150),  # a submenu hangs beside its parent row
-    "menurow.insert.headings.paragraph": (529, 178),  # a submenu hangs beside its parent row
-    "menurow.insert.lists.bullet": (529, 206),  # a submenu hangs beside its parent row
-    "menurow.insert.blocks.fence": (538, 234),  # a submenu hangs beside its parent row
-    "menurow.insert.table.row_above": (529, 250),  # a submenu hangs beside its parent row
+    "menurow.insert.history.undo": (529, 123),  # a submenu hangs beside its parent row; D357: +60, the Insert dropdown moved right with Find inserted
+    "menurow.insert.text.bold": (529, 151),  # a submenu hangs beside its parent row
+    "menurow.insert.headings.paragraph": (529, 179),  # a submenu hangs beside its parent row
+    "menurow.insert.lists.bullet": (529, 207),  # a submenu hangs beside its parent row
+    "menurow.insert.blocks.fence": (538, 235),  # a submenu hangs beside its parent row
+    "menurow.insert.table.row_above": (529, 291),  # a submenu hangs beside its parent row
     "menurow.edit.formatting": (162, 332),  # menu row under its title (offset 24), 26 px rows; D273 left three rows
-    "tb.undo": (27, 98),  # D256 toolbar under the 32 px top row
-    "tb.redo": (70, 98),  # D256 toolbar under the 32 px top row
-    "tb.clear": (113, 98),  # D256 toolbar under the 32 px top row
-    "tb.bold": (175, 98),  # D256 toolbar under the 32 px top row
-    "tb.italic": (218, 98),  # D256 toolbar under the 32 px top row
-    "tb.strike": (261, 98),  # D256 toolbar under the 32 px top row
-    "tb.underline": (304, 98),  # D256 toolbar under the 32 px top row
-    "tb.highlight": (347, 98),  # D256 toolbar under the 32 px top row
-    "tb.code": (390, 98),  # D256 toolbar under the 32 px top row
-    "tb.math": (433, 98),  # D256 toolbar under the 32 px top row
-    "tb.link": (476, 98),  # D256 toolbar under the 32 px top row
-    "tb.wikilink": (519, 98),  # D256 toolbar under the 32 px top row
-    "tb.image": (562, 98),  # D256 toolbar under the 32 px top row
-    "tb.footnote": (605, 98),  # D256 toolbar under the 32 px top row
-    "tb.paragraph": (668, 98),  # D267: the headings are direct buttons again
-    "tb.h1": (711, 98),  # D267 toolbar under the 32 px top row
-    "tb.h2": (754, 98),  # D267 toolbar under the 32 px top row
-    "tb.h3": (797, 98),  # D267 toolbar under the 32 px top row
-    "tb.h4": (840, 98),  # D267 toolbar under the 32 px top row
-    "tb.h5": (883, 98),  # D267 toolbar under the 32 px top row
-    "tb.h6": (926, 98),  # D267 toolbar under the 32 px top row
-    "tb.bullet": (988, 98),  # D256 toolbar under the 32 px top row
-    "tb.numbered": (1031, 98),  # D256 toolbar under the 32 px top row
-    "tb.task": (1074, 98),  # D256 toolbar under the 32 px top row
-    "tb.quote": (1117, 98),  # D256 toolbar under the 32 px top row
-    "tb.callout": (1160, 98),  # D256 toolbar under the 32 px top row
-    "tb.indent": (1203, 98),  # D256 toolbar under the 32 px top row
-    "tb.outdent": (1246, 98),  # D256 toolbar under the 32 px top row
-    "tb.fence": (24, 150),  # D256 toolbar under the 32 px top row
-    "tb.math_block": (60, 150),  # D256 toolbar under the 32 px top row
-    "tb.divider": (96, 150),  # D256 toolbar under the 32 px top row
-    "tb.table": (132, 150),  # D256 toolbar under the 32 px top row
-    "tb.convert_table": (168, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.chart": (204, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.query": (240, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.svg": (276, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.html": (312, 150),  # D256 toolbar under the 32 px top row
-    "tb.date": (348, 150),  # D256 toolbar under the 32 px top row
-    "tb.formula": (384, 150),
+    "tb.undo": (36, 98),  # D256 toolbar under the 32 px top row
+    "tb.redo": (102, 98),  # D256 toolbar under the 32 px top row
+    "tb.clear": (168, 98),  # D256 toolbar under the 32 px top row
+    "tb.bold": (252, 98),  # D256 toolbar under the 32 px top row
+    "tb.italic": (318, 98),  # D256 toolbar under the 32 px top row
+    "tb.strike": (384, 98),  # D256 toolbar under the 32 px top row
+    "tb.underline": (450, 98),  # D256 toolbar under the 32 px top row
+    "tb.highlight": (516, 98),  # D256 toolbar under the 32 px top row
+    "tb.code": (582, 98),  # D256 toolbar under the 32 px top row
+    "tb.math": (648, 98),  # D256 toolbar under the 32 px top row
+    "tb.link": (714, 98),  # D256 toolbar under the 32 px top row
+    "tb.wikilink": (780, 98),  # D256 toolbar under the 32 px top row
+    "tb.image": (846, 98),  # D256 toolbar under the 32 px top row
+    "tb.footnote": (912, 98),  # D256 toolbar under the 32 px top row
+    "tb.paragraph": (996, 98),  # D267: the headings are direct buttons again
+    "tb.h1": (1062, 98),  # D267 toolbar under the 32 px top row
+    "tb.h2": (1128, 98),  # D267 toolbar under the 32 px top row
+    "tb.h3": (1194, 98),  # D267 toolbar under the 32 px top row
+    "tb.h4": (1260, 98),  # D267 toolbar under the 32 px top row
+    "tb.h5": (1326, 98),  # D267 toolbar under the 32 px top row
+    "tb.h6": (1392, 98),  # D267 toolbar under the 32 px top row
+    "tb.bullet": (1476, 98),  # D256 toolbar under the 32 px top row
+    "tb.numbered": (1542, 98),  # D256 toolbar under the 32 px top row
+    "tb.task": (1608, 98),  # D256 toolbar under the 32 px top row
+    "tb.quote": (1674, 98),  # D256 toolbar under the 32 px top row
+    "tb.callout": (1740, 98),  # D256 toolbar under the 32 px top row
+    "tb.indent": (1806, 98),  # D256 toolbar under the 32 px top row
+    "tb.outdent": (1872, 98),  # D256 toolbar under the 32 px top row
+    "tb.fence": (32, 150),  # D256 toolbar under the 32 px top row
+    "tb.math_block": (87, 150),  # D256 toolbar under the 32 px top row
+    "tb.divider": (142, 150),  # D256 toolbar under the 32 px top row
+    "tb.table": (197, 150),  # D256 toolbar under the 32 px top row
+    "tb.convert_table": (252, 150),  # D256 toolbar under the 32 px top row
+    "tb.block.chart": (307, 150),  # D256 toolbar under the 32 px top row
+    "tb.block.query": (362, 150),  # D256 toolbar under the 32 px top row
+    "tb.block.svg": (417, 150),  # D256 toolbar under the 32 px top row
+    "tb.block.html": (472, 150),  # D256 toolbar under the 32 px top row
+    "tb.date": (527, 150),  # D256 toolbar under the 32 px top row
+    "tb.formula": (582, 150),
     # D360: the formula editor, a card in the middle of the window.
-    "formula.inline": (742, 124),
-    "formula.block": (866, 124),
-    "formula.latex": (607, 522),
-    "formula.cancel": (821, 618),
-    "formula.write": (902, 618),
-    "note.formula": (403, 234),
-    "tb.in_table.row_above": (674, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.row_below": (710, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_left": (746, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_right": (782, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_row": (818, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_col": (854, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_up": (890, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_down": (926, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_left": (962, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_right": (998, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_none": (1034, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_left": (1070, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_center": (1106, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_right": (1142, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_asc": (1178, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_desc": (1214, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.format": (1250, 150),  # D256 toolbar under the 32 px top row
+    "formula.inline": (1062, 304),
+    "formula.block": (1186, 304),
+    "formula.latex": (927, 702),
+    "formula.cancel": (1141, 798),
+    "formula.write": (1222, 798),
+    "note.formula": (683, 234),
+    "tb.in_table.row_above": (999, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.row_below": (1054, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_left": (1109, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.col_right": (1164, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_row": (1219, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.delete_col": (1274, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_up": (1329, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_row_down": (1384, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_left": (1439, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.move_col_right": (1494, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_none": (1549, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_left": (1604, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_center": (1659, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.align_right": (1714, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_asc": (1769, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.sort_desc": (1824, 150),  # D256 toolbar under the 32 px top row
+    "tb.in_table.format": (1879, 150),  # D256 toolbar under the 32 px top row
     "tb.overflow": (1250, 180),  # D256 toolbar under the 32 px top row
     "tb.overflow.date": (1046, 558),  # Insert today's date, last row of BLOCKS in the overflow menu
-    "row.save": (1200, 41),  # Save in the top row (D257)
+    "row.save": (1840, 41),  # Save in the top row (D257)
     # 2026-12-10: the two save toggles sit left of Save in the same right-hand group, which is
     # anchored on the window's right edge, so Save and the vault name keep their points above.
     # Both points were confirmed by the `save-button` run: each click logged its toggle.
-    "row.autosave": (1009, 41),  # Autosave toggle, left of Instant save; D357: in both layouts' overlap (batch box 828-943, direct 915-1030, from the ON borders in 00-before.png)
-    "row.instant_save": (1154, 41),  # Instant save toggle, between Autosave and Save; D357: batch/direct overlap (952-1053 / 1038-1141)
-    "row.vault_name": (1255, 41),  # the vault-name button in the top row (D257)
+    "row.autosave": (1649, 41),  # Autosave toggle, left of Instant save; D357: in both layouts' overlap (batch box 828-943, direct 915-1030, from the ON borders in 00-before.png)
+    "row.instant_save": (1794, 41),  # Instant save toggle, between Autosave and Save; D357: batch/direct overlap (952-1053 / 1038-1141)
+    "row.vault_name": (1895, 41),  # the vault-name button in the top row (D257)
     "menurow.settings.appearance": (662, 81),  # menu row under its title
-    "ovl.scrim": (640, 695),  # D258: the dimming scrim below the overlay panel
+    "ovl.scrim": (960, 900),  # D258: the dimming scrim below the overlay panel
     "menu.file": (55, 40),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (102, 146),  # menu row under its title
     "menu.view": (317, 40),  # menu title in the 32 px top row (D257)
@@ -755,23 +782,23 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.file.save": (102, 211),  # menu row under its title
     "menurow.file.close_tab": (102, 276),  # menu row under its title
     "menurow.file.test_vault": (102, 341),  # File's last row (Open/Close test vault toggle), same 26 px step
-    "side.outline.row": (1096, 279),  # under the sidebar tab row (D260)
-    "menurow.context.copy_link": (969, 381),  # under the sidebar tab row (D260)
-    "menurow.context.reveal": (969, 558),  # under the sidebar tab row (D260)
-    "menurow.context.insert_link": (969, 409),  # under the sidebar tab row (D260)
-    "menurow.context.copy_heading": (969, 353),  # under the sidebar tab row (D260)
-    "menurow.context.print": (969, 614),  # row 10 of 14 under the 28 px sidebar tab row (D260)
-    "menurow.context.open_tab": (969, 446),  # under the sidebar tab row (D260)
-    "menurow.context.fold": (969, 325),  # under the sidebar tab row (D260)
-    "menurow.context.history": (969, 642),  # under the sidebar tab row (D260)
-    "side.outline.row.2": (1096, 259),  # under the sidebar tab row (D260)
-    "menurow.context.jump": (969, 277),  # under the sidebar tab row (D260)
-    "menurow.context.split_right": (969, 454),  # under the sidebar tab row (D260)
-    "menurow.context.split_below": (969, 482),  # under the sidebar tab row (D260)
-    "menurow.context.rename": (969, 566),  # under the sidebar tab row (D260)
-    "menurow.context.trash": (969, 659),  # under the sidebar tab row (D260)
+    "side.outline.row": (1736, 279),  # under the sidebar tab row (D260)
+    "menurow.context.copy_link": (1609, 381),  # under the sidebar tab row (D260)
+    "menurow.context.reveal": (1609, 558),  # under the sidebar tab row (D260)
+    "menurow.context.insert_link": (1609, 409),  # under the sidebar tab row (D260)
+    "menurow.context.copy_heading": (1609, 353),  # under the sidebar tab row (D260)
+    "menurow.context.print": (1609, 614),  # row 10 of 14 under the 28 px sidebar tab row (D260)
+    "menurow.context.open_tab": (1609, 446),  # under the sidebar tab row (D260)
+    "menurow.context.fold": (1609, 325),  # under the sidebar tab row (D260)
+    "menurow.context.history": (1609, 642),  # under the sidebar tab row (D260)
+    "side.outline.row.2": (1736, 259),  # under the sidebar tab row (D260)
+    "menurow.context.jump": (1609, 277),  # under the sidebar tab row (D260)
+    "menurow.context.split_right": (1609, 454),  # under the sidebar tab row (D260)
+    "menurow.context.split_below": (1609, 482),  # under the sidebar tab row (D260)
+    "menurow.context.rename": (1609, 566),  # under the sidebar tab row (D260)
+    "menurow.context.trash": (1609, 659),  # under the sidebar tab row (D260)
     "menurow.find.search": (215, 109),  # menu row under its title
-    "ovl.refocus": (634, 306),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
+    "ovl.refocus": (914, 306),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
     "menurow.view.split_down": (364, 388),  # menu row under its title
     "menurow.note.templates": (495, 165),
     "menurow.note.today": (495, 202),  # menu row under its title
@@ -779,19 +806,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.vault.close": (556, 137),  # menu row under its title
     # D251: the picker (no vault) and the Vault menu's Recent block. Measured from picker-empty,
     # picker-choose and vault-recent-menu captures.
-    "picker.open": (458, 215),  # Open folder as vault...
-    "picker.create": (651, 215),  # Create new vault...
-    "picker.row0": (600, 315),  # first recent row
-    "picker.row0.remove": (903, 315),  # its Remove from list button
-    "picker.back": (400, 160),  # Switch mode: Back to <vault>
-    "settings.font.commitmono": (494, 302),  # the Appearance page's radio rows (SET-6)
-    "settings.font.serif": (494, 380),
-    "settings.font.custom": (494, 419),
-    "settings.font.apply": (696, 456),  # below the Custom row, right of the name box
-    "settings.vault.open_another": (481, 211),
-    "settings.vault.reveal": (670, 211),
-    "settings.vault.remove_recent": (873, 211),
-    "settings.vault.reveal_log": (1017, 246),
+    "picker.open": (778, 258),  # Open folder as vault...
+    "picker.create": (971, 258),  # Create new vault...
+    "picker.row0": (920, 358),  # first recent row
+    "picker.row0.remove": (1223, 358),  # its Remove from list button
+    "picker.back": (720, 203),  # Switch mode: Back to <vault>
+    "settings.font.commitmono": (814, 369),  # the Appearance page's radio rows (SET-6)
+    "settings.font.serif": (814, 447),
+    "settings.font.custom": (814, 486),
+    "settings.font.apply": (1016, 523),  # below the Custom row, right of the name box
+    "settings.vault.open_another": (806, 282),
+    "settings.vault.reveal": (1002, 282),
+    "settings.vault.remove_recent": (1196, 282),
+    "settings.vault.reveal_log": (1342, 314),
     "menurow.vault.recent0": (556, 192),  # menu row under its title
     "menurow.vault.switch": (556, 229),  # menu row under its title
     "menurow.edit.rename": (162, 304),  # menu row under its title
@@ -814,17 +841,17 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.pdf": (364, 81),  # the PDF parent row opens its submenu beside itself
     # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
     # moved down by one 26 px row.
-    "menurow.view.pdf.open": (621, 85),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
-    "menurow.view.pdf.find": (621, 113),  # 26 px rows
-    "menurow.view.pdf.page_next": (621, 169),  # 26 px rows
-    "menurow.view.pdf.zoom_in": (621, 197),  # 26 px rows
-    "menurow.view.pdf.close": (621, 421),  # 26 px rows
-    "menurow.view.mermaid_open": (629, 113),  # the Mermaid submenu's first leaf
+    "menurow.view.pdf.open": (621, 86),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
+    "menurow.view.pdf.find": (621, 114),  # 26 px rows
+    "menurow.view.pdf.page_next": (621, 170),  # 26 px rows
+    "menurow.view.pdf.zoom_in": (621, 198),  # 26 px rows
+    "menurow.view.pdf.close": (621, 422),  # 26 px rows
+    "menurow.view.mermaid_open": (629, 114),  # the Mermaid submenu's first leaf
     # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row moved down one row.
-    "menurow.view.excalidraw_pick": (629, 141),  # "Open Excalidraw drawing…"
-    "menurow.view.excalidraw_editor": (629, 169),  # the "new drawing" row
-    "menurow.view.drawio_pick": (629, 169),  # "Open Draw.io drawing…"
-    "menurow.view.drawio_editor": (629, 197),  # the "new drawing" row
+    "menurow.view.excalidraw_pick": (629, 142),  # "Open Excalidraw drawing…"
+    "menurow.view.excalidraw_editor": (629, 170),  # the "new drawing" row
+    "menurow.view.drawio_pick": (629, 170),  # "Open Draw.io drawing…"
+    "menurow.view.drawio_editor": (629, 198),  # the "new drawing" row
     # MENU-2 item 7: the Graph menu has its own title and its rows hang under it, not beside View.
     # Its title is the old Note title's slot (+55 px for the "Graph" title); the rows are title + 45,
     # the first at y 70, one 26 px row each, with a separator after the filter toggles.
@@ -835,31 +862,31 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.graph_filters": (422, 165),  # 26 px rows
     "menurow.graph_filter_name": (422, 193),  # 26 px rows
     "menurow.graph_filter_tag": (422, 221),  # 26 px rows
-    "menurow.view.canvas_open": (629, 139),  # the Canvas submenu's first leaf
-    "menurow.view.canvas_add": (629, 167),  # 26 px rows
+    "menurow.view.canvas_open": (629, 198),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_add": (629, 226),  # 26 px rows
     # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
     # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. D247 anchor, derived
     # from the proven 26 px pitch above; measure from fn-canvas-add-file.png before trusting.
-    "menurow.view.canvas_add_file": (629, 195),  # 26 px rows
-    "menurow.view.canvas_link": (629, 279),  # 26 px rows (was 230 before C4)
-    "menurow.view.canvas_delete": (629, 400),  # 26 px rows (was 256 before C4)
-    "menurow.view.canvas_zoom_in": (629, 586),  # 26 px rows
-    "menurow.view.canvas_zoom_out": (629, 614),  # 26 px rows
-    "menurow.view.canvas_zoom_fit": (629, 642),  # 26 px rows
+    "menurow.view.canvas_add_file": (629, 254),  # 26 px rows
+    "menurow.view.canvas_link": (629, 338),  # 26 px rows (was 230 before C4)
+    "menurow.view.canvas_delete": (629, 459),  # 26 px rows (was 256 before C4)
+    "menurow.view.canvas_zoom_in": (629, 645),  # 26 px rows
+    "menurow.view.canvas_zoom_out": (629, 673),  # 26 px rows
+    "menurow.view.canvas_zoom_fit": (629, 701),  # 26 px rows
     "menurow.view.split_right": (358, 360),  # menu row under its title
     "tab.other_pane": (327, 181),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.from": (328, 187),  # tab strip under the toolbar on a note (D257)
-    "tab.tear_off.to": (705, 603),  # tear-off-tab drag end (drag 300,169,700,500)
-    "start.open_note": (528, 417),
-    "start.today": (528, 456),
-    "start.search": (524, 496),
-    "start.new_note": (528, 377),  # the start surface's New note button, centred in the centre column
+    "tab.tear_off.to": (1025, 603),  # tear-off-tab drag end (drag 300,169,700,500)
+    "start.open_note": (848, 597),
+    "start.today": (848, 636),
+    "start.search": (844, 676),
+    "start.new_note": (848, 557),  # the start surface's New note button, centred in the centre column
     "tree.spaces": (90, 489),  # "Spaces in a name.md" in the tree, note view
     "tree.readme.note": (60, 459),  # README.md in the tree, note view
     "tree.folder.notes": (60, 339),  # the notes folder, note view
-    "treemenu.file.open_tab": (130, 448),  # rows of a right-click menu, from the click on README
-    "treemenu.file.rename": (130, 578),
-    "treemenu.file.copy_link": (130, 662),
+    "treemenu.file.open_tab": (130, 506),  # rows of a right-click menu, from the click on README
+    "treemenu.file.rename": (130, 636),
+    "treemenu.file.copy_link": (130, 720),
     "treemenu.folder.collapse": (130, 400),
     "treemenu.folder.trash": (130, 516),  # from the click on the notes folder
     "files.sort": (161, 187),
@@ -869,12 +896,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "files.new_folder": (213, 187),
     "files.empty": (143, 652),
     "tab.first": (306, 188),
-    "folderbar.go": (905, 221),
-    "folderbar.cancel": (976, 221),
-    "renamebar.go": (905, 221),
-    "renamebar.cancel": (976, 221),
-    "completion.last": (350, 629),  # the row over the caret line at the end of Welcome
-    "prompt.second": (783, 482),
+    "folderbar.go": (1545, 221),
+    "folderbar.cancel": (1616, 221),
+    "renamebar.go": (1545, 221),
+    "renamebar.cancel": (1616, 221),
+    "completion.last": (630, 989),  # the row over the caret line at the end of Welcome
+    "prompt.second": (1103, 662),
     "menurow.file.new_note": (130, 81),
     "menurow.file.new_folder": (130, 109),
     "menurow.file.quick_open": (130, 174),
@@ -895,51 +922,51 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.welcome": (70, 519),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     # The Tasks view lists by urgency: four overdue tasks, then "Open the test vault" (Daily/2026-10-23.md),
     # the first task without a date.
-    "side.tasks.row": (520, 411),
+    "side.tasks.row": (663, 411),
     "side.tasks.toggle": (285, 411),
-    "side.tasks.open": (1143, 118),
-    "side.tasks.done": (1194, 118),
-    "side.tasks.all": (1241, 118),
-    "side.tasks.filter": (984, 126),
-    "graph.zoom.out": (287, 668),
-    "graph.zoom.in": (321, 668),
-    "graph.zoom.fit": (364, 668),
+    "side.tasks.open": (1783, 118),
+    "side.tasks.done": (1834, 118),
+    "side.tasks.all": (1881, 118),
+    "side.tasks.filter": (1624, 126),
+    "graph.zoom.out": (287, 1028),
+    "graph.zoom.in": (321, 1028),
+    "graph.zoom.fit": (364, 1028),
     "tree.chevron": (14, 253),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.folder": (60, 250),  # tree row, note view (tree starts 52 px higher, D257)
-    "side.outline.chevron": (1030, 252),  # under the sidebar tab row (D260)
-    "side.outline.text": (1076, 252),  # under the sidebar tab row (D260)
-    "settings.spelling.off": (494, 426),  # the first choice under Spelling (E23)
-    "settings.autosave.2000": (494, 231),
-    "settings.autosave.15000": (494, 308),
+    "side.outline.chevron": (1670, 252),  # under the sidebar tab row (D260)
+    "side.outline.text": (1716, 252),  # under the sidebar tab row (D260)
+    "settings.spelling.off": (814, 493),  # the first choice under Spelling (E23)
+    "settings.autosave.2000": (814, 298),
+    "settings.autosave.15000": (814, 375),
     # SET-6: the Settings popup. Card x 190..1090, y 58..678; rail rows at x 278 with a 30 px
     # pitch from y 89, header close at the right, and the page body at x 398. Measured from the
     # 20261209-073431 capture.
     # The Folders part of the Vault page (D360).
-    "settings.folder.daily": (700, 468),
-    "settings.folder.template": (700, 548),
-    "settings.folder.files": (700, 609),
-    "settings.folders.apply": (936, 609),
-    "settings.section.editor": (287, 125),
-    "settings.section.vault": (287, 158),
-    "settings.section.history": (287, 191),
-    "settings.section.help": (287, 224),
-    "settings.close": (1045, 84),
+    "settings.folder.daily": (1056, 627),
+    "settings.folder.template": (1056, 688),
+    "settings.folder.files": (1056, 748),
+    "settings.folders.apply": (1256, 749),
+    "settings.section.editor": (607, 192),
+    "settings.section.vault": (607, 225),
+    "settings.section.history": (607, 258),
+    "settings.section.help": (607, 291),
+    "settings.close": (1365, 152),
     "settings.scrim": (100, 376),  # the scrim left of the card
-    "settings.text_scale.125": (646, 573),
-    "settings.ui_scale.110": (536, 630),
+    "settings.text_scale.125": (966, 640),
+    "settings.ui_scale.110": (856, 697),
     # The History page, its rows from the same design (re-measured after SET-6 lands).
-    "settings.page_scroll": (700, 500),  # blank part of the page body, for a wheel
-    "settings.history.enabled": (494, 245),
+    "settings.page_scroll": (1020, 792),  # blank part of the page body, for a wheel
+    "settings.history.enabled": (814, 312),
     # D268 §7: the per-vault repository choice, two radio rows under their label.
-    "settings.history.repository.0": (494, 327),
-    "settings.history.repository.1": (494, 366),
-    "settings.history.versions": (494, 406),
-    "settings.history.saves": (494, 446),
-    "settings.history.sync": (494, 486),  # D284: "Tie git history to saving", one 38 px row below
-    "settings.history.interval.30": (494, 668),  # one 38 px row below before D284 added the sync row
-    "settings.history.throttle.60": (494, 492),  # the History page wheeled to its end
-    "settings.retention.1_week": (494, 384),  # Vault page
-    "settings.retention.1_year": (494, 446),  # Vault page
+    "settings.history.repository.0": (814, 394),
+    "settings.history.repository.1": (814, 433),
+    "settings.history.versions": (814, 473),
+    "settings.history.saves": (814, 513),
+    "settings.history.sync": (814, 553),  # D284: "Tie git history to saving", one 38 px row below
+    "settings.history.interval.30": (814, 735),  # one 38 px row below before D284 added the sync row
+    "settings.history.throttle.60": (814, 784),  # the History page wheeled to its end
+    "settings.retention.1_week": (814, 451),  # Vault page
+    "settings.retention.1_year": (814, 513),  # Vault page
     # D277: the side panes' collapse buttons and the two 6 px resize handles. The Files header has
     # no tab row above it; the Outline tab row sits above its header. The handles are at y 400,
     # inside the tree and outline bodies; the drag points move 80 px towards the centre.
@@ -947,42 +974,42 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "panes.files.expand": (16, 188),
     "panes.files.handle": (257, 433),
     "panes.files.handle.right": (337, 493),
-    "panes.sidebar.collapse": (1260, 223),
-    "panes.sidebar.expand": (1264, 188),
-    "panes.sidebar.handle": (1023, 433),
-    "panes.sidebar.handle.left": (943, 493),
+    "panes.sidebar.collapse": (1900, 223),
+    "panes.sidebar.expand": (1904, 188),
+    "panes.sidebar.handle": (1663, 433),
+    "panes.sidebar.handle.left": (1583, 493),
     "tab.note": (350, 198),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (345, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "graph.row": (300, 318),  # first list row (Welcome)
-    "diagram.mermaid.select_start": (337, 216),  # the Start node
+    "graph.row": (324, 318),  # first list row (Welcome)
+    "diagram.mermaid.select_start": (337, 180),  # the Start node
     "diagram.mermaid.export.svg": (463, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.export.png": (574, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.properties": (320, 148),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.label": (660, 688),  # the Label box, bottom row of the Mermaid pane (D260)
-    "diagram.mermaid.rename": (1229, 674),  # Rename, bottom row of the Mermaid pane (D260)
+    "diagram.mermaid.properties": (1235, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.label": (1300, 1048),  # the Label box, bottom row of the Mermaid pane (D260)
+    "diagram.mermaid.rename": (1869, 1034),  # Rename, bottom row of the Mermaid pane (D260)
     "pdf.outline.toggle": (701, 128),  # icon toolbar (D360)
-    "pdf.outline.item": (1144, 277),  # the Descendant bookmark (page 2) in the PDF outline
+    "pdf.outline.item": (1784, 277),  # the Descendant bookmark (page 2) in the PDF outline
     "graph.filter.orphans": (495, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.attachments": (591, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.unresolved": (701, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.folder": (810, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.tags": (907, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.view.map": (294, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "graph.node.point": (776, 394),  # the Welcome node after Orphans off, Filters and Map
+    "graph.node.point": (1099, 562),  # the Welcome node after Orphans off, Filters and Map
     "graph.scope.local": (406, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "ovl.search.row": (640, 180),  # first result row in the 640 px overlay panel (D258)
-    "ovl.palette.row": (640, 173),  # first row of the 640 px overlay panel (D258)
-    "ovl.switch.row": (641, 174),  # first row of the 640 px overlay panel (D258)
-    "ovl.slash.row": (640, 173),  # first row of the 640 px overlay panel (D258)
-    "graph.depth.less": (312, 174),  # LOCAL group in the header row (the page has the whole width, Q9)
-    "graph.depth.more": (440, 174),  # LOCAL group in the header row (the page has the whole width, Q9)
-    "graph.direction": (518, 174),  # LOCAL group in the header row (the page has the whole width, Q9)
-    "graph.pin": (591, 174),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "ovl.search.row": (960, 180),  # first result row in the 640 px overlay panel (D258)
+    "ovl.palette.row": (960, 173),  # first row of the 640 px overlay panel (D258)
+    "ovl.switch.row": (961, 174),  # first row of the 640 px overlay panel (D258)
+    "ovl.slash.row": (960, 173),  # first row of the 640 px overlay panel (D258)
+    "graph.depth.less": (989, 128),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.depth.more": (1117, 128),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.direction": (1195, 128),  # LOCAL group in the header row (the page has the whole width, Q9)
+    "graph.pin": (1268, 128),  # LOCAL group in the header row (the page has the whole width, Q9)
     "graph.scope.whole": (406, 128),  # the Local toggle again: back to the whole vault
-    "graph.close": (1237, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
-    "settings.reset": (656, 224),  # the Appearance page (SET-6)
-    "pdf.select_text.from": (556, 292),  # just left of 'Goodbye, world!' on page 1
-    "pdf.select_text.to": (690, 292),  # just right of it
+    "graph.close": (1877, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
+    "settings.reset": (976, 291),  # the Appearance page (SET-6)
+    "pdf.select_text.from": (876, 292),  # just left of 'Goodbye, world!' on page 1
+    "pdf.select_text.to": (1010, 292),  # just right of it
     "pdf.highlight.add": (671, 128),  # icon toolbar (D360)
     "pdf.zoom.out": (459, 128),  # icon toolbar (D360)
     "pdf.zoom.in": (536, 128),  # icon toolbar (D360)
@@ -995,15 +1022,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "ovl.find.box": (404, 218),  # PDF find box under the edit row
     "ovl.find.prev": (747, 221),  # PDF find Previous after the summary shows (D358 flexing find box)
     "ovl.find.next": (825, 221),  # PDF find Next after the summary shows (D358 flexing find box)
-    "pdf.highlight.remove": (1138, 374),  # Remove highlight in the PDF side column
-    "pdf.close": (1256, 128),  # icon toolbar (D360)
+    "pdf.highlight.remove": (1778, 374),  # Remove highlight in the PDF side column
+    "pdf.close": (1896, 128),  # icon toolbar (D360)
     "menurow.vault.open": (556, 81),  # menu row under its title
-    "portal.home": (100, 58),  # open-home (click 100,58)
-    "portal.select": (1143, 694),  # open-select (click 1143,694)
+    "portal.home": (467, 189),  # open-home (click 100,58)
+    "portal.select": (1401, 927),  # open-select (click 1143,694)
     "menurow.vault.new": (556, 109),  # menu row under its title
-    "img.open": (639, 497),  # Edit image on hello.png, under the Open with / Reveal row (D260)
-    "settings.load_theme": (472, 224),  # the Appearance page (SET-6)
-    "editor.conflict": (602, 337),  # editor, note view (content starts 42 px higher, D257)
+    "img.open": (959, 497),  # Edit image on hello.png, under the Open with / Reveal row (D260)
+    "settings.load_theme": (792, 291),  # the Appearance page (SET-6)
+    "editor.conflict": (882, 337),  # editor, note view (content starts 42 px higher, D257)
     "editor.conflict.keep_mine": (330, 250),  # conflict bar under the note tab strip (D257)
     "editor.conflict.changes": (845, 250),  # Show differences (D360)
     "editor.conflict.take_theirs": (488, 250),  # conflict bar under the note tab strip (D257)
@@ -1013,19 +1040,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "side.history.changes": (904, 177),
     "side.history.row": (420, 222),  # first row under the two-row pane header (D268, D280)
     "side.history.restore": (736, 177),  # Restore this version under the history title
-    # D268: the pane header. Measured from the 1280x720 capture; re-check with the history scenario.
+    # D268: the pane header. Re-check with the history scenario.
     "side.history.show_saves": (350, 121),
     "side.history.timeline": (313, 154),
     "side.history.pin": (416, 154),
     # D360: the turn-on notice, 360 px wide in the bottom right corner.
-    "history.card.enable": (960, 648),
-    "history.card.decline": (1047, 648),
+    "history.card.enable": (1600, 1008),
+    "history.card.decline": (1687, 1008),
     # `note-clicks`: Start.md takes the row Welcome.md had.
     "tree.start": (70, 519),
-    "note.link.line3": (326, 306),
-    "note.word.suggestion1": (370, 328),  # in the menu that opens at that click
-    "note.word.learn": (370, 363),  # under one suggestion, or under "No suggestions"
-    "note.below.text": (524, 669),
+    "note.link.line3": (606, 306),
+    "note.word.suggestion1": (650, 328),  # in the menu that opens at that click
+    "note.word.learn": (650, 363),  # under one suggestion, or under "No suggestions"
+    "note.below.text": (804, 669),
     # The History pane's own turn-on button, under the empty-state line.
     "history.pane.enable": (455, 219),
     "pdf.page.rotate": (731, 128),  # icon toolbar (D360)
@@ -1049,53 +1076,53 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "pdf.page.copy": (448, 240),  # icon toolbar (D360)
     "pdf.form.input": (601, 255),  # the form field's value box
     "pdf.form.set": (732, 251),  # its Set button
-    "editor.crossvault.link": (326, 245),  # editor, note view (content starts 42 px higher, D257)
-    "attachment.extract_text": (638, 541),  # Extract text (OCR) on hello.png (D260)
-    "img.open.2": (639, 317),  # Edit image on swatch.png, under the Open with / Reveal row (D260)
+    "editor.crossvault.link": (606, 245),  # editor, note view (content starts 42 px higher, D257)
+    "attachment.extract_text": (958, 541),  # Extract text (OCR) on hello.png (D260)
+    "img.open.2": (959, 317),  # Edit image on swatch.png, under the Open with / Reveal row (D260)
     "img.rotate.right": (314, 128),  # icon toolbar (D360)
     "img.flip.h": (344, 128),  # icon toolbar (D360)
     "img.scale.double": (434, 128),  # icon toolbar (D360)
     "img.tool.line": (479, 128),  # icon toolbar (D360)
-    "img.draw.line.from": (632, 444),  # on the image, now centred near (640,453)
-    "img.draw.line.to": (648, 460),  # on the image, now centred near (640,453)
+    "img.draw.line.from": (952, 601),  # on the image, now centred near (640,453)
+    "img.draw.line.to": (968, 617),  # on the image, now centred near (640,453)
     "img.tool.rectangle": (509, 128),  # icon toolbar (D360)
-    "img.draw.rectangle.from": (630, 442),  # on the image, now centred near (640,453)
-    "img.draw.rectangle.to": (650, 462),  # on the image, now centred near (640,453)
+    "img.draw.rectangle.from": (950, 599),  # on the image, now centred near (640,453)
+    "img.draw.rectangle.to": (970, 619),  # on the image, now centred near (640,453)
     "img.tool.ellipse": (539, 128),  # icon toolbar (D360)
-    "img.draw.ellipse.from": (630, 444),  # on the image, now centred near (640,453)
-    "img.draw.ellipse.to": (650, 462),  # on the image, now centred near (640,453)
+    "img.draw.ellipse.from": (950, 601),  # on the image, now centred near (640,453)
+    "img.draw.ellipse.to": (970, 619),  # on the image, now centred near (640,453)
     "img.tool.pen": (569, 128),  # icon toolbar (D360)
-    "img.draw.pen.from": (632, 444),  # on the image, now centred near (640,453)
-    "img.draw.pen.to": (648, 458),  # on the image, now centred near (640,453)
+    "img.draw.pen.from": (952, 601),  # on the image, now centred near (640,453)
+    "img.draw.pen.to": (968, 615),  # on the image, now centred near (640,453)
     "img.tool.highlighter": (599, 128),  # icon toolbar (D360)
-    "img.draw.highlighter.from": (632, 458),  # on the image, now centred near (640,453)
-    "img.draw.highlighter.to": (648, 462),  # on the image, now centred near (640,453)
+    "img.draw.highlighter.from": (952, 615),  # on the image, now centred near (640,453)
+    "img.draw.highlighter.to": (968, 619),  # on the image, now centred near (640,453)
     "img.tool.soften": (704, 128),  # icon toolbar (D360)
-    "img.draw.soften.from": (634, 446),  # on the image, now centred near (640,453)
-    "img.draw.soften.to": (648, 458),  # on the image, now centred near (640,453)
+    "img.draw.soften.from": (954, 603),  # on the image, now centred near (640,453)
+    "img.draw.soften.to": (968, 615),  # on the image, now centred near (640,453)
     "img.tool.pixelate": (734, 128),  # icon toolbar (D360)
-    "img.draw.pixelate.from": (634, 454),  # on the image, now centred near (640,453)
-    "img.draw.pixelate.to": (648, 462),  # on the image, now centred near (640,453)
+    "img.draw.pixelate.from": (954, 611),  # on the image, now centred near (640,453)
+    "img.draw.pixelate.to": (968, 619),  # on the image, now centred near (640,453)
     "img.tool.marker": (629, 128),  # icon toolbar (D360)
-    "img.draw.marker.from": (638, 450),  # on the image, now centred near (640,453)
-    "img.draw.marker.to": (642, 454),  # on the image, now centred near (640,453)
+    "img.draw.marker.from": (958, 607),  # on the image, now centred near (640,453)
+    "img.draw.marker.to": (962, 611),  # on the image, now centred near (640,453)
     "img.rotate.left": (284, 128),  # icon toolbar (D360)
     "img.flip.v": (374, 128),  # icon toolbar (D360)
     "img.scale.half": (404, 128),  # icon toolbar (D360)
     "img.undo": (779, 128),  # icon toolbar (D360)
     "img.redo": (809, 128),  # icon toolbar (D360)
-    "img.save_jxl": (454, 174),  # icon toolbar (D360)
-    "img.save_copy": (325, 174),  # icon toolbar (D360)
+    "img.save_jxl": (1023, 128),  # icon toolbar (D360)
+    "img.save_copy": (894, 128),  # icon toolbar (D360)
     "img.text.tool": (659, 128),  # icon toolbar (D360)
-    "img.text.place": (640, 479),  # on the image, now centred near (640,453)
-    "img.text.select": (645, 471),  # on the image, now centred near (640,453)
-    "img.text.drag.from": (645, 471),  # on the image, now centred near (640,453)
-    "img.text.drag.to": (655, 484),  # on the image, now centred near (640,453)
-    "img.text.bigger": (329, 213),  # text tool options row (D255)
-    "img.text.smaller": (447, 213),  # text tool options row (D255)
-    "img.text.white": (563, 213),  # text tool options row (D255)
-    "img.text.yellow": (673, 213),  # text tool options row (D255)
-    "img.replace": (603, 174),  # icon toolbar (D360)
+    "img.text.place": (960, 636),  # on the image, now centred near (640,453)
+    "img.text.select": (965, 628),  # on the image, now centred near (640,453)
+    "img.text.drag.from": (965, 628),  # on the image, now centred near (640,453)
+    "img.text.drag.to": (975, 641),  # on the image, now centred near (640,453)
+    "img.text.bigger": (329, 167),  # text tool options row (D255)
+    "img.text.smaller": (447, 167),  # text tool options row (D255)
+    "img.text.white": (563, 167),  # text tool options row (D255)
+    "img.text.yellow": (673, 167),  # text tool options row (D255)
+    "img.replace": (1172, 128),  # icon toolbar (D360)
     # Canvas C4 toolbar alignment (D247 anchor): "Add text card" widens the first button
     # rightward from the same left edge, so the proven (314,108) stays inside it; "Add file
     # card" joins second, pushing Connect and Delete right by its width plus the wider labels
@@ -1118,93 +1145,93 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.delete": (658, 115),  # canvas toolbar Delete button, measured span 606-706
     "diagram.mermaid.add_node": (677, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.edit": (1121, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.source.apply": (1208, 674),  # Apply source, at the bottom of the Mermaid pane (D260)
+    "diagram.mermaid.source.apply": (1848, 1034),  # Apply source, at the bottom of the Mermaid pane (D260)
     "diagram.mermaid.add_edge": (772, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.delete_node": (878, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.direction": (1001, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.excalidraw.export.svg": (491, 112),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.rectangle_tool": (649, 163),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.draw.rectangle.from": (700, 453),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.draw.rectangle.to": (900, 563),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.rectangle_tool": (969, 163),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.draw.rectangle.from": (1020, 633),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.draw.rectangle.to": (1220, 743),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.save_scene": (737, 112),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.open_scene": (80, 380),  # scene.excalidraw in the tree (row 9, non-note tab)
     "diagram.excalidraw.export.png": (602, 112),  # Excalidraw toolbar (D255/D257)
     "diagram.drawio.export.png": (574, 112),  # draw.io Export PNG
-    "editor.query.row": (331, 599),  # editor, note view (content starts 42 px higher, D257)
-    "editor.query.task": (299, 378),  # editor, note view (content starts 42 px higher, D257)
+    "editor.query.row": (611, 599),  # editor, note view (content starts 42 px higher, D257)
+    "editor.query.task": (579, 378),  # editor, note view (content starts 42 px higher, D257)
     "menurow.view.close_split": (358, 416),  # menu row under its title
     "graph.filter.name": (410, 175),  # Filter by name box under the header
-    "tab.split_divider.from": (643, 433),  # the 1 px divider in its 6 px hit area, centre of the panes
-    "tab.split_divider.to": (753, 493),  # 100 px to the right
-    "editor.other_pane": (815, 337),  # editor, note view (content starts 42 px higher, D257)
+    "tab.split_divider.from": (963, 433),  # the 1 px divider in its 6 px hit area, centre of the panes
+    "tab.split_divider.to": (1073, 493),  # 100 px to the right
+    "editor.other_pane": (1135, 337),  # editor, note view (content starts 42 px higher, D257)
     "editor.own_pane": (414, 337),  # editor, note view (content starts 42 px higher, D257)
-    "tab.close_split": (618, 187),  # tab strip under the toolbar on a note (D257)
-    "tpl.row": (400, 162),  # first template row (D260)
-    "tpl.insert": (719, 117),  # Insert at the caret, Templates title row (D260)
-    "tpl.new_note": (906, 117),  # New note from template, Templates title row (D260)
+    "tab.close_split": (938, 187),  # tab strip under the toolbar on a note (D257)
+    "tpl.row": (511, 162),  # first template row (D260)
+    "tpl.insert": (1359, 117),  # Insert at the caret, Templates title row (D260)
+    "tpl.new_note": (1546, 117),  # New note from template, Templates title row (D260)
     "tree.attachments.chevron": (23, 220),  # tree row, note view (tree starts 52 px higher, D257)
     "tree.attachments.file": (80, 253),  # tree row, note view (tree starts 52 px higher, D257)
     # Canvas C1 (D288): the seeded Board.canvas row, measured from the canvas-file capture. The
     # board is open already, so this click must focus it through the tree's own open route.
     "tree.canvas": (70, 321),
-    "trash.row": (397, 162),  # first Trash row (D260)
-    "trash.restore": (1098, 163),  # the first row's Restore button (D260)
+    "trash.row": (499, 162),  # first Trash row (D260)
+    "trash.restore": (1738, 163),  # the first row's Restore button (D260)
     "tree.readme": (60, 350),  # README.md in the tree on a non-note tab
-    "trash.empty": (1209, 117),  # Empty trash in the Trash title row (D260)
+    "trash.empty": (1849, 117),  # Empty trash in the Trash title row (D260)
     "tree.welcome.after_purge": (60, 380),  # Welcome.md in the tree once README is gone, non-note tab
-    "trash.delete": (1177, 163),  # the first row's Delete forever button (D260)
-    "menurow.context.copy_path": (969, 530),  # under the sidebar tab row (D260)
-    "editor.callout.header": (546, 235),  # the callout title line, first line of the note under the toolbar (D257)
+    "trash.delete": (1817, 163),  # the first row's Delete forever button (D260)
+    "menurow.context.copy_path": (1609, 530),  # under the sidebar tab row (D260)
+    "editor.callout.header": (826, 235),  # the callout title line, first line of the note under the toolbar (D257)
     "bases.sort.note": (300, 154),  # the Bases table's Note header, non-note tab (D260)
-    "attachment.open": (536, 217),  # Open with default app, under the attachment's caption (D260)
-    "attachment.reveal": (739, 217),  # Reveal in file manager (D260)
-    "canvas.board.empty": (900, 643),  # empty canvas space, bottom right of the board (D260)
+    "attachment.open": (856, 217),  # Open with default app, under the attachment's caption (D260)
+    "attachment.reveal": (1059, 217),  # Reveal in file manager (D260)
+    "canvas.board.empty": (1220, 823),  # empty canvas space, bottom right of the board (D260)
     # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
     # editor's Done button, both measured/confirmed from card-editor-open.png in the
     # canvas-file run that first proved the editor (double-click opened it, Done closed it).
     # Pan/zoom slice 1 (proven by the D304 XTEST run): first open now fits Board.canvas
     # (bbox 80,80..560,330 = 480x250) into the board surface — measured from the D303
-    # capture as origin (262,137), size 756x555 — at scale 1.0 (capped), pan (58, 77.5).
+    # capture as origin (262,137), size 1396x915 — at scale 1.0 (capped), pan (378, 257.5).
     # Every board-space anchor below shifts by that pan; the panel anchors shift with
     # card a (panel size stays at its 400x200 floor at scale 1.0). Predicted values are
     # in the trailing comments; the tuples stay unchanged until measured.
-    "canvas.first_card": (499, 337),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
-    "menurow.view.canvas_add_group": (629, 251),  # Canvas submenu last leaf (C6 groups, D334)
-    "canvas.group_centre": (640, 414),  # centre of the created group at the fitted view (D334)
-    "menurow.view.canvas_group_background": (621, 437),  # after Add group (412), +26 (D335)
-    "menurow.view.canvas_group_background_clear": (621, 549),  # last leaf, +26 (D335)
-    "menurow.view.canvas_link_card": (629, 223),  # after Clear group background (464), +26 (D337)
-    "menurow.view.canvas_node_colour": (629, 316),  # after Add link card (490), +26 (D338)
-    "menurow.view.canvas_bring_to_front": (629, 344),  # +26 (D338)
-    "menurow.view.canvas_send_to_back": (629, 372),  # +26 (D338)
-    "menurow.view.canvas_export_png": (629, 670),  # after Send to back (568), +26 (D339)
-    "menurow.view.canvas_group_background_cover": (621, 465),  # after Export PNG (594), +26 (D344)
-    "menurow.view.canvas_group_background_ratio": (621, 493),  # +26 (D344)
-    "menurow.view.canvas_group_background_repeat": (621, 521),  # last leaf, +26 (D344)
+    "canvas.first_card": (819, 517),  # centre of card a at the fitted pan (was (441, 257) pre-fit)
+    "menurow.view.canvas_add_group": (629, 310),  # Canvas submenu last leaf (C6 groups, D334)
+    "canvas.group_centre": (960, 594),  # centre of the created group at the fitted view (D334)
+    "menurow.view.canvas_group_background": (621, 496),  # after Add group (412), +26 (D335)
+    "menurow.view.canvas_group_background_clear": (621, 608),  # last leaf, +26 (D335)
+    "menurow.view.canvas_link_card": (629, 282),  # after Clear group background (464), +26 (D337)
+    "menurow.view.canvas_node_colour": (629, 375),  # after Add link card (490), +26 (D338)
+    "menurow.view.canvas_bring_to_front": (629, 403),  # +26 (D338)
+    "menurow.view.canvas_send_to_back": (629, 431),  # +26 (D338)
+    "menurow.view.canvas_export_png": (629, 729),  # after Send to back (568), +26 (D339)
+    "menurow.view.canvas_group_background_cover": (621, 524),  # after Export PNG (594), +26 (D344)
+    "menurow.view.canvas_group_background_ratio": (621, 552),  # +26 (D344)
+    "menurow.view.canvas_group_background_repeat": (621, 580),  # last leaf, +26 (D344)
     # Canvas C6 colours (D338): derivations from the canvas-file fitted geometry
-    # (surface origin (262,137), pan (58,72.5), scale 1), proven by the direct canvas-colours
+    # (surface origin (262,137), pan (378,252.5), scale 1), proven by the direct canvas-colours
     # run (2026-12-12): card c centre board (330,285) -> window (650,492). The node popover
     # (284x120) centres on the node's centre: for a, board-local origin (96,143) -> window
     # (358,272); rows are 28 px with 6 px gaps after 8 px padding (swatches 280..308, hex
     # 314..342, Done 348..376 right-aligned). For c the origin shifts by (+150,+160).
-    "canvas.colours_c_card": (650, 495),
-    "canvas.node_colour_2_a": (475, 296),
-    "canvas.node_done_a": (606, 357),
-    "canvas.node_hex_box_c": (619, 490),
-    "canvas.node_hex_apply_c": (754, 490),
-    "canvas.node_done_c": (756, 517),
-    "canvas.link_card_centre": (640, 414),  # centre of the created link card at the fitted view (D337, measured)
-    "canvas.bg_cover_point": (350, 253),  # inside the cover group, off its card (D335, measure)
+    "canvas.colours_c_card": (970, 675),
+    "canvas.node_colour_2_a": (795, 476),
+    "canvas.node_done_a": (926, 537),
+    "canvas.node_hex_box_c": (939, 670),
+    "canvas.node_hex_apply_c": (1074, 670),
+    "canvas.node_done_c": (1076, 697),
+    "canvas.link_card_centre": (960, 594),  # centre of the created link card at the fitted view (D337, measured)
+    "canvas.bg_cover_point": (670, 433),  # inside the cover group, off its card (D335, measure)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
     # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
-    "canvas.embed_file_card": (631, 400),  # centre of card b (Welcome.md) in the miniature
-    "canvas.embed_link_card": (631, 559),  # centre of link card d in the miniature, derived from card b (D337, measured)
+    "canvas.embed_file_card": (951, 400),  # centre of card b (Welcome.md) in the miniature
+    "canvas.embed_link_card": (951, 559),  # centre of link card d in the miniature, derived from card b (D337, measured)
     "canvas.embed_tree_row": (70, 490),  # Embed.md tree row, to return after the card opens Welcome.md
     "canvas.fitted_embed_row": (70, 380),  # Embed.md row in canvas-fitted (text band 361-370 of fitted-tab-shown.png, D345)
-    "canvas.embed_centre": (551, 483),  # centre of the miniature box (wheel-zoom point)
-    "canvas.embed_pan_from": (469, 438),  # inside the miniature (drag-pan start)
-    "canvas.embed_pan_to": (579, 493),  # inside the miniature (drag-pan end)
-    "canvas.card_close": (434, 312),  # the card editor's Done button at the fitted pan
+    "canvas.embed_centre": (871, 483),  # centre of the miniature box (wheel-zoom point)
+    "canvas.embed_pan_from": (789, 438),  # inside the miniature (drag-pan start)
+    "canvas.embed_pan_to": (899, 493),  # inside the miniature (drag-pan end)
+    "canvas.card_close": (754, 492),  # the card editor's Done button at the fitted pan
     # Canvas C2 slice 4: the panel's formatting row. At the panel's 400 px floor the room
     # (400-16-40 = 344) sends the text, lists and blocks groups to the `»` overflow
     # (contract::overflow_groups moves blocks, then lists, then text), so Bold is a menu
@@ -1215,32 +1242,32 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # raised from 320 to 400 px at slice-4 integration because the first run showed the
     # history+heading groups plus toggle drawing ~360 px wide, spilling the toggle outside
     # a 320 px panel where the click hit H6 instead.
-    "canvas.card_overflow": (776, 365),  # the panel's `»` overflow toggle at the fitted pan
-    "canvas.card_bold": (607, 235),  # Bold row in the panel's overflow menu (measured band 228-237)
+    "canvas.card_overflow": (1096, 545),  # the panel's `»` overflow toggle at the fitted pan
+    "canvas.card_bold": (927, 595),  # Bold row in the panel's overflow menu (measured band 228-237)
     # Pan/zoom slice 2 (derived at build time; all five anchors proven by the first canvas-wheel
     # run's screenshots and log markers — derivations in the slice-2 report). Fitted geometry as in slice 1: board surface origin
-    # (262,137), size 756x555, card a board rect (80,80,200x90) at scale 1.0 pan (58,72.5).
+    # (262,137), size 1396x915, card a board rect (80,80,200x90) at scale 1.0 pan (378,252.5).
     # Panel wheel: panel top-left = origin + pan + card a origin = (400,286), 400x200, so its
     # editor body (below header + formatting bar) covers ~(600,430).
-    "canvas.panel_wheel": (600, 434),
+    "canvas.panel_wheel": (920, 614),
     # Space-pan drag ends on empty board at the fitted geometry: content bbox on screen is
     # x 400..880, y 286..536, so (900,600) -> (820,540) stays on the surface (262..1018,
     # 129..694) but off every card.
-    "canvas.pan_from": (900, 603),
-    "canvas.pan_to": (820, 543),
+    "canvas.pan_from": (1220, 783),
+    "canvas.pan_to": (1140, 723),
     # Ctrl+wheel zoom anchor: the centre of file card b (board 360,80,200x120; centre
     # (460,140) -> screen origin+pan+centre = (780,347) at the fitted view). A file card has
     # no rendered face, so the wheel zooms the board there (D3).
-    "canvas.wheel_filecard": (780, 350),
+    "canvas.wheel_filecard": (1100, 530),
     # Middle-drag pan after the two zooms: any two surface points work (pan is a screen
     # delta; the board fills the surface at every zoom), chosen mid-surface.
-    "canvas.wheelpan_from": (500, 403),
-    "canvas.wheelpan_to": (620, 353),
+    "canvas.wheelpan_from": (820, 583),
+    "canvas.wheelpan_to": (940, 533),
     # Plain-wheel pan point: bottom-right of the surface, below the zoomed/panned content
     # bbox (derived bottom edge ~y271 board-local in the slice-2 report).
-    "canvas.wheel_empty": (950, 653),
+    "canvas.wheel_empty": (1270, 833),
     # Pan/zoom slice 3 (D247 anchor, derived at build time from the fitted geometry above —
-    # surface origin (262,137), size 756x555, fitted pan (58,72.5) at scale 1.0 — plus one
+    # surface origin (262,137), size 1396x915, fitted pan (378,252.5) at scale 1.0 — plus one
     # ctrl+equal step (x1.25 about the client centre (378,282.5) board-local), which makes the
     # pan (-22,26.25) at scale 1.25. The main session measures each from the named screenshots
     # (viewport-zoomed/card-selected for the handle, file-dragged for b's handle) before
@@ -1251,26 +1278,26 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # centre (958,398). The group (90,90,320x190) post-zoom sits at window (352,268) size
     # (400,237.5); (400,300) is inside it and under no card (a has moved to x>=540, b to
     # x>=715, c starts at y>=455 by then — see the scenario's step order).
-    "canvas.zoomed_card_a": (465, 315),
-    "canvas.card_a_handle": (583, 364),
-    "canvas.card_a_centre_big": (515, 339),
-    "canvas.file_b_centre": (815, 333),
-    "canvas.file_b_handle": (958, 401),
-    "canvas.group_body": (400, 303),
+    "canvas.zoomed_card_a": (785, 495),
+    "canvas.card_a_handle": (903, 544),
+    "canvas.card_a_centre_big": (835, 519),
+    "canvas.file_b_centre": (1135, 513),
+    "canvas.file_b_handle": (1278, 581),
+    "canvas.group_body": (720, 483),
     # Interactive faces (canvas-face): FaceProof.canvas cards. Anchors measured from the first
     # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
     # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
     # Pan/zoom slice 1 (proven by the D304 XTEST run): FaceProof.canvas fits at scale 1.0
-    # (bbox 80,80..720,330 = 640x250 into the same 756x555 surface at origin (262,137)),
-    # pan (-22, 77.5) — every face anchor shifts by that pan, glyphs keep their size.
-    "canvas.face.text": (398, 341),  # bold line of the `face` card at the fitted pan
-    "canvas.face.checkbox": (335, 362),  # task checkbox glyph centre at the fitted pan
-    "canvas.face.wiki": (383, 383),  # [[Welcome]] word centre at the fitted pan
-    "canvas.face.web": (445, 406),  # https://example.com word centre, one line below the wiki (D336, measured)
-    "canvas.face.tall": (460, 493),  # centre of the tall (30-line) card at the fitted pan
+    # (bbox 80,80..720,330 = 640x250 into the same 1396x915 surface at origin (262,137)),
+    # pan (298, 257.5) — every face anchor shifts by that pan, glyphs keep their size.
+    "canvas.face.text": (718, 521),  # bold line of the `face` card at the fitted pan
+    "canvas.face.checkbox": (655, 542),  # task checkbox glyph centre at the fitted pan
+    "canvas.face.wiki": (703, 563),  # [[Welcome]] word centre at the fitted pan
+    "canvas.face.web": (765, 586),  # https://example.com word centre, one line below the wiki (D336, measured)
+    "canvas.face.tall": (780, 673),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (77, 432),  # FaceProof.canvas row in the tree
     # Canvas C3 (canvas-edges): fixed D247 anchors derived from the proven canvas-file fitted
-    # geometry (surface origin (262,137), size 756x555, fit pan (58,72.5) at scale 1.0; the
+    # geometry (surface origin (262,137), size 1396x915, fit pan (378,252.5) at scale 1.0; the
     # seed's bbox is the same 80,80..560,330, so the fit is the same). The created a->b edge
     # carries derived sides (a's right midpoint board (280,125), b's left (360,140)), so its
     # midpoint is board (320,132.5) -> window (640,339); e1 (a->c centres) midpoints at
@@ -1279,16 +1306,16 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # anchors derive from its rows (8 px padding, 6 px gaps: label 259..287, swatches
     # 293..315 starting after the Colour caption, hex 321..349, ends 355..377, Done
     # 383..405 right-aligned). Main session measures each from the named screenshots.
-    "canvas.edge_new_mid": (640, 342),
-    "canvas.edge_e1_mid": (575, 415),
-    "canvas.edge_colour_2": (621, 307),
-    "canvas.edge_hex_box": (609, 338),
-    "canvas.edge_hex_apply": (744, 338),
-    "canvas.edge_from_end": (553, 370),
-    "canvas.edge_to_end": (645, 370),
-    "canvas.edge_done": (746, 400),
+    "canvas.edge_new_mid": (960, 522),
+    "canvas.edge_e1_mid": (895, 595),
+    "canvas.edge_colour_2": (941, 487),
+    "canvas.edge_hex_box": (929, 518),
+    "canvas.edge_hex_apply": (1064, 518),
+    "canvas.edge_from_end": (873, 550),
+    "canvas.edge_to_end": (965, 550),
+    "canvas.edge_done": (1066, 580),
     # Canvas C4 (canvas-create): fixed D247 anchors derived from proven geometry. The board
-    # surface is the canvas-file one (origin (262,137), size 756x555); the created board is
+    # surface is the canvas-file one (origin (262,137), size 1396x915); the created board is
     # empty, so its view is the identity (scale 1, pan 0) and board points are surface-local.
     # The tree drag starts on Welcome.md's row, measured (70,455) in created-board-open.png
     # (the derivation from the note-view row (70,444) +2x30 landed at 504, below the last row).
@@ -1301,36 +1328,36 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.drop_create": (600, 403),  # D247 anchor: board drop, picker-card overlap allowed
     "canvas.file_card_centre": (675, 438),  # D247 anchor: dragged card's centre (double-click)
     "menurow.vault.switch.after_two": (594, 260),  # Switch vault… below two recent rows (D262); x re-measured (D357): Find's title moved Vault's dropdown to x 411-789, so the old 413 landed in its padding and never clicked
-    "sidebar.tab.outline": (1037, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.backlinks": (1065, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.tags": (1093, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.properties": (1121, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.history": (1149, 188),  # sidebar tab row, note view (D260)
-    "sidebar.row0": (1140, 258),  # first sidebar list row, note view (D260)
-    "sidebar.property.add": (1095, 350),  # under the three properties of Welcome (D360)
-    "sidebar.property.value0": (1200, 253),  # the first property's value (title), note view (D260)
-    "editor.properties.chevron": (304, 244),  # the properties card's chevron, first line of Welcome (D259)
-    "editor.properties.card": (734, 244),  # the card's header right of "PROPERTIES" (not the chevron)
-    "editor.broken.link": (402, 688),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
-    "editor.body": (634, 337),  # editor, note view (content starts 42 px higher, D257)
+    "sidebar.tab.outline": (1677, 188),  # sidebar tab row, note view (D260)
+    "sidebar.tab.backlinks": (1705, 188),  # sidebar tab row, note view (D260)
+    "sidebar.tab.tags": (1733, 188),  # sidebar tab row, note view (D260)
+    "sidebar.tab.properties": (1761, 188),  # sidebar tab row, note view (D260)
+    "sidebar.tab.history": (1789, 188),  # sidebar tab row, note view (D260)
+    "sidebar.row0": (1780, 258),  # first sidebar list row, note view (D260)
+    "sidebar.property.add": (1735, 350),  # under the three properties of Welcome (D360)
+    "sidebar.property.value0": (1840, 253),  # the first property's value (title), note view (D260)
+    "editor.properties.chevron": (584, 244),  # the properties card's chevron, first line of Welcome (D259)
+    "editor.properties.card": (1014, 244),  # the card's header right of "PROPERTIES" (not the chevron)
+    "editor.broken.link": (682, 688),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
+    "editor.body": (914, 337),  # editor, note view (content starts 42 px higher, D257)
     # D279: a three-line loose file's text ends well above `editor.body`, and a press below the
     # last line lands on the scroll area, which takes focus from the editor. This anchor is on the
     # second text line of the loose-file scenario's note.
-    "editor.loose.text": (524, 278),
-    "tb.insert.pdf": (442, 150),  # the Insert group
-    "tb.insert.mermaid": (478, 150),  # the Insert group
-    "tb.insert.excalidraw": (514, 150),  # the Insert group
-    "tb.insert.drawio": (550, 150),  # the Insert group
-    "tb.insert.canvas": (586, 150),  # the Insert group
-    "tb.insert.file": (622, 150),  # the Insert group
-    "ovl.insert.row": (641, 181),  # first row of an Insert picker
-    "settings.text_weight.400": (438, 496),  # Appearance page
-    "settings.text_weight.500": (530, 496),  # Appearance page
-    "settings.text_weight.700": (620, 496),  # Appearance page
-    "files.vault_switcher": (132, 674),  # foot of the Files panel
-    "files.vault_outside": (700, 560),  # the note beside the switcher's list
-    "files.vault_manage": (178, 633),  # Manage vaults, in the switcher's list
-    "files.vault_row1": (178, 540),  # second vault of the switcher's list
+    "editor.loose.text": (804, 278),
+    "tb.insert.pdf": (658, 150),  # the Insert group
+    "tb.insert.mermaid": (712, 150),  # the Insert group
+    "tb.insert.excalidraw": (768, 150),  # the Insert group
+    "tb.insert.drawio": (822, 150),  # the Insert group
+    "tb.insert.canvas": (878, 150),  # the Insert group
+    "tb.insert.file": (932, 150),  # the Insert group
+    "ovl.insert.row": (961, 181),  # first row of an Insert picker
+    "settings.text_weight.400": (758, 563),  # Appearance page
+    "settings.text_weight.500": (850, 563),  # Appearance page
+    "settings.text_weight.700": (940, 563),  # Appearance page
+    "files.vault_switcher": (132, 1034),  # foot of the Files panel
+    "files.vault_outside": (980, 560),  # the note beside the switcher's list
+    "files.vault_manage": (178, 993),  # Manage vaults, in the switcher's list
+    "files.vault_row1": (178, 900),  # second vault of the switcher's list
     "tree.row.0": (70, 220),  # first row of the tree, note view
     "tree.row.3": (70, 310),  # fourth row of the tree, note view
     "tree.row.7": (70, 430),  # eighth row of the tree, note view
@@ -1338,9 +1365,9 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tree.row.11": (70, 550),  # twelfth row of the tree, note view
     "tree.row.12": (70, 580),  # thirteenth row of the tree, note view
     "tree.row.13": (70, 610),  # fourteenth row of the tree, note view
-    "safety.caret": (420, 300),  # the end of the note's first text line
-    "settings.autosave.300000": (728, 348),  # Editor page
-    "settings.retention.always": (728, 480),  # Vault page
+    "safety.caret": (700, 300),  # the end of the note's first text line
+    "settings.autosave.300000": (1048, 415),  # Editor page
+    "settings.retention.always": (1048, 547),  # Vault page
     "menurow.settings.vault": (662, 137),  # menu row under its title
     "menurow.settings.history": (662, 165),  # menu row under its title
     "menurow.settings.help": (670, 193),  # menu row under its title
@@ -1470,7 +1497,7 @@ for _name, _row in MENU_ROW_IDS.items():
 
 SCENARIOS: dict[str, list[str]] = {
     # D192: every button on the single icon row, clicked by mouse. Each logs `click formatting <id>`.
-    # The centres were measured from a real 1280x720 capture of the toolbar row; y=84 lands inside
+    # The centres were measured from a real capture of the toolbar row; y=84 lands inside
     # every 26 px button there. They stay correct only while the layout in `formatting_bar` is
     # unchanged, so re-measure against a capture before moving anything in that bar.
     "formatting": [
@@ -2796,6 +2823,11 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:3=submenu-gone",
         "move:@editor.body=pointer-to-editor",
         "wait:3=menu-gone",
+        # 0.5.5: Escape closes a menu while the note has the keyboard.
+        "click:@menu.insert=insert-menu-again",
+        "wait:1=menu-before-escape",
+        "key:Escape=menu-escape",
+        "wait:1=menu-escaped",
     ],
     # D266: the one scenario the harness hands the repository's own `test-vault`, not a copy of it.
     # The app must open a copy and the save must land there; the Rust test asserts the committed
@@ -2814,7 +2846,7 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # Item 5: every PDF-view tool logged. The toolbar is in the PDF tab, not an overlay.
     "pdf-tools": [
-        # Coordinates from a 1280x720 capture after the two-row edit bar was added.
+        # Coordinates from a capture after the two-row edit bar was added.
         "drag:@pdf.select_text.from>@pdf.select_text.to=select-text",
         "click:@pdf.highlight.add=highlight",
         "wait:1=highlight-added",
@@ -2945,7 +2977,7 @@ SCENARIOS: dict[str, list[str]] = {
     ],
     # Requires --portal: a private D-Bus session and the system's xdg-desktop-portal(-gtk).
     # Ctrl+L in the GTK folder dialog accepts an absolute destination; Return navigates into it
-    # and the bottom-right Select button confirms the folder (the coordinates are from a 1280x720
+    # and the bottom-right Select button confirms the folder (the coordinates are from a 1920x1080
     # capture of the real dialog). The PDF lands in {dest}/<note title>.pdf.
     "print": [
         "click:@menu.file=file-menu-print",
@@ -3073,7 +3105,7 @@ SCENARIOS: dict[str, list[str]] = {
     # PDF editing (item 17): rotate the visible page and save an edited copy to the vault.
     "pdf-edit": [
         "wait:3=pdf-open",
-        # Coordinates from the 1280x720 capture: Rotate page and Save edited copy are in the header.
+        # Rotate page and Save edited copy are in the header.
         "click:@pdf.page.rotate=rotate-page",
         "wait:2=pdf-rotated",
         "click:@pdf.save_copy=save-copy",
@@ -3704,7 +3736,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:2=diagram-lower",
     ],
     # D164: the native Mermaid editor tab, its visual edits and its source sync. Coordinates were
-    # taken from a 1280x720 capture: the tab bar is at y=128 and the diagram toolbar at y=168.
+    # taken from a 1920x1080 capture: the tab bar is at y=128 and the diagram toolbar at y=168.
     "mermaid-editor": [
         "key:ctrl+alt+shift+v=mermaid-open",
         "wait:2=mermaid-canvas",
@@ -4240,7 +4272,7 @@ def run_capture_locked(args) -> dict:
                 # scenario passes `tab`, so the per-scenario layouts below still win where they apply.
                 if getattr(args, "tab", None):
                     startup_layout.write_text(
-                        '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                        '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                         f'[[tab]]\npath = "{args.tab}"\nmode = "live"\nselections = "0:0"\n'
                         'scroll = 0.0\nfolds = ""\n',
                         encoding="utf-8",
@@ -4287,7 +4319,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4298,7 +4330,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "notes/Tables.md"\nmode = "live"\n'
                     f'selections = "{selection}"\nscroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4307,7 +4339,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4325,7 +4357,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "LinkNote.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4335,7 +4367,7 @@ def run_capture_locked(args) -> dict:
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 note = "blocks/Embedded.md" if args.scenario == "diagram-lower" else "blocks/Diagrams.md"
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     f'[[tab]]\npath = "{note}"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4344,7 +4376,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "blocks/Queries.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4353,7 +4385,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4371,7 +4403,7 @@ def run_capture_locked(args) -> dict:
                 )
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4380,7 +4412,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4389,7 +4421,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4429,7 +4461,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4462,7 +4494,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4486,7 +4518,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "FaceProof.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4514,7 +4546,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4542,7 +4574,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4585,7 +4617,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4608,7 +4640,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4631,7 +4663,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4649,7 +4681,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Images.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4689,7 +4721,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Embed.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4732,7 +4764,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     '[[tab]]\npath = "Board.canvas"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4766,7 +4798,7 @@ def run_capture_locked(args) -> dict:
                 else:
                     path = "callout-demo.md"
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
                     f'[[tab]]\npath = "{path}"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n',
                     encoding="utf-8",
@@ -4778,7 +4810,7 @@ def run_capture_locked(args) -> dict:
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)
                 layout.write_text(
-                    '[[window]]\ngeometry = "0,0,1280,800,false"\n\n[[node]]\nkind = "leaf"\nactive = 1\n\n'
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 1\n\n'
                     '[[tab]]\npath = "Welcome.md"\nmode = "live"\nselections = "0:0"\n'
                     'scroll = 0.0\nfolds = ""\n\n'
                     '[[tab]]\npath = "attachments/pages.pdf"\nmode = "live"\nselections = "0:0"\n'
@@ -4825,6 +4857,7 @@ def run_capture_locked(args) -> dict:
                 else:
                     display = session_display(sway, xdotool)
                     print("Xwayland display:", display, flush=True)
+                resize_output(sway, xdotool, display, window_size(args.scenario))
                 env = app_environment(sway.env, display, state_dir, args.pdfium)
                 portal_processes: list[subprocess.Popen] = []
                 gtk_portal_pid = None
@@ -5065,7 +5098,7 @@ def run_capture_locked(args) -> dict:
                                 # xdotool's one-shot click can collapse both edges under load in
                                 # Xwayland; keep them separate and observable (D181 harness fix).
                                 button = "3" if verb == "clickright" else "1"
-                                width, height = (int(v) for v in SIZE.split())
+                                width, height = (int(v) for v in window_size(args.scenario).split())
                                 geometry = click_probe_region(x, y, width, height)
                                 probe_before = out / "_click-before.ppm"
                                 probe_after = out / "_click-after.ppm"

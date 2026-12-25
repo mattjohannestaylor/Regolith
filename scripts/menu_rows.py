@@ -11,8 +11,8 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent.parent / "crates/app-ui/src/window/menus.rs"
 FIRST_ROW, ROW, SEPARATOR, SUBMENU_INSET = 81, 28, 9, 5
-# The lowest a submenu's last row can be in the 720 px high window: a longer submenu moves up to fit.
-LOWEST_ROW = 699
+# The lowest a submenu's last row can be in the 1080 px high window: a longer submenu moves up to fit.
+LOWEST_ROW = 1059
 ROW_ID = re.compile(r'\(\s*"([\w.]+)",\s*(?:\|)')
 
 

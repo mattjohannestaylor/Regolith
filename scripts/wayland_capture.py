@@ -34,7 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 LOCAL_SWAY = pathlib.Path.home() / ".local" / "share" / "regolith-sway" / "usr" / "bin" / "sway"
 OUTPUT = "HEADLESS-1"
-RESOLUTION = "1280x720"
+RESOLUTION = "1920x1080"
 # wtype treats a bare string as text: "Escape" would type six letters. These are sent as named keys.
 NAMED_KEYS = {"Escape", "Return", "Tab", "BackSpace", "Delete", "space", "Up", "Down", "Left", "Right", "F2"}
 # wtype's plain "Return" is not recognised by this GPUI build, but its keypad Enter is (D137).
@@ -57,7 +57,7 @@ def find_tool(env_name: str, name: str, local: pathlib.Path | None = None) -> st
 def sway_config() -> str:
     """A minimal config: no Xwayland, no bar and no status command. The virtual output is black until
     the app maps its window, which is useful: a solid-colour capture means nothing drew."""
-    return "xwayland disable\n"
+    return f"xwayland disable\noutput {OUTPUT} mode {RESOLUTION}\n"
 
 
 def wtype_args(chord: str, delay_ms: int = 150) -> list[str]:

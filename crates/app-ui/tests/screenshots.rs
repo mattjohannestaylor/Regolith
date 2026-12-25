@@ -175,8 +175,8 @@ fn the_block_pages_are_drawn_in_a_dark_window() {
 }
 
 /// Item 9: the window surfaces are drawn at both reference sizes. The XTEST suite drives the live
-/// window at 1280x720 only, so this headless pass is what shows Settings, the Graph, PDF, menus and
-/// the rest at 1920x1080 without inventing coordinates for them.
+/// window at 1920x1080 (D368), so this headless pass is what shows Settings, the Graph, PDF, menus
+/// and the rest in a 1280x720 window as well.
 #[test]
 fn every_surface_is_drawn_at_both_reference_sizes() {
     let _turn = take_turn();
@@ -287,7 +287,7 @@ fn every_surface_tabs_through_its_controls_with_a_visible_focus_ring() {
     let _turn = take_turn();
     let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
     let out = screenshot_folder().join("focus");
-    let audits = regolith_markdown_app_ui::capture_focus_audit(&vault, &out, 1280.0, 720.0)
+    let audits = regolith_markdown_app_ui::capture_focus_audit(&vault, &out, 1920.0, 1080.0)
         .expect("audit keyboard focus");
     assert_eq!(audits.len(), 15, "audited surfaces: {audits:?}");
     let mut total_stops = 0;

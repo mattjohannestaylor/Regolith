@@ -2566,6 +2566,23 @@ fn req_pdf_1_the_current_page_ignores_the_drawing_overscan() {
         1,
         "a page edit acts on the page the person is looking at"
     );
+
+    // 0.5.5: in a window so tall that the end of the document is reached early, page 1 is a sliver at the top. The
+    // page shown whole is the current one, and a jump to the last page is not undone by where the scrolling stopped.
+    let page = view.page_top(1);
+    view.set_viewport(600.0, view.total_height() - page * 0.9);
+    view.scroll_by(10_000.0);
+    assert!(
+        view.scroll_top() < page,
+        "a sliver of page 1 is still shown"
+    );
+    assert_eq!(view.current_page(), 1);
+    view.go_to_page(2);
+    assert_eq!((view.current_page(), view.editing_page()), (2, 2));
+    view.go_to_page(1);
+    assert_eq!(view.current_page(), 1);
+    view.scroll_by(-10_000.0);
+    assert_eq!(view.current_page(), 0, "scrolling ends the jump");
 }
 
 #[test]

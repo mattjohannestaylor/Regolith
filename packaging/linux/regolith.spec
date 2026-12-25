@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.5.4
+Version:        0.5.5
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 

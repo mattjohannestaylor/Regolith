@@ -26,6 +26,7 @@ class WaylandCaptureTests(unittest.TestCase):
     def test_the_config_disables_xwayland_and_says_no_more(self):
         config = w.sway_config()
         self.assertIn("xwayland disable", config)
+        self.assertIn(f"mode {w.RESOLUTION}", config)
         self.assertNotIn("exec", config, "the harness starts the app itself")
 
     def test_a_chord_holds_its_modifiers_long_enough_for_gpui(self):

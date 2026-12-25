@@ -472,6 +472,7 @@ impl Element for EditorElement {
         // Tell the measure cache what this paint actually shaped. A new async
         // raster changes this height, so the next measure stops trusting its
         // cached answer and re-shapes (see `MeasureCache`).
+        let measured = editor.measure_cache.borrow().height();
         editor.measure_cache.borrow_mut().painted(
             measure_key(
                 editor,
@@ -485,6 +486,13 @@ impl Element for EditorElement {
             ),
             painted_height,
         );
+        // This frame was laid out with the measured height. A card or picture that arrived since, or a
+        // new width, makes the painted one differ, and the note's end is cut off until something else
+        // draws. Ask for one more frame, which measures what was just painted (0.5.5).
+        if height_is_stale(measured, painted_height, &editor.height_asked) {
+            let id = self.editor.entity_id();
+            window.on_next_frame(move |_, cx| cx.notify(id));
+        }
 
         // Right-to-left rows (#66): direction from the SOURCE line — the same
         // `base_direction` the reader uses, so the two views can never disagree
@@ -2582,6 +2590,21 @@ impl Element for EditorElement {
             editor.paint_font = Some(font.clone());
         });
     }
+}
+
+/// Whether the height a frame was laid out with differs from what it painted, so another frame is needed.
+/// `asked` holds the height last asked for: a measure and a paint that never agree get one extra frame, not
+/// an endless row of them.
+pub(crate) fn height_is_stale(
+    measured: Pixels,
+    painted: Pixels,
+    asked: &std::cell::Cell<Option<Pixels>>,
+) -> bool {
+    if (measured - painted).abs() <= px(0.5) {
+        asked.set(None);
+        return false;
+    }
+    asked.replace(Some(painted)) != Some(painted)
 }
 
 /// Shape `text` into wrapped lines at `wrap_width` (one [`WrappedLine`] per

@@ -90,6 +90,8 @@ pub struct PdfView {
     sizes: Vec<(f32, f32)>,
     zoom: f32,
     scroll_top: f32,
+    /// The page last jumped to and the scroll position it gave. It stays the current page until the view moves.
+    jumped: Option<(usize, f32)>,
     viewport: (f32, f32),
     cache: Box<dyn PageCache>,
     failure: Option<PdfFailure>,
@@ -112,6 +114,7 @@ impl PdfView {
             sizes: Vec::new(),
             zoom: 1.0,
             scroll_top: 0.0,
+            jumped: None,
             viewport: (0.0, 0.0),
             cache: new_page_cache(CACHE_BYTES),
             failure: None,
@@ -153,6 +156,7 @@ impl PdfView {
             sizes: Vec::new(),
             zoom: 1.0,
             scroll_top: 0.0,
+            jumped: None,
             viewport: (0.0, 0.0),
             cache: new_page_cache(CACHE_BYTES),
             failure: None,
@@ -176,26 +180,39 @@ impl PdfView {
         self.device_scale
     }
 
-    /// The page whose top is nearest the viewport: the page a page-edit action acts on (item 17).
+    /// The page a page-edit action acts on (item 17): the one the page counter names.
     pub fn editing_page(&self) -> usize {
         self.current_page()
     }
 
-    /// The page at the top edge of the viewport, from 0. Unlike [`PdfView::visible`], this ignores
-    /// the overscan used for drawing, so navigation and page edits act on the page the person is
-    /// looking at rather than the one drawn above it.
+    /// The page the person is looking at, from 0: the one just jumped to, or else the first that shows the largest
+    /// part of itself (of the viewport, for a page taller than that). Unlike [`PdfView::visible`], this ignores the
+    /// overscan used for drawing. The page at the top edge alone is not enough: at the end of a document in a tall
+    /// window it can be a sliver of the page before, and a page edit would then hit the wrong page (0.5.5).
     pub fn current_page(&self) -> usize {
-        if self.sizes.is_empty() {
-            return 0;
+        if let Some((page, at)) = self.jumped
+            && at == self.scroll_top
+            && page < self.sizes.len()
+        {
+            return page;
         }
-        let mut top = 0.0;
-        for (page, height) in self.page_heights().iter().enumerate() {
-            if self.scroll_top < top + height + PAGE_GAP {
-                return page;
+        let bottom = self.scroll_top + self.viewport.1;
+        let (mut top, mut best, mut most) = (0.0, 0, 0.0);
+        for (page, height) in self.page_heights().into_iter().enumerate() {
+            let seen = (bottom.min(top + height) - self.scroll_top.max(top)).max(0.0);
+            let share = seen / height.min(self.viewport.1).max(1.0);
+            if share > most + 0.001 {
+                (best, most) = (page, share);
             }
             top += height + PAGE_GAP;
         }
-        self.sizes.len() - 1
+        best
+    }
+
+    /// Scrolls to the top of `page`, or as near as the end of the document allows, and makes it the current page.
+    pub fn go_to_page(&mut self, page: usize) {
+        self.scroll_by(self.page_top(page) - self.scroll_top);
+        self.jumped = Some((page, self.scroll_top));
     }
 
     /// Rotate a 1-based page, then drop every cached bitmap and text run for the document so the next frame

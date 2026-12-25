@@ -320,7 +320,7 @@ class Xvfb:
                 self.binary,
                 "-screen",
                 "0",
-                "1280x720x24",
+                "1920x1080x24",
                 "-nolisten",
                 "tcp",
                 "-ac",

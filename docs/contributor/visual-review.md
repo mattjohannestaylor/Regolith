@@ -43,6 +43,10 @@ The owner asked whether controls should be a solid colour so that they stand out
 
 Measured: text on chrome 14.91:1, muted text on chrome 9.64:1, text on a button 8.75:1 and under the pointer 5.73:1. A button's fill against chrome is 1.71:1, so shape and spacing carry it as well as colour. Unit tests in `window.rs` hold these. This replaces the outlined buttons of the "terminal language" above; CommitMono, flat surfaces, small corners and the one accent stay.
 
+## The size to look at
+
+1920x1080 is the size that counts (owner, 2026-12-25, D368). Test and judge every surface there first. The XTEST and Wayland harnesses open their window at 1920x1080, and their click positions and the reference images are measured at that size. The one exception is `toolbar-overflow`, which is about a window with too little room and runs at 1280x720 (`SMALL_WINDOW` in `scripts/x11_capture.py`). Check a narrower window as a second step, when a change can run out of room.
+
 ## Surfaces and verdicts
 
 Headless captures are layout evidence only, not visual sign-off.
@@ -82,7 +86,7 @@ as a deviation and the decision is named in the row. The six surfaces with commi
 
 ## 1920x1080 pass (D242, item 9)
 
-The live XTEST suite still drives the real window at 1280x720; its coordinates are measured there.
+This pass was made while the live XTEST suite still ran at 1280x720; since D368 it runs at 1920x1080.
 For the wider pass the headless harness opens each surface through the window's own methods, so no
 coordinate is invented. `every_surface_is_drawn_at_both_reference_sizes`
 (`crates/app-ui/tests/screenshots.rs`) runs all fifteen surfaces at 1280x720 and 1920x1080 and

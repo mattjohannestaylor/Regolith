@@ -121,8 +121,8 @@ pub fn capture_vault_pages_with(
         vault_root,
         out_dir,
         only,
-        1280.,
-        720.,
+        1920.,
+        1080.,
         CaptureTarget::Pages,
         None,
     )

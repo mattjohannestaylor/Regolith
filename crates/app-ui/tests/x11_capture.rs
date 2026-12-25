@@ -3648,8 +3648,14 @@ fn menus_close_after_the_pointer_leaves_them() {
         &[
             "menu     submenu closed after the pointer left it",
             "menu     closed after the pointer left it",
+            "menu     closed by Escape",
         ],
-        &["submenu-shown.png", "submenu-gone.png", "menu-gone.png"],
+        &[
+            "submenu-shown.png",
+            "submenu-gone.png",
+            "menu-gone.png",
+            "menu-escaped.png",
+        ],
     );
 }
 
@@ -3976,7 +3982,7 @@ fn canvas_export_png_writes_a_real_png() {
     let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
     assert_eq!(
         (ihdr_w, ihdr_h),
-        (756, 555),
+        (1396, 915),
         "the PNG is the measured board surface (measured in the D339 direct run)"
     );
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
@@ -4464,7 +4470,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         "the atomic create wrote the empty board and the collision refusal left it: {first:?}"
     );
     // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
-    // cards. card-1 is the picker's (visible centre of a 756x555 surface at the identity
+    // cards. card-1 is the picker's (visible centre of a 1396x915 surface at the identity
     // view, less half the 150x70 default frame); card-2 is the tree drop at board-local
     // (338, 266) — the pointer (600, 403) less the surface origin (262, 137).
     let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
@@ -4492,7 +4498,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         let magnitude: i64 = digits.parse().expect("a numeric field value");
         if negative { -magnitude } else { magnitude }
     };
-    for (id, x, y) in [("card-1", 303, 243), ("card-2", 338, 266)] {
+    for (id, x, y) in [("card-1", 623, 423), ("card-2", 338, 266)] {
         assert_eq!(
             (field(id, "x"), field(id, "y")),
             (x, y),

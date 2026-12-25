@@ -860,6 +860,15 @@ impl Render for RootView {
                     this.finish_tree_drag(window_point(ev.position), cx)
                 }),
             )
+            // While a note or a text box has the keyboard, Escape is bound to its own action and never reaches the
+            // key listener below, so an open menu stayed open (0.5.5).
+            .capture_action(cx.listener(
+                |this, _: &regolith_markdown_editor_engine::Dismiss, _, cx| {
+                    if this.escape_closes_menus(cx) {
+                        cx.stop_propagation();
+                    }
+                },
+            ))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // D220: the wait from this key to the frame that shows it goes into the pacing record.
                 this.input_at.set(Some(Instant::now()));
@@ -875,21 +884,7 @@ impl Render for RootView {
                 );
                 this.log
                     .event("key", &format!("{shown} held {}", ev.is_held));
-                if k.key.as_str() == "escape"
-                    && (this.context_menu.is_some()
-                        || this.file_menu.is_some()
-                        || this.open_menu.is_some()
-                        || this.pdf_tool_menu.is_some()
-                        || this.vault_menu_open
-                        || this.format_overflow_open)
-                {
-                    this.context_menu = None;
-                    this.file_menu = None;
-                    this.close_menu();
-                    this.pdf_tool_menu = None;
-                    this.format_overflow_open = false;
-                    this.vault_menu_open = false;
-                    cx.notify();
+                if k.key.as_str() == "escape" && this.escape_closes_menus(cx) {
                     return;
                 }
                 // A question about losing text has the keyboard until it is answered (D360). Tab still

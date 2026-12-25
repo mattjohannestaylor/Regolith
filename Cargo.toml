@@ -4,7 +4,7 @@ exclude = ["docs/evidence", "fuzz", "third_party"]   # throwaway spikes, fuzz ta
 resolver = "3"
 
 [workspace.package]
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 rust-version = "1.94"   # rten 0.26 needs 1.94 (the window build alone needs 1.92, D61); raise only when a dependency needs more
 

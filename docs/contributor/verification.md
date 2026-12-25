@@ -148,7 +148,7 @@ loader is `crates/pdf-core/src/pdfium_backend.rs`.
 
 ## Known limits (not claims)
 
-- Most XTEST clicks use coordinates measured from a real 1280x720 capture. They are automated and
+- Most XTEST clicks use coordinates measured from a real 1920x1080 capture. They are automated and
   asserted, but a layout change requires re-measuring. The formatting row is the exception: its 55
   buttons are model-driven.
 - The window screenshot assertions check that a capture exists and is not nearly blank, not that it

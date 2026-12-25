@@ -119,7 +119,7 @@ def harness_tables(root: pathlib.Path = ROOT) -> tuple[dict, dict]:
 def window_size(root: pathlib.Path = ROOT) -> tuple[int, int]:
     text = (root / HARNESS).read_text(encoding="utf-8")
     match = re.search(r'^SIZE = "(\d+) (\d+)"', text, re.MULTILINE)
-    return (int(match.group(1)), int(match.group(2))) if match else (1280, 720)
+    return (int(match.group(1)), int(match.group(2))) if match else (1920, 1080)
 
 
 def anchor_problems(root: pathlib.Path = ROOT) -> list[str]:

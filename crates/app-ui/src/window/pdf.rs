@@ -396,8 +396,7 @@ impl RootView {
         match follow {
             Some(PageLink::Internal { page: target, .. }) => {
                 if let Some(pane) = self.pdf.as_mut() {
-                    let delta = pane.view.page_top(target as usize) - pane.view.scroll_top();
-                    pane.view.scroll_by(delta);
+                    pane.view.go_to_page(target as usize);
                 }
             }
             Some(PageLink::External { url, .. }) => match crate::crossvault::link_action(&url) {
@@ -501,8 +500,7 @@ impl RootView {
     /// Scrolls to a page named by an outline entry.
     pub(super) fn pdf_goto_page(&mut self, page: u32, cx: &mut Context<Self>) {
         if let Some(pane) = self.pdf.as_mut() {
-            let delta = pane.view.page_top(page as usize) - pane.view.scroll_top();
-            pane.view.scroll_by(delta);
+            pane.view.go_to_page(page as usize);
             self.log
                 .event("pdf", &format!("jumped to page {}", page + 1));
         }
