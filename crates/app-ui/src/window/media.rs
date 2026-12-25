@@ -329,7 +329,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PageTitle.weight())
+                    .font_weight(TypeRole::PageTitle.weight(&self.metrics))
                     .child(self.msg("ocr.title").to_uppercase()),
             )
             .child(
@@ -1028,6 +1028,7 @@ impl RootView {
             .px(px(8.))
             .pt(px(4.))
             .pb(px(6.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(self.toolbar_group(&self.msg("image.group_change"), change, false))
@@ -1048,6 +1049,7 @@ impl RootView {
                 .gap_1()
                 .px(px(12.))
                 .py(px(4.))
+                .bg(rgb(p.chrome))
                 .border_b_1()
                 .border_color(rgb(p.border));
             row = row

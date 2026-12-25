@@ -1054,6 +1054,7 @@ impl RootView {
                     entries: entries.clone(),
                     selected: None,
                     empty_armed: None,
+                    delete_armed: None,
                 });
             }
         }
@@ -1106,6 +1107,7 @@ impl RootView {
             entries,
             selected: None,
             empty_armed: None,
+            delete_armed: None,
         });
         self.log.event("trash", "opened the recycle bin");
         self.focus.focus(window, cx);
@@ -1141,6 +1143,7 @@ impl RootView {
                     entries: self.trash_entries(),
                     selected: None,
                     empty_armed: None,
+                    delete_armed: None,
                 });
             }
             Err(e) => self.status = format!("Could not restore from the trash: {e}"),
@@ -1148,7 +1151,8 @@ impl RootView {
         cx.notify();
     }
 
-    /// Deletes a trashed note permanently (item 8).
+    /// Deletes a trashed note permanently (item 8). The first click arms the button, a second click on the
+    /// same entry within four seconds deletes: nothing is lost by one click beside Restore (REQ-VLT-17).
     pub(super) fn purge_trashed_note(&mut self, cx: &mut Context<Self>) {
         let id = self.trash_state.as_ref().and_then(|s| {
             s.selected
@@ -1160,6 +1164,18 @@ impl RootView {
             cx.notify();
             return;
         };
+        let armed = self
+            .trash_state
+            .as_ref()
+            .is_some_and(|s| delete_is_armed(s, &id));
+        if !armed {
+            if let Some(state) = self.trash_state.as_mut() {
+                state.delete_armed = Some((id, Instant::now()));
+            }
+            self.log.event("trash", "delete forever armed");
+            cx.notify();
+            return;
+        }
         match crate::trash::purge(&self.vault_root, &id) {
             Ok(()) => {
                 self.status = "Deleted the note permanently".to_string();
@@ -1168,6 +1184,7 @@ impl RootView {
                     entries: self.trash_entries(),
                     selected: None,
                     empty_armed: None,
+                    delete_armed: None,
                 });
             }
             Err(e) => self.status = format!("Could not delete permanently: {e}"),
@@ -1216,6 +1233,7 @@ impl RootView {
             entries: self.trash_entries(),
             selected: None,
             empty_armed: None,
+            delete_armed: None,
         });
         self.log.event(
             "trash",
@@ -1259,7 +1277,7 @@ impl RootView {
                 div()
                     .flex_1()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PageTitle.weight())
+                    .font_weight(TypeRole::PageTitle.weight(&self.metrics))
                     .child(self.msg("menu.trash").to_uppercase()),
             )
             .child(self.button(
@@ -1336,7 +1354,11 @@ impl RootView {
                     ))
                     .child(self.button(
                         ("trash-purge", i),
-                        Content::Label(self.msg("trash.delete_forever")),
+                        Content::Label(self.msg(if delete_is_armed(state, &entry.id) {
+                            "trash.delete_confirm"
+                        } else {
+                            "trash.delete_forever"
+                        })),
                         Variant::Danger,
                         Size::Sm,
                         ButtonState::default(),
@@ -1355,6 +1377,14 @@ impl RootView {
             .child(list)
             .into_any_element()
     }
+}
+
+/// Whether the next click on this entry's Delete forever button deletes it.
+fn delete_is_armed(state: &TrashState, id: &str) -> bool {
+    state
+        .delete_armed
+        .as_ref()
+        .is_some_and(|(armed, at)| armed == id && at.elapsed() < Duration::from_secs(4))
 }
 
 /// The cache key of the version at `position` in `indices` (newest first): the notes its commit

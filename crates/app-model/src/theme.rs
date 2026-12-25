@@ -160,7 +160,8 @@ fn theme(id: &str, kind: ThemeKind, colors: [&str; 10]) -> Theme {
         id: id.to_string(),
         kind,
         colors: all,
-        type_scale: vec![11.0, 13.0, 15.0, 18.0, 24.0],
+        // 0.5.4 (owner): every size is a tenth larger than the 11/13/15/18/24 it was.
+        type_scale: vec![12.1, 14.3, 16.5, 19.8, 26.4],
         spacing_scale: vec![2.0, 4.0, 8.0, 16.0, 32.0],
         // D233: a small radius, not zero: GPUI Kit maps a zero theme radius to "everything square",
         // including a radio's indicator, which then reads as a checkbox. Two pixels keeps Regolith's

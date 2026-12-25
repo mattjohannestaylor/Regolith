@@ -27,10 +27,13 @@ pub const ACCENT_KEY: &str = "appearance.accent";
 pub const HIGH_CONTRAST_KEY: &str = "appearance.high_contrast";
 /// The settings key that holds the autosave delay in milliseconds (item 28).
 pub const AUTOSAVE_KEY: &str = "editor.autosave_ms";
-/// The default autosave delay (D60).
-pub const DEFAULT_AUTOSAVE_MS: u64 = 2000;
-/// The two save-mode keys in the top row (2026-12-10): autosave is on by default and waits the
-/// delay above; instant save is off by default and pins the wait at [`INSTANT_SAVE_MS`].
+/// The default autosave delay: five minutes (owner, 2026-12-25; it was two seconds, D60).
+pub const DEFAULT_AUTOSAVE_MS: u64 = 300_000;
+/// The shortest and longest autosave delay that is accepted.
+pub const MIN_AUTOSAVE_MS: u64 = 250;
+pub const MAX_AUTOSAVE_MS: u64 = 3_600_000;
+/// The two save-mode keys in the top row (2026-12-10). Instant save is on by default, as in Obsidian
+/// (owner, 2026-12-25), and pins the wait at [`INSTANT_SAVE_MS`]; autosave waits the delay above.
 pub const AUTOSAVE_ON_KEY: &str = "editor.autosave";
 /// The order of the file tree (D360, U6): `name`, `name-down` or `newest`.
 pub const TREE_SORT_KEY: &str = "files.sort";
@@ -47,6 +50,11 @@ pub const UI_SCALE_KEY: &str = "appearance.ui_scale";
 pub const DEFAULT_SCALE: f32 = 1.0;
 pub const MIN_SCALE: f32 = 0.5;
 pub const MAX_SCALE: f32 = 3.0;
+/// How thick ordinary text is (owner, 2026-12-25): the three weights CommitMono ships in, and 500 when
+/// nothing is chosen. Titles and bold text are 700 whatever this says.
+pub const TEXT_WEIGHT_KEY: &str = "appearance.text_weight";
+pub const TEXT_WEIGHTS: [u16; 3] = [400, 500, 700];
+pub const DEFAULT_TEXT_WEIGHT: u16 = 500;
 
 /// The interface scales a window draws with (SET-5). Fractions in the file, percent on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +63,8 @@ pub struct ScaleSettings {
     pub text: f32,
     /// Multiplies text, spacing, control heights and radius.
     pub ui: f32,
+    /// How thick ordinary text is drawn: one of [`TEXT_WEIGHTS`].
+    pub weight: u16,
 }
 
 impl Default for ScaleSettings {
@@ -62,6 +72,7 @@ impl Default for ScaleSettings {
         ScaleSettings {
             text: DEFAULT_SCALE,
             ui: DEFAULT_SCALE,
+            weight: DEFAULT_TEXT_WEIGHT,
         }
     }
 }
@@ -129,6 +140,13 @@ pub fn scale_in(text: &str) -> ScaleSettings {
     ScaleSettings {
         text: scale_value(doc.as_ref(), TEXT_SCALE_KEY).unwrap_or(DEFAULT_SCALE),
         ui: scale_value(doc.as_ref(), UI_SCALE_KEY).unwrap_or(DEFAULT_SCALE),
+        weight: match doc.get(TEXT_WEIGHT_KEY) {
+            Some(Value::Int(v)) => TEXT_WEIGHTS
+                .into_iter()
+                .find(|w| i64::from(*w) == v)
+                .unwrap_or(DEFAULT_TEXT_WEIGHT),
+            _ => DEFAULT_TEXT_WEIGHT,
+        },
     }
 }
 
@@ -151,6 +169,18 @@ pub fn set_scale(key: &str, value: f32) -> Result<(), String> {
     write_atomic(&path, &text)
 }
 
+/// Writes the text weight, keeping every other setting. Only the three weights that ship are accepted.
+pub fn set_text_weight(weight: u16) -> Result<(), String> {
+    if !TEXT_WEIGHTS.contains(&weight) {
+        return Err(format!("{weight} is not one of the text weights"));
+    }
+    let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = read_existing_settings(&path)?;
+    let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
+    doc.set(TEXT_WEIGHT_KEY, Value::Int(i64::from(weight)));
+    write_atomic(&path, &doc.to_toml())
+}
+
 /// `key` set to a clamped `value` in `existing`, with comments and unknown keys kept (SET-5).
 pub fn settings_with_scale(existing: &str, key: &str, value: f32) -> Result<String, String> {
     let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
@@ -164,8 +194,11 @@ pub fn settings_with_scale(existing: &str, key: &str, value: f32) -> Result<Stri
 }
 /// The settings key that holds the recycle-bin retention period in seconds (item 8).
 pub const TRASH_TTL_KEY: &str = "vault.trash_retention_secs";
-/// Default retention: 30 days.
-pub const DEFAULT_TRASH_TTL_SECS: i64 = 30 * 24 * 3600;
+/// Keep everything in the trash until the user empties it. Stored as `0`.
+pub const TRASH_KEEP_ALWAYS: i64 = i64::MAX;
+/// Nothing leaves the trash by itself until the user picks a period in Settings (D367): deleting a
+/// file for good is never the app's own idea. It was 30 days.
+pub const DEFAULT_TRASH_TTL_SECS: i64 = TRASH_KEEP_ALWAYS;
 
 /// Version history settings (D268). Stored as `history.*`; the per-vault turn-on answer is not a
 /// setting and lives in the vault's `.regolith/history.toml`.
@@ -465,7 +498,9 @@ pub fn autosave_ms() -> u64 {
         return DEFAULT_AUTOSAVE_MS;
     };
     match doc.get(AUTOSAVE_KEY) {
-        Some(Value::Int(ms)) if (250..=60_000).contains(&ms) => ms as u64,
+        Some(Value::Int(ms)) if (MIN_AUTOSAVE_MS as i64..=MAX_AUTOSAVE_MS as i64).contains(&ms) => {
+            ms as u64
+        }
         _ => DEFAULT_AUTOSAVE_MS,
     }
 }
@@ -504,7 +539,7 @@ pub fn autosave_interval_label(ms: u64) -> String {
 
 /// Writes the autosave delay, preserving every other setting (item 28).
 pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
-    let ms = ms.clamp(250, 60_000);
+    let ms = ms.clamp(MIN_AUTOSAVE_MS, MAX_AUTOSAVE_MS);
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
@@ -512,9 +547,9 @@ pub fn set_autosave_ms(ms: u64) -> Result<(), String> {
     write_atomic(&path, &doc.to_toml())
 }
 
-/// The save-mode toggles in the top row (2026-12-10). Autosave is on by default and waits the
-/// Settings interval; instant save is off by default and pins the wait at one second. At most one
-/// of the two is on.
+/// The save-mode toggles in the top row (2026-12-10). Instant save is on by default and saves
+/// one second after the last change; autosave waits the Settings interval. At most one of the two is
+/// on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SaveMode {
     /// Save after the interval chosen in Settings.
@@ -526,15 +561,16 @@ pub struct SaveMode {
 impl Default for SaveMode {
     fn default() -> Self {
         SaveMode {
-            autosave: true,
-            instant: false,
+            autosave: false,
+            instant: true,
         }
     }
 }
 
 /// The save mode in a settings file's text. A missing or mistyped key uses its own default, so a bad
-/// value never turns both toggles off. A hand-edited file that has both on reads as instant save
-/// only, because the two are exclusive.
+/// value never turns both toggles off. A file that says `autosave = true` and nothing about instant
+/// save is a choice of autosave. A hand-edited file that has both on reads as instant save only,
+/// because the two are exclusive.
 pub fn save_mode_in(text: &str) -> SaveMode {
     let mut out = SaveMode::default();
     let Ok(doc) = parse_settings(text) else {
@@ -545,6 +581,8 @@ pub fn save_mode_in(text: &str) -> SaveMode {
     }
     if let Some(Value::Bool(on)) = doc.get(INSTANT_SAVE_KEY) {
         out.instant = on;
+    } else if out.autosave {
+        out.instant = false;
     }
     if out.autosave && out.instant {
         out.autosave = false;
@@ -647,7 +685,7 @@ pub fn set_prose_font(family: &str) -> Result<(), String> {
     write_atomic(&path, &text)
 }
 
-/// The recycle-bin retention period, clamped to between one hour and one year (item 8).
+/// The recycle-bin retention period: one hour to one year, or [`TRASH_KEEP_ALWAYS`] (item 8, D367).
 pub fn trash_ttl_secs() -> i64 {
     let Some(path) = user_settings_path() else {
         return DEFAULT_TRASH_TTL_SECS;
@@ -660,13 +698,17 @@ pub fn trash_ttl_secs() -> i64 {
     };
     match doc.get(TRASH_TTL_KEY) {
         Some(Value::Int(secs)) if (3600..=365 * 24 * 3600).contains(&secs) => secs,
-        _ => DEFAULT_TRASH_TTL_SECS,
+        _ => TRASH_KEEP_ALWAYS,
     }
 }
 
 /// Writes the recycle-bin retention period, preserving every other setting (item 8).
 pub fn set_trash_ttl_secs(secs: i64) -> Result<(), String> {
-    let secs = secs.clamp(3600, 365 * 24 * 3600);
+    let secs = if secs == TRASH_KEEP_ALWAYS {
+        0
+    } else {
+        secs.clamp(3600, 365 * 24 * 3600)
+    };
     let path = user_settings_path().ok_or_else(|| "there is no state folder".to_string())?;
     let existing = read_existing_settings(&path)?;
     let mut doc = parse_settings(&existing).map_err(|e| e.to_string())?;
@@ -1126,16 +1168,20 @@ mod tests {
 
     #[test]
     fn the_save_mode_round_trips_defaults_and_falls_back() {
-        // 2026-12-10: autosave is on by default and instant save is off.
+        // Owner, 2026-12-25: instant save is on by default and autosave waits five minutes.
         let default = SaveMode::default();
-        assert!(default.autosave && !default.instant);
+        assert!(!default.autosave && default.instant);
+        assert_eq!(DEFAULT_AUTOSAVE_MS, 5 * 60 * 1000);
         assert_eq!(
             save_mode_in(""),
             SaveMode {
-                autosave: true,
-                instant: false
+                autosave: false,
+                instant: true
             }
         );
+        // A choice made before the default changed is kept.
+        let chosen = save_mode_in("[editor]\nautosave = true\n");
+        assert!(chosen.autosave && !chosen.instant, "{chosen:?}");
         // Round trip through the writer, which keeps the other settings untouched.
         let original = "[editor]\nautosave_ms = 5000\n";
         let instant = settings_with_save_mode(original, false, true).expect("write");
@@ -1151,9 +1197,11 @@ mod tests {
         assert!(!read.autosave && !read.instant, "{read:?}");
         // An invalid value falls back to that key's default, never to "off".
         let bad = save_mode_in("[editor]\nautosave = \"yes\"\ninstant_save = 1\n");
-        assert!(bad.autosave && !bad.instant, "{bad:?}");
+        assert!(!bad.autosave && bad.instant, "{bad:?}");
         let half_bad = save_mode_in("[editor]\nautosave = false\ninstant_save = \"on\"\n");
-        assert!(!half_bad.autosave && !half_bad.instant, "{half_bad:?}");
+        assert!(!half_bad.autosave && half_bad.instant, "{half_bad:?}");
+        let off = save_mode_in("[editor]\nautosave = false\ninstant_save = false\n");
+        assert!(!off.autosave && !off.instant, "{off:?}");
         // A hand-edited file with both on reads as instant save only: the two are exclusive.
         let both = save_mode_in("[editor]\nautosave = true\ninstant_save = true\n");
         assert!(!both.autosave && both.instant, "{both:?}");
@@ -1195,18 +1243,40 @@ mod tests {
             both,
             ScaleSettings {
                 text: 1.25,
-                ui: 0.9
+                ui: 0.9,
+                weight: 500
             }
         );
         // Out of range clamps to the contract's ends rather than falling back.
         let high = scale_in("[appearance]\ntext_scale = 9.0\nui_scale = 0.1\n");
-        assert_eq!(high, ScaleSettings { text: 3.0, ui: 0.5 });
+        assert_eq!(
+            high,
+            ScaleSettings {
+                text: 3.0,
+                ui: 0.5,
+                weight: 500
+            }
+        );
         // A wrong type is the default for that key and does not drag the other one.
         let mistyped = scale_in("[appearance]\ntext_scale = \"big\"\nui_scale = 1.1\n");
-        assert_eq!(mistyped, ScaleSettings { text: 1.0, ui: 1.1 });
+        assert_eq!(
+            mistyped,
+            ScaleSettings {
+                text: 1.0,
+                ui: 1.1,
+                weight: 500
+            }
+        );
         // An integer is a usable number for a Float setting (the contract's own check accepts it).
         let integer = scale_in("[appearance]\ntext_scale = 2\nui_scale = 1\n");
-        assert_eq!(integer, ScaleSettings { text: 2.0, ui: 1.0 });
+        assert_eq!(
+            integer,
+            ScaleSettings {
+                text: 2.0,
+                ui: 1.0,
+                weight: 500
+            }
+        );
         // A non-finite value is the default, never a NaN the layout then multiplies by.
         let non_finite = scale_in("[appearance]\ntext_scale = NaN\nui_scale = inf\n");
         assert_eq!(non_finite, ScaleSettings::default());
@@ -1393,7 +1463,9 @@ mod tests {
         ok(set_prose_font(" Charter "));
         ok(set_trash_ttl_secs(1));
         ok(set_scale(crate::themepref::UI_SCALE_KEY, 1.25));
-        ok(set_save_mode(false, true));
+        ok(set_save_mode(true, false));
+        ok(set_text_weight(700));
+        assert!(set_text_weight(600).is_err(), "600 does not ship");
         assert_eq!(
             history_settings(),
             HistorySettings {
@@ -1428,7 +1500,9 @@ mod tests {
             (prose_font().as_str(), spelling().as_str()),
             ("Charter", "en_GB")
         );
-        assert_eq!(scales().ui, 1.25);
+        assert_eq!((scales().ui, scales().weight), (1.25, 700));
+        ok(set_trash_ttl_secs(TRASH_KEEP_ALWAYS));
+        assert_eq!(trash_ttl_secs(), TRASH_KEEP_ALWAYS);
         assert_eq!(
             save_mode(),
             save_mode_in(&std::fs::read_to_string(&path).expect("read"))

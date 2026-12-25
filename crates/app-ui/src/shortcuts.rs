@@ -81,7 +81,7 @@ pub fn menu_shortcut(row: &str) -> Option<&'static str> {
         "menu.open_vault" => "ctrl-o",
         "menu.new_vault" => NEW_VAULT_KEY,
         "menu.close_vault" => "ctrl-alt-q",
-        "menu.settings_page" => "ctrl-alt-s",
+        "menu.settings_appearance" => "ctrl-alt-s",
         "format.formula" => "ctrl-alt-f",
         _ => return None,
     })
@@ -177,7 +177,7 @@ mod tests {
             "menu.weekly_note",
             "menu.open_vault",
             "menu.close_vault",
-            "menu.settings_page",
+            "menu.settings_appearance",
             "format.formula",
         ] {
             let key = menu_shortcut(row).expect(row);

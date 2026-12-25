@@ -73,3 +73,6 @@ x11-capture = []
 
 [dev-dependencies]
 regolith-markdown-testkit = { path = "../testkit" }
+# The real-window suite reads its captures back (tests/x11_capture.rs). The PNG reader of `image` is already in
+# Cargo.lock through the window features; the suite is built without them, so it asks for it itself.
+image = { version = "0.25", default-features = false, features = ["png"] }

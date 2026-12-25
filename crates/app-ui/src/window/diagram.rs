@@ -1172,6 +1172,14 @@ impl RootView {
                 .active()
                 .and_then(|tab| self.excalidraw_editors.get(&tab.id))
                 .cloned();
+            // The drawing takes the keyboard when nothing but the window itself has it. A box over
+            // it, or a note beside it, keeps what is typed; letters are tools in a drawing.
+            if let Some(editor) = &excalidraw_editor {
+                let elsewhere = window
+                    .focused(cx)
+                    .is_some_and(|focused| focused != self.focus);
+                editor.update(cx, |editor, _| editor.set_keyboard_elsewhere(elsewhere));
+            }
             let mut toolbar = div()
                 .id("diagram-toolbar")
                 .flex()
@@ -1182,12 +1190,13 @@ impl RootView {
                 .gap(self.metrics.space(2))
                 .px(px(12.))
                 .py(px(3.))
+                .bg(rgb(p.chrome))
                 .border_b_1()
                 .border_color(rgb(p.border))
                 .child(
                     div()
                         .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                        .font_weight(TypeRole::SectionTitle.weight())
+                        .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                         .child(
                             self.msgf("diagram.title", &[("kind", doc.label())])
                                 .to_uppercase(),
@@ -1323,12 +1332,13 @@ impl RootView {
             .gap(self.metrics.space(2))
             .px(px(12.))
             .py(px(3.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(
                         self.msgf("diagram.title", &[("kind", doc.label())])
                             .to_uppercase(),
@@ -4648,6 +4658,7 @@ impl RootView {
                         &editor,
                         !editing_is_group_label,
                         (panel_w - 16.0 - 40.0).max(0.0),
+                        true,
                         cx,
                     ))
                     .child(
@@ -5001,6 +5012,7 @@ impl RootView {
                     .gap(self.metrics.space(2))
                     .px(px(12.))
                     .py(px(6.))
+                    .bg(rgb(p.chrome))
                     .border_b_1()
                     .border_color(rgb(p.border))
                     // C4 (ticket §7, ruling 3): the aligned toolbar — Add text card, Add file

@@ -96,9 +96,9 @@ changed. The timeline reads the repository and changes nothing.
 ## Trash (`Ctrl+Alt+R`)
 Deleting a note moves it to the trash instead of destroying it. When the computer stopped in the middle
 of a save, the text of that save appears here a day later as “(unfinished save)”, unless the note already has it. The trash tab lists each item with
-its deletion time; **Restore** puts it back and **Delete forever** purges it. A configurable
-retention period in Settings purges expired items automatically (default 30 days, range 1 hour to
-1 year).
+its deletion time; **Restore** puts it back and **Delete forever** purges it. Notes stay in the
+trash until you empty it. Settings, Vault can set a limit from 1 hour to 1 year instead, after which
+older items are removed for good.
 
 ## Image editor
 Open a PNG attachment and press **Edit image**. The editor applies real pixel operations: free
@@ -140,9 +140,10 @@ A `.canvas` file (JSON Canvas 1.0) clicked in the file tree opens as a canvas ta
 A popup over the note, with one page per section: Appearance, Editor, Vault, Version history and
 Help. The rail on the left switches pages; Up and Down walk them; Esc, the close button or a click
 on the dimmed backdrop closes the popup. Appearance holds the one dark theme (load a token file or
-restore the built-in), the note font and the text/UI scaling; Editor the autosave interval; Vault
+restore the built-in), the note font, the text thickness (400, 500 or 700; 500 is the default) and the
+text/UI scaling; Editor the autosave interval; Vault
 its location, the log location and the trash retention; Version history its on/off switch, the
 repository choice (Create here or Don't use git), the version and save switches and their timing.
 D213 removed the light/high-contrast switch and the per-colour controls: the app is dark only.
-Changes are written to `Data/settings.toml` inside the install folder and survive a restart. The Settings menu opens the popup,
-and its Appearance row opens it on the Appearance page.
+Changes are written to `Data/settings.toml` inside the install folder and survive a restart. The Settings menu lists the
+five pages, and each row opens its page.

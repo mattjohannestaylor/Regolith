@@ -417,7 +417,7 @@ impl RootView {
         let size = window.viewport_size();
         let width = 238.0 * unit;
         let lines = menu.rows.iter().filter(|(_, _, line)| *line).count();
-        let height = (menu.rows.len() as f32 * 26.0 + lines as f32 * 9.0 + 10.0) * unit;
+        let height = (menu.rows.len() as f32 * MENU_ITEM_PX + lines as f32 * 9.0 + 10.0) * unit;
         // Keep the whole menu on screen near the right and bottom edges.
         let x = menu.x.min(f32::from(size.width) - width).max(0.0);
         let y = menu.y.min(f32::from(size.height) - height).max(0.0);

@@ -96,6 +96,8 @@ pub struct Editor {
 
     focus_handle: Option<FocusHandle>,
 
+    keyboard_elsewhere: bool,
+
     drag_target: Option<String>,
 
     drag_start_world: Option<Point>,
@@ -245,6 +247,7 @@ impl Editor {
             cursor_mods: Modifiers::default(),
             cursor_screen: (0.0, 0.0),
             focus_handle: None,
+            keyboard_elsewhere: false,
             drag_target: None,
             drag_start_world: None,
             drag_anchor: None,
@@ -344,6 +347,12 @@ impl Editor {
 
     pub fn set_language(&mut self, language: Language) {
         self.i18n.set_language(language);
+    }
+
+    /// Regolith: whether a box of the host's own window has the keyboard. While it does, drawing the
+    /// editor does not take it back.
+    pub fn set_keyboard_elsewhere(&mut self, elsewhere: bool) {
+        self.keyboard_elsewhere = elsewhere;
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
@@ -4759,7 +4768,7 @@ impl Render for Editor {
             .focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if !focus_handle.is_focused(window) {
+        if !self.keyboard_elsewhere && !focus_handle.is_focused(window) {
             focus_handle.focus(window, cx);
         }
 

@@ -556,7 +556,7 @@ impl RootView {
             })
             .collect();
         let tab_row = div()
-            .h(px(28. * self.metrics.ui_scale))
+            .h(px(HEADER_PX * self.metrics.ui_scale))
             .flex_none()
             .px(px(6. * self.metrics.ui_scale))
             .flex()
@@ -565,6 +565,7 @@ impl RootView {
             .gap(self.metrics.space(1))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.chrome))
             .children(tabs);
         let title = self.msg(self.sidebar_tab.title_key());
         let caption_size = TypeRole::Caption.size(&self.metrics);

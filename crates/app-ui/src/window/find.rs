@@ -773,6 +773,7 @@ impl RootView {
             div()
                 .flex()
                 .flex_col()
+                .bg(rgb(p.chrome))
                 .border_b_1()
                 .border_color(rgb(p.border_subtle))
                 .child(find_row)

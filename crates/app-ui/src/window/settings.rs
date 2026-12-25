@@ -108,7 +108,31 @@ impl RootView {
         cx.notify();
     }
 
-    /// Reload both scale factors from the settings file (another window changed them).
+    /// Set how thick ordinary text is (owner, 2026-12-25): saved, drawn here and in every other window.
+    fn set_text_weight(&mut self, weight: u16, cx: &mut Context<Self>) {
+        match crate::themepref::set_text_weight(weight) {
+            Ok(()) => {
+                self.scale.weight = weight;
+                self.log.event("settings", &format!("text weight {weight}"));
+                self.apply_current_theme(cx);
+                let own = self.window_id;
+                let others: Vec<_> = self
+                    .windows
+                    .borrow()
+                    .iter()
+                    .filter(|(id, _)| Some(**id) != own)
+                    .map(|(_, handle)| *handle)
+                    .collect();
+                for handle in others {
+                    let _ = handle.update(cx, |view, _window, cx| view.load_interface_scale(cx));
+                }
+            }
+            Err(reason) => self.report_failure("status.setting_failed", "text weight", &reason),
+        }
+        cx.notify();
+    }
+
+    /// Reload both scale factors and the text weight from the settings file (another window changed them).
     pub(super) fn load_interface_scale(&mut self, cx: &mut Context<Self>) {
         self.scale = crate::themepref::scales();
         self.apply_current_theme(cx);
@@ -287,7 +311,7 @@ impl RootView {
                                             .whitespace_nowrap()
                                             .text_ellipsis()
                                             .text_size(TypeRole::PanelTitle.size(&self.metrics))
-                                            .font_weight(TypeRole::PanelTitle.weight())
+                                            .font_weight(TypeRole::PanelTitle.weight(&self.metrics))
                                             // PanelTitle headings are upper case (panel_header);
                                             // the dialog title follows the same rule.
                                             .child(self.msg("settings.title").to_uppercase()),
@@ -334,7 +358,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .text_color(rgb(p.text))
                     .child(self.msg("settings.appearance_section").to_uppercase()),
             )
@@ -443,6 +467,37 @@ impl RootView {
                     )),
             );
         }
+        // The weight of ordinary text: the three CommitMono ships in. Each button is lettered in its own.
+        appearance = appearance.child(
+            div()
+                .mt(self.metrics.space(3))
+                .flex()
+                .flex_col()
+                .gap(self.metrics.space(1))
+                .child(
+                    div()
+                        .text_size(TypeRole::Body.size(&self.metrics))
+                        .child(self.msg("settings.text_weight")),
+                )
+                .child({
+                    let mut row = div().flex().flex_row().gap(self.metrics.space(1));
+                    for (i, weight) in crate::themepref::TEXT_WEIGHTS.into_iter().enumerate() {
+                        row = row.child(
+                            self.button(
+                                ("settings-text-weight", i),
+                                Content::Label(self.msg(&format!("settings.text_weight_{weight}"))),
+                                Variant::Toggle,
+                                Size::Sm,
+                                ButtonState::on(self.scale.weight == weight),
+                                act(move |this, _window, cx| this.set_text_weight(weight, cx)),
+                                cx,
+                            )
+                            .font_weight(gpui::FontWeight(f32::from(weight))),
+                        );
+                    }
+                    row
+                }),
+        );
         // SET-5: the two interface scales. Percent on screen, fractions in settings.toml. Each is one
         // row of small buttons so both fit on the first screen; the chosen one is filled. The lists
         // stop at the point the fixed frame still holds the type (D275).
@@ -521,10 +576,13 @@ impl RootView {
         let mut editor_section = div().flex().flex_col().gap(self.metrics.space(2)).child(
             div()
                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                .font_weight(TypeRole::SectionTitle.weight())
+                .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                 .child(self.msg("settings.editor_section").to_uppercase()),
         );
-        for (i, ms) in [500u64, 2000, 5000, 15_000].into_iter().enumerate() {
+        for (i, ms) in [500u64, 2000, 5000, 15_000, 300_000]
+            .into_iter()
+            .enumerate()
+        {
             let chosen = self.autosave_ms == ms;
             let label = self.msgf(
                 "settings.autosave_after",
@@ -573,7 +631,7 @@ impl RootView {
             div()
                 .pt(self.metrics.space(1))
                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                .font_weight(TypeRole::SectionTitle.weight())
+                .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                 .child(self.msg("settings.spelling").to_uppercase()),
         );
         let found = self
@@ -634,7 +692,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(self.msg("settings.vault_section").to_uppercase()),
             )
             .child(
@@ -732,6 +790,7 @@ impl RootView {
             7 * 24 * 3600,
             30 * 24 * 3600,
             365 * 24 * 3600,
+            crate::themepref::TRASH_KEEP_ALWAYS,
         ]
         .into_iter()
         .enumerate()
@@ -741,6 +800,7 @@ impl RootView {
                 86400 => self.msg("settings.duration.day"),
                 604800 => self.msg("settings.duration.week"),
                 2592000 => self.msg("settings.duration.month"),
+                crate::themepref::TRASH_KEEP_ALWAYS => self.msg("settings.duration.never"),
                 _ => self.msg("settings.duration.year"),
             };
             let chosen = crate::themepref::trash_ttl_secs() == secs;
@@ -786,7 +846,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(self.msg("settings.history_section").to_uppercase()),
             )
             .child(
@@ -979,7 +1039,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(self.msg("settings.help_section").to_uppercase()),
             )
             .child(
@@ -1009,13 +1069,13 @@ impl RootView {
             div()
                 .mt(self.metrics.space(3))
                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                .font_weight(TypeRole::SectionTitle.weight())
+                .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                 .child(self.msg("settings.shortcuts").to_uppercase()),
         );
         let row_of = |label: String, key: String| {
             div()
                 .max_w(px(480. * self.metrics.ui_scale))
-                .h(px(26. * self.metrics.ui_scale))
+                .h(px(28. * self.metrics.ui_scale))
                 .px(px(10. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()
@@ -1046,6 +1106,12 @@ impl RootView {
             }
             help_section = help_section.child(self.menu_caption(&self.msg(title)));
             for (id, key) in keys {
+                // The key opens Settings on the page it last showed, not on one page.
+                let id = if id == "menu.settings_appearance" {
+                    "settings.title"
+                } else {
+                    id
+                };
                 help_section =
                     help_section.child(row_of(self.msg(id), crate::shortcuts::display_key(key)));
             }

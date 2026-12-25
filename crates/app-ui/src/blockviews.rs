@@ -32,7 +32,7 @@ use regolith_markdown_blocks::query::{
     Budget, Cell, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
 };
 #[cfg(feature = "window")]
-use regolith_markdown_blocks::sanitize::sanitize_generated_svg;
+use regolith_markdown_blocks::sanitize::{SanitizeReport, sanitize_generated_svg};
 use regolith_markdown_blocks::{
     BlockError, BlockFailure, BlockKey, BlockOutput, BlockRenderer, Display, RefreshPlan,
     RenderContext, TocEntry, content_hash, layout_html, render_block, toc_depth, toc_key,
@@ -133,7 +133,12 @@ fn mermaid_output(source: &str, theme: &Theme) -> BlockOutput {
                     let headline = source.lines().next().unwrap_or("diagram").trim();
                     BlockOutput::Svg {
                         svg: clean.svg,
-                        report: clean.report,
+                        // A Mermaid source cannot write SVG attributes: the ones dropped here are the
+                        // renderer's own, so the badge must not tell the author something was removed.
+                        report: SanitizeReport {
+                            attributes: 0,
+                            ..clean.report
+                        },
                         alt: format!("Mermaid diagram: {headline}"),
                     }
                 }
@@ -983,6 +988,14 @@ impl BlockViews {
         self.colors = colors;
     }
 
+    /// Forget every card while the theme stays (0.5.4): a new text size or thickness makes the window drop its views.
+    /// A card kept here would count as known, get no new view, and leave its block as source text.
+    pub fn drop_cards(&mut self) {
+        self.cards.clear();
+        self.queue.clear();
+        self.dirty = true;
+    }
+
     /// Give queries a copy of the index rows. Cards already drawn keep what they show until
     /// [`BlockViews::sync_queries`] draws them again.
     pub fn set_data(&mut self, data: Option<Arc<MemoryData>>) {
@@ -1278,6 +1291,27 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_plain_mermaid_diagram_has_no_removal_badge() {
+        let colors = BlockColors::builtin("dark");
+        let plain = mermaid_output(
+            "flowchart TD\n    A[Start] --> B[End]",
+            &colors.page_theme(),
+        );
+        assert!(matches!(plain, BlockOutput::Svg { .. }));
+        assert_eq!(plain.badge(), None);
+        // The control: what an author wrote into a drawing and lost is still named.
+        let drawing = draw_block(
+            "rg-svg",
+            r#"<svg viewBox="0 0 9 9"><rect width="9" height="9" onclick="x()"/></svg>"#,
+            600,
+            None,
+        )
+        .expect("a drawn kind");
+        assert!(drawing.badge().is_some());
     }
 
     #[test]

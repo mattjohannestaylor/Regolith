@@ -82,6 +82,7 @@ MENU_CLICKS = {
     "menu.insert_headings": ("insert-menu", "insert-headings-menu"),
     "menu.insert_lists": ("insert-menu", "insert-lists-menu"),
     "menu.insert_blocks": ("insert-menu", "insert-blocks-menu"),
+    "menu.insert_media": ("insert-menu", "insert-media-menu"),
     "menu.insert_table": ("insert-menu", "insert-table-menu"),
     # MENU-3: one clicked leaf per Insert group; the other 49 are in MENU_NOT_RUN below.
     "format.undo": ("insert-menu", "insert-history-undo"),
@@ -90,6 +91,7 @@ MENU_CLICKS = {
     "format.bullet": ("insert-menu", "insert-lists-bullet"),
     "format.fence": ("insert-menu", "insert-blocks-fence"),
     "format.table_row_above": ("insert-menu", "insert-table-row-above"),
+    "insert.mermaid": ("insert-menu", "insert-media-mermaid"),
     # MENU-2: the View submenu parents, the Graph menu's own rows, and the rows the
     # `view-function-menus` scenario clicks.
     "menu.pdf_menu": ("view-function-menus", "view-fn-pdf-parent"),
@@ -166,7 +168,10 @@ MENU_CLICKS = {
     "menu.close_vault": ("menu-rows-final", "vault-close-row"),
     "menu.switch_vault": ("vault-switch", "switch-row-click"),
     "menu.settings_appearance": ("appearance-all", "appearance-settings"),
-    "menu.settings_page": ("menu-rows", "settings-page"),
+    "menu.settings_editor": ("menu-rows", "settings-page"),
+    "menu.settings_vault": ("settings-menu", "menu-vault"),
+    "menu.settings_history": ("settings-menu", "menu-history"),
+    "menu.settings_help": ("settings-menu", "menu-help"),
 }
 
 # Rows that cannot be clicked in this harness, and why. An empty reason is a failure.
@@ -197,6 +202,14 @@ MENU_NOT_RUN: dict[str, str] = {
         "format.table_format",
     )
 }
+
+# The Insert buttons, clicked in `insert-files`; their menu rows carry the same command ids.
+MENU_NOT_RUN.update(
+    {
+        row: "same command id as its toolbar button, which the insert-files scenario clicks"
+        for row in ("insert.pdf", "insert.excalidraw", "insert.drawio", "insert.canvas", "insert.file")
+    }
+)
 
 # MENU-2: the View submenu rows whose command is already a toolbar control (`graph-controls`,
 # `graph-views`, `graph-close`, `mermaid-export-rename`, `excalidraw-draw`) or the tab's own Close
@@ -296,14 +309,16 @@ def scenario_actions(root: pathlib.Path = ROOT) -> dict[str, list[str]]:
 
 
 def clicked_names(root: pathlib.Path = ROOT) -> list[str]:
-    """The labels of the click actions in the `formatting` scenario, in order."""
+    """The labels of the click actions in the `formatting` and `insert-files` scenarios, in order."""
     text = (root / SCENARIOS).read_text(encoding="utf-8")
-    block = re.search(r'"formatting":\s*\[(.*?)\]', text, re.S)
-    assert block, f"no formatting scenario in {SCENARIOS}"
+    blocks = [
+        re.search(rf'"{name}":\s*\[(.*?)^    \],', text, re.S | re.M) for name in ("formatting", "insert-files")
+    ]
+    assert all(blocks), f"no formatting or insert-files scenario in {SCENARIOS}"
     # D249: a click is either the old numeric form (ad-hoc runs) or an anchored one.
     names = re.findall(
         r'click(?:right)?:(?:[0-9]+,[0-9]+|@[a-z0-9_.-]+(?:~-?[0-9]+,-?[0-9]+)?)=([^\s",]+)',
-        block.group(1),
+        "".join(block.group(1) for block in blocks),
     )
     assert names, f"no click actions in the formatting scenario of {SCENARIOS}"
     return names

@@ -5,7 +5,7 @@
 //! `window/`.
 //!
 //! Values come from `Palette` and `UiMetrics` only (D213, D254): 1 px borders everywhere, the
-//! theme radius, `toggle_fill` as the one "on" look, `selection` plus a 2 px accent bar as the one
+//! theme radius, `control_fill` for a button at rest and `toggle_fill` as the one "on" look (D366), `selection` plus a 2 px accent bar as the one
 //! selected-row look.
 
 use super::*;
@@ -16,9 +16,9 @@ use gpui::{ElementId, Stateful};
 pub(super) enum Variant {
     /// The filled crimson action: `accent_fill` with `on_accent` text.
     Primary,
-    /// The ordinary action: `surface` with a strong outline.
+    /// The ordinary action: a solid `control_fill`.
     Secondary,
-    /// A quiet action: no fill, a subtle outline that strengthens on hover.
+    /// A quiet action. It has the same solid fill: a control never looks like text on the page (D366).
     Ghost,
     /// A two-state button; `ButtonState::on` chooses the look.
     Toggle,
@@ -28,20 +28,23 @@ pub(super) enum Variant {
     Icon,
 }
 
-/// A button's height class: 22, 26 or 32 px at UI scale 1 (the height follows `ui_scale`).
+/// A button's height class: 24, 28 or 35 px at UI scale 1, and 32.5 px in the two top rows, a quarter
+/// over the 26 px they had (the height follows `ui_scale`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Size {
     Sm,
     Md,
     Lg,
+    Bar,
 }
 
 impl Size {
     pub(super) fn height(self) -> f32 {
         match self {
-            Size::Sm => 22.0,
-            Size::Md => 26.0,
-            Size::Lg => 32.0,
+            Size::Sm => 24.0,
+            Size::Md => 28.0,
+            Size::Lg => 35.0,
+            Size::Bar => crate::FORMAT_BUTTON_SIZE,
         }
     }
 
@@ -50,16 +53,28 @@ impl Size {
             Size::Sm => 6.0,
             Size::Md => 10.0,
             Size::Lg => 14.0,
+            Size::Bar => 9.0,
         }
     }
 
     fn icon(self) -> f32 {
         match self {
-            Size::Sm => 14.0,
-            _ => 16.0,
+            Size::Sm => 15.0,
+            Size::Bar => crate::FORMAT_ICON_SIZE,
+            _ => 17.0,
+        }
+    }
+
+    fn role(self) -> TypeRole {
+        match self {
+            Size::Bar => TypeRole::Bar,
+            _ => TypeRole::Row,
         }
     }
 }
+
+/// The height of one row of a menu at UI scale 1.
+pub(super) const MENU_ITEM_PX: f32 = 28.0;
 
 /// What a button shows.
 #[derive(Clone, Debug)]
@@ -108,10 +123,10 @@ impl ButtonState {
     }
 }
 
-/// The colours of one variant in one state: fill (None = transparent), border, text, hover fill,
+/// The colours of one variant in one state: fill, border, text, hover fill,
 /// hover border, pressed fill.
 struct Look {
-    fill: Option<u32>,
+    fill: u32,
     border: u32,
     text: u32,
     hover: u32,
@@ -120,49 +135,42 @@ struct Look {
 }
 
 fn look(p: &Palette, variant: Variant, state: &ButtonState) -> Look {
-    let ghost = Look {
-        fill: None,
-        // D358: every control outline is the strong 3:1 border; subtle is for decorative lines.
-        border: p.border_strong,
+    let plain = Look {
+        // D366: a button is a solid block, so it has no outline of its own; the border keeps its pixel for
+        // the focus ring.
+        fill: p.control_fill,
+        border: p.control_fill,
         text: if state.row_action { p.muted } else { p.text },
-        hover: p.hover_fill,
-        hover_border: p.border_strong,
-        pressed: p.pressed_fill,
+        hover: p.control_hover,
+        hover_border: p.control_hover,
+        pressed: p.control_pressed,
     };
     match variant {
         Variant::Primary => Look {
-            fill: Some(p.accent_fill),
+            fill: p.accent_fill,
             border: p.accent,
             text: p.on_accent,
             hover: mix(p.accent_fill, p.accent, 0.25),
             hover_border: p.accent,
             pressed: mix(p.accent_fill, p.background, 0.2),
         },
-        Variant::Secondary => Look {
-            fill: Some(p.surface),
-            border: p.border_strong,
-            text: p.text,
-            hover: p.hover_fill,
-            hover_border: p.border_strong,
-            pressed: p.pressed_fill,
-        },
         Variant::Toggle if state.on => Look {
-            fill: Some(p.toggle_fill),
+            fill: p.toggle_fill,
             border: p.accent,
-            text: p.text,
-            hover: mix(p.toggle_fill, p.accent, 0.1),
+            text: p.on_accent,
+            hover: mix(p.toggle_fill, p.accent, 0.25),
             hover_border: p.accent,
-            pressed: p.pressed_fill,
+            pressed: mix(p.toggle_fill, p.background, 0.25),
         },
         Variant::Danger => Look {
-            fill: Some(p.surface),
+            fill: mix(p.surface, p.error, 0.12),
             border: p.error,
             text: p.error,
-            hover: mix(p.surface, p.error, 0.12),
+            hover: mix(p.surface, p.error, 0.2),
             hover_border: p.error,
-            pressed: mix(p.surface, p.error, 0.2),
+            pressed: p.surface,
         },
-        Variant::Ghost | Variant::Toggle | Variant::Icon => ghost,
+        Variant::Secondary | Variant::Ghost | Variant::Toggle | Variant::Icon => plain,
     }
 }
 
@@ -265,7 +273,8 @@ impl RootView {
             .border_1()
             .rounded(self.metrics.radius())
             .border_color(rgb(colours.border))
-            .text_size(TypeRole::Row.size(&self.metrics))
+            .bg(rgb(colours.fill))
+            .text_size(size.role().size(&self.metrics))
             .text_color(rgb(colours.text))
             .whitespace_nowrap();
         el = if square {
@@ -273,9 +282,6 @@ impl RootView {
         } else {
             el.px(px(size.pad() * self.metrics.ui_scale))
         };
-        if let Some(fill) = colours.fill {
-            el = el.bg(rgb(fill));
-        }
         if state.disabled {
             el = el.opacity(0.4).tab_stop(false);
         } else {
@@ -318,19 +324,21 @@ impl RootView {
         }
     }
 
-    /// A panel header (D255, plan §4.3): 28 px at UI scale 1, the title in PanelTitle, a subtle bottom line,
-    /// and up to three icon actions on the right.
+    /// A panel header (D255, plan §4.3): [`HEADER_PX`] high on the solid `chrome` ground, the title in
+    /// PanelTitle, a subtle bottom line, and its icon actions on the right.
     pub(super) fn panel_header(&self, title: &str, actions: Vec<AnyElement>) -> Div {
         let p = self.palette;
         div()
-            .h(px(28. * self.metrics.ui_scale))
+            .h(px(HEADER_PX * self.metrics.ui_scale))
             .flex_none()
             .px(self.metrics.space(2))
             .flex()
             .flex_row()
             .items_center()
+            .gap(self.metrics.space(0))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.chrome))
             .child(
                 div()
                     .flex_1()
@@ -339,14 +347,14 @@ impl RootView {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_size(TypeRole::PanelTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PanelTitle.weight())
-                    .text_color(rgb(p.muted))
+                    .font_weight(TypeRole::PanelTitle.weight(&self.metrics))
+                    .text_color(rgb(p.text))
                     .child(title.to_uppercase()),
             )
             .children(actions)
     }
 
-    /// The base of every list row (D255, plan §4.4): 28 px for one line at UI scale 1, 40 px for two, hover
+    /// The base of every list row (D255, plan §4.4): 30 px for one line at UI scale 1, 44 px for two, hover
     /// fill, and the one selected look (`selection` fill with a 2 px accent bar on the left). The
     /// caller adds the row's content; a click runs `on_open`.
     pub(super) fn list_row(
@@ -365,9 +373,9 @@ impl RootView {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .focus_visible(self.focus_ring())
             .h(px(if two_lines {
-                40. * self.metrics.ui_scale
+                44. * self.metrics.ui_scale
             } else {
-                28. * self.metrics.ui_scale
+                30. * self.metrics.ui_scale
             }))
             .flex_none()
             .px(self.metrics.space(2))
@@ -443,9 +451,9 @@ impl RootView {
         let unit = self.metrics.ui_scale;
         div()
             .w(px(220. * unit))
-            .h(px(26. * unit))
+            .h(px(28. * unit))
             .px(px(6. * unit))
-            .py(px(2. * unit))
+            .py(px(3. * unit))
             .border_1()
             .border_color(rgb(p.border))
             .text_size(TypeRole::Row.size(&self.metrics))
@@ -532,18 +540,37 @@ impl RootView {
         }))
     }
 
-    /// A toolbar group (D255, plan §4.7): its label in ToolbarLabel centred over the run, a 2 px
-    /// gap between the buttons. `separator` draws the 1 px subtle line before it.
+    /// A toolbar group of a page's own bar (the image editor, PDF, the graph): `Md` buttons.
     pub(super) fn toolbar_group(
         &self,
         label: &str,
         buttons: Vec<AnyElement>,
         separator: bool,
     ) -> Div {
+        self.sized_group(
+            label,
+            buttons,
+            separator,
+            Size::Md.height(),
+            TypeRole::ToolbarLabel,
+        )
+    }
+
+    /// A toolbar group (D255, plan §4.7): its label centred over the run, a 2 px gap between the
+    /// buttons. `separator` draws the 1 px subtle line before it; `button` is the height of the buttons
+    /// and `label_role` the size of the label.
+    pub(super) fn sized_group(
+        &self,
+        label: &str,
+        buttons: Vec<AnyElement>,
+        separator: bool,
+        button: f32,
+        label_role: TypeRole,
+    ) -> Div {
         let p = self.palette;
         // The label's box is its own type size: a fixed 12 px box clipped the label as soon as
         // either scale factor grew the ToolbarLabel text.
-        let label_size = TypeRole::ToolbarLabel.size(&self.metrics);
+        let label_size = label_role.size(&self.metrics);
         let group = div()
             .flex()
             .flex_col()
@@ -554,7 +581,7 @@ impl RootView {
                     .h(label_size)
                     .line_height(label_size)
                     .text_size(label_size)
-                    .font_weight(TypeRole::ToolbarLabel.weight())
+                    .font_weight(label_role.weight(&self.metrics))
                     .text_color(rgb(p.muted))
                     .child(label.to_uppercase()),
             )
@@ -574,7 +601,7 @@ impl RootView {
                     div()
                         .mx(self.metrics.space(2))
                         .w(px(1.))
-                        .h(px(26. * self.metrics.ui_scale))
+                        .h(px(button * self.metrics.ui_scale))
                         .bg(rgb(p.border_subtle)),
                 )
                 .child(group)
@@ -597,12 +624,12 @@ impl RootView {
             .px(px(10. * self.metrics.ui_scale))
             .pt(self.metrics.space(0))
             .text_size(TypeRole::PanelTitle.size(&self.metrics))
-            .font_weight(TypeRole::PanelTitle.weight())
+            .font_weight(TypeRole::PanelTitle.weight(&self.metrics))
             .text_color(rgb(self.palette.muted))
             .child(text.to_uppercase())
     }
 
-    /// A menu row (plan §4.6): 26 px at UI scale 1, the label on the left, the shortcut hint as a caption on the
+    /// A menu row (plan §4.6): 28 px at UI scale 1, the label on the left, the shortcut hint as a caption on the
     /// right; hover fill; disabled at 40% and only logged.
     #[allow(clippy::too_many_arguments)] // a component takes its content, look and handler
     pub(super) fn menu_row(
@@ -627,7 +654,7 @@ impl RootView {
             .when(disabled, |row| row.tab_stop(false))
             .role(Role::MenuItem)
             .aria_label(label.clone())
-            .h(px(26. * self.metrics.ui_scale))
+            .h(px(MENU_ITEM_PX * self.metrics.ui_scale))
             .px(px(10. * self.metrics.ui_scale))
             .flex()
             .flex_row()
@@ -760,10 +787,10 @@ impl RootView {
             .hover(move |s| s.bg(rgb(p.hover_fill)))
     }
 
-    /// A tab (D255, plan §4.2): 30 px at UI scale 1, at most 220 px scaled likewise, with the title elided, in Row role.
-    /// Active in the focused pane: `surface` fill, subtle left/right/top lines and a 2 px accent bar
-    /// on top, no bottom line so it joins the pane. Active in the other pane: the same with a
-    /// neutral bar and muted text. Inactive: no fill, a subtle separator on the right, muted text.
+    /// A tab (D255, plan §4.2): as high as its strip, at most 240 px wide at UI scale 1, with the title elided,
+    /// in Row role. Active in the focused pane: the page's own ground and a 2 px accent bar on top, so it
+    /// joins the page under it. Active in the other pane: the same with a neutral bar and muted text.
+    /// Inactive: the strip's solid ground, a subtle separator on the right, muted text.
     /// A dirty tab shows a dot in place of its close button until hovered. `label` is the
     /// accessible name; `shown` is what is drawn, so a heading can be upper-cased on screen
     /// without changing what a screen reader (or a test) reads.
@@ -816,8 +843,8 @@ impl RootView {
             .id((SharedString::from(format!("{title_id}-tab")), index))
             .group(group.clone())
             .relative()
-            .h(px(30. * self.metrics.ui_scale))
-            .max_w(px(220. * self.metrics.ui_scale))
+            .h_full()
+            .max_w(px(240. * self.metrics.ui_scale))
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -830,10 +857,9 @@ impl RootView {
             }))
             .child(title);
         el = if active {
-            el.bg(rgb(p.surface))
+            el.bg(rgb(p.background))
                 .border_l_1()
                 .border_r_1()
-                .border_t_1()
                 .border_color(rgb(p.border_subtle))
                 .child(
                     div()
@@ -869,13 +895,14 @@ impl RootView {
                     cx,
                 )
                 .border_color(alpha(p.border, 0))
+                .bg(alpha(p.border, 0))
                 .opacity(if active && !dirty { 1.0 } else { 0.0 })
                 .group_hover(group.clone(), |s| s.opacity(1.0));
             let unit = self.metrics.ui_scale;
             let mut slot = div()
                 .relative()
-                .w(px(22. * unit))
-                .h(px(22. * unit))
+                .w(px(24. * unit))
+                .h(px(24. * unit))
                 .mr(self.metrics.space(1))
                 .flex_none()
                 .child(close_button);
@@ -883,10 +910,10 @@ impl RootView {
                 slot = slot.child(
                     div()
                         .absolute()
-                        .top(px(8. * unit))
-                        .left(px(8. * unit))
-                        .w(px(6. * unit))
-                        .h(px(6. * unit))
+                        .top(px(8.5 * unit))
+                        .left(px(8.5 * unit))
+                        .w(px(7. * unit))
+                        .h(px(7. * unit))
                         .rounded_full()
                         .bg(rgb(p.text))
                         .group_hover(group, |s| s.opacity(0.0)),
@@ -897,8 +924,8 @@ impl RootView {
         el
     }
 
-    /// A tab strip (plan §4.2): 36 px at UI scale 1, `background`, a subtle line along the bottom, the tabs
-    /// standing on it, then the new-tab button and, in a split, Close split at the right end.
+    /// A tab strip (plan §4.2): [`TAB_BAR_PX`] high, the solid `chrome` ground, a subtle line along the
+    /// bottom, tabs as high as the strip, then the new-tab button and, in a split, Close split at the right end.
     pub(super) fn tab_strip(&self, id: &'static str, tabs: Vec<AnyElement>) -> Stateful<Div> {
         let p = self.palette;
         div()
@@ -908,11 +935,11 @@ impl RootView {
             .flex_none()
             .flex()
             .flex_row()
-            .items_end()
-            .px(self.metrics.space(2))
+            .items_stretch()
+            .pr(self.metrics.space(2))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
-            .bg(rgb(p.background))
+            .bg(rgb(p.chrome))
             .overflow_hidden()
             .children(tabs)
     }

@@ -1,8 +1,8 @@
 """Where each menu row is drawn, worked out from the menu tables in `window/menus.rs` (D360).
 
 The harness used to hold a measured point for every row, so a new row in a menu meant shifting every
-point under it, and the order of the menus was frozen by the tests. Rows are 26 px high, a separator
-adds 9 px, and a submenu starts 4 px below its parent row.
+point under it, and the order of the menus was frozen by the tests. Rows are 28 px high, a separator
+adds 9 px, and a submenu starts 5 px below its parent row, or higher when it would leave the window.
 """
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ import re
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent.parent / "crates/app-ui/src/window/menus.rs"
-FIRST_ROW, ROW, SEPARATOR, SUBMENU_INSET = 70, 26, 9, 4
+FIRST_ROW, ROW, SEPARATOR, SUBMENU_INSET = 81, 28, 9, 5
+# The lowest a submenu's last row can be in the 720 px high window: a longer submenu moves up to fit.
+LOWEST_ROW = 699
 ROW_ID = re.compile(r'\(\s*"([\w.]+)",\s*(?:\|)')
 
 
@@ -39,7 +41,9 @@ def row_heights(source: str | None = None) -> dict[str, int]:
             body = _body(source, f"static {table}: &[MenuRow] =", "\n];")
         rows = re.findall(r'"([\w.]+)"', body) if "insert_rows!" in body else ROW_ID.findall(body)
         y = out[parent] + SUBMENU_INSET
-        for row in rows:
+        steps = [ROW + (SEPARATOR if row in after else 0) for row in rows]
+        y -= max(0, y + sum(steps[:-1]) - LOWEST_ROW)
+        for row, step in zip(rows, steps):
             out.setdefault(row, y)
-            y += ROW + (SEPARATOR if row in after else 0)
+            y += step
     return out

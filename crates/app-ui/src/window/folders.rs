@@ -223,7 +223,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(self.msg("settings.folders").to_uppercase()),
             );
         for (key, input) in self.folder_inputs.clone() {

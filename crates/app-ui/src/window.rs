@@ -79,8 +79,8 @@ use crate::sync::{self, CrMap};
 use crate::tabs::{TabId, TabList};
 use crate::textbox::{TextBox, TextBoxEvent};
 use crate::trail::{Place, Trail, Way};
-use crate::{FORMAT_BAR_HEIGHT, FormatButton, FormatGroup};
-use crate::{FORMAT_BUTTON_SIZE, format_groups};
+use crate::{CARD_FORMAT_BAR_HEIGHT, CARD_FORMAT_BUTTON_SIZE, FORMAT_BUTTON_SIZE};
+use crate::{FORMAT_GAP, FORMAT_SEPARATOR, FormatButton, format_groups};
 use gpui::{
     Image, ImageFormat, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit,
     ScrollWheelEvent, img,
@@ -391,11 +391,13 @@ impl RootView {
             return;
         };
         let palette = palette_of(&theme);
-        let style = editor_style(&palette, self.font_fallbacks.clone());
+        let style = editor_style(&palette, self.font_fallbacks.clone(), self.scale.weight);
         let theme_id = theme.id.clone();
         self.dark = true;
         self.palette = palette;
-        self.metrics = UiMetrics::from_theme(&theme).scaled(self.scale.text, self.scale.ui);
+        self.metrics = UiMetrics::from_theme(&theme)
+            .scaled(self.scale.text, self.scale.ui)
+            .weighing(self.scale.weight);
         sync_kit_theme(cx, &theme, palette);
         self.markdown_style = style.clone();
         self.blocks.borrow_mut().set_theme(
@@ -408,7 +410,9 @@ impl RootView {
                 palette.border,
             ),
         );
-        // The card views are made again with the cards; the editor reads them on its next layout.
+        // The card views are made again with the cards; the editor reads them on its next layout. Both sides go
+        // together: a new text size or thickness keeps the theme, for which `set_theme` keeps its cards.
+        self.blocks.borrow_mut().drop_cards();
         self.block_views.borrow_mut().clear();
         self.cards.clear();
         self.face_block_views.borrow_mut().clear();
@@ -734,6 +738,8 @@ struct RootView {
     formatting_open: bool,
     /// D256: the toolbar's `»` overflow menu, when open.
     format_overflow_open: bool,
+    /// The list of vaults over the vault switcher at the foot of the Files panel is open.
+    vault_menu_open: bool,
     /// D256: what the toolbar last logged (the overflowed groups, whether the table group showed),
     /// so each change is logged once.
     toolbar_logged: RefCell<(Vec<&'static str>, bool)>,
@@ -903,6 +909,9 @@ struct RootView {
     group_backgrounds: group_background::GroupBackgroundManager,
     /// The sidebar's own scroll handle: it lets `render` draw only the rows in the viewport (D188).
     tree_scroll: ScrollHandle,
+    /// The tabs scroll sideways when they do not fit; the tab named here was last brought into view.
+    tab_scroll: ScrollHandle,
+    tab_shown: std::cell::RefCell<Option<(usize, usize, String, Pixels)>>,
     /// The rows of the right panel.
     outline_scroll: ScrollHandle,
     /// The outline row the caret was under at the last frame.
@@ -2445,10 +2454,10 @@ impl RootView {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         // Keep the whole menu on screen: flip it to the left or above the click near an edge.
-        // D358: the bounds scale with the UI factor (14 rows at 26 px plus padding).
+        // D358: the bounds scale with the UI factor (14 rows plus padding).
         let unit = self.metrics.ui_scale;
         let menu_width = 230.0 * unit + 8.0 * unit;
-        let menu_height = (14.0 * 26.0 + 2.0 * 9.0 + 8.0) * unit;
+        let menu_height = (14.0 * MENU_ITEM_PX + 2.0 * 9.0 + 8.0) * unit;
         let x = if menu.x + menu_width > width {
             (menu.x - menu_width).max(0.0)
         } else {
@@ -2551,8 +2560,11 @@ impl RootView {
                 self.jump_to(target.offset, window, cx)
             }
             ContextAction::OpenNoteTab => {
-                self.new_tab(window, cx);
-                self.open_note(&path, cx);
+                // A file that is no note opens a tab of its own.
+                if is_note_path(path.as_str()) {
+                    self.new_tab(window, cx);
+                }
+                self.click_file(path.as_str(), window, cx);
             }
             ContextAction::OpenSplitRight => {
                 self.split_active(SplitDirection::Horizontal, Some(path), window, cx)
@@ -2597,10 +2609,11 @@ impl RootView {
         cx.notify();
     }
 
-    fn tab_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn tab_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let active_id = self.tabs.active().map(|t| t.id);
         let untitled = self.msg("tab.untitled");
         let graph_title = self.msg("graph.title");
+        let mut active_name = String::new();
         let tab_items: Vec<AnyElement> = self
             .tabs
             .tabs()
@@ -2683,6 +2696,9 @@ impl RootView {
                         .map(|o| o.path.file_name().to_string())
                         .unwrap_or_else(|| untitled.clone()),
                 };
+                if is_active {
+                    active_name.clone_from(&name);
+                }
                 let dirty = self.tab_dirty(&tab.payload);
                 {
                     let mut logged = self.dirty_logged.borrow_mut();
@@ -2767,17 +2783,55 @@ impl RootView {
             }),
             cx,
         );
-        let mut tabs = tab_items;
+        // The active tab is brought into view when it, its name, the number of tabs or the room for
+        // them changes, so a wheel turn over the strip is not undone by the next frame.
+        let active = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| tab.payload.view != TabView::Start)
+            .position(|tab| active_id == Some(tab.id));
+        let room = self.tab_scroll.bounds().size.width;
+        let shown = active.map(|index| (index, tab_items.len(), active_name, room));
+        if *self.tab_shown.borrow() != shown {
+            *self.tab_shown.borrow_mut() = shown;
+            if let Some(index) = active {
+                self.tab_scroll.scroll_to_item(index);
+            }
+            // The scroll is worked out with the room of the frame before; look again once it is known.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let mut tabs = vec![
+            div()
+                .id("tab-scroll")
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_stretch()
+                .overflow_x_scroll()
+                .track_scroll(&self.tab_scroll)
+                .children(tab_items)
+                .into_any_element(),
+        ];
         tabs.push(
             div()
                 .ml(px(4.))
-                .mb(px(4.))
+                .flex_none()
+                .flex()
+                .items_center()
                 .child(new_button)
                 .into_any_element(),
         );
         tabs.push(div().flex_1().into_any_element());
         if let Some(close) = self.close_split_button(cx) {
-            tabs.push(div().mb(px(4.)).child(close).into_any_element());
+            tabs.push(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(close)
+                    .into_any_element(),
+            );
         }
         self.tab_strip("tab-bar", tabs)
     }
@@ -2789,6 +2843,7 @@ impl RootView {
 fn editor_style(
     palette: &Palette,
     fallbacks: Option<gpui::FontFallbacks>,
+    weight: u16,
 ) -> regolith_markdown_editor_engine::SyntaxStyle {
     let mut style = syntax_style(
         &EditorPalette {
@@ -2807,6 +2862,7 @@ fn editor_style(
         crate::fonts::BUNDLED_FONT_FAMILY,
     );
     style.mono.fallbacks = fallbacks;
+    style.mono.weight = gpui::FontWeight(f32::from(weight));
     with_callout_icons(style)
 }
 
@@ -2906,7 +2962,7 @@ impl RootView {
         let fallbacks = crate::fonts::installed_fallbacks(&cx.text_system().all_font_names());
         let font_fallbacks =
             (!fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(fallbacks));
-        let markdown_style = editor_style(&palette, font_fallbacks.clone());
+        let markdown_style = editor_style(&palette, font_fallbacks.clone(), scale.weight);
 
         // The editor asks for block views while it lays out; the first request queues the drawing and
         // the view appears on a later tick (the code shows until then).
@@ -2959,6 +3015,7 @@ impl RootView {
             overlay: None,
             formatting_open: true,
             format_overflow_open: false,
+            vault_menu_open: false,
             toolbar_logged: RefCell::new((Vec::new(), false)),
             open_menu: None,
             open_submenu: None,
@@ -3064,6 +3121,8 @@ impl RootView {
             thumbnails: thumbnail::ThumbnailManager::empty(),
             group_backgrounds: group_background::GroupBackgroundManager::empty(),
             tree_scroll: ScrollHandle::new(),
+            tab_scroll: ScrollHandle::new(),
+            tab_shown: std::cell::RefCell::new(None),
             outline_scroll: ScrollHandle::new(),
             outline_current: None,
             settings_open: false,
@@ -4292,6 +4351,7 @@ impl RootView {
         let log = self.log.clone();
         let id = id.to_string();
         let size = TypeRole::Caption.size(&self.metrics);
+        let weight = TypeRole::Caption.weight(&self.metrics);
         let tooltip = move |_window: &mut Window, cx: &mut App| {
             cx.new(|_| FormatTooltip {
                 text: text.clone(),
@@ -4301,6 +4361,7 @@ impl RootView {
                 hover: Rc::clone(&hover),
                 logged_show: false,
                 size,
+                weight,
             })
             .into()
         };
@@ -4432,6 +4493,13 @@ impl RootView {
     }
 
     fn open_note(&mut self, path: &VaultPath, cx: &mut Context<Self>) {
+        // Links, panels and lists name any file of the vault. One that is not a note goes to its own
+        // view, as from the file tree, and never into the note editor as text (D367).
+        if !is_note_path(path.as_str()) && !path.as_str().to_ascii_lowercase().ends_with(".pdf") {
+            self.deferred.push(Deferred::OpenFile(path.clone()));
+            cx.notify();
+            return;
+        }
         let _timer = ActionTimer::start(self.log.clone(), format!("open {}", path.as_str()));
         if !self.leave_active_tab(cx) {
             return;
@@ -5896,6 +5964,7 @@ impl RootView {
             OverlayKind::Palette => "overlay.palette_placeholder",
             OverlayKind::Slash => "overlay.slash_placeholder",
             OverlayKind::Files(_)
+            | OverlayKind::InsertFile(_)
             | OverlayKind::AllFiles
             | OverlayKind::GroupBackground
             | OverlayKind::LocateFile => "overlay.files_placeholder",
@@ -6067,7 +6136,15 @@ impl RootView {
                     self.palette_rows(&query, &ctx, keymap.as_ref())
                 }
             }
-            OverlayKind::Files(extension) => {
+            OverlayKind::InsertFile("") => {
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
+                all_files(&files, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
+            OverlayKind::Files(extension) | OverlayKind::InsertFile(extension) => {
                 let files: Vec<String> =
                     self.files.iter().map(|p| p.as_str().to_string()).collect();
                 files_with_extension(&files, extension, &query)
@@ -6184,6 +6261,12 @@ impl RootView {
                     } else if self
                         .overlay
                         .as_ref()
+                        .is_some_and(|overlay| matches!(overlay.kind, OverlayKind::InsertFile(_)))
+                    {
+                        self.deferred.push(Deferred::InsertFile(path));
+                    } else if self
+                        .overlay
+                        .as_ref()
                         .is_some_and(|overlay| overlay.kind == OverlayKind::GroupBackground)
                     {
                         // C6 groups, slice 1b: the background picker cards nothing — it
@@ -6243,6 +6326,7 @@ impl RootView {
             "view.quick_switch" => self.open_overlay(OverlayKind::Switch, window, cx),
             "view.command_palette" => self.open_overlay(OverlayKind::Palette, window, cx),
             "view.slash_menu" => self.open_overlay(OverlayKind::Slash, window, cx),
+            "view.settings" => self.open_settings(window, cx),
             "view.formatting" => {
                 self.formatting_open = !self.formatting_open;
                 cx.notify();
@@ -6300,6 +6384,13 @@ impl RootView {
                 cx.notify();
             }
             "format.underline" => self.format_selection_pair("<u>", "</u>", cx),
+            other if crate::contract::insert_picker(other).is_some() => {
+                if let Some(kind) = crate::contract::insert_picker(other) {
+                    self.deferred
+                        .push(Deferred::Overlay(OverlayKind::InsertFile(kind)));
+                }
+                cx.notify();
+            }
             "format.date" => {
                 let now = jiff::Zoned::now().datetime();
                 let text = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
@@ -6309,7 +6400,7 @@ impl RootView {
                 if let Some(command) = crate::contract::format_button_command(other) {
                     self.apply_transform_command(&command, cx);
                 } else if let Some(text) = crate::contract::block_insert_text(other) {
-                    self.insert_editor_text(&text, cx);
+                    self.insert_block_text(&text, cx);
                 }
             }
         }
@@ -6369,6 +6460,26 @@ impl RootView {
                 self.schedule_autosave(cx);
                 cx.notify();
             }
+        }
+    }
+
+    /// [`Self::insert_editor_text`] for a fenced block, which only is one at the start of a line: with
+    /// text before the caret on its line, the block starts on the next.
+    fn insert_block_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let (editor, _) = self.format_target();
+        let after_text = {
+            let ed = editor.read(cx);
+            let (a, b) = ed.selection();
+            let at = a.min(b).min(ed.text().len());
+            let line = &ed.text()[..at];
+            !line[line.rfind('\n').map_or(0, |i| i + 1)..]
+                .trim()
+                .is_empty()
+        };
+        if after_text {
+            self.insert_editor_text(&format!("\n\n{text}"), cx);
+        } else {
+            self.insert_editor_text(text, cx);
         }
     }
 
@@ -6522,7 +6633,7 @@ impl RootView {
                 title.child(if marked {
                     div()
                         .text_color(rgb(p.link))
-                        .font_weight(TypeRole::Row.weight())
+                        .font_weight(TypeRole::Row.weight(&self.metrics))
                         .child(text)
                 } else {
                     div().child(text)
@@ -6680,31 +6791,32 @@ impl RootView {
             matches!(self.tab().view, TabView::Note | TabView::Loose),
             self.editor_mode == EditorMode::Reading,
         );
-        // The room is the window's width, exactly as the overflow decision computed it before the
-        // parameterization: the note bar's behaviour is byte-identical.
-        let room = f32::from(window.viewport_size().width) - 16.0 - 40.0;
-        self.formatting_bar_for(&self.editor(), visible, room, cx)
+        // The bar's own padding, and a pixel so that rounding cannot push the last button out.
+        let room = f32::from(window.viewport_size().width) - 16.0 - 1.0;
+        self.formatting_bar_for(&self.editor(), visible, room, false, cx)
     }
 
     /// The formatting row for one editor (Canvas C2 slice 4): `target` supplies the toggle states,
-    /// `visible` gates the row and `room` is the width handed to the overflow decision. The note
-    /// bar above passes the active tab's editor, its `formatting_bar_visible` result and the
-    /// window-derived room; the floating card editor (`window/diagram.rs`) passes the open card's
-    /// editor, `true` (its panel exists only while a card is being edited) and the panel-derived
-    /// room, so the `»` overflow fires at panel scale instead of the row spilling across the
-    /// board. Every button still dispatches through `run_format_button`, which retargets via
+    /// `visible` gates the row and `room` is the width it may take. The note's row (`card` false) fills
+    /// the window: every group is on it, on one line or two, and the Table group is greyed while the
+    /// caret is outside a table (owner, 2026-12-25). The floating card editor (`window/diagram.rs`)
+    /// passes its own editor and panel width with `card` true: one line of small buttons, the Table
+    /// group only in a table, and the rest in the overflow menu, because its panel is 400 px wide.
+    /// Every button still dispatches through `run_format_button`, which retargets via
     /// `format_target`: a card click edits the card, a note click the note.
     fn formatting_bar_for(
         &self,
         target: &Entity<EditorState>,
         visible: bool,
         room: f32,
+        card: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         if !visible {
             return None;
         }
         let p = self.palette;
+        let unit = self.metrics.ui_scale;
         // TB-5: which buttons are on comes from the caret's line, read only (formatstate.rs).
         let (state, in_table) = {
             let ed = target.read(cx);
@@ -6725,87 +6837,121 @@ impl RootView {
                 ed.caret_in_table(),
             )
         };
-        // TB-4: the Table group only while the caret is in a table.
-        let groups: Vec<&'static FormatGroup> = format_groups()
+        let groups: Vec<(&'static str, usize)> = format_groups()
             .iter()
-            .filter(|g| g.id != "table" || in_table)
-            .collect();
-        // Drawn widths, for the overflow decision: 26 px buttons (scaled with the UI) with
-        // 2 px gaps, and a 17 px separator before every group but the first.
-        let step = (FORMAT_BUTTON_SIZE + 2.0) * self.metrics.ui_scale;
-        let widths: Vec<(&'static str, f32)> = groups
-            .iter()
-            .enumerate()
-            .map(|(k, g)| {
-                let n = format_buttons().iter().filter(|b| b.group == g.id).count() as f32;
-                (
-                    g.id,
-                    n * step - 2.0 * self.metrics.ui_scale
-                        + if k == 0 {
-                            0.0
-                        } else {
-                            17.0 * self.metrics.ui_scale
-                        },
-                )
+            .filter(|g| !card || (g.id != "insert" && (g.id != "table" || in_table)))
+            .map(|g| {
+                let count = format_buttons().iter().filter(|b| b.group == g.id).count();
+                (g.id, count)
             })
             .collect();
-        let moved = crate::contract::overflow_groups(&widths, room);
+        let layout = if card {
+            let widths: Vec<(&'static str, f32)> = groups
+                .iter()
+                .enumerate()
+                .map(|(k, (id, n))| {
+                    let lead = if k == 0 { 0.0 } else { FORMAT_SEPARATOR };
+                    let step = CARD_FORMAT_BUTTON_SIZE + FORMAT_GAP;
+                    (*id, (*n as f32 * step - FORMAT_GAP + lead) * unit)
+                })
+                .collect();
+            let moved = crate::contract::overflow_groups(&widths, room);
+            let line = groups.iter().map(|(id, _)| *id);
+            crate::contract::ToolbarLines {
+                lines: vec![line.filter(|id| !moved.contains(id)).collect()],
+                button: vec![CARD_FORMAT_BUTTON_SIZE * unit],
+                moved,
+            }
+        } else {
+            crate::contract::toolbar_lines(&groups, room, unit)
+        };
         {
             let mut logged = self.toolbar_logged.borrow_mut();
-            if logged.0 != moved {
-                for group in moved.iter().filter(|g| !logged.0.contains(g)) {
+            if logged.0 != layout.moved {
+                for group in layout.moved.iter().filter(|g| !logged.0.contains(g)) {
                     self.log
                         .event("toolbar", &format!("toolbar overflow {group}"));
                 }
-                logged.0 = moved.clone();
+                logged.0 = layout.moved.clone();
             }
             if logged.1 != in_table {
                 if in_table {
-                    self.log.event("toolbar", "toolbar table group shown");
+                    self.log.event("toolbar", "toolbar table group ready");
                 }
                 logged.1 = in_table;
             }
         }
-        let mut bar = div()
+        let bar = div()
             .id("formatting-bar")
             .role(Role::Toolbar)
             .aria_label(self.msg("menu.formatting"))
-            .h(px(FORMAT_BAR_HEIGHT * self.metrics.ui_scale))
             .flex_none()
             .flex()
-            .flex_row()
-            .items_end()
+            .flex_col()
+            .gap(self.metrics.space(1))
             .px(px(8.))
-            .pb(px(4.))
-            .bg(rgb(p.background))
+            .py(px(4.))
+            .when(card, |b| b.h(px(CARD_FORMAT_BAR_HEIGHT * unit)))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle));
-        let mut first = true;
-        for group in groups.iter().filter(|g| !moved.contains(&g.id)) {
-            let buttons: Vec<AnyElement> = format_buttons()
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.group == group.id)
-                .map(|(i, b)| self.format_button(i, b, state.is_on(b.id), cx))
-                .collect();
-            bar = bar.child(self.toolbar_group(&self.msg(group.label_key), buttons, !first));
-            first = false;
-        }
-        if !moved.is_empty() {
-            bar = bar
-                .child(div().flex_1())
-                .child(self.format_overflow(&moved, cx));
-        }
-        Some(bar)
+        let last = layout.lines.len() - 1;
+        let lines: Vec<Div> = layout
+            .lines
+            .iter()
+            .zip(&layout.button)
+            .enumerate()
+            .map(|(k, (line, width))| {
+                // What whole pixels leave over goes between the groups.
+                let mut row = div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .when(!card, |r| r.justify_between());
+                let shown = |id: &&str| format_groups().iter().find(|g| g.id == *id);
+                for (at, group) in line.iter().filter_map(shown).enumerate() {
+                    let buttons: Vec<AnyElement> = format_buttons()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| b.group == group.id)
+                        .map(|(i, b)| {
+                            let off = group.id == "table" && !in_table;
+                            self.format_button(i, b, state.is_on(b.id), off, *width, card, cx)
+                        })
+                        .collect();
+                    let (height, label) = if card {
+                        (CARD_FORMAT_BUTTON_SIZE, TypeRole::ToolbarLabel)
+                    } else {
+                        (FORMAT_BUTTON_SIZE, TypeRole::BarLabel)
+                    };
+                    let title = self.msg(group.label_key);
+                    row = row.child(self.sized_group(&title, buttons, at > 0, height, label));
+                }
+                if k == last && !layout.moved.is_empty() {
+                    row = row.child(div().flex_1()).child(self.format_overflow(
+                        &layout.moved,
+                        card,
+                        cx,
+                    ));
+                }
+                row
+            })
+            .collect();
+        Some(bar.children(lines))
     }
 
-    /// One formatting button (D256): a 26 px toggle with its icon, or B/I/S/U drawn in their own
-    /// style. A click logs `formatting <id>` and runs the command.
+    /// One formatting button (D256): a toggle with its icon, or B/I/S/U drawn in their own style, `width`
+    /// wide. A click logs `formatting <id>` and runs the command; a greyed one (`off`) says what it needs.
+    #[allow(clippy::too_many_arguments)] // where it is on the row, what it shows, and its state
     fn format_button(
         &self,
         i: usize,
         b: &'static FormatButton,
         on: bool,
+        off: bool,
+        width: f32,
+        card: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let command = b.id;
@@ -6817,23 +6963,29 @@ impl RootView {
         } else {
             Content::Icon(b.icon)
         };
+        let state = ButtonState::on(on).tip(self.msg(b.label_key));
+        let state = if off {
+            let needs = self.msg("format.needs_table");
+            ButtonState::disabled(true).tip(format!("{} ({needs})", self.msg(b.label_key)))
+        } else {
+            state
+        };
         let button = self.button(
             ("format-button", i),
             content,
             Variant::Toggle,
-            Size::Md,
-            ButtonState::on(on).tip(self.msg(b.label_key)),
+            if card { Size::Md } else { Size::Bar },
+            state,
             act(move |this, _window, cx| {
                 this.log.event("click", &format!("formatting {command}"));
                 this.run_format_button(command, cx);
             }),
             cx,
         );
-        // Bold, italic, strike and underline are letters in their own style; a glyph button is
-        // square like an icon button (its height already follows the UI scale in `button`).
-        let button = button
-            .w(px(FORMAT_BUTTON_SIZE * self.metrics.ui_scale))
-            .px(px(0.));
+        // Bold, italic, strike and underline are letters in their own style.
+        let button = button.w(px(width)).px(px(0.)).when(card, |b| {
+            b.h(px(CARD_FORMAT_BUTTON_SIZE * self.metrics.ui_scale))
+        });
         match b.icon {
             "bold" => button.font_weight(gpui::FontWeight::BOLD),
             "italic" => button.italic(),
@@ -6845,13 +6997,13 @@ impl RootView {
     }
 
     /// The `»` overflow (D256, TB-4): the groups that did not fit, as menu rows under captions.
-    fn format_overflow(&self, moved: &[&'static str], cx: &mut Context<Self>) -> Div {
+    fn format_overflow(&self, moved: &[&'static str], card: bool, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let toggle = self.button(
             "format-overflow",
             Content::Icon("more"),
             Variant::Icon,
-            Size::Md,
+            if card { Size::Md } else { Size::Bar },
             ButtonState::on(self.format_overflow_open).tip(self.msg("format.overflow")),
             act(|this, _window, cx| {
                 this.format_overflow_open = !this.format_overflow_open;
@@ -7773,7 +7925,7 @@ impl RootView {
                 column.into_any_element()
             }
             None if matches!(tab.view, TabView::Note | TabView::Loose) => div()
-                .max_w(px(760. * self.metrics.ui_scale))
+                .max_w(px(NOTE_WIDTH_PX * self.metrics.ui_scale))
                 .mx_auto()
                 .px(px(24.))
                 .py(px(16.))
@@ -7785,7 +7937,7 @@ impl RootView {
                 .into_any_element(),
             None if tab.view == TabView::CrossVault => match tab.foreign.as_ref() {
                 Some(foreign) => div()
-                    .max_w(px(760. * self.metrics.ui_scale))
+                    .max_w(px(NOTE_WIDTH_PX * self.metrics.ui_scale))
                     .mx_auto()
                     .px(px(24.))
                     .py(px(16.))
@@ -8790,6 +8942,9 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !is_note_path(path.as_str()) {
+            return self.click_file(path.as_str(), window, cx);
+        }
         if self.open_ref().is_none_or(|open| open.path != *path) {
             self.open_note(path, cx);
         } else if let Some(place) = self.place(cx) {
@@ -8949,7 +9104,7 @@ impl RootView {
         let Ok(vp) = VaultPath::new(path) else {
             return;
         };
-        if path.to_ascii_lowercase().ends_with(".md") {
+        if is_note_path(path) {
             self.open_note(&vp, cx);
         } else {
             // Attachments are not notes: they open in their own tab (item 4).
@@ -10429,6 +10584,25 @@ mod vault_management_tests {
             assert!(
                 contrast(p.border_subtle, p.background) < contrast(p.border_strong, p.background)
             );
+            // D366: letters on every solid control fill, and the fills apart from what they sit on.
+            for (name, ink, ground, least) in [
+                ("text on a button", p.text, p.control_fill, 7.0),
+                ("text on a bar", p.text, p.chrome, 7.0),
+                ("muted text on a bar", p.muted, p.chrome, 4.5),
+                ("text on a hovered button", p.text, p.control_hover, 4.5),
+                (
+                    "text on a button that is on",
+                    p.on_accent,
+                    p.toggle_fill,
+                    4.5,
+                ),
+                ("a button on its bar", p.control_fill, p.chrome, 1.5),
+                ("a button on a panel", p.control_fill, p.surface, 1.5),
+                ("a button on the page", p.control_fill, p.background, 1.5),
+            ] {
+                let got = contrast(ink, ground);
+                assert!(got >= least, "{}: {name} is {got:.2}:1", theme.id);
+            }
             assert_ne!(p.hover_fill, p.surface);
             assert_ne!(p.pressed_fill, p.hover_fill);
         }
@@ -10442,7 +10616,13 @@ mod vault_management_tests {
         assert_eq!(TypeRole::Row.size(&m), px(m.type_scale[1]));
         assert_eq!(TypeRole::SectionTitle.size(&m), px(m.type_scale[2]));
         assert_eq!(TypeRole::PageTitle.size(&m), px(m.type_scale[3]));
-        assert_eq!(TypeRole::Editor.size(&m), px(16.));
+        assert_eq!(TypeRole::Editor.size(&m), px(17.6));
+        // 0.5.4: a tenth over the 0.5.3 scale, and the two top rows a quarter over it.
+        for (now, was) in m.type_scale.iter().zip([11.0, 13.0, 15.0, 18.0, 24.0]) {
+            assert!((now - was * 1.1).abs() < 0.01, "{now} against {was}");
+        }
+        assert!((f32::from(TypeRole::Bar.size(&m)) - 13.0 * 1.25).abs() < 0.01);
+        assert!((f32::from(TypeRole::BarLabel.size(&m)) - 11.0 * 1.25).abs() < 0.01);
     }
 
     #[test]
@@ -10825,12 +11005,14 @@ mod editor_style_tests {
     fn code_is_drawn_in_the_bundled_font_with_the_same_fallbacks() {
         let theme = builtin_themes().remove(0);
         let fallbacks = gpui::FontFallbacks::from_fonts(vec!["Noto Sans CJK JP".to_string()]);
-        let style = editor_style(&palette_of(&theme), Some(fallbacks.clone()));
+        let style = editor_style(&palette_of(&theme), Some(fallbacks.clone()), 700);
         assert_eq!(
             style.mono.family.as_ref(),
             crate::fonts::BUNDLED_FONT_FAMILY
         );
         assert_eq!(style.mono.fallbacks, Some(fallbacks));
+        // Code is as thick as the rest of the text.
+        assert_eq!(style.mono.weight, gpui::FontWeight::BOLD);
     }
 }
 

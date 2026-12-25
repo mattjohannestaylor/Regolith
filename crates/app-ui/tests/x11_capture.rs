@@ -80,6 +80,11 @@ const SCENARIOS: &[&str] = &[
     "menu-rows-more",
     "menu-edit-rest",
     "insert-menu",
+    "insert-files",
+    "settings-menu",
+    "text-weight",
+    "vault-switcher",
+    "vault-safety",
     "view-function-menus",
     "menu-note-rest",
     "menu-views-rest",
@@ -1214,15 +1219,12 @@ fn every_formatting_button_is_reachable_by_mouse() {
     assert!(app.is_file(), "build the window binary first");
     let out = out_dir().with_file_name("x11-screenshots-formatting");
     ensure_batch();
-    let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
-        .expect("read the app log directory")
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .collect();
+    // The Insert group's six buttons have a scenario of their own.
+    let logs = [scenario_logs("formatting"), scenario_logs("insert-files")];
     // D192: every button in the model must have been reached by a real click. Reading the model
     // here keeps the assertion in step with the row instead of a stale hard-coded list.
     let buttons = regolith_markdown_app_ui::format_buttons();
-    assert!(buttons.len() >= 50, "the row should have dozens of buttons");
+    assert_eq!(buttons.len(), 62, "every button of the bar");
     for b in buttons {
         let marker = format!("formatting {}", b.id);
         assert!(
@@ -1258,7 +1260,7 @@ fn every_formatting_button_is_reachable_by_mouse() {
         "formatting format.paragraph",
         "formatting format.h1",
         "formatting format.h6",
-        "toolbar table group shown",
+        "toolbar table group ready",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
@@ -1275,7 +1277,7 @@ fn the_toolbar_overflow_menu_holds_the_groups_that_do_not_fit() {
     run_scenario(
         "toolbar-overflow",
         &[
-            "toolbar table group shown",
+            "toolbar table group ready",
             "toolbar overflow blocks",
             "toolbar overflow menu toggled",
             "formatting format.date",
@@ -2260,6 +2262,13 @@ fn scenario_logs(scenario: &str) -> String {
 
 /// Run one scenario and require both its app-log markers and non-blank screenshots. The harness
 /// clears old PNGs and app logs before every capture, so a marker or picture here came from this run.
+fn capture_bytes(scenario: &str, png: &str) -> Vec<u8> {
+    let path = out_dir()
+        .with_file_name(format!("x11-screenshots-{scenario}"))
+        .join(png);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 fn run_scenario(scenario: &str, markers: &[&str], pngs: &[&str]) {
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -2483,7 +2492,7 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "opened the version history",
             "menu item menu.properties",
             "sidebar  tab properties",
-            "menu item menu.settings_page",
+            "menu item menu.settings_editor",
             "settings opened the settings page",
             "menu Edit",
             "menu item menu.formatting",
@@ -2834,9 +2843,155 @@ fn settings_editor_and_lower_controls_are_reachable() {
             "editor-section-shown.png",
             "autosave-set.png",
             "autosave-set-2.png",
+            "autosave-set-3.png",
             "retention-set.png",
             "retention-set-2.png",
         ],
+    );
+}
+
+/// The Insert group: every button puts in what it names, and only the open note changes on disk.
+#[test]
+fn the_insert_buttons_put_files_and_diagrams_in_the_note() {
+    let _turn = take_turn();
+    run_scenario(
+        "insert-files",
+        &[
+            "formatting insert.pdf",
+            "formatting insert.mermaid",
+            "formatting insert.excalidraw",
+            "formatting insert.drawio",
+            "formatting insert.canvas",
+            "formatting insert.file",
+            "insert   link to attachments/pages.pdf",
+            "insert   link to attachments/hello.png",
+            "insert   link to Board.canvas",
+        ],
+        &["diagrams-drawn.png", "pdf-picker.png", "canvas-linked.png"],
+    );
+}
+
+/// The Settings menu has a row for each page, and each opens its own page.
+#[test]
+fn the_settings_menu_opens_each_page() {
+    let _turn = take_turn();
+    run_scenario(
+        "settings-menu",
+        &[
+            "menu item menu.settings_appearance",
+            "menu item menu.settings_editor",
+            "menu item menu.settings_vault",
+            "menu item menu.settings_history",
+            "menu item menu.settings_help",
+        ],
+        &["settings-menu-rows.png"],
+    );
+    let pages: Vec<Vec<u8>> = ["appearance", "editor", "vault", "history", "help"]
+        .iter()
+        .map(|page| capture_bytes("settings-menu", &format!("page-{page}.png")))
+        .collect();
+    for (k, page) in pages.iter().enumerate() {
+        assert!(
+            !pages[..k].contains(page),
+            "two rows of the menu opened the same page"
+        );
+    }
+}
+
+/// The text thickness: 400 draws less ink than 500, and 500 less than 700, over the same note.
+#[test]
+fn the_text_weight_setting_changes_how_thick_text_is() {
+    let _turn = take_turn();
+    run_scenario(
+        "text-weight",
+        &["text weight 400", "text weight 700", "text weight 500"],
+        &["weight-page.png"],
+    );
+    let ink = |name: &str| {
+        let bytes = capture_bytes("text-weight", name);
+        let image = image::load_from_memory(&bytes).expect("a PNG").to_rgb8();
+        let mut sum = 0u64;
+        // The note's text column, below its properties card.
+        for y in 340..680 {
+            for x in 290..980 {
+                sum += u64::from(image.get_pixel(x, y).0[1]);
+            }
+        }
+        sum
+    };
+    let start = ink("weight-start.png");
+    let (thin, medium, bold) = (
+        ink("weight-400-note.png"),
+        ink("weight-500-note.png"),
+        ink("weight-700-note.png"),
+    );
+    assert!(thin < medium && medium < bold, "{thin} {medium} {bold}");
+    assert_eq!(start, medium, "500 is what a new install starts with");
+}
+
+/// The vault switcher at the foot of the Files panel lists the vaults and opens the chosen one.
+#[test]
+fn the_vault_switcher_lists_vaults_and_opens_one() {
+    let _turn = take_turn();
+    run_scenario(
+        "vault-switcher",
+        &[
+            "click    vault switcher",
+            "vault list closed",
+            "click    vault-menu-manage",
+            "opened the settings page",
+            "click    vault switcher row 1",
+            "this window shows another vault",
+        ],
+        &["switcher-list.png", "switcher-other-vault.png"],
+    );
+    assert_ne!(
+        capture_bytes("vault-switcher", "switcher-list.png"),
+        capture_bytes("vault-switcher", "switcher-closed-again.png"),
+        "a press outside closes the list"
+    );
+}
+
+/// REQ-VLT-17: looking at a vault in the real window changes no byte of it, and typing in one note
+/// changes that note alone. The harness compares the whole vault (`changed:`) and fails the scenario.
+#[test]
+fn req_vlt_17_the_window_never_changes_a_vault_it_only_looks_at() {
+    let _turn = take_turn();
+    run_scenario(
+        "vault-safety",
+        &[
+            "open     ok Bom.md",
+            // Chosen with the Excalidraw page open: the letters reached the switcher, not the drawing.
+            "open     ok Welcome.md",
+            "open     ok Windows.md",
+            "saved Windows.md",
+        ],
+        &[
+            "safety-board-open.png",
+            "safety-drawio-open.png",
+            "safety-excalidraw-open.png",
+            "safety-pdf-open.png",
+            "safety-graph-open.png",
+            "safety-board-again-open.png",
+        ],
+    );
+    let logs = std::fs::read_dir(
+        out_dir()
+            .with_file_name("x11-screenshots-vault-safety")
+            .join("app-log"),
+    )
+    .expect("the app log folder")
+    .flatten()
+    .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+    .collect::<String>();
+    assert!(
+        !logs.contains("ok Board.canvas"),
+        "a board must not open as text in the note editor"
+    );
+    assert_eq!(
+        logs.matches("overlay  clicked Board.canvas").count(),
+        1,
+        "the switcher offered the board once, when it was asked for"
     );
 }
 
@@ -3099,6 +3254,8 @@ fn insert_menu_groups_open_and_run_the_toolbar_commands() {
             "menu item format.fence",
             "menu item menu.insert_table",
             "menu item format.table_row_above",
+            "menu item menu.insert_media",
+            "menu item insert.mermaid",
         ],
         &[
             "insert-open.png",
@@ -3440,6 +3597,7 @@ fn save_button_writes_the_open_note() {
         &[
             "save button",
             "saved Rich blocks.md",
+            "click    instant save toggle off",
             "click    instant save toggle on",
             "click    autosave toggle on",
         ],
@@ -3818,7 +3976,7 @@ fn canvas_export_png_writes_a_real_png() {
     let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
     assert_eq!(
         (ihdr_w, ihdr_h),
-        (756, 565),
+        (756, 555),
         "the PNG is the measured board surface (measured in the D339 direct run)"
     );
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
@@ -4306,9 +4464,9 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         "the atomic create wrote the empty board and the collision refusal left it: {first:?}"
     );
     // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
-    // cards. card-1 is the picker's (visible centre of a 756x565 surface at the identity
+    // cards. card-1 is the picker's (visible centre of a 756x555 surface at the identity
     // view, less half the 150x70 default frame); card-2 is the tree drop at board-local
-    // (338, 271) — the pointer (600, 400) less the surface origin (262, 129).
+    // (338, 266) — the pointer (600, 403) less the surface origin (262, 137).
     let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
         .expect("the harness must copy out the saved Created board.canvas (C4)");
     let field = |id: &str, key: &str| -> i64 {
@@ -4334,7 +4492,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         let magnitude: i64 = digits.parse().expect("a numeric field value");
         if negative { -magnitude } else { magnitude }
     };
-    for (id, x, y) in [("card-1", 303, 248), ("card-2", 338, 271)] {
+    for (id, x, y) in [("card-1", 303, 243), ("card-2", 338, 266)] {
         assert_eq!(
             (field(id, "x"), field(id, "y")),
             (x, y),
@@ -4363,7 +4521,11 @@ fn template_new_note_is_clickable() {
 #[test]
 fn trash_purge_is_clickable() {
     let _turn = take_turn();
-    run_scenario("trash", &["permanently deleted a note"], &["purged.png"]);
+    run_scenario(
+        "trash",
+        &["delete forever armed", "permanently deleted a note"],
+        &["delete-asked.png", "purged.png"],
+    );
 }
 
 /// PDF highlight removal and the tab's Close button are reachable by mouse (GUI audit).

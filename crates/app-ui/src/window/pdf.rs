@@ -1265,6 +1265,7 @@ impl RootView {
             .px(px(8.))
             .pt(px(4.))
             .pb(px(6.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(self.toolbar_group(&self.msg("pdf.page_group"), page, false))
@@ -1553,6 +1554,7 @@ impl RootView {
             .px(px(8.))
             .pt(px(4.))
             .pb(px(6.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(self.toolbar_group(&self.msg("pdf.group_page"), page_group, false))
@@ -1661,6 +1663,7 @@ impl RootView {
                     .gap_2()
                     .px(px(12.))
                     .py(px(4.))
+                    .bg(rgb(p.chrome))
                     .border_b_1()
                     .border_color(rgb(p.border_subtle))
                     .child(

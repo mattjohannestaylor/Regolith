@@ -3293,7 +3293,7 @@ impl EditorState {
                 ColorKind::Text => div()
                     .text_color(fill)
                     .font_weight(FontWeight::BOLD)
-                    .text_size(px(14.))
+                    .text_size(px(15.4))
                     .child("A"),
                 ColorKind::Highlight => box_swatch(fill),
             };
@@ -3308,7 +3308,7 @@ impl EditorState {
         }
         row.child(
             cell((tag, 200))
-                .text_size(px(12.))
+                .text_size(px(13.2))
                 .child("\u{2715}")
                 .on_mouse_down(
                     MouseButton::Left,
@@ -3321,7 +3321,7 @@ impl EditorState {
         )
         .child(
             cell((tag, 201))
-                .text_size(px(12.))
+                .text_size(px(13.2))
                 .child("\u{2026}")
                 .on_mouse_down(
                     MouseButton::Left,
@@ -6775,7 +6775,7 @@ impl Render for EditorState {
                                         .map(|s| s.mono.family.clone())
                                         .unwrap_or_else(|| "monospace".into()),
                                 )
-                                .text_size(px(12.))
+                                .text_size(px(13.2))
                                 .child("<>")
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -6827,7 +6827,7 @@ impl Render for EditorState {
                     .justify_between()
                     .gap(px(16.))
                     .child(self.labels.turn_into.clone())
-                    .child(div().text_size(px(10.)).child("\u{25b8}"))
+                    .child(div().text_size(px(11.)).child("\u{25b8}"))
                     .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
                         if *hovered
                             && let Some(m) = editor.menu.as_mut()
@@ -6887,7 +6887,7 @@ impl Render for EditorState {
                         .rounded(px(6.))
                         .shadow_md()
                         .text_color(menu_fg)
-                        .text_size(px(13.))
+                        .text_size(px(14.3))
                         .flex()
                         .flex_col()
                         .py(px(4.))
@@ -6915,7 +6915,7 @@ impl Render for EditorState {
                                 // Clip rows + thumb to the rounded box.
                                 .overflow_hidden()
                                 .text_color(menu_fg)
-                                .text_size(px(13.))
+                                .text_size(px(14.3))
                                 // A click anywhere outside the menu dismisses it.
                                 .on_mouse_down_out(cx.listener(
                                     |editor, _: &MouseDownEvent, _, cx| {
@@ -7189,7 +7189,7 @@ impl Render for EditorState {
                             .shadow_md()
                             .overflow_hidden()
                             .text_color(menu_fg)
-                            .text_size(px(13.))
+                            .text_size(px(14.3))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.table_menu = None;
                                 cx.notify();
@@ -7242,7 +7242,7 @@ impl Render for EditorState {
                             .shadow_md()
                             .overflow_hidden()
                             .text_color(menu_fg)
-                            .text_size(px(13.))
+                            .text_size(px(14.3))
                             .py(px(4.))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.prop_menu = None;
@@ -7302,7 +7302,7 @@ impl Render for EditorState {
                             .shadow_md()
                             .overflow_hidden()
                             .text_color(menu_fg)
-                            .text_size(px(13.))
+                            .text_size(px(14.3))
                             .py(px(4.))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.image_menu = None;
@@ -7373,7 +7373,7 @@ impl Render for EditorState {
                             .shadow_md()
                             .overflow_hidden()
                             .text_color(menu_fg)
-                            .text_size(px(13.))
+                            .text_size(px(14.3))
                             .py(px(PAD))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.code_lang_menu = None;

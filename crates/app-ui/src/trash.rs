@@ -206,10 +206,13 @@ pub fn list_readable(root: &Path) -> Result<(Vec<TrashEntry>, Vec<TrashError>), 
 
 /// How many readable entries are older than `retention_secs`.
 pub fn expired_count(root: &Path, now: i64, retention_secs: i64) -> usize {
+    if retention_secs == i64::MAX {
+        return 0;
+    }
     list_readable(root).map_or(0, |(entries, _)| {
         entries
             .iter()
-            .filter(|e| now - e.deleted_at >= retention_secs)
+            .filter(|e| now.saturating_sub(e.deleted_at) >= retention_secs)
             .count()
     })
 }
@@ -305,8 +308,13 @@ pub fn purge_expired(
     retention_secs: i64,
 ) -> Result<Vec<String>, TrashError> {
     let mut removed = Vec::new();
+    // `TRASH_KEEP_ALWAYS`: nothing in the trash ever expires (D367).
+    if retention_secs == i64::MAX {
+        return Ok(removed);
+    }
     for entry in list_readable(root)?.0 {
-        if now - entry.deleted_at >= retention_secs && forget(root, &entry.id).is_ok() {
+        if now.saturating_sub(entry.deleted_at) >= retention_secs && forget(root, &entry.id).is_ok()
+        {
             removed.push(entry.original);
         }
     }
@@ -323,6 +331,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// D367: the default keeps every deleted note, however old; the control has a time limit.
+    #[test]
+    fn the_default_keeps_a_deleted_note_for_good() {
+        let dir = root("kept");
+        trash_file(&dir, "a.md", b"kept", 0).unwrap();
+        let later = 100 * 365 * 24 * 3600;
+        let keep = crate::themepref::DEFAULT_TRASH_TTL_SECS;
+        assert_eq!(expired_count(&dir, later, keep), 0);
+        assert!(purge_expired(&dir, later, keep).unwrap().is_empty());
+        assert_eq!(list(&dir).unwrap()[0].bytes, b"kept");
+        assert_eq!(expired_count(&dir, later, 30 * 24 * 3600), 1);
+        assert_eq!(
+            purge_expired(&dir, later, 30 * 24 * 3600).unwrap(),
+            ["a.md"]
+        );
     }
 
     #[test]

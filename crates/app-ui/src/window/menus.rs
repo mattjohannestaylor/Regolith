@@ -233,6 +233,14 @@ static INSERT_BLOCKS: &[MenuRow] = insert_rows!(
     "format.date",
     "format.formula",
 );
+static INSERT_MEDIA: &[MenuRow] = insert_rows!(
+    "insert.pdf",
+    "insert.mermaid",
+    "insert.excalidraw",
+    "insert.drawio",
+    "insert.canvas",
+    "insert.file",
+);
 static INSERT_TABLE: &[MenuRow] = insert_rows!(
     "format.table_row_above",
     "format.table_row_below",
@@ -298,9 +306,6 @@ impl RootView {
                     ("menu.select_all", |t, w, c| {
                         t.edit_action(super::fileops::EditAction::SelectAll, w, c)
                     }),
-                    ("menu.search", |t, w, c| {
-                        t.open_overlay(OverlayKind::Search, w, c)
-                    }),
                     ("menu.command_palette", |t, w, c| {
                         t.open_overlay(OverlayKind::Palette, w, c)
                     }),
@@ -318,6 +323,10 @@ impl RootView {
                 "menu.find",
                 &[
                     ("menu.find_note", |t, w, c| t.toggle_note_find(w, c)),
+                    // Beside Find in note (owner, 2026-12-25); it was under Edit.
+                    ("menu.search", |t, w, c| {
+                        t.open_overlay(OverlayKind::Search, w, c)
+                    }),
                     ("menu.find_next", |t, w, c| t.step_note_find(true, w, c)),
                     ("menu.find_previous", |t, w, c| {
                         t.step_note_find(false, w, c)
@@ -361,6 +370,9 @@ impl RootView {
                     }),
                     ("menu.insert_blocks", |t, _, c| {
                         t.toggle_submenu("menu.insert_blocks", c)
+                    }),
+                    ("menu.insert_media", |t, _, c| {
+                        t.toggle_submenu("menu.insert_media", c)
                     }),
                     ("menu.insert_table", |t, _, c| {
                         t.toggle_submenu("menu.insert_table", c)
@@ -501,12 +513,23 @@ impl RootView {
                 MenuId::Settings,
                 "menu.settings",
                 &[
-                    ("menu.settings_page", |t, w, c| t.open_settings(w, c)),
-                    // D257: the header's Appearance button moved here; its click line came with
-                    // it, and Appearance is the top section of the page it opens.
+                    // One row for each page of the popup (owner, 2026-12-25). D257: the header's
+                    // Appearance button moved here with its click line.
                     ("menu.settings_appearance", |t, w, c| {
                         t.log.event("click", "appearance button");
                         t.open_settings_at(SettingsPage::Appearance, w, c)
+                    }),
+                    ("menu.settings_editor", |t, w, c| {
+                        t.open_settings_at(SettingsPage::Editor, w, c)
+                    }),
+                    ("menu.settings_vault", |t, w, c| {
+                        t.open_settings_at(SettingsPage::Vault, w, c)
+                    }),
+                    ("menu.settings_history", |t, w, c| {
+                        t.open_settings_at(SettingsPage::History, w, c)
+                    }),
+                    ("menu.settings_help", |t, w, c| {
+                        t.open_settings_at(SettingsPage::Help, w, c)
                     }),
                 ],
             ),
@@ -515,7 +538,7 @@ impl RootView {
 
     /// The submenus (MENU-3): each key is the id of the row in `menu_definitions` that opens it.
     /// The Insert groups follow the formatting toolbar's own groups, in `FORMAT_BUTTONS` order.
-    pub(super) fn submenu_definitions() -> [SubmenuDef; 11] {
+    pub(super) fn submenu_definitions() -> [SubmenuDef; 12] {
         [
             ("menu.pdf_menu", VIEW_PDF),
             ("menu.mermaid_menu", VIEW_MERMAID),
@@ -527,6 +550,7 @@ impl RootView {
             ("menu.insert_headings", INSERT_HEADINGS),
             ("menu.insert_lists", INSERT_LISTS),
             ("menu.insert_blocks", INSERT_BLOCKS),
+            ("menu.insert_media", INSERT_MEDIA),
             ("menu.insert_table", INSERT_TABLE),
         ]
     }
@@ -716,6 +740,7 @@ impl RootView {
                 | "menu.redo"
                 | "menu.select_all"
                 | "menu.command_palette"
+                | "menu.search"
                 | "menu.find_previous"
                 | "menu.canvas_menu"
                 | "menu.canvas_link"
@@ -795,6 +820,12 @@ impl RootView {
             | "menu.select_all"
             | "menu.fold_all"
             | "menu.unfold_all"
+            | "insert.pdf"
+            | "insert.mermaid"
+            | "insert.excalidraw"
+            | "insert.drawio"
+            | "insert.canvas"
+            | "insert.file"
             | "menu.find_note"
             | "menu.find_next"
             | "menu.replace_note"
@@ -905,7 +936,7 @@ impl RootView {
     /// `menu_dropdown` so the editor and formatting bar cannot paint over it (found by an XTEST capture).
     pub(super) fn menu_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        // D257 (HDR-1): one 32 px row. The logo and the menus on the left; the note's path, Save
+        // D257 (HDR-1): one row, 40 px since 0.5.4. The logo and the menus on the left; the note's path, Save
         // and the vault's name on the right. It replaces the menu bar and the header row.
         let mut menus = div()
             .id("menu-bar")
@@ -915,13 +946,13 @@ impl RootView {
             .items_center()
             .gap_1()
             .flex_none()
-            .h(px(31. * self.metrics.ui_scale));
+            .h(px((MENU_ROW_PX - 1.) * self.metrics.ui_scale));
         for (i, (id, label_id, _)) in Self::menu_definitions().iter().enumerate() {
             let open = self.open_menu == Some(*id);
             let label = self.msg(label_id);
             let menu_id = *id;
-            // MENU-1: closed titles are plain text; open is a surface tab with a subtle outline,
-            // never red text on a red fill.
+            // D366: a title is a solid block like every other control, and the open one is the solid
+            // red of anything that is on.
             let title = self
                 .clickable(
                     ("menu", i),
@@ -964,19 +995,24 @@ impl RootView {
                 .aria_label(label.clone())
                 .aria_expanded(open)
                 .aria_selected(open)
-                .px(self.metrics.space(2))
-                .py(self.metrics.space(0))
+                .px(px(9. * self.metrics.ui_scale))
+                .h(px(crate::FORMAT_BUTTON_SIZE * self.metrics.ui_scale))
+                .flex()
+                .items_center()
                 .border_1()
                 .rounded(self.metrics.radius())
                 .cursor_pointer()
-                .text_size(TypeRole::Row.size(&self.metrics))
-                .text_color(rgb(p.text))
+                .text_size(TypeRole::Bar.size(&self.metrics))
                 .when(open, |t| {
-                    t.bg(rgb(p.background)).border_color(rgb(p.border_subtle))
+                    t.bg(rgb(p.toggle_fill))
+                        .border_color(rgb(p.accent))
+                        .text_color(rgb(p.on_accent))
                 })
                 .when(!open, |t| {
-                    t.border_color(alpha(p.border, 0))
-                        .hover(move |h| h.bg(rgb(p.hover_fill)))
+                    t.bg(rgb(p.control_fill))
+                        .border_color(rgb(p.control_fill))
+                        .text_color(rgb(p.text))
+                        .hover(move |h| h.bg(rgb(p.control_hover)))
                 })
                 // Menu-bar titles are headings, shown upper case like the panel headers and
                 // toolbar group labels; the accessible name above keeps the catalog wording.
@@ -987,7 +1023,10 @@ impl RootView {
                     // Anchored at the title's top-left; offset by the title so the rows hang below it.
                     gpui::deferred(
                         gpui::anchored()
-                            .offset(gpui::point(px(0.), px(24. * self.metrics.ui_scale)))
+                            .offset(gpui::point(
+                                px(0.),
+                                px(crate::FORMAT_BUTTON_SIZE * self.metrics.ui_scale),
+                            ))
                             .snap_to_window()
                             // The rows take the pointer: without occlusion a press on a row also
                             // reached the tree or editor under it (a Save row opened a folder).
@@ -1010,7 +1049,7 @@ impl RootView {
         // before, the last menus were cut off and could not be reached.
         let mut row = div()
             .id("top-row")
-            .min_h(px(32. * self.metrics.ui_scale))
+            .min_h(px(MENU_ROW_PX * self.metrics.ui_scale))
             .flex_none()
             .px(self.metrics.space(2))
             .flex()
@@ -1018,7 +1057,7 @@ impl RootView {
             .flex_wrap()
             .items_center()
             .gap_x(self.metrics.space(2))
-            .bg(rgb(p.background))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .on_hover(cx.listener(|this, inside: &bool, _, _| {
@@ -1027,7 +1066,7 @@ impl RootView {
             .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .child(
                 div()
-                    .text_size(TypeRole::Row.size(&self.metrics))
+                    .text_size(TypeRole::Bar.size(&self.metrics))
                     .text_color(rgb(p.accent))
                     .child(self.msg("brand.mark")),
             )
@@ -1035,7 +1074,7 @@ impl RootView {
         if !self.picker_active() {
             let controls = div()
                 .ml_auto()
-                .h(px(31. * self.metrics.ui_scale))
+                .h(px((MENU_ROW_PX - 1.) * self.metrics.ui_scale))
                 .flex_none()
                 .flex()
                 .flex_row()
@@ -1055,7 +1094,7 @@ impl RootView {
                         self.msg("action.autosave")
                     }),
                     Variant::Toggle,
-                    Size::Sm,
+                    Size::Bar,
                     ButtonState::on(self.autosave).tip(self.msg("action.autosave_tip")),
                     act(|this, _window, cx| {
                         let on = !this.autosave;
@@ -1071,7 +1110,7 @@ impl RootView {
                     "instant-save-toggle",
                     Content::Label(self.msg("action.instant_save")),
                     Variant::Toggle,
-                    Size::Sm,
+                    Size::Bar,
                     ButtonState::on(self.instant_save).tip(self.msg("action.instant_save_tip")),
                     act(|this, _window, cx| {
                         let on = !this.instant_save;
@@ -1092,7 +1131,7 @@ impl RootView {
                     } else {
                         Variant::Secondary
                     },
-                    Size::Sm,
+                    Size::Bar,
                     // Nothing on this page is saved with it (U2): the graph, Tasks, a PDF, no note.
                     if self.page_saves() {
                         ButtonState::default().tip(self.msg("action.save_tip"))
@@ -1107,10 +1146,16 @@ impl RootView {
                 ))
                 .child(self.button(
                     "vault-name-button",
-                    Content::IconLabel("folder", self.vault_name()),
+                    // The foot of the Files panel and the window's title name the vault; here the
+                    // open note's name needs the room.
+                    Content::Icon("folder"),
                     Variant::Ghost,
-                    Size::Sm,
-                    ButtonState::default().tip(self.vault_root.display().to_string()),
+                    Size::Bar,
+                    ButtonState::default().tip(format!(
+                        "{} ({})",
+                        self.vault_name(),
+                        self.vault_root.display()
+                    )),
                     act(|this, _window, cx| {
                         this.log.event("click", "vault name button");
                         this.switch_vault(cx);
@@ -1155,7 +1200,9 @@ impl RootView {
                     .flex_row()
                     .items_center()
                     .child(
+                        // The folder gives way first; a file name too long for the row is elided.
                         div()
+                            .flex_shrink(1000.)
                             .min_w(px(0.))
                             .overflow_hidden()
                             .text_ellipsis()
@@ -1166,9 +1213,11 @@ impl RootView {
                     )
                     .child(
                         div()
-                            .flex_none()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .whitespace_nowrap()
-                            .text_size(TypeRole::Row.size(&self.metrics))
+                            .text_size(TypeRole::Bar.size(&self.metrics))
                             .text_color(rgb(p.text))
                             .child(file),
                     ),
@@ -1297,8 +1346,14 @@ impl RootView {
                     "menu.open_vault" | "menu.new_vault" | "menu.open_test_vault" | "menu.quit"
                 ))
                 || reason.is_some();
+            // The Settings key opens the page Settings last showed, so its hint is on that row.
+            let key_row = match label_id.strip_prefix("menu.settings_") {
+                Some(_) if label_id == self.settings_page.menu_id() => "menu.settings_appearance",
+                Some(_) => "",
+                None => label_id,
+            };
             let hint = reason.map(|r| self.msg(r)).or_else(|| {
-                crate::shortcuts::menu_shortcut(label_id).map(crate::shortcuts::display_key)
+                crate::shortcuts::menu_shortcut(key_row).map(crate::shortcuts::display_key)
             });
             // MENU-3: a parent row carries a chevron and hangs its submenu beside itself. The
             // wrapper is relative so the submenu's `left_full` is the row's right edge.
@@ -1468,7 +1523,7 @@ impl RootView {
                 )
                 .role(Role::MenuItem)
                 .aria_label(row.name.clone())
-                .h(px(26. * self.metrics.ui_scale))
+                .h(px(MENU_ITEM_PX * self.metrics.ui_scale))
                 .px(px(10. * self.metrics.ui_scale))
                 .flex()
                 .flex_row()

@@ -63,6 +63,11 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "instant-save-toggle": ("save-button", "click    instant save toggle on"),
     # D257: the top row's vault name opens the switcher; D258: the overlay scrim closes it.
     "vault-name-button": ("vault-switch", "click    vault name button"),
+    # 0.5.4: the vault switcher at the foot of the Files panel, and the text thickness.
+    "vault-switcher": ("vault-switcher", "click    vault switcher"),
+    "vault-choice": ("vault-switcher", "click    vault switcher row 1"),
+    "vault-menu-layer": ("vault-switcher", "vault list closed"),
+    "settings-text-weight": ("text-weight", "text weight 700"),
     "overlay-scrim": ("search-vault-text", "overlay closed by the scrim"),
     # --- vault picker and recents (D251) ------------------------------------------------------
     "picker-open": ("picker-portal", "click    picker open folder"),
@@ -391,6 +396,7 @@ def _family(name: str) -> str:
         "outline-text",
         "settings-autosave",
         "settings-trash-ttl",
+        "settings-text-weight",
         "settings-history-interval",
         "settings-history-throttle",
         "settings-history-repository",

@@ -1,8 +1,13 @@
 # PROGRESS — open work
 
+## Current work
+
+- [ ] 0.5.4: full gate on the committed tree, release build, tarball, release smoke. Everything else of the owner's instruction of 2026-12-25 is done; the instruction and the record are in `CHANGELOG.md` (D365 to D367).
+
 ## Open findings
 
 - [ ] X1 Seen once: keys handled about 4 s late right after the quick switcher opened. Five repeats gave 13 to 119 ms. Cause unknown.
+- [ ] X2 Harness, each seen once in 0.5.4 with the cause unknown: `appearance-all` lost one click under six parallel sessions; the headless sway could not bind its IPC socket in the Wayland step (six repeats passed).
 - [ ] D8 rest: link rename has no journal; a crash between the link edits and the move leaves links to the new name.
 - [ ] D15 rest: `gc --auto` runs on the user's repository (git starts it itself).
 - [ ] D18 rest: a save still separates hard links.
@@ -25,7 +30,7 @@
 ## How to work here
 
 - `unset WAYLAND_DISPLAY DISPLAY` before cargo, the app or a harness: `wayland-1`, `:0` and `:1` belong to the owner's desktop. Never open windows or take captures there.
-- One cargo command at a time, through `cargo xtask logged`. In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM=/workspace/release/Regolith-0.5.1-x86_64/libpdfium.so`.
+- One cargo command at a time, through `cargo xtask logged`. In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to the `Data/libpdfium.so` of the newest folder in `/workspace/release/`.
 - Headless sway is installed under `~/.local/share/regolith-sway/usr/bin/sway` for real-window tests; never use the owner's displays.
 - Everything temporary goes in `/workspace/tmp`. The capture harness draws in software, so a gate run is no proof for the GPU.
 - AppImage and the Windows release are deferred until after the tarball; keep AppImage self-contained.

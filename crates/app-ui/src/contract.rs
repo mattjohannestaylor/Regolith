@@ -70,26 +70,34 @@ pub const FORMAT_GROUPS: &[FormatGroup] = &[
         label_key: "format.group.blocks",
     },
     FormatGroup {
+        id: "insert",
+        label_key: "format.group.insert",
+    },
+    FormatGroup {
         id: "table",
         label_key: "format.group.table",
     },
 ];
 
-/// The button box in the formatting toolbar: the component set's `Md` button (D256, superseding
-/// D223's 21.6 px box at the owner's request, ticket TB-2).
-pub const FORMAT_BUTTON_SIZE: f32 = 26.0;
-/// The vector icon inside [`FORMAT_BUTTON_SIZE`] (D256).
-pub const FORMAT_ICON_SIZE: f32 = 16.0;
-/// The group label: the ToolbarLabel role, 11 px, centred over its group (D256, TB-1). The named
-/// anchors (D249) make the taller bar safe for the real-window scenarios.
-pub const FORMAT_GROUP_LABEL_SIZE: f32 = 11.0;
-/// The bar: 4 px padding, a 12 px label line, 2 px, a 26 px button, 4 px padding (D256).
-pub const FORMAT_BAR_HEIGHT: f32 = 48.0;
+/// The button box in the two top rows: a quarter over the 26 px it was (owner, 2026-12-25; D256 before).
+/// On the formatting row a button is at least this wide and grows with the window.
+pub const FORMAT_BUTTON_SIZE: f32 = 32.5;
+/// The vector icon inside [`FORMAT_BUTTON_SIZE`]: a quarter over 16 px.
+pub const FORMAT_ICON_SIZE: f32 = 20.0;
+/// How narrow a button of the formatting row may get before a group leaves the row.
+pub const FORMAT_BUTTON_MIN: f32 = 28.0;
+/// The buttons of the canvas card editor's formatting row, whose panel is only 400 px wide.
+pub const CARD_FORMAT_BUTTON_SIZE: f32 = 26.0;
+/// The card editor's row: 4 px padding, a label line, 2 px, a 26 px button, 4 px padding (D256).
+pub const CARD_FORMAT_BAR_HEIGHT: f32 = 48.0;
+/// Between two buttons of a group, and what a separator takes between two groups.
+pub const FORMAT_GAP: f32 = 2.0;
+pub const FORMAT_SEPARATOR: f32 = 17.0;
 
-/// Which toolbar groups move into the `»` overflow menu (D256, TB-4). `widths` are the groups in
+/// Which toolbar groups move into the overflow menu (D256, TB-4). `widths` are the groups in
 /// drawing order with their drawn width (separators included); `bar` is the room for them. Whole
-/// groups move, from the right, in the order blocks, lists, text, until the rest fits. History,
-/// headings and an active table group never move. The result is in the order moved.
+/// groups move in the order blocks, lists, text, until the rest fits. History, headings and an active
+/// table group never move. The result is in the order moved.
 pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> {
     let mut total: f32 = widths.iter().map(|(_, w)| w).sum();
     let mut moved = Vec::new();
@@ -103,6 +111,83 @@ pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> 
         }
     }
     moved
+}
+
+/// How the formatting row is laid out (0.5.4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolbarLines<'a> {
+    /// The groups of each line, in drawing order.
+    pub lines: Vec<Vec<&'a str>>,
+    /// The width of every button on that line, so the line fills the bar.
+    pub button: Vec<f32>,
+    /// The groups that fit on neither line, in the order they were moved to the overflow menu.
+    pub moved: Vec<&'a str>,
+}
+
+/// Lays the formatting groups out so that they fill `bar` (owner, 2026-12-25: a quarter of the bar was
+/// empty, and buttons were missing). `groups` are the ids in drawing order with their number of
+/// buttons; `unit` is the UI scale. One line when every button gets its full size there, else two lines
+/// split where the longer one is shortest. Only when the buttons would be narrower than
+/// [`FORMAT_BUTTON_MIN`] on two lines do whole groups move to the overflow menu.
+pub fn toolbar_lines<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarLines<'a> {
+    // What is not a button on a line: the gaps inside the groups and the separators between them.
+    let fixed = |line: &[(&str, usize)]| {
+        let gaps: usize = line.iter().map(|(_, n)| n.saturating_sub(1)).sum();
+        (gaps as f32 * FORMAT_GAP + line.len().saturating_sub(1) as f32 * FORMAT_SEPARATOR) * unit
+    };
+    let count = |line: &[(&str, usize)]| line.iter().map(|(_, n)| n).sum::<usize>().max(1) as f32;
+    // Whole pixels: the layout rounds every button on its own, and a rounded-up row runs off the window.
+    let button = |line: &[(&str, usize)], room: f32| ((room - fixed(line)) / count(line)).floor();
+    let names = |line: &[(&'a str, usize)]| line.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let mut left = groups.to_vec();
+    let mut moved = Vec::new();
+    let mut candidates = ["blocks", "insert", "lists", "table", "text"].into_iter();
+    loop {
+        // The overflow button takes its place on the last line.
+        let more = if moved.is_empty() {
+            0.0
+        } else {
+            (FORMAT_BUTTON_SIZE + FORMAT_SEPARATOR) * unit
+        };
+        let one = button(&left, bar - more);
+        if one >= (FORMAT_BUTTON_SIZE * unit).floor() {
+            return ToolbarLines {
+                lines: vec![names(&left)],
+                button: vec![one],
+                moved,
+            };
+        }
+        let split = (1..left.len())
+            .map(|at| {
+                let (a, b) = left.split_at(at);
+                (at, button(a, bar), button(b, bar - more))
+            })
+            .max_by(|(_, a, b), (_, c, d)| a.min(*b).total_cmp(&c.min(*d)));
+        let next = candidates.find(|id| left.iter().any(|(have, _)| have == id));
+        if let Some((at, a, b)) = split
+            && (a.min(b) >= FORMAT_BUTTON_MIN * unit || next.is_none())
+        {
+            let (first, second) = left.split_at(at);
+            return ToolbarLines {
+                lines: vec![names(first), names(second)],
+                button: vec![a.max(1.0), b.max(1.0)],
+                moved,
+            };
+        }
+        match next {
+            Some(id) => {
+                left.retain(|(have, _)| *have != id);
+                moved.push(id);
+            }
+            None => {
+                return ToolbarLines {
+                    lines: vec![names(&left)],
+                    button: vec![one.max(1.0)],
+                    moved,
+                };
+            }
+        }
+    }
 }
 
 /// The groups in the order they are drawn.
@@ -345,6 +430,42 @@ pub const FORMAT_BUTTONS: &[FormatButton] = &[
         icon: "formula",
         label_key: "format.formula",
         group: "blocks",
+    },
+    FormatButton {
+        id: "insert.pdf",
+        icon: "pdf",
+        label_key: "insert.pdf",
+        group: "insert",
+    },
+    FormatButton {
+        id: "insert.mermaid",
+        icon: "flow",
+        label_key: "insert.mermaid",
+        group: "insert",
+    },
+    FormatButton {
+        id: "insert.excalidraw",
+        icon: "pen",
+        label_key: "insert.excalidraw",
+        group: "insert",
+    },
+    FormatButton {
+        id: "insert.drawio",
+        icon: "boxes",
+        label_key: "insert.drawio",
+        group: "insert",
+    },
+    FormatButton {
+        id: "insert.canvas",
+        icon: "board",
+        label_key: "insert.canvas",
+        group: "insert",
+    },
+    FormatButton {
+        id: "insert.file",
+        icon: "attach",
+        label_key: "insert.file",
+        group: "insert",
     },
     FormatButton {
         id: "format.table_row_above",
@@ -619,6 +740,35 @@ pub fn block_insert_commands() -> Vec<regolith_markdown_app_model::CommandSpec> 
     .collect()
 }
 
+/// The small diagrams the Insert buttons start with. Each draws at once, so what is inserted is seen.
+pub const MERMAID_STARTER: &str = "flowchart LR\n    A[Start] --> B[Finish]\n";
+pub const EXCALIDRAW_STARTER: &str = r##"{"type":"excalidraw","version":2,"source":"regolith","elements":[
+{"id":"box","type":"rectangle","x":0,"y":0,"width":240,"height":100,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":1,"version":1,"versionNonce":1,"isDeleted":false,"groupIds":[],"boundElements":[],"link":null,"locked":false},
+{"id":"label","type":"text","x":60,"y":36,"width":120,"height":25,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":1,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":2,"version":1,"versionNonce":2,"isDeleted":false,"groupIds":[],"boundElements":[],"link":null,"locked":false,"text":"New drawing","originalText":"New drawing","fontSize":20,"fontFamily":1,"textAlign":"left","verticalAlign":"top","baseline":18,"containerId":null,"lineHeight":1.25}
+],"appState":{},"files":{}}
+"##;
+pub const DRAWIO_STARTER: &str = r#"<mxfile host="app.diagrams.net"><diagram name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="2" value="Start" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="3" value="Finish" vertex="1" parent="1"><mxGeometry x="280" y="60" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="4" edge="1" source="2" target="3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>
+"#;
+
+fn fence(kind: &str, body: &str) -> String {
+    format!("```{kind}\n{body}```\n")
+}
+
+/// The files an Insert button lists: an extension without its dot, `""` for every file. `None` for a
+/// button that does not pick a file.
+pub fn insert_picker(command_id: &str) -> Option<&'static str> {
+    match command_id {
+        "insert.pdf" => Some("pdf"),
+        "insert.canvas" => Some("canvas"),
+        "insert.file" => Some(""),
+        _ => None,
+    }
+}
+
 /// The text an insert command puts at the caret: a fenced block holding a small valid starter, or
 /// `None` for a command that is not a block insert. The text is the same as the starters of the
 /// `blocks` crate, so what the menu inserts always renders.
@@ -628,6 +778,9 @@ pub fn block_insert_text(command_id: &str) -> Option<String> {
         "block.query" => "rg-query",
         "block.svg" => "rg-svg",
         "block.html" => "rg-html",
+        "insert.mermaid" => return Some(fence("mermaid", MERMAID_STARTER)),
+        "insert.excalidraw" => return Some(fence("excalidraw", EXCALIDRAW_STARTER)),
+        "insert.drawio" => return Some(fence("drawio", DRAWIO_STARTER)),
         _ => return None,
     };
     regolith_markdown_blocks::starter_block(kind)
@@ -790,6 +943,97 @@ pub fn audit_visual_constraints(root: &Path) -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn toolbar() -> Vec<(&'static str, usize)> {
+        format_groups()
+            .iter()
+            .map(|g| {
+                let count = format_buttons().iter().filter(|b| b.group == g.id).count();
+                (g.id, count)
+            })
+            .collect()
+    }
+
+    /// Owner, 2026-12-25: "the formatting bar should scale to the width of the page".
+    #[test]
+    fn the_toolbar_fills_the_window_at_every_width() {
+        let groups = toolbar();
+        for unit in [0.9f32, 1.0, 1.1, 1.25] {
+            for width in (700..=5120).step_by(37) {
+                let bar = width as f32;
+                let layout = toolbar_lines(&groups, bar, unit);
+                assert!(layout.lines.len() <= 2, "{width}: at most two lines");
+                let shown: Vec<&str> = layout.lines.iter().flatten().copied().collect();
+                let wanted: Vec<&str> = groups
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .filter(|id| !layout.moved.contains(id))
+                    .collect();
+                assert_eq!(shown, wanted, "{width}: every other group, in order");
+                for (k, (line, button)) in layout.lines.iter().zip(&layout.button).enumerate() {
+                    let count = |id: &&str| groups.iter().find(|(g, _)| g == id).unwrap().1;
+                    let buttons: usize = line.iter().map(count).sum();
+                    let mut used = buttons as f32 * button
+                        + ((buttons - line.len()) as f32 * FORMAT_GAP
+                            + (line.len() - 1) as f32 * FORMAT_SEPARATOR)
+                            * unit;
+                    if k + 1 == layout.lines.len() && !layout.moved.is_empty() {
+                        used += (FORMAT_BUTTON_SIZE + FORMAT_SEPARATOR) * unit;
+                    }
+                    assert!(
+                        used <= bar + 0.01,
+                        "{width} at {unit}: line {k} is {used} wide"
+                    );
+                    assert!(
+                        used > bar - buttons as f32 - 0.01,
+                        "{width} at {unit}: line {k} leaves {} px empty",
+                        bar - used
+                    );
+                }
+            }
+        }
+        // Everything is on the bar of an ordinary window, on one line when there is room.
+        assert!(toolbar_lines(&groups, 1263.0, 1.0).moved.is_empty());
+        assert_eq!(toolbar_lines(&groups, 1263.0, 1.0).lines.len(), 2);
+        assert_eq!(toolbar_lines(&groups, 2543.0, 1.0).lines.len(), 1);
+        // The control: too narrow for two lines of buttons, whole groups leave it.
+        assert_eq!(toolbar_lines(&groups, 960.0, 1.0).moved, ["blocks"]);
+    }
+
+    /// Every Insert button either lists files or puts in a diagram that draws.
+    #[test]
+    fn every_insert_button_has_something_to_insert() {
+        let ids: Vec<&str> = format_buttons()
+            .iter()
+            .filter(|b| b.group == "insert")
+            .map(|b| b.id)
+            .collect();
+        assert_eq!(ids.len(), 6);
+        for id in ids {
+            assert_ne!(
+                insert_picker(id).is_some(),
+                block_insert_text(id).is_some(),
+                "{id} does one of the two"
+            );
+        }
+        for (name, scene) in [
+            ("a.excalidraw", EXCALIDRAW_STARTER),
+            ("a.drawio", DRAWIO_STARTER),
+        ] {
+            let diagram = regolith_markdown_diagram_view::detect(name, scene.as_bytes())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let svg = regolith_markdown_diagram_view::to_svg(&diagram)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                svg.contains("New drawing") || svg.contains("Finish"),
+                "{svg}"
+            );
+        }
+        assert_eq!(
+            block_insert_text("insert.mermaid").as_deref(),
+            Some("```mermaid\nflowchart LR\n    A[Start] --> B[Finish]\n```\n")
+        );
+    }
 
     #[test]
     fn a_toolbar_config_is_a_list_of_ids() {

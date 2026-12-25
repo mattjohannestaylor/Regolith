@@ -212,7 +212,7 @@ impl RootView {
                 div()
                     .flex_1()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PageTitle.weight())
+                    .font_weight(TypeRole::PageTitle.weight(&self.metrics))
                     .child(self.msg("menu.templates").to_uppercase()),
             )
             .child(self.button(

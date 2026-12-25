@@ -521,7 +521,7 @@ impl RootView {
                     .child(
                         div()
                             .text_size(TypeRole::PanelTitle.size(&self.metrics))
-                            .font_weight(TypeRole::PanelTitle.weight())
+                            .font_weight(TypeRole::PanelTitle.weight(&self.metrics))
                             .child(self.msg("formula.title").to_uppercase()),
                     )
                     .child(kinds),

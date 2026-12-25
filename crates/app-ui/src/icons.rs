@@ -504,6 +504,37 @@ pub const ICONS: &[Icon] = &[
         path: "M 10 2 L 14 6 L 12 8 L 9 5 M 9 5 L 3 11 L 2 14 L 5 13 L 11 7",
         glyph: "\u{2699}",
     },
+    // The Insert group (0.5.4).
+    Icon {
+        name: "pdf",
+        path: "M 4 2 H 9.5 L 12.5 5 V 14 H 4 Z M 9.5 2 V 5 H 12.5 M 6 8 H 10.5 M 6 11 H 10.5",
+        glyph: "P",
+    },
+    Icon {
+        name: "flow",
+        path: "M 5.5 2 H 10.5 V 5.5 H 5.5 Z M 1.5 10.5 H 6.5 V 14 H 1.5 Z M 9.5 10.5 H 14.5 V 14 H 9.5 Z M 8 5.5 V 8 M 4 10.5 V 8 H 12 V 10.5",
+        glyph: "\u{2442}",
+    },
+    Icon {
+        name: "boxes",
+        path: "M 2 2 H 8 V 7 H 2 Z M 8 9 H 14 V 14 H 8 Z M 5 7 V 11.5 H 8",
+        glyph: "\u{25a3}",
+    },
+    Icon {
+        name: "board",
+        path: "M 1.5 2.5 H 14.5 V 13.5 H 1.5 Z M 4 5 H 7.5 V 8 H 4 Z M 9 8.5 H 12 V 11 H 9 Z",
+        glyph: "\u{25a6}",
+    },
+    Icon {
+        name: "attach",
+        path: "M 12.5 7 L 7.5 12 C 6 13.5 3.8 13.5 2.8 12.2 C 1.8 11 2 9.4 3.2 8.2 L 8.5 3 C 9.6 2 11.2 2 12 3 C 12.8 4 12.7 5.2 11.8 6.1 L 6.8 11 C 6.2 11.6 5.4 11.5 5 11 C 4.6 10.5 4.7 9.9 5.2 9.4 L 9.8 4.8",
+        glyph: "\u{1f4ce}",
+    },
+    Icon {
+        name: "chevron-up",
+        path: "M 4 10 L 8 6 L 12 10",
+        glyph: "\u{25b4}",
+    },
 ];
 
 /// Icons whose letter reads better on the row than a stroked picture.

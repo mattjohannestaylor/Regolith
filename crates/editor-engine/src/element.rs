@@ -625,7 +625,7 @@ impl Element for EditorElement {
             .as_ref()
             .filter(|_| !editor.content.is_empty())
         {
-            let chip_fs = px(13.);
+            let chip_fs = px(14.3);
             let chip_h = px(20.);
             let shape = |window: &mut Window, text: &SharedString, color: Hsla| {
                 let run = TextRun {
@@ -926,7 +926,7 @@ impl Element for EditorElement {
                 h > px(0.5) && y >= line_tops[i] && y < line_tops[i] + h
             });
             if let Some(row) = row {
-                let sz = px(14.);
+                let sz = px(15.4);
                 let rect = Bounds::new(
                     point(
                         gl,
@@ -2440,7 +2440,7 @@ impl Element for EditorElement {
                 };
                 let shaped = window
                     .text_system()
-                    .shape_line(text.clone(), px(13.), &[run], None);
+                    .shape_line(text.clone(), px(14.3), &[run], None);
                 let _ = shaped.paint(
                     point(
                         bounds_.origin.x + (bounds_.size.width - shaped.width()) / 2.,

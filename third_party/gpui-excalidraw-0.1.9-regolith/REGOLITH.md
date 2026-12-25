@@ -42,6 +42,13 @@ drawn as it is on `#121212`, so new shapes and most files made elsewhere could n
 paper of the file and not the dark theme's, for the same reason. The opacity of a shape applies to its lines too. The file keeps
 its colours.
 
+### The keyboard stays in the host's box (D367)
+
+`src/ui/editor.rs`: upstream takes the keyboard on every draw, which is right for a window of its own. In Regolith a box opened
+over the drawing (Go to note, search, Settings, a rename) lost the keyboard at once, and the typed letters became tools and
+strokes in the drawing. `set_keyboard_elsewhere` tells the editor that a box of the window has the keyboard; while it is set
+the editor does not take it. A click on the drawing still does.
+
 ### Pictures in an export stay inside the file (D360)
 
 `src/render/export.rs` writes a picture's `dataURL` into the SVG only when it is a `data:image/` address. Upstream writes any

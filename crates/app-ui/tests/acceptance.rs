@@ -170,22 +170,27 @@ fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
         "format.undo",
         "format.redo",
         "block.chart",
+        "insert.pdf",
+        "insert.mermaid",
+        "insert.excalidraw",
+        "insert.drawio",
+        "insert.canvas",
+        "insert.file",
     ] {
         assert!(ids.contains(required), "the row is missing {required}");
     }
 }
 
 #[test]
-fn req_cmd_2_the_toolbar_groups_have_labels_and_a_twenty_percent_larger_box() {
+fn req_cmd_2_the_toolbar_groups_have_labels_and_a_quarter_larger_box() {
     use regolith_markdown_app_ui::{
         FORMAT_BUTTON_SIZE, FORMAT_ICON_SIZE, ICONS, english_catalog, format_buttons, format_groups,
     };
 
-    // D256 (owner decision 4, ticket TB-2) supersedes D223's 21.6 px box and 15.6 px icon: the
-    // buttons are the component set's 26 px `Md` button with a 16 px icon. Still larger than the
-    // 18 px box D223 grew from.
-    assert!((FORMAT_BUTTON_SIZE - 26.0).abs() < 0.01);
-    assert!((FORMAT_ICON_SIZE - 16.0).abs() < 0.01);
+    // D366 (owner, 2026-12-25: "increase all those sizes by 25%") supersedes D256's 26 px box and
+    // 16 px icon.
+    assert!((FORMAT_BUTTON_SIZE - 26.0 * 1.25).abs() < 0.01);
+    assert!((FORMAT_ICON_SIZE - 16.0 * 1.25).abs() < 0.01);
 
     let buttons = format_buttons();
     let groups = format_groups();
@@ -3182,6 +3187,12 @@ fn req_set_2_b_a_theme_switch_draws_the_blocks_again_in_the_new_colors() {
     v.take_new_requests();
     v.set_theme("dark", BlockColors::from_rgb("dark", 0, 0, 0, 0));
     assert!(v.card(&id).is_some());
+    // A new text size or thickness keeps the theme but drops the window's views: the cards go with them, and the
+    // block is asked for again as a new one.
+    v.drop_cards();
+    assert!(v.card(&id).is_none());
+    v.request("rg-chart", "type: bar", 600).expect("drawn");
+    assert_eq!(v.take_new_requests().len(), 1, "the block gets a new view");
 }
 
 #[test]
@@ -3269,7 +3280,11 @@ fn req_set_5_the_scale_settings_clamp_apply_and_leave_the_rest_alone() {
     assert_eq!(scale_in(""), ScaleSettings::default());
     assert_eq!(
         scale_in("[appearance]\ntext_scale = \"large\"\nui_scale = 1.1\n"),
-        ScaleSettings { text: 1.0, ui: 1.1 },
+        ScaleSettings {
+            text: 1.0,
+            ui: 1.1,
+            weight: 500
+        },
         "a wrong type is the default for that key only"
     );
     let original =
@@ -3277,7 +3292,11 @@ fn req_set_5_the_scale_settings_clamp_apply_and_leave_the_rest_alone() {
     let text = settings_with_scale(original, TEXT_SCALE_KEY, 9.0).expect("the text parses");
     assert_eq!(
         scale_in(&text),
-        ScaleSettings { text: 3.0, ui: 1.0 },
+        ScaleSettings {
+            text: 3.0,
+            ui: 1.0,
+            weight: 500
+        },
         "an out-of-range value is written as the range's end, not as 100 %"
     );
     assert!(
@@ -3285,7 +3304,14 @@ fn req_set_5_the_scale_settings_clamp_apply_and_leave_the_rest_alone() {
         "every other key survives the write: {text}"
     );
     let both = settings_with_scale(&text, UI_SCALE_KEY, 0.1).expect("the text parses");
-    assert_eq!(scale_in(&both), ScaleSettings { text: 3.0, ui: 0.5 });
+    assert_eq!(
+        scale_in(&both),
+        ScaleSettings {
+            text: 3.0,
+            ui: 0.5,
+            weight: 500
+        }
+    );
     // The Appearance section offers both controls; the XTEST row clicks them.
     let src = std::fs::read_to_string(repo_root().join("crates/app-ui/src/window/settings.rs"))
         .expect("read settings.rs");

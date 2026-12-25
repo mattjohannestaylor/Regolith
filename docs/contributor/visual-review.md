@@ -30,6 +30,19 @@ accent 5.55:1, border 3.65:1, focus ring 16.57:1, text on the accent fill 10.42:
 selection: text 14.39:1, muted 9.30:1, link 9.96:1, error 7.46:1, accent 4.56:1. On the `#17070b`
 surface: text 16.66:1, muted 10.76:1, link 11.53:1, error 8.64:1.
 
+### Solid controls (D366, 0.5.4)
+
+The owner asked whether controls should be a solid colour so that they stand out from text on the same background. They now do. What a thing is can be read from its ground alone:
+
+| Ground | Colour | What stands on it |
+|---|---|---|
+| Page | `#070203` | The note, a picture, a board: what the user made |
+| Chrome | `#330b11` | Rows that hold controls: menu row, formatting bar, tab strip, panel headers, page toolbars, status bar |
+| Control | `#57383e` | A button at rest; `#6e555b` under the pointer |
+| Red fill | the accent's deep tint | "On", or the one main action. Nothing else is solid red |
+
+Measured: text on chrome 14.91:1, muted text on chrome 9.64:1, text on a button 8.75:1 and under the pointer 5.73:1. A button's fill against chrome is 1.71:1, so shape and spacing carry it as well as colour. Unit tests in `window.rs` hold these. This replaces the outlined buttons of the "terminal language" above; CommitMono, flat surfaces, small corners and the one accent stay.
+
 ## Surfaces and verdicts
 
 Headless captures are layout evidence only, not visual sign-off.

@@ -30,6 +30,9 @@ SCENARIOS: dict[str, list[str]] = {
     "formatting": [
         "click:@tb.bold=format-bold",
     ],
+    "insert-files": [
+        "click:@tb.bold=insert-pdf",
+    ],
     "smoke": [
         "click:@menu.file=appearance-open",
         "click:@menurow.file.new_tab=menu-new-tab",
@@ -65,6 +68,7 @@ fn menu_bar() {}
 RUST = """\
 const SCENARIOS: &[&str] = &[
     "formatting",
+    "insert-files",
     "smoke",
 ];
 
@@ -72,6 +76,7 @@ const SCENARIOS: &[&str] = &[
 fn every_formatting_button_is_reachable_by_mouse() {
     let out = out_dir().with_file_name("x11-screenshots-smoke");
     let _other = out_dir().with_file_name("x11-screenshots-formatting");
+    let _files = out_dir().with_file_name("x11-screenshots-insert-files");
     let buttons = regolith_markdown_app_ui::format_buttons();
     let marker = format!("formatting {}", b.id);
     let menu = "menu item menu.new_tab";

@@ -49,12 +49,20 @@ pub(super) type MenuDef = (MenuId, &'static str, &'static [MenuRow]);
 /// once, on its row in `menu_definitions`, so the two cannot disagree.
 pub(super) type SubmenuDef = (&'static str, &'static [MenuRow]);
 
+/// The height of every header under the two top rows: the Files header, the tab strip, the right
+/// panel's tab row and title, and a collapsed panel's rail. One number, so they line up (0.5.4; they
+/// were 28, 36 and 28 px).
+pub(super) const HEADER_PX: f32 = 34.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
-pub(super) const TAB_BAR_PX: f32 = 36.0;
+pub(super) const TAB_BAR_PX: f32 = HEADER_PX;
 pub(super) const TEAR_OFF_PX: f32 = 100.0;
-/// The width of a collapsed side pane's rail (D277): one 28 px row holding its reopen button.
-pub(super) const PANEL_RAIL_PX: f32 = 28.0;
+/// The height of the menu row, a quarter over the 32 px it was (owner, 2026-12-25).
+pub(super) const MENU_ROW_PX: f32 = 40.0;
+/// The widest a note's text column gets: as many letters a line as at the old text size (760 px).
+pub(super) const NOTE_WIDTH_PX: f32 = 836.0;
+/// The width of a collapsed side pane's rail (D277), its reopen button at the top.
+pub(super) const PANEL_RAIL_PX: f32 = 32.0;
 /// The hit area of a side pane's resize handle (D277), the same 6 px the split divider uses around its 1 px line.
 pub(super) const PANEL_HANDLE_PX: f32 = 6.0;
 pub(super) const SPLIT_CHROME_PX: f32 = 120.0;
@@ -133,13 +141,21 @@ pub(super) struct Palette {
     /// D254: every control's outline (buttons, inputs, radios, checkboxes); 3:1 against the
     /// background (D213 audit).
     pub(super) border_strong: u32,
-    /// D254: hover on rows, ghost buttons and menu rows.
+    /// The solid ground of everything that holds controls: the two top rows, the headers, the tab strip and
+    /// the status bar (D366). The page keeps `background`, so the two never look alike.
+    pub(super) chrome: u32,
+    /// The solid fill of a button at rest (D366).
+    pub(super) control_fill: u32,
+    /// A button under the pointer.
+    pub(super) control_hover: u32,
+    /// A button while it is held down.
+    pub(super) control_pressed: u32,
+    /// D254: hover on list and menu rows.
     pub(super) hover_fill: u32,
     /// D254: the pressed state.
     #[allow(dead_code)] // read by the component set (Phase 4, D255)
     pub(super) pressed_fill: u32,
-    /// D254: the one "on" fill of a toggle (a dark crimson wash).
-    #[allow(dead_code)] // read by the component set (Phase 4, D255)
+    /// D254: the one "on" fill of a toggle: the brand red, solid (D366). Its text is `on_accent`.
     pub(super) toggle_fill: u32,
 }
 
@@ -157,6 +173,8 @@ pub(super) struct UiMetrics {
     /// SET-5: `appearance.ui_scale`, 0.5–3.0. Multiplies type, spacing, control heights and radius,
     /// so the interface grows as one piece; the fixed frame is not reached (see D275).
     pub(super) ui_scale: f32,
+    /// `appearance.text_weight`: how thick ordinary text is (400, 500 or 700).
+    pub(super) text_weight: u16,
 }
 
 /// The one clamp both scale keys use (SET-5): the same range `themepref` stores,
@@ -167,7 +185,7 @@ pub(super) fn clamp_scale(value: f32) -> f32 {
 
 impl UiMetrics {
     pub(super) fn from_theme(theme: &Theme) -> Self {
-        let mut type_scale = [11.0, 13.0, 15.0, 18.0, 24.0];
+        let mut type_scale = [12.1, 14.3, 16.5, 19.8, 26.4];
         let mut spacing = [2.0, 4.0, 8.0, 16.0, 32.0];
         let mut motion_ms = [120, 180, 280];
         for (slot, value) in type_scale.iter_mut().zip(theme.type_scale.iter()) {
@@ -186,7 +204,14 @@ impl UiMetrics {
             motion_ms,
             text_scale: 1.0,
             ui_scale: 1.0,
+            text_weight: crate::themepref::DEFAULT_TEXT_WEIGHT,
         }
+    }
+
+    /// The same metrics with ordinary text drawn at `weight`.
+    pub(super) fn weighing(mut self, weight: u16) -> Self {
+        self.text_weight = weight;
+        self
     }
 
     /// The theme metrics with the user's two scale factors applied (SET-5).
@@ -225,6 +250,7 @@ pub(super) struct FormatTooltip {
     pub(super) hover: Rc<RefCell<HoverTrace>>,
     pub(super) logged_show: bool,
     pub(super) size: Pixels,
+    pub(super) weight: gpui::FontWeight,
 }
 
 impl Render for FormatTooltip {
@@ -254,7 +280,7 @@ impl Render for FormatTooltip {
             .text_color(rgb(self.palette.text))
             // A tooltip is drawn outside the window's root, so it inherits neither font nor size.
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
-            .font_weight(TypeRole::Caption.weight())
+            .font_weight(self.weight)
             .text_size(self.size)
             .child(self.text.clone())
     }
@@ -418,8 +444,10 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
     // D213/D233: filled actions use a deep tint of the brand, not the bright red at full strength.
     // The foreground is whichever of the theme's own text and background reads better on it, so a
     // custom accent cannot produce unreadable button text and no colour is written here.
-    let accent_fill = mix(accent, background, 0.6);
+    let accent_fill = mix(accent, background, 0.35);
     let surface = token(theme, "surface");
+    let chrome = mix(surface, accent, 0.12);
+    let control_fill = mix(chrome, text, 0.20);
     let border = token(theme, "border");
     let on_accent = if contrast(text, accent_fill) >= contrast(background, accent_fill) {
         text
@@ -452,7 +480,11 @@ pub(super) fn palette_of(theme: &Theme) -> Palette {
         // states were hard to tell from rest; these keep the same ordering at a readable step.
         hover_fill: mix(surface, text, 0.12),
         pressed_fill: mix(surface, text, 0.18),
-        toggle_fill: mix(accent, background, 0.70),
+        toggle_fill: accent_fill,
+        chrome,
+        control_fill,
+        control_hover: mix(control_fill, text, 0.16),
+        control_pressed: mix(control_fill, background, 0.35),
     }
 }
 
@@ -489,10 +521,19 @@ pub(super) enum TypeRole {
     PageTitle,
     /// Note text.
     Editor,
+    /// The menu titles and buttons of the two top rows.
+    Bar,
+    /// The group labels of the formatting row.
+    BarLabel,
 }
 
+/// The two top rows are a quarter larger than they were in 0.5.3 (owner, 2026-12-25). The type scale
+/// itself grew by a tenth, so their text is this much over it.
+const BAR_TYPE_RATIO: f32 = 1.25 / 1.1;
+
 impl TypeRole {
-    /// The role's size from the theme's type scale; the note text keeps its own 16 px. SET-5 applies
+    /// The role's size from the theme's type scale; the note text keeps its own 17.6 px (0.5.4: a tenth
+    /// over the 16 px it was, like the rest of the scale). SET-5 applies
     /// both scale factors here, so every `text_size` in the window follows them.
     pub(super) fn size(self, m: &UiMetrics) -> Pixels {
         let s = m.text_scale * m.ui_scale;
@@ -503,22 +544,20 @@ impl TypeRole {
             TypeRole::Row | TypeRole::Body => px(m.type_scale[1] * s),
             TypeRole::SectionTitle => px(m.type_scale[2] * s),
             TypeRole::PageTitle => px(m.type_scale[3] * s),
-            TypeRole::Editor => px(16. * s),
+            TypeRole::Bar => px(m.type_scale[1] * BAR_TYPE_RATIO * s),
+            TypeRole::BarLabel => px(m.type_scale[0] * BAR_TYPE_RATIO * s),
+            TypeRole::Editor => px(17.6 * s),
         }
     }
 
-    /// The role's weight: titles are bold, everything else is regular (owner, 2026-12-22, D360; it replaces the
-    /// bold interface of D272). CommitMono ships only the 400 and 700 cuts, so there is nothing between.
-    pub(super) fn weight(self) -> gpui::FontWeight {
+    /// The role's weight: titles are bold, everything else has the weight chosen in Settings, 500 unless
+    /// changed (D365; D360 had it at 400, which is thin for light text on a dark ground).
+    pub(super) fn weight(self, m: &UiMetrics) -> gpui::FontWeight {
         match self {
             TypeRole::PanelTitle | TypeRole::SectionTitle | TypeRole::PageTitle => {
                 gpui::FontWeight::BOLD
             }
-            TypeRole::Caption
-            | TypeRole::ToolbarLabel
-            | TypeRole::Row
-            | TypeRole::Body
-            | TypeRole::Editor => gpui::FontWeight::NORMAL,
+            _ => gpui::FontWeight(f32::from(m.text_weight)),
         }
     }
 }
@@ -1122,6 +1161,9 @@ pub(super) enum OverlayKind {
     /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`, then
     /// `.excalidraw`/`.drawio`. The extension carries no dot and is matched case-insensitively.
     Files(&'static str),
+    /// The vault's files of one kind (`""` is every kind), for the Insert buttons: a choice puts
+    /// `![[path]]` in the note. No file is copied, moved or changed.
+    InsertFile(&'static str),
     /// Every vault file, with no extension filter (C4, ticket §7): the Add-file-card picker. The
     /// model holds any vault-relative path and the tree's dispatch opens every kind, so the card
     /// picker refuses none of them; the three single-extension callers above are unchanged.
@@ -1169,6 +1211,10 @@ pub(super) enum Deferred {
         path: PathBuf,
     },
     Command(String),
+    /// A picker opened by a toolbar button, which has no `Window` (the Insert group).
+    Overlay(OverlayKind),
+    /// A file chosen in an Insert picker: `![[path]]` goes in at the caret.
+    InsertFile(VaultPath),
     /// The formula editor (`window/formula.rs`), on the formula at the caret or for a new one.
     Formula,
     /// The formula editor on a clicked formula: its editor and place, its LaTeX, and whether it is a block.
@@ -1589,6 +1635,12 @@ pub(super) const CANVAS_ZOOM_STEP: f32 = 1.25;
 /// route through this one test, so the two cannot disagree.
 pub(super) fn is_canvas_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".canvas")
+}
+
+/// Whether a vault path is a note, which the note editor may open. Everything else (a board, a
+/// drawing, a picture) has its own view: as text in the note editor, one key would change its source.
+pub(super) fn is_note_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".md")
 }
 
 /// Why the creation prompt refused a name (C4, ticket §6): the window resolves each variant
@@ -4593,6 +4645,9 @@ pub(super) struct TrashState {
     pub(super) selected: Option<usize>,
     /// D260: when the Empty trash button was first clicked; a second click within four seconds empties it.
     pub(super) empty_armed: Option<std::time::Instant>,
+    /// The entry whose Delete forever button was clicked once, and when: a second click on the same
+    /// entry within four seconds deletes it (REQ-VLT-17).
+    pub(super) delete_armed: Option<(String, std::time::Instant)>,
 }
 
 /// The state of an open version-history tab (item 1): the note being inspected, the view whose buffer a
@@ -4772,6 +4827,17 @@ impl SettingsPage {
             .unwrap_or(0)
     }
 
+    /// The Settings menu's row for the page.
+    pub(super) fn menu_id(self) -> &'static str {
+        match self {
+            SettingsPage::Appearance => "menu.settings_appearance",
+            SettingsPage::Editor => "menu.settings_editor",
+            SettingsPage::Vault => "menu.settings_vault",
+            SettingsPage::History => "menu.settings_history",
+            SettingsPage::Help => "menu.settings_help",
+        }
+    }
+
     /// The catalog key of the page's title and rail row.
     pub(super) fn label_key(self) -> &'static str {
         match self {
@@ -4872,6 +4938,7 @@ pub(super) fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
         ),
         command("view.formatting", "Formatting toolbar", Some("Mod+Alt+B")),
         command("view.slash_menu", "Insert block", Some("Mod+Alt+I")),
+        command("view.settings", "Settings", Some("Mod+Alt+S")),
         crate::print::print_command_spec(),
     ];
     specs.extend(crate::contract::block_insert_commands());
@@ -5119,6 +5186,18 @@ mod tests {
         assert!(!is_canvas_path("boards/Plan.md"));
         assert!(!is_canvas_path("boards/Plan.canvas.md"));
         assert!(!is_canvas_path("boards/canvas"));
+        // And only a note reaches the note editor (D367).
+        assert!(is_note_path("notes/Plan.md") && is_note_path("NOTES/PLAN.MD"));
+        for other in [
+            "Plan.canvas",
+            "a.excalidraw",
+            "a.drawio",
+            "a.png",
+            "a.md.bak",
+            "md",
+        ] {
+            assert!(!is_note_path(other), "{other}");
+        }
     }
 
     /// The board's file as it was read: the document `open_canvas_file` parsed, written out again. The

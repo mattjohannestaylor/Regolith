@@ -887,7 +887,7 @@ impl RootView {
                         .child(
                             div()
                                 .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                                .font_weight(TypeRole::SectionTitle.weight())
+                                .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                                 .child(title),
                         )
                         .child(div().text_color(rgb(p.muted)).child(body))

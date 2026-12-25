@@ -26,6 +26,9 @@ SCENARIOS = {
         "click:10,20=format-bold",
         "click:30,20=format-math-block",
     ],
+    "insert-files": [
+        "click:50,20=insert-pdf",
+    ],
     "other": [
         "click:1,2=unrelated",
     ],

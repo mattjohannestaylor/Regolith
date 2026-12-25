@@ -51,6 +51,50 @@ class FoldersOfOthersTests(unittest.TestCase):
             self.assertEqual(list(own.iterdir()), [])
 
 
+class VaultComparisonTests(unittest.TestCase):
+    """REQ-VLT-17: the check behind the `changed:` step must see every kind of change."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        (self.root / ".regolith").mkdir()
+        (self.root / "sub").mkdir()
+        for name in ("a.md", "b.md", "sub/c.md"):
+            (self.root / name).write_text(name)
+        (self.root / "link.md").symlink_to("a.md")
+        self.before = x.vault_files(self.root)
+
+    def changed(self):
+        return x.changed_files(self.before, x.vault_files(self.root))
+
+    def test_an_untouched_vault_and_the_apps_own_folder_are_no_change(self):
+        (self.root / ".regolith/state.toml").write_text("x")
+        self.assertEqual(self.changed(), [])
+
+    def test_a_change_an_addition_and_a_removal_are_named(self):
+        (self.root / "a.md").write_text("A.md")
+        (self.root / "new.md").write_text("")
+        (self.root / "sub/c.md").unlink()
+        self.assertEqual(self.changed(), ["a.md", "new.md", "sub/c.md"])
+
+    def test_the_same_bytes_written_again_are_a_change(self):
+        stat = (self.root / "a.md").stat()
+        x.os.utime(self.root / "a.md", ns=(stat.st_atime_ns, stat.st_mtime_ns + 1))
+        self.assertEqual(self.changed(), ["a.md"])
+
+    def test_permissions_links_and_empty_folders_count(self):
+        (self.root / "b.md").chmod(0o600 if (self.root / "b.md").stat().st_mode & 0o077 else 0o644)
+        (self.root / "link.md").unlink()
+        (self.root / "link.md").symlink_to("b.md")
+        (self.root / "empty").mkdir()
+        self.assertEqual(self.changed(), ["b.md", "empty", "link.md"])
+
+    def test_the_step_names_its_files_and_its_capture(self):
+        self.assertEqual(x.parse_action("changed:=nothing")[:2], ("changed", "nothing"))
+        self.assertNotEqual(x.parse_action("changed:=n"), x.parse_action("changed:a.md=n"))
+
+
 class X11CaptureTests(unittest.TestCase):
     def test_xwayland_is_enabled_because_xtest_is_an_x11_extension(self):
         config = x.sway_config()
@@ -82,17 +126,17 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_anchored_steps_resolve_to_the_named_point(self):
         # D249: @NAME is ANCHORS[NAME]; ~DX,DY is a signed offset; drag takes two endpoints.
-        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 120, 84))
+        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 175, 98))
         self.assertEqual(x.parse_action("clickright:@tb.bold=bold-right"),
-                         ("clickright", "bold-right", 120, 84))
+                         ("clickright", "bold-right", 175, 98))
         self.assertEqual(x.parse_action("click:@tb.bold~-5,3=bold-off"),
-                         ("click", "bold-off", 115, 87))
+                         ("click", "bold-off", 170, 101))
         self.assertEqual(x.parse_action("wheel:@tb.bold,4=wheeled"),
-                         ("wheel", "wheeled", 120, 84, 4))
+                         ("wheel", "wheeled", 175, 98, 4))
         self.assertEqual(x.parse_action("drag:@tb.bold>@tb.italic=range"),
-                         ("drag", "range", 120, 84, 148, 84))
+                         ("drag", "range", 175, 98, 218, 98))
         self.assertEqual(x.parse_action("drag:@tb.bold~1,2>@tb.italic~-3,4=range-off"),
-                         ("drag", "range-off", 121, 86, 145, 88))
+                         ("drag", "range-off", 176, 100, 215, 102))
 
     def test_an_unknown_anchor_fails_at_parse_time(self):
         with self.assertRaises(ValueError) as caught:
@@ -192,6 +236,7 @@ class X11CaptureTests(unittest.TestCase):
                             "waitwin",
                             "write",
                             "holds",
+                            "changed",
                             "clip",
                             "move",
                             "doubleclick",
@@ -201,6 +246,11 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_holds_names_the_file_and_the_text(self):
         self.assertEqual(x.parse_action("holds:a/b.md|!x = y=gone"), ("holds", "gone", "a/b.md", "!x = y"))
+
+    def test_holds_can_forbid_a_text_or_ask_for_one_that_starts_with_a_mark(self):
+        self.assertEqual(x.holds_text("text"), (True, "text"))
+        self.assertEqual(x.holds_text("!text"), (False, "text"))
+        self.assertEqual(x.holds_text("\\![[a.pdf]]"), (True, "![[a.pdf]]"))
 
     def test_launch_names_the_files_and_the_capture(self):
         # D279: `launch:PATH|PATH=NAME` runs the app binary again so the running instance gets
@@ -212,14 +262,14 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_doubleclick_names_a_point_like_a_click(self):
         self.assertEqual(
-            x.parse_action("doubleclick:@tb.bold=twice"), ("doubleclick", "twice", 120, 84)
+            x.parse_action("doubleclick:@tb.bold=twice"), ("doubleclick", "twice", 175, 98)
         )
 
     def test_move_is_a_hover_with_no_press(self):
         # D259: `move` names a point like a click does, and the runner only moves the pointer there.
         self.assertEqual(x.parse_action("move:10,20=hover"), ("move", "hover", 10, 20))
         self.assertEqual(
-            x.parse_action("move:@tb.bold=hover-bold"), ("move", "hover-bold", 120, 84)
+            x.parse_action("move:@tb.bold=hover-bold"), ("move", "hover-bold", 175, 98)
         )
 
     def test_batch_output_directories_match_the_single_run_layout(self):

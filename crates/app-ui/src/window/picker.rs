@@ -16,6 +16,8 @@ pub(super) struct RecentRow {
 /// The picker column's width and the share of the window height above it (D251).
 const PICKER_WIDTH: f32 = 560.0;
 const PICKER_TOP_SHARE: f32 = 0.12;
+/// The height of the vault switcher's row at the foot of the Files panel, at UI scale 1.
+const VAULT_ROW_PX: f32 = 36.0;
 /// How many characters of a row's path are shown before its middle is elided.
 const PICKER_PATH_CHARS: usize = 64;
 
@@ -47,6 +49,7 @@ impl RootView {
             back_to,
         });
         self.close_menu();
+        self.vault_menu_open = false;
         self.context_menu = None;
         self.pdf_tool_menu = None;
         self.overlay = None;
@@ -160,6 +163,195 @@ impl RootView {
         }
         self.enter_picker(Some(name));
         cx.notify();
+    }
+
+    /// The vault switcher (owner, 2026-12-25): the open vault's name at the foot of the Files panel, where
+    /// Obsidian has it. A press lists the known vaults above it. `rail` is the folded panel's icon alone.
+    pub(super) fn vault_switcher(&self, rail: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        let open = self.vault_menu_open;
+        let press = act(|this, _window, cx| {
+            this.log.event("click", "vault switcher");
+            this.close_menu();
+            this.context_menu = None;
+            this.file_menu = None;
+            this.vault_menu_open = !this.vault_menu_open;
+            cx.notify();
+        });
+        // No tooltip over the open list's own foot.
+        let mut state = ButtonState::on(open);
+        if !open {
+            state = state.tip(self.msg("vaults.switch"));
+        }
+        let foot = div()
+            .h(px(VAULT_ROW_PX * unit))
+            .w_full()
+            .flex_none()
+            .px(px(if rail { 3. } else { 6. } * unit))
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_t_1()
+            .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.chrome));
+        if rail {
+            return foot
+                .child(self.button(
+                    "vault-switcher",
+                    Content::Icon("folder"),
+                    Variant::Toggle,
+                    Size::Sm,
+                    state,
+                    press,
+                    cx,
+                ))
+                .into_any_element();
+        }
+        let ink = if open { p.on_accent } else { p.text };
+        foot.child(
+            self.button(
+                "vault-switcher",
+                Content::Label(String::new()),
+                Variant::Toggle,
+                Size::Md,
+                state,
+                press,
+                cx,
+            )
+            .aria_label(self.vault_name())
+            .w_full()
+            .min_w(px(0.))
+            .justify_start()
+            .child(icon_element("folder", ink, 17.0 * unit))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.vault_name()),
+            )
+            .child(icon_element("chevron-up", ink, 15.0 * unit)),
+        )
+        .into_any_element()
+    }
+
+    /// The list over the switcher: every known vault with the open one marked, then the ways to another
+    /// folder. A press anywhere else closes it and does nothing more.
+    pub(super) fn vault_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.vault_menu_open || self.picker_active() {
+            return None;
+        }
+        let p = self.palette;
+        let m = self.metrics;
+        let unit = m.ui_scale;
+        let mut column = div()
+            .id("vault-menu")
+            .role(Role::Menu)
+            .absolute()
+            .left(px(6. * unit))
+            .bottom(px((26. + VAULT_ROW_PX) * unit + 4.))
+            .w(px(340. * unit))
+            .p(px(4.))
+            .occlude()
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+            )
+            .flex()
+            .flex_col()
+            .border_1()
+            .rounded(m.radius())
+            .border_color(rgb(p.border_strong))
+            .bg(rgb(p.surface))
+            .child(self.menu_caption(&self.msg("vaults.caption")));
+        for (k, row) in self
+            .recent_rows(false, true)
+            .into_iter()
+            .take(12)
+            .enumerate()
+        {
+            let here = row.root == self.vault_root;
+            let root = row.root.clone();
+            let note = if here {
+                Some(self.msg("vaults.current"))
+            } else {
+                row.opened
+            };
+            column = column.child(
+                self.menu_row(
+                    ("vault-choice", k),
+                    row.name,
+                    note,
+                    false,
+                    false,
+                    Some(here),
+                    act(move |this, window, cx| {
+                        this.vault_menu_open = false;
+                        this.log.event("click", &format!("vault switcher row {k}"));
+                        if root != this.vault_root {
+                            this.open_vault_at(root.clone(), true, window, cx);
+                        }
+                        cx.notify();
+                    }),
+                    cx,
+                )
+                .aria_selected(here),
+            );
+        }
+        column = column.child(self.menu_separator());
+        type Choice = fn(&mut RootView, &mut Window, &mut Context<RootView>);
+        let choices: [(&'static str, &str, Choice); 3] = [
+            ("vault-menu-open", "picker.open", |t, w, c| {
+                t.choose_vault(true, w, c)
+            }),
+            ("vault-menu-new", "picker.create", |t, w, c| {
+                t.create_vault(w, c)
+            }),
+            ("vault-menu-manage", "vaults.manage", |t, w, c| {
+                t.open_settings_at(SettingsPage::Vault, w, c)
+            }),
+        ];
+        for (id, label, run) in choices {
+            column = column.child(self.menu_row(
+                id,
+                self.msg(label),
+                None,
+                false,
+                false,
+                None,
+                act(move |this, window, cx| {
+                    this.vault_menu_open = false;
+                    this.log.event("click", id);
+                    run(this, window, cx);
+                    cx.notify();
+                }),
+                cx,
+            ));
+        }
+        Some(
+            div()
+                .id("vault-menu-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .capture_any_mouse_down(
+                    cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                        this.vault_menu_open = false;
+                        this.log.event("click", "vault list closed");
+                        cx.notify();
+                    }),
+                )
+                .child(column.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                .into_any_element(),
+        )
     }
 
     /// Show a folder in the desktop's file manager (VAULT-5) through GPUI's `reveal_path`, which
@@ -281,7 +473,7 @@ impl RootView {
                     .child(
                         div()
                             .text_size(TypeRole::PageTitle.size(m))
-                            .font_weight(TypeRole::PageTitle.weight())
+                            .font_weight(TypeRole::PageTitle.weight(&self.metrics))
                             .child(self.msg("brand.name")),
                     ),
             )
@@ -322,7 +514,7 @@ impl RootView {
                     .mt(m.space(4))
                     .mb(m.space(2))
                     .text_size(TypeRole::SectionTitle.size(m))
-                    .font_weight(TypeRole::SectionTitle.weight())
+                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
                     .child(self.msg("picker.recent").to_uppercase()),
             );
         if rows.is_empty() {
@@ -518,7 +710,7 @@ impl RootView {
             .flex()
             .flex_col()
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
-            .font_weight(TypeRole::Row.weight())
+            .font_weight(TypeRole::Row.weight(&self.metrics))
             .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
                 root.text_style().font_fallbacks = Some(fallbacks);
                 root

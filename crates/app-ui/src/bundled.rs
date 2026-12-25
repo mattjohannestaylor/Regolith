@@ -1,16 +1,16 @@
 //! The font that ships with the app (D125, D181): CommitMonoV143, SIL Open Font License 1.1
-//! (`assets/fonts/LICENSE-CommitMono.txt`). The four static faces 400/700 regular and italic are
-//! used; the variable font's default instance is too light for interface text and its family name
+//! (`assets/fonts/LICENSE-CommitMono.txt`). The six static faces 400/500/700 regular and italic are
+//! used, 500 for ordinary text (D365); the variable font's default instance is too light for interface text and its family name
 //! differs from the static cuts.
 //!
 //! Two things make the window and the pictures it draws use it:
 //!
-//! - [`register_fonts`] adds the four faces to the window's text system, so the interface and the notes use
+//! - [`register_fonts`] adds the six faces to the window's text system, so the interface and the notes use
 //!   CommitMono whether or not the computer has it. The stacks in `fonts.rs` name it first.
 //! - [`BundledAssets`] is the application's asset source. GPUI draws SVG (the chart, `rg-html` and `rg-svg` blocks)
 //!   with its own font database and loads exactly two bundled font files from the asset source, at fixed paths made for
 //!   other fonts. CommitMono is served at both. The renderer takes the family name from the font data and not from the
-//!   path, so the pictures find `CommitMono` Regular and Bold; italic faces come from the system if it needs them.
+//!   path, so the pictures find `CommitMono` Medium and Bold; italic faces come from the system if it needs them.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,10 @@ use regolith_markdown_pdf_core::{
 };
 
 pub(crate) const REGULAR: &[u8] = include_bytes!("../assets/fonts/CommitMono-Regular.otf");
+/// The weight the window and the notes are drawn in (D365): 400 is too thin for light text on a dark ground.
+pub(crate) const MEDIUM: &[u8] = include_bytes!("../assets/fonts/CommitMono-Medium.otf");
+pub(crate) const MEDIUM_ITALIC: &[u8] =
+    include_bytes!("../assets/fonts/CommitMono-MediumItalic.otf");
 pub(crate) const BOLD: &[u8] = include_bytes!("../assets/fonts/CommitMono-Bold.otf");
 pub(crate) const ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-Italic.otf");
 pub(crate) const BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/CommitMono-BoldItalic.otf");
@@ -37,8 +41,10 @@ const SVG_MONO_PATH: &str = "fonts/lilex/Lilex-Regular.ttf";
 pub(crate) fn register_fonts(cx: &mut App) -> Result<()> {
     cx.text_system().add_fonts(vec![
         Cow::Borrowed(REGULAR),
+        Cow::Borrowed(MEDIUM),
         Cow::Borrowed(BOLD),
         Cow::Borrowed(ITALIC),
+        Cow::Borrowed(MEDIUM_ITALIC),
         Cow::Borrowed(BOLD_ITALIC),
     ])
 }
@@ -52,7 +58,7 @@ impl AssetSource for BundledAssets {
         // They are served here as well, so the window still has one asset source.
         gpui_excalidraw::ui::icons::IconAssets.load_with(path, |p| {
             Ok(match p {
-                SVG_SANS_PATH => Some(Cow::Borrowed(REGULAR)),
+                SVG_SANS_PATH => Some(Cow::Borrowed(MEDIUM)),
                 SVG_MONO_PATH => Some(Cow::Borrowed(BOLD)),
                 _ => p
                     .strip_prefix(ICON_PREFIX)
@@ -156,6 +162,8 @@ mod tests {
     fn bundled_faces_come_from_commitmono_v143() {
         for (name, bytes) in [
             ("regular", REGULAR),
+            ("medium", MEDIUM),
+            ("medium italic", MEDIUM_ITALIC),
             ("bold", BOLD),
             ("italic", ITALIC),
             ("bold italic", BOLD_ITALIC),

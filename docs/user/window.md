@@ -19,7 +19,7 @@ recent files; the **command palette** is `Ctrl+Shift+P`.
 |---|---|
 | Quick Switcher | `Ctrl+P` |
 | Command palette | `Ctrl+Shift+P` |
-| Search in vault | `Ctrl+Shift+F` |
+| Find in Vault (Find menu) | `Ctrl+Shift+F` |
 | Find in note / next match / previous match | `Ctrl+F` / `Ctrl+G` / `Ctrl+Shift+G` |
 | New tab / close tab / reopen closed tab | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` |
 | Split right / down | `Ctrl+\` / `Ctrl+Shift+\` |
@@ -71,13 +71,27 @@ The first button in the header of the Files pane sets the order of the files: **
 **Sort Z to A** or **Newest first**, which puts the file changed last at the top of its folder.
 Folders always stand before files. The order is kept for the next start.
 
+## Switching vaults
+The button at the foot of the Files pane names the open vault. A click lists the vaults you have used,
+with the open one ticked; choose one to switch to it. Below them are **Open folder as vault**,
+**Create new vault** and **Manage vaults**.
+
+## What Regolith changes in your vault
+Only what you tell it to. Opening, reading, searching and closing a vault write nothing but
+Regolith's own `.regolith` folder. Typing changes the note you type in and no other. A rename lists
+the notes whose links it would update and waits for a second Enter. Deleted notes go to the trash and
+stay there until you empty it.
+
 ## Editing
 Notes open in live preview: plain markdown on the left and its rendered form in place. The
-formatting bar offers bold, italic, strikethrough, code, links, headings, lists, task, quote,
-callout, code block and divider; each applies to the selection and can be undone. The top row has
-three save controls: **Save** writes at once; **Autosave** (on by default) writes after the interval
-chosen in Settings (default 2 seconds) once the keyboard rests; **Instant save** writes one second
-after the last change whatever Settings says. The two switches are mutually exclusive, and with both
+formatting bar fills the width of the window with labelled groups: History, Text, Heading, Lists,
+Blocks, Insert and Table. Each button applies to the selection and can be undone. **Insert** adds a
+PDF, a Mermaid, Excalidraw or draw.io diagram, a canvas or any other file of the vault. The
+**Table** buttons are grey until the caret is in a table. What does not fit in a narrow window is
+under the button at the right end. The top row has
+three save controls: **Save** writes at once; **Instant save** (on by default) writes one second
+after the last change; **Autosave** writes after the interval chosen in Settings (5 minutes unless
+you change it) once the keyboard rests. The two switches are mutually exclusive, and with both
 off nothing is written on a timer — leaving a tab or closing the window still writes a dirty note,
 as it always did. Renaming is available from the Edit menu, the Note menu, the Outline's right-click menu and
 `F2` (function keys are not captured reliably on every window system). Local file links open normally; web and email links you click open in your

@@ -141,6 +141,9 @@ impl Render for RootView {
         // Choices made in a text box or a link click are finished here, where the window is available.
         for deferred in std::mem::take(&mut self.deferred) {
             match deferred {
+                Deferred::OpenNote(path, _) if !is_note_path(path.as_str()) => {
+                    self.click_file(path.as_str(), window, cx);
+                }
                 Deferred::OpenNote(path, offset) => {
                     self.open_note(&path, cx);
                     if let Some(offset) = offset {
@@ -156,6 +159,13 @@ impl Render for RootView {
                 Deferred::OpenTag(tag) => self.open_tag_panel(&tag, window, cx),
                 Deferred::OpenForeignNote { path } => self.open_foreign_note(path, window, cx),
                 Deferred::Command(id) => self.run_palette_command(&id, window, cx),
+                Deferred::Overlay(kind) => self.open_overlay(kind, window, cx),
+                Deferred::InsertFile(path) => {
+                    self.log
+                        .event("insert", &format!("link to {}", path.as_str()));
+                    self.insert_editor_text(&format!("![[{}]]", path.as_str()), cx);
+                    self.note_find_refocus = true;
+                }
                 Deferred::Formula => self.open_formula(window, cx),
                 Deferred::FormulaAt(editor, range, latex, block) => {
                     self.formula_dialog(editor, range, Some((latex, block)), window, cx);
@@ -443,6 +453,7 @@ impl Render for RootView {
                                         Some(bytes) => div()
                                             .w(px(22. * self.metrics.ui_scale))
                                             .h(px(22. * self.metrics.ui_scale))
+                                            .mr(px(6. * self.metrics.ui_scale))
                                             .flex_none()
                                             .child(
                                                 img(Arc::new(Image::from_bytes(
@@ -497,11 +508,12 @@ impl Render for RootView {
                         }))
                         .child(div().h(px(after_px)).flex_none()),
                 )
+                .child(self.vault_switcher(false, cx))
                 .into_any_element()
         };
 
         let scroll = self.scroll();
-        let tab_bar = self.tab_bar(cx);
+        let tab_bar = self.tab_bar(window, cx);
         let center = div()
             .id("note-scroll")
             // The page is the note's: a press below or beside the text writes there. It used to take
@@ -532,7 +544,7 @@ impl Render for RootView {
             .overflow_y_scroll()
             .child(
                 self.takes_files(self.completion_keys(div(), cx), cx)
-                    .max_w(px(760. * self.metrics.ui_scale))
+                    .max_w(px(NOTE_WIDTH_PX * self.metrics.ui_scale))
                     .mx_auto()
                     .px(px(24.))
                     .py(px(16.))
@@ -553,7 +565,7 @@ impl Render for RootView {
         // D260: it is the sidebar; the outline rows are its Outline tab.
         // Only the rows in view are built, as in the file tree: a note with thousands of headings took half a
         // second for each key.
-        let outline_row_h = 26. * self.metrics.ui_scale;
+        let outline_row_h = 28. * self.metrics.ui_scale;
         let outline_total = outline_rows.len();
         self.outline_follow(
             outline_rows.iter().position(|row| row.current),
@@ -764,12 +776,12 @@ impl Render for RootView {
         // on the first frame, not the previous frame's value.
         let context = self.status_context(line_no, col_no, cx);
         let status_bar = div()
-            .h(px(24. * self.metrics.ui_scale))
+            .h(px(26. * self.metrics.ui_scale))
             .flex_none()
             .px(px(12. * self.metrics.ui_scale))
             .border_t_1()
             .border_color(rgb(p.border_subtle))
-            .bg(rgb(p.surface))
+            .bg(rgb(p.chrome))
             .text_size(caption)
             .text_color(rgb(p.muted))
             .flex()
@@ -868,6 +880,7 @@ impl Render for RootView {
                         || this.file_menu.is_some()
                         || this.open_menu.is_some()
                         || this.pdf_tool_menu.is_some()
+                        || this.vault_menu_open
                         || this.format_overflow_open)
                 {
                     this.context_menu = None;
@@ -875,6 +888,7 @@ impl Render for RootView {
                     this.close_menu();
                     this.pdf_tool_menu = None;
                     this.format_overflow_open = false;
+                    this.vault_menu_open = false;
                     cx.notify();
                     return;
                 }
@@ -1303,7 +1317,7 @@ impl Render for RootView {
             .flex_col()
             // D253 (VIS-1): CommitMono is the window's font; hand-built divs inherit it.
             .font_family(crate::fonts::BUNDLED_FONT_FAMILY)
-            .font_weight(TypeRole::Row.weight())
+            .font_weight(TypeRole::Row.weight(&self.metrics))
             .when_some(self.font_fallbacks.clone(), |mut root, fallbacks| {
                 root.text_style().font_fallbacks = Some(fallbacks);
                 root
@@ -1342,6 +1356,7 @@ impl Render for RootView {
             // Last, so they paint above the panes (A2 menus, A3 context menu).
             .children(self.context_menu_overlay(window, cx))
             .children(self.file_menu_overlay(window, cx))
+            .children(self.vault_menu_overlay(cx))
             .children(self.completion_overlay(window, cx))
             .children(self.overlay_layer(window, cx))
             // C4: the armed tree-drag layer (move/up capture plus the ghost label), above the
@@ -1370,7 +1385,7 @@ impl Render for RootView {
 }
 
 impl RootView {
-    /// A collapsed side pane's 28 px rail (D277): the pane's fill and inner-edge border, one 28 px row holding the
+    /// A collapsed side pane's rail (D277): the pane's fill and inner-edge border, a header row holding the
     /// button that brings it back at its stored width. The Files rail's button faces right, into the centre; the
     /// Outline rail's faces left.
     pub(super) fn panel_rail(&self, side: PanelSide, cx: &mut Context<Self>) -> AnyElement {
@@ -1409,13 +1424,22 @@ impl RootView {
             .items_center()
             .child(
                 div()
-                    .h(px(28. * self.metrics.ui_scale))
+                    .h(px(HEADER_PX * self.metrics.ui_scale))
+                    .w_full()
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .border_b_1()
+                    .border_color(rgb(p.border_subtle))
+                    .bg(rgb(p.chrome))
                     .child(button),
-            );
+            )
+            // The vaults stay in reach with the panel folded away.
+            .when(side == PanelSide::Files, |rail| {
+                rail.child(div().flex_1())
+                    .child(self.vault_switcher(true, cx))
+            });
         let rail = match side {
             PanelSide::Files => rail.border_r_1(),
             PanelSide::Outline => rail.border_l_1(),
@@ -1547,7 +1571,7 @@ impl RootView {
             .child(
                 div()
                     .text_size(TypeRole::PageTitle.size(&self.metrics))
-                    .font_weight(TypeRole::PageTitle.weight())
+                    .font_weight(TypeRole::PageTitle.weight(&self.metrics))
                     .text_color(rgb(p.text))
                     .child(self.msg("start.title")),
             )

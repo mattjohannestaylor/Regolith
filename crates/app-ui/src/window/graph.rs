@@ -850,6 +850,7 @@ impl RootView {
             .px(px(8.))
             .pt(px(4.))
             .pb(px(6.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .child(self.toolbar_group(&self.msg("graph.group_view"), view_group, false))
@@ -878,6 +879,7 @@ impl RootView {
                 .gap_2()
                 .px(px(12.))
                 .py(px(4.))
+                .bg(rgb(p.chrome))
                 .border_b_1()
                 .border_color(rgb(p.border));
             for filter in [&filter_boxes.0, &filter_boxes.1].into_iter().flatten() {
@@ -1410,6 +1412,7 @@ impl RootView {
             .gap_2()
             .px(px(12.))
             .py(px(3.))
+            .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border))
             .text_color(rgb(p.muted))
