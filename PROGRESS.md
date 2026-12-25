@@ -2,7 +2,7 @@
 
 ## Current work
 
-- [ ] 0.5.4: full gate on the committed tree, release build, tarball, release smoke. Everything else of the owner's instruction of 2026-12-25 is done; the instruction and the record are in `CHANGELOG.md` (D365 to D367).
+None. 0.5.4 is finished; its record is in `CHANGELOG.md` (D365 to D367).
 
 ## Open findings
 
