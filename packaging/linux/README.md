@@ -146,10 +146,6 @@ reporting success, and it writes `<archive>.sha256` beside it. The archive is re
 fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output defaults to
 `./Regolith-0.5.3-<arch>.tar.gz`.
 
-> Note: the old seven-entry `Licenses/` + `share/` layout pinned in `AGENTS.md` is superseded by this layout; the
-> owner's 2026-12-24 directive is recorded in `CHANGELOG.md` and `PROGRESS.md`, and `AGENTS.md` awaits the owner's
-> approval to update.
-
 ## Nix
 
 ```
