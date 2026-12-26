@@ -2,7 +2,7 @@
 
 ## Current work
 
-- [ ] Release build and tarball for 0.5.5 (approved by the owner, 2026-12-26).
+None. 0.5.5 is finished and released as a tarball; its record is in `CHANGELOG.md` (D368).
 
 ## Open findings
 
