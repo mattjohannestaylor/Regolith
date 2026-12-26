@@ -2,12 +2,7 @@
 
 ## Current work
 
-None. 0.5.5 is finished; its record is in `CHANGELOG.md` (D368).
-
-## Owner questions
-
-- `AGENTS.md` does not name the window size yet. Proposed for the section "Tests": "Test and judge the window at 1920x1080 first; a narrower window is a second check."
-- Release build and tarball for 0.5.5: yes or no. The newest tarball is 0.5.4.
+- [ ] Release build and tarball for 0.5.5 (approved by the owner, 2026-12-26).
 
 ## Open findings
 

@@ -96,7 +96,7 @@ Regolith-<version>-x86_64/
 
 ## Tests
 
-Tests prove the running app by driving it as a user does and checking what it drew, logged and saved. Each case has a control differing only in what the deliverable adds. A pass through a fallback, stub or disabled feature is a failure. Waits key on published state, not sleeps. A new test needs an approved handoff or owner approval; coverage required by `scripts/check_ui_coverage.py` counts as approved. A failure is "pre-existing" only when `CHANGELOG.md` records it with the key log lines and an owner or ticket.
+Tests prove the running app by driving it as a user does and checking what it drew, logged and saved. Each case has a control differing only in what the deliverable adds. A pass through a fallback, stub or disabled feature is a failure. Waits key on published state, not sleeps. A new test needs an approved handoff or owner approval; coverage required by `scripts/check_ui_coverage.py` counts as approved. A failure is "pre-existing" only when `CHANGELOG.md` records it with the key log lines and an owner or ticket. Test and judge the window at 1920x1080 first; a narrower window is a second check.
 
 ## Scope and honesty
 
