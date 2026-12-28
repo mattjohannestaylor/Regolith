@@ -4,8 +4,9 @@
     python3 packaging/linux/check_packages.py
 
 Standard library only. This checks the deliverables, not a built package: no cargo, dpkg-deb,
-rpmbuild, appimagetool or nix is required. Generated inputs (icons, notices) only have to be named,
-because they are not committed; the exact icon sizes are read from scripts/gen_icons.py itself.
+rpmbuild, appimagetool or nix is required. The generated icons only have to be named, because they
+are not committed; the third-party notices live in `LICENSE.md` and carry a Cargo.lock stamp. The
+exact icon sizes are read from scripts/gen_icons.py itself.
 """
 
 from __future__ import annotations
@@ -27,17 +28,16 @@ SIZE_DECL = re.compile(
     r"(?:SIZES|sizes|iconSizes|for size in)\s*=?\s*\(?\[?\s*([0-9]+(?:[\s,]+[0-9]+)*)"
 )
 
-# File names the packages must mention. The first three also have to exist in the repository;
-# THIRD_PARTY_NOTICES.md and libpdfium.so are generated or supplied by the packager.
+# File names the packages must mention. LICENSE.md and the component licence files also have to
+# exist in the repository; libpdfium.so is supplied by the packager.
 LICENSE_NAMES = (
-    "LICENSE-AGPL-3.0-or-later",
+    "LICENSE.md",
     "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt",
-    "THIRD_PARTY_NOTICES.md",
     "libpdfium.so",
 )
 LICENSE_SOURCES = {
-    "LICENSE-AGPL-3.0-or-later": ROOT / "LICENSE-AGPL-3.0-or-later",
+    "LICENSE.md": ROOT / "LICENSE.md",
     "LICENSE-CommitMono.txt": ROOT / "crates" / "app-ui" / "assets" / "fonts" / "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt": ROOT / "fixtures" / "pdf-corpus" / "PDFIUM-LICENSE.txt",
 }
@@ -127,8 +127,8 @@ def main() -> int:
         found = declared_sizes(text)
         check(found == sizes, f"{name} icon sizes match gen_icons.SIZES {sorted(sizes)} (found {sorted(found)})")
         check("hicolor" in text, f"{name} installs the icons")
-        # The tarball ships no desktop entry: its layout is exactly LICENSE.md, Regolith and Data/,
-        # with icons under Data/share/icons (owner, 2026-12-24).
+        # The tarball ships no desktop entry: its layout is exactly Regolith, README.md, LICENSE.md,
+        # DEPENDENCIES.md, Bin/ and Data/, with icons under Bin/share/icons (owner, 2026-12-28).
         if name != "tarball.sh":
             check("regolith.desktop" in text, f"{name} installs the desktop entry")
 
@@ -146,28 +146,33 @@ def main() -> int:
     tarball = read(LINUX / "tarball.sh")
     check(
         '"$STAGE/$PKG/Regolith"' in tarball
-        and '"$STAGE/$PKG/Data/libpdfium.so"' in tarball,
-        "tarball.sh puts the binary at the top level and libpdfium.so under Data/",
+        and '"$STAGE/$PKG/Bin/libpdfium.so"' in tarball,
+        "tarball.sh puts the binary at the top level and libpdfium.so under Bin/",
     )
     check(
         '"$STAGE/$PKG/LICENSE.md"' in tarball
+        and '"$STAGE/$PKG/README.md"' in tarball
+        and '"$STAGE/$PKG/DEPENDENCIES.md"' in tarball
         and '"$STAGE/$PKG/Data/settings.toml"' in tarball
         and '"$STAGE/$PKG/Data/Logs"' in tarball
         and '"$STAGE/$PKG/Data/Models"' in tarball
         and '"$STAGE/$PKG/Data/Cache"' in tarball
         and '"$STAGE/$PKG/Data/State"' in tarball,
-        "tarball.sh keeps LICENSE.md at the top level and the runtime data under Data/",
+        "tarball.sh keeps the three documents at the top level and the runtime data under Data/",
     )
     check(
-        '"$top" == "Data LICENSE.md Regolith "' in tarball,
-        "tarball.sh validates exactly three top-level items: LICENSE.md, Regolith and Data/",
+        '"$top" == "Bin DEPENDENCIES.md Data LICENSE.md README.md Regolith "' in tarball,
+        "tarball.sh validates exactly six top-level items: Regolith, README.md, LICENSE.md, DEPENDENCIES.md, Bin/ and Data/",
     )
+    license_md = read(ROOT / "LICENSE.md")
     check(
         (ROOT / "LICENSE.md").is_file()
-        and "GNU Affero General Public License" in read(ROOT / "LICENSE.md")
-        and "PDFium" in read(ROOT / "LICENSE.md")
-        and "CommitMono" in read(ROOT / "LICENSE.md"),
-        "the repository LICENSE.md combines the AGPL, PDFium and CommitMono licences",
+        and "GNU Affero General Public License" in license_md
+        and "PDFium" in license_md
+        and "CommitMono" in license_md
+        and "GENERATED THIRD-PARTY NOTICES" in license_md
+        and "Third-party notices" in license_md,
+        "the repository LICENSE.md combines the AGPL, PDFium and CommitMono licences with the third-party notices",
     )
     appimage = read(LINUX / "appimage.sh")
     check(
@@ -186,9 +191,10 @@ def main() -> int:
         named = set(re.findall(pattern, read(LINUX / name), re.MULTILINE))
         check(named == {version}, f"{name} names version {version} (found {sorted(named)})")
 
-    for name in ("build_deb.sh", "tarball.sh"):
+    for name in SCRIPTS:
         text = read(LINUX / name)
         check("Cargo.lock sha256" in text, f"{name} refuses notices made for another Cargo.lock")
+    for name in ("build_deb.sh", "tarball.sh"):
         check("pdfium.sha256" in read(LINUX / name), f"{name} checks PDFium against pdfium.sha256")
     pinned = [line.split() for line in read(LINUX / "pdfium.sha256").splitlines() if line and line[0] != "#"]
     check(
@@ -206,7 +212,10 @@ def main() -> int:
     for name, path in LICENSE_SOURCES.items():
         check(path.is_file(), f"licence source {path.relative_to(ROOT)} exists")
     notices_script = read(ROOT / "scripts" / "gen_notices.py")
-    check("THIRD_PARTY_NOTICES.md" in notices_script, "scripts/gen_notices.py writes THIRD_PARTY_NOTICES.md")
+    check(
+        "LICENSE.md" in notices_script and "Cargo.lock sha256" in notices_script,
+        "scripts/gen_notices.py writes the notices and Cargo.lock stamp into LICENSE.md",
+    )
     pdfium_backend = read(ROOT / "crates" / "pdf-core" / "src" / "pdfium_backend.rs")
     check("REGOLITH_PDFIUM" in pdfium_backend and "libpdfium.so" in pdfium_backend,
           "the loader uses REGOLITH_PDFIUM and libpdfium.so as documented")

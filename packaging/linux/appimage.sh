@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.5.6 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.5.7 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -69,13 +69,16 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 
 for required in \
     "$HERE/regolith.desktop" \
-    "$ROOT/LICENSE-AGPL-3.0-or-later" \
+    "$ROOT/LICENSE.md" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
-    "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
     [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md"
 done
+# The notices name the exact crates, so they must come from this Cargo.lock (scripts/gen_notices.py writes the line).
+LOCK="$(sha256sum -- "$ROOT/Cargo.lock" | cut -d ' ' -f 1)"
+grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/LICENSE.md" \
+    || die "the notices in LICENSE.md were made for another Cargo.lock; run: python3 scripts/gen_notices.py"
 for size in "${SIZES[@]}"; do
     [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
 done
@@ -115,9 +118,8 @@ install -Dm 0644 \
     "$ICONS/hicolor/scalable/apps/regolith.svg" \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
-install -Dm 0644 "$ROOT/LICENSE-AGPL-3.0-or-later" "$APPDIR/usr/share/doc/regolith/copyright"
+install -Dm 0644 "$ROOT/LICENSE.md" "$APPDIR/usr/share/doc/regolith/copyright"
 install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APPDIR/usr/share/doc/regolith/LICENSE-CommitMono.txt"
-install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 
 # AppRun exports the library path because the binary is in usr/bin and the bundled library is in
 # usr/lib/regolith; pdfium_backend.rs checks REGOLITH_PDFIUM before the directory of the executable.

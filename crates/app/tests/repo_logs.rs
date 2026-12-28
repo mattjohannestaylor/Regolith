@@ -24,7 +24,7 @@ fn req_rel_3_a_binary_whose_source_tree_is_gone_has_no_repo_logs() {
     assert!(logs.ends_with("Logs"), "{}", logs.display());
 
     // Owner, 2026-12-24: a release binary keeps its log in `<exe folder>/Data/Logs`, inside the
-    // portable install directory (`LICENSE.md`, `Regolith`, `Data/`), not outside it.
+    // portable install directory, not outside it.
     let app = TempDir::new("rel3-exe").expect("temp dir");
     let exe = app.path().join("Regolith");
     std::fs::write(&exe, b"").expect("write");

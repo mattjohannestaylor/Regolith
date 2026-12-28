@@ -2,7 +2,7 @@
 
 ## Current work
 
-None. 0.5.6 is the AGPL-3.0-or-later licence change (D369) plus the clean-exit runtime cleanup fix (D370) and the offline Git policy fix for unused global filters such as `filter.lfs.*` (D371); their record is in `CHANGELOG.md`. The 0.5.5 release tarball stands; no 0.5.6 tarball has been rebuilt.
+- None. The 0.5.7 tarball-layout rework (D372) and licence consolidation (D373) are recorded in `CHANGELOG.md`; remaining work is in the open findings below.
 
 ## Open findings
 
@@ -27,11 +27,12 @@ None. 0.5.6 is the AGPL-3.0-or-later licence change (D369) plus the clean-exit r
 - [ ] T17: `req_ocr_5_a_failed_extraction_surfaces_as_one_operation_failed_event` fails instead of saying NOT RUN without `REGOLITH_PDFIUM`. The gate sets it.
 - [ ] Small: a stray separator before a wrapped toolbar group; the rows of Backlinks and Tags are all built at once; the PDF find bar has larger text; image editing has no undo limit check; crate comments and `deny.toml` still name the design document that is not in the repository.
 - [ ] Not yet looked at live: mouse side buttons, unsaved diagrams and pictures at closing (D23), dropping files, scales above 125 %, notes of other vaults, Tags panel, picture editor with JPEG and WebP.
+- [ ] `docs/` is frozen pending owner approval after the 2026-12-28 read-only audit (52 files, ~225 KB): generated `docs/contributor/audit.md`, throwaway `docs/evidence/d6-git` spike code, unused `docs/bakeoff/`, stale 0.3.x notes, and a 25 KB `visual-review.md` mixing current rules with old defect logs are the main cleanup candidates; `docs/contributor/verification.md` still describes the old three-item tarball layout.
 
 ## How to work here
 
 - `unset WAYLAND_DISPLAY DISPLAY` before cargo, the app or a harness: `wayland-1`, `:0` and `:1` belong to the owner's desktop. Never open windows or take captures there.
-- One cargo command at a time, through `cargo xtask logged`. In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to the `Data/libpdfium.so` of the newest folder in `/workspace/release/`.
+- One cargo command at a time, through `cargo xtask logged`. In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to the `Bin/libpdfium.so` of the newest folder in `/workspace/release/` (pre-0.5.7 folders keep the old `Data/libpdfium.so`).
 - Headless sway is installed under `~/.local/share/regolith-sway/usr/bin/sway` for real-window tests; never use the owner's displays.
 - Everything temporary goes in `/workspace/tmp`. The capture harness draws in software, so a gate run is no proof for the GPU.
 - AppImage and the Windows release are deferred until after the tarball; keep AppImage self-contained.

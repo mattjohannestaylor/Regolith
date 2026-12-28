@@ -5,7 +5,7 @@
 #
 # Source preparation, done by the packager (this spec downloads nothing):
 #   1. Make a source tarball regolith-<version>.tar.gz from the repository root. It must contain
-#      THIRD_PARTY_NOTICES.md, generated with `python3 scripts/gen_notices.py`.
+#      LICENSE.md with the third-party notices generated with `python3 scripts/gen_notices.py`.
 #   2. Put libpdfium.so next to this spec; it is Source1. Get it from the PDFium binaries release
 #      (https://github.com/bblanchon/pdfium-binaries/releases), e.g. pdfium-linux-x64.tgz, and take
 #      lib/libpdfium.so. Its licence is already in the tarball at
@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.5.6
+Version:        0.5.7
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
@@ -51,8 +51,13 @@ is present and the bundled hayro renderer otherwise.
 # the PDF backends (crates/app/Cargo.toml); without it the binary is headless.
 cargo build --release -p %{appcrate} --features window
 python3 scripts/gen_icons.py
-test -f THIRD_PARTY_NOTICES.md || {
-    echo "THIRD_PARTY_NOTICES.md is missing: run scripts/gen_notices.py before making the tarball" >&2
+test -f LICENSE.md || {
+    echo "LICENSE.md is missing: run scripts/gen_notices.py before making the tarball" >&2
+    exit 1
+}
+LOCK="$(sha256sum Cargo.lock | cut -d ' ' -f 1)"
+grep -qF -- "Cargo.lock sha256: $LOCK" LICENSE.md || {
+    echo "the notices in LICENSE.md were made for another Cargo.lock: run scripts/gen_notices.py before making the tarball" >&2
     exit 1
 }
 
@@ -73,9 +78,8 @@ done
 install -Dpm 0644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/regolith.svg
 
-install -Dpm 0644 LICENSE-AGPL-3.0-or-later %{buildroot}%{_datadir}/doc/regolith/LICENSE-AGPL-3.0-or-later
+install -Dpm 0644 LICENSE.md %{buildroot}%{_datadir}/doc/regolith/LICENSE.md
 install -Dpm 0644 crates/app-ui/assets/fonts/LICENSE-CommitMono.txt %{buildroot}%{_datadir}/doc/regolith/LICENSE-CommitMono.txt
-install -Dpm 0644 THIRD_PARTY_NOTICES.md %{buildroot}%{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 
 %post
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
@@ -86,9 +90,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
 %files
-%license %{_datadir}/doc/regolith/LICENSE-AGPL-3.0-or-later
+%license %{_datadir}/doc/regolith/LICENSE.md
 %license %{_datadir}/doc/regolith/LICENSE-CommitMono.txt
-%license %{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 %license %{pdfiumdir}/PDFIUM-LICENSE.txt
 %{_bindir}/regolith
 %{_bindir}/libpdfium.so
@@ -99,6 +102,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Mon Dec 28 2026 Blended Sigmoid - 0.5.7-1
+- Release 0.5.7: new tarball layout and single LICENSE.md (D372, D373); see CHANGELOG.md.
+
 * Mon Dec 28 2026 Blended Sigmoid - 0.5.6-1
 - Release 0.5.6: AGPL-3.0-or-later licence (D369); see CHANGELOG.md.
 

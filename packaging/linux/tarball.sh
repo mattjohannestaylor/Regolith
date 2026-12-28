@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Assemble the portable Regolith tarball (D201; owner, 2026-12-24): one relocatable directory whose
-# top level is exactly `LICENSE.md`, `Regolith` and `Data/`. Everything the application needs lives
-# under `Data/` (`Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the
-# icons under `share/icons/hicolor`), and nothing is stored outside it.
+# Assemble the portable Regolith tarball (D201; layout owner, 2026-12-28): one relocatable directory
+# whose top level is exactly `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/` and
+# `Data/`. `Bin/` is the fixed installation payload (`libpdfium.so` and the icons under
+# `share/icons/hicolor`); `Data/` is the only writable folder (`Logs/`, `Models/`, `Cache/`, `State/`
+# and `settings.toml`). Nothing is stored outside the install directory, and deleting `Data/` leaves
+# a valid install whose next launch recreates the fresh skeleton.
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -12,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.5.6 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.5.7 [output.tar.gz]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -72,17 +74,17 @@ fi
 
 for required in \
     "$ROOT/LICENSE.md" \
-    "$ROOT/LICENSE-AGPL-3.0-or-later" \
+    "$ROOT/README.md" \
+    "$ROOT/DEPENDENCIES.md" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
-    "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
     [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md"
 done
 # The notices name the exact crates, so they must come from this Cargo.lock (scripts/gen_notices.py writes the line).
 LOCK="$(sha256sum -- "$ROOT/Cargo.lock" | cut -d ' ' -f 1)"
-grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/THIRD_PARTY_NOTICES.md" \
-    || die "THIRD_PARTY_NOTICES.md was made for another Cargo.lock; run: python3 scripts/gen_notices.py"
+grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/LICENSE.md" \
+    || die "the notices in LICENSE.md were made for another Cargo.lock; run: python3 scripts/gen_notices.py"
 for size in "${SIZES[@]}"; do
     [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
 done
@@ -98,31 +100,32 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Exactly three top-level items (owner, 2026-12-24): LICENSE.md, Regolith and Data/.
+# Exactly six top-level items (layout owner, 2026-12-28): Regolith, README.md, LICENSE.md,
+# DEPENDENCIES.md, Bin/ and Data/.
 install -Dm 0755 "$BIN_DIR/regolith" "$STAGE/$PKG/Regolith"
+install -Dm 0644 "$ROOT/README.md" "$STAGE/$PKG/README.md"
 
-# The single license document: the repository's LICENSE.md (AGPL, PDFium and CommitMono) with
-# the generated third-party notices appended.
+# The single license document already carries the AGPL, PDFium, CommitMono and generated
+# third-party notices.
 install -Dm 0644 "$ROOT/LICENSE.md" "$STAGE/$PKG/LICENSE.md"
-{
-    printf '\n'
-    cat "$ROOT/THIRD_PARTY_NOTICES.md"
-} >> "$STAGE/$PKG/LICENSE.md"
+install -Dm 0644 "$ROOT/DEPENDENCIES.md" "$STAGE/$PKG/DEPENDENCIES.md"
 
-install -Dm 0755 "$PDFIUM_LIB" "$STAGE/$PKG/Data/libpdfium.so"
+# Fixed installation payload.
+install -Dm 0755 "$PDFIUM_LIB" "$STAGE/$PKG/Bin/libpdfium.so"
+for size in "${SIZES[@]}"; do
+    install -Dm 0644 \
+        "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
+        "$STAGE/$PKG/Bin/share/icons/hicolor/${size}x${size}/apps/regolith.png"
+done
+install -Dm 0644 \
+    "$ICONS/hicolor/scalable/apps/regolith.svg" \
+    "$STAGE/$PKG/Bin/share/icons/hicolor/scalable/apps/regolith.svg"
+
+# Writable user state: the fresh-install skeleton only.
 install -d -m 0755 "$STAGE/$PKG/Data/Logs" "$STAGE/$PKG/Data/Models" \
     "$STAGE/$PKG/Data/Cache" "$STAGE/$PKG/Data/State"
 : > "$STAGE/$PKG/Data/settings.toml"
 chmod 0644 "$STAGE/$PKG/Data/settings.toml"
-
-for size in "${SIZES[@]}"; do
-    install -Dm 0644 \
-        "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
-        "$STAGE/$PKG/Data/share/icons/hicolor/${size}x${size}/apps/regolith.png"
-done
-install -Dm 0644 \
-    "$ICONS/hicolor/scalable/apps/regolith.svg" \
-    "$STAGE/$PKG/Data/share/icons/hicolor/scalable/apps/regolith.svg"
 
 # Reproducible archive: sorted member names, zero owner, fixed timestamp. `gzip -n` keeps the
 # gzip header free of the build time and file name (GNU tar passes -n through GZIP).
@@ -131,22 +134,23 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -C "$STAGE" -czf "$OUT" "$PKG"
 
 # The archive is only useful if the layout is right, so prove it. The top level must be exactly
-# LICENSE.md, Regolith and Data/, with the runtime folders, settings file, PDF engine and icons
-# under Data/.
+# Regolith, README.md, LICENSE.md, DEPENDENCIES.md, Bin/ and Data/, with the fixed payload under Bin/
+# and only the writable skeleton under Data/.
 members="$(tar -tzf "$OUT")"
 top="$(printf '%s\n' "$members" | sed -n "s|^$PKG/||p" | sed '/^$/d' | cut -d/ -f1 | sort -u | tr '\n' ' ')"
-[[ "$top" == "Data LICENSE.md Regolith " ]] \
-    || die "the archive top level must be exactly Data, LICENSE.md and Regolith (found: $top)"
-for member in "$PKG/LICENSE.md" "$PKG/Regolith" "$PKG/Data/" "$PKG/Data/libpdfium.so" \
-    "$PKG/Data/settings.toml" "$PKG/Data/Logs/" "$PKG/Data/Models/" \
+[[ "$top" == "Bin DEPENDENCIES.md Data LICENSE.md README.md Regolith " ]] \
+    || die "the archive top level must be exactly Bin, DEPENDENCIES.md, Data, LICENSE.md, README.md and Regolith (found: $top)"
+for member in "$PKG/LICENSE.md" "$PKG/README.md" "$PKG/DEPENDENCIES.md" "$PKG/Regolith" \
+    "$PKG/Bin/" "$PKG/Bin/libpdfium.so" \
+    "$PKG/Data/" "$PKG/Data/settings.toml" "$PKG/Data/Logs/" "$PKG/Data/Models/" \
     "$PKG/Data/Cache/" "$PKG/Data/State/"; do
     grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 done
 for size in "${SIZES[@]}"; do
-    member="$PKG/Data/share/icons/hicolor/${size}x${size}/apps/regolith.png"
+    member="$PKG/Bin/share/icons/hicolor/${size}x${size}/apps/regolith.png"
     grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 done
-member="$PKG/Data/share/icons/hicolor/scalable/apps/regolith.svg"
+member="$PKG/Bin/share/icons/hicolor/scalable/apps/regolith.svg"
 grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
 grep -qF -- "The GNU Affero General Public License" "$STAGE/$PKG/LICENSE.md" \
     || die "LICENSE.md does not contain the GNU AGPL text"

@@ -24,27 +24,40 @@ class ReleaseSmokeTests(unittest.TestCase):
             pdfium = root / "libpdfium.so"
             pdfium.write_bytes(b"pdfium")
             license_path = root / "LICENSE.md"
-            license_path.write_text("The GNU Affero General Public License\n", encoding="utf-8")
-            notices_path = root / "THIRD_PARTY_NOTICES.md"
-            notices_path.write_text("Third-party notices\n", encoding="utf-8")
+            license_path.write_text(
+                "The GNU Affero General Public License\n\nThird-party notices\n", encoding="utf-8"
+            )
+            readme = root / "README.md"
+            readme.write_text("# Regolith\n", encoding="utf-8")
+            dependencies = root / "DEPENDENCIES.md"
+            dependencies.write_text("# Dependencies\n", encoding="utf-8")
             icons = root / "icons"
             (icons / "hicolor" / "16x16" / "apps").mkdir(parents=True)
             (icons / "hicolor" / "16x16" / "apps" / "regolith.png").write_bytes(b"png")
             stage = smoke.stage_install(
-                root / "install", app, pdfium, license_path, notices_path, icons
+                root / "install", app, pdfium, license_path, icons, readme, dependencies
             )
             self.assertEqual(
                 sorted(path.name for path in stage.iterdir()),
-                ["Data", "LICENSE.md", "Regolith"],
+                ["Bin", "DEPENDENCIES.md", "Data", "LICENSE.md", "README.md", "Regolith"],
+            )
+            self.assertEqual(
+                {path.name for path in (stage / "Bin").iterdir()},
+                smoke.STAGE_BIN_ENTRIES,
             )
             self.assertEqual(
                 {path.name for path in (stage / "Data").iterdir()},
                 smoke.STAGE_DATA_ENTRIES,
             )
             self.assertIn("Third-party notices", (stage / "LICENSE.md").read_text(encoding="utf-8"))
-            self.assertTrue(
-                (stage / "Data/share/icons/hicolor/16x16/apps/regolith.png").is_file()
+            self.assertEqual((stage / "README.md").read_text(encoding="utf-8"), "# Regolith\n")
+            self.assertEqual(
+                (stage / "DEPENDENCIES.md").read_text(encoding="utf-8"), "# Dependencies\n"
             )
+            self.assertTrue(
+                (stage / "Bin/share/icons/hicolor/16x16/apps/regolith.png").is_file()
+            )
+            self.assertTrue((stage / "Bin" / "libpdfium.so").is_file())
             self.assertEqual(smoke.stage_problems(stage), [])
             (stage / "test-vault").mkdir()
             self.assertTrue(
@@ -66,18 +79,26 @@ class ReleaseSmokeTests(unittest.TestCase):
             pdfium.write_bytes(b"pdfium")
             license_path = root / "LICENSE.md"
             license_path.write_text("AGPL\n", encoding="utf-8")
+            readme = root / "README.md"
+            readme.write_text("# Regolith\n", encoding="utf-8")
+            dependencies = root / "DEPENDENCIES.md"
+            dependencies.write_text("# Dependencies\n", encoding="utf-8")
             stage = smoke.stage_install(
                 root / "install",
                 app,
                 pdfium,
                 license_path,
-                root / "missing-notices",
                 root / "missing-icons",
+                readme,
+                dependencies,
             )
             self.assertTrue((stage / "Regolith").stat().st_mode & 0o111)
-            self.assertTrue((stage / "Data/share/icons/hicolor").is_dir())
+            self.assertTrue((stage / "Bin/share/icons/hicolor").is_dir())
             self.assertEqual((stage / "Data" / "settings.toml").read_text(encoding="utf-8"), "")
-            self.assertNotIn("Third-party notices", (stage / "LICENSE.md").read_text(encoding="utf-8"))
+            self.assertEqual((stage / "LICENSE.md").read_text(encoding="utf-8"), "AGPL\n")
+            self.assertNotIn("THIRD_PARTY_NOTICES.md", [path.name for path in stage.iterdir()])
+            for name in ("Logs", "Models", "Cache", "State"):
+                self.assertTrue((stage / "Data" / name).is_dir())
 
     def test_fixture_comparison_ignores_local_state_and_catches_drift(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
@@ -185,10 +206,10 @@ class ReleaseSmokeTests(unittest.TestCase):
                 os.environ.pop("REGOLITH_PDFIUM", None)
                 self.assertEqual(smoke.find_pdfium(app, str(lib)), lib)
                 self.assertIsNone(smoke.find_pdfium(app, str(root / "missing.so")))
-                data_lib = root / "Data" / "libpdfium.so"
-                data_lib.parent.mkdir()
-                data_lib.write_bytes(b"pdfium")
-                self.assertEqual(smoke.find_pdfium(app, None), data_lib)
+                bin_lib = root / "Bin" / "libpdfium.so"
+                bin_lib.parent.mkdir()
+                bin_lib.write_bytes(b"pdfium")
+                self.assertEqual(smoke.find_pdfium(app, None), bin_lib)
 
     def test_a_tool_override_wins_only_when_it_exists(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:

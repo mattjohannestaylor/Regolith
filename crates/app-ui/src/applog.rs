@@ -10,8 +10,10 @@
 //! folder in the repository root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`]
 //! gives [`logs_dir`], `<Data>/Logs` inside the application's one data folder (owner, 2026-12-24):
 //! a shipped binary keeps `<exe folder>/Data/{Logs,Models,Cache,State,settings.toml}`, so an unpacked install
-//! is portable and self-contained; a debug build uses the platform state folder as that same data root
-//! (`$XDG_STATE_HOME/regolith` or `~/.local/state/regolith` on Linux, `%LOCALAPPDATA%\Regolith` on Windows,
+//! is portable and self-contained; the fixed payload (`libpdfium.so` and icons) lives beside it in `Bin/`,
+//! so deleting `Data/` leaves a valid install that starts with fresh user data (owner, 2026-12-28); a debug
+//! build uses the platform state folder as that same data root (`$XDG_STATE_HOME/regolith` or
+//! `~/.local/state/regolith` on Linux, `%LOCALAPPDATA%\Regolith` on Windows,
 //! `~/Library/Application Support/Regolith` on macOS), and `REGOLITH_DATA_DIR` overrides the root. The newest
 //! [`KEEP_RUNS`] files are kept. [`AppLog::open_degraded`] never refuses to run: when the chosen folder cannot
 //! be opened it becomes a stderr sink, recording what happened (audit F8), and never falls back to a system
@@ -106,10 +108,10 @@ fn platform_data_root() -> Option<PathBuf> {
 }
 
 /// The application's one data folder (owner, 2026-12-24): an installed release keeps `Data` beside
-/// the executable, so the whole install directory (`LICENSE.md`, `Regolith`, `Data/`) is portable and
-/// self-contained; nothing is written elsewhere on the system. `REGOLITH_DATA_DIR` overrides the root
-/// for development, tests and the capture harnesses; a debug build falls back to the platform's state
-/// folder as that root, never to a shared temp directory.
+/// the executable, so the whole install directory is portable and self-contained; nothing is written
+/// elsewhere on the system. `REGOLITH_DATA_DIR` overrides the root for development, tests and the
+/// capture harnesses; a debug build falls back to the platform's state folder as that root, never to a
+/// shared temp directory.
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("REGOLITH_DATA_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -124,6 +126,34 @@ pub fn data_dir() -> Option<PathBuf> {
     {
         platform_data_root()
     }
+}
+
+/// Create the fresh portable-install data layout at `data`: `Cache/`, `Logs/`, `Models/`, `State/` and
+/// an empty `settings.toml` when absent. Existing files, including settings the user changed, are left
+/// alone. Split out from [`ensure_data_layout`] so tests can exercise it without the environment.
+fn ensure_data_layout_at(data: &Path) -> io::Result<()> {
+    for name in ["Cache", "Logs", "Models", "State"] {
+        fs::create_dir_all(data.join(name))?;
+    }
+    let settings = data.join("settings.toml");
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&settings)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Recreate the fresh-install data layout when `Data/` is missing (owner, 2026-12-28): deleting the
+/// folder must behave like extracting the tarball again. Returns the data root when one is known;
+/// creation is best effort, and later path users still report their own failures.
+pub fn ensure_data_layout() -> Option<PathBuf> {
+    let data = data_dir()?;
+    let _ = ensure_data_layout_at(&data);
+    Some(data)
 }
 
 /// The application's state folder: `<Data>/State` (recent vault list, dictionaries, the user's
@@ -570,5 +600,47 @@ mod panic_path_tests {
         for needle in ["start", "pid", "os ", "arch ", "exe ", "cwd ", "args"] {
             assert!(text.contains(needle), "start line lacks {needle:?}: {text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod data_layout_tests {
+    use super::*;
+    use regolith_markdown_testkit::tempdir::TempDir;
+
+    #[test]
+    fn a_deleted_data_folder_is_recreated_fresh_without_overwriting_settings() {
+        let dir = TempDir::new("applog-data-layout").expect("temp dir");
+        let data = dir.path().join("Data");
+        ensure_data_layout_at(&data).expect("a fresh data layout");
+        for name in ["Cache", "Logs", "Models", "State"] {
+            assert!(data.join(name).is_dir(), "{name} is missing");
+        }
+        assert_eq!(
+            fs::read_to_string(data.join("settings.toml")).expect("settings file"),
+            ""
+        );
+
+        fs::write(data.join("settings.toml"), "editor.autosave = false\n").expect("settings");
+        fs::write(data.join("State").join("words.txt"), "keep\n").expect("state");
+        ensure_data_layout_at(&data).expect("an existing layout is kept");
+        assert_eq!(
+            fs::read_to_string(data.join("settings.toml")).expect("settings file"),
+            "editor.autosave = false\n"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("State").join("words.txt")).expect("state"),
+            "keep\n"
+        );
+
+        fs::remove_dir_all(&data).expect("delete Data");
+        ensure_data_layout_at(&data).expect("recreate Data");
+        for name in ["Cache", "Logs", "Models", "State"] {
+            assert!(data.join(name).is_dir(), "{name} was not recreated");
+        }
+        assert_eq!(
+            fs::read_to_string(data.join("settings.toml")).expect("fresh settings file"),
+            ""
+        );
     }
 }

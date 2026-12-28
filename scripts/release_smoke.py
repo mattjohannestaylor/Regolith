@@ -4,14 +4,18 @@
 The 0.5.2 release could not open the test vault from File -> Open test vault or from `--test-vault`:
 both looked for a `test-vault` folder beside the launch folder, which a shipped install does not
 have, and the test suites only drove the source tree's copy. This smoke stages the portable layout
-(`LICENSE.md`, `Regolith`, `Data/`) in a fresh folder outside the repository whose install path is
-longer than the 107-byte AF_UNIX pathname limit (the owner's host path is that long), runs the release
-binary from an empty working folder with isolated HOME/XDG/TMPDIR, and checks:
+(`Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/`, `Data/`) in a fresh folder outside
+the repository whose install path is longer than the 107-byte AF_UNIX pathname limit (the owner's host
+path is that long), runs the release binary from an empty working folder with isolated HOME/XDG/TMPDIR,
+and checks:
 
   * `--version` answers with the workspace version;
   * `--test-vault` opens the embedded fixture as a byte-identical temporary copy under
     `Data/Cache/test-vaults`, logs to `Data/Logs`, deletes the copy when the vault closes, and exits
     0 on Quit;
+  * deleting `Data/` before a launch leaves a valid install: the next launch recreates the fresh
+    `Cache/`, `Logs/`, `Models/`, `State/` and empty `settings.toml` skeleton and works like a fresh
+    extraction;
   * the real window's File -> Open test vault and Close test vault rows work from an empty working
     folder (`scripts/x11_capture.py --scenario menu-rows --app-cwd ...`), delete the copy, and leave
     no copy behind;
@@ -68,14 +72,14 @@ REMOVED_ENV = (
     "DISPLAY",
 )
 
+STAGE_TOP_ENTRIES = ["Bin", "DEPENDENCIES.md", "Data", "LICENSE.md", "README.md", "Regolith"]
+STAGE_BIN_ENTRIES = {"libpdfium.so", "share"}
 STAGE_DATA_ENTRIES = {
     "Cache",
     "Logs",
     "Models",
     "State",
-    "libpdfium.so",
     "settings.toml",
-    "share",
 }
 
 
@@ -146,33 +150,36 @@ def stage_install(
     app: pathlib.Path,
     pdfium: pathlib.Path,
     license_path: pathlib.Path | None = None,
-    notices_path: pathlib.Path | None = None,
     icons_dir: pathlib.Path | None = None,
+    readme_path: pathlib.Path | None = None,
+    dependencies_path: pathlib.Path | None = None,
 ) -> pathlib.Path:
-    """Create a portable install directory with exactly LICENSE.md, Regolith and Data/."""
+    """Create a portable install directory with the six pinned top-level entries."""
     if dest.exists():
         raise RuntimeError(f"the install staging folder already exists: {dest}")
     license_path = ROOT / "LICENSE.md" if license_path is None else license_path
-    notices_path = ROOT / "THIRD_PARTY_NOTICES.md" if notices_path is None else notices_path
     icons_dir = ROOT / "packaging" / "linux" / "icons" if icons_dir is None else icons_dir
+    readme_path = ROOT / "README.md" if readme_path is None else readme_path
+    dependencies_path = ROOT / "DEPENDENCIES.md" if dependencies_path is None else dependencies_path
     dest.mkdir(parents=True)
     shutil.copy2(app, dest / "Regolith")
     (dest / "Regolith").chmod(0o755)
-    license_text = license_path.read_text(encoding="utf-8")
-    if notices_path.is_file():
-        license_text += "\n" + notices_path.read_text(encoding="utf-8")
-    (dest / "LICENSE.md").write_text(license_text, encoding="utf-8")
-    data = dest / "Data"
-    for name in ("Logs", "Models", "Cache", "State"):
-        (data / name).mkdir(parents=True, exist_ok=True)
-    (data / "settings.toml").write_text("", encoding="utf-8")
-    shutil.copy2(pdfium, data / "libpdfium.so")
-    hicolor = data / "share" / "icons" / "hicolor"
+    shutil.copy2(readme_path, dest / "README.md")
+    shutil.copy2(license_path, dest / "LICENSE.md")
+    shutil.copy2(dependencies_path, dest / "DEPENDENCIES.md")
+    payload = dest / "Bin"
+    payload.mkdir()
+    shutil.copy2(pdfium, payload / "libpdfium.so")
+    hicolor = payload / "share" / "icons" / "hicolor"
     source_icons = icons_dir / "hicolor"
     if source_icons.is_dir():
         shutil.copytree(source_icons, hicolor)
     else:
         hicolor.mkdir(parents=True)
+    data = dest / "Data"
+    for name in ("Logs", "Models", "Cache", "State"):
+        (data / name).mkdir(parents=True, exist_ok=True)
+    (data / "settings.toml").write_text("", encoding="utf-8")
     return dest
 
 
@@ -180,8 +187,17 @@ def stage_problems(stage: pathlib.Path) -> list[str]:
     """Everything about the install directory that is not the pinned portable layout."""
     problems: list[str] = []
     top = sorted(entry.name for entry in stage.iterdir())
-    if top != ["Data", "LICENSE.md", "Regolith"]:
-        problems.append(f"top level is {top}, expected ['Data', 'LICENSE.md', 'Regolith']")
+    if top != STAGE_TOP_ENTRIES:
+        problems.append(f"top level is {top}, expected {STAGE_TOP_ENTRIES}")
+    payload = stage / "Bin"
+    if payload.is_dir():
+        present = {entry.name for entry in payload.iterdir()}
+        if present != STAGE_BIN_ENTRIES:
+            problems.append(
+                f"Bin/ entries are {sorted(present)}, expected {sorted(STAGE_BIN_ENTRIES)}"
+            )
+    else:
+        problems.append("Bin/ is missing")
     data = stage / "Data"
     if data.is_dir():
         present = {entry.name for entry in data.iterdir()}
@@ -414,8 +430,9 @@ def run_cli_smoke(
     xdotool: str,
     xvfb: str,
     expected_version: str,
+    fresh_data: bool = False,
 ) -> None:
-    guards = make_guards(scratch / "cli-outside")
+    guards = make_guards(scratch / ("cli-fresh-outside" if fresh_data else "cli-outside"))
     log_dir = stage / "Data" / "Logs"
     with Xvfb(xvfb, scratch / "cli-xvfb.log") as display:
         env = app_env(base_env, guards, display.display)
@@ -510,9 +527,22 @@ def run_cli_smoke(
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=5)
-    check_clean(stage, guards, "CLI --test-vault")
+    label = "CLI --test-vault after deleting Data/" if fresh_data else "CLI --test-vault"
+    check_clean(stage, guards, label)
+    if fresh_data:
+        settings = stage / "Data" / "settings.toml"
+        if settings.read_text(encoding="utf-8") != "":
+            raise RuntimeError("the recreated Data/settings.toml is not empty")
+        for name in ("Cache", "Logs", "Models", "State"):
+            if not (stage / "Data" / name).is_dir():
+                raise RuntimeError(f"the recreated Data/{name} folder is missing")
     print(
-        "release smoke: CLI --test-vault opened the embedded fixture copy and deleted it on close",
+        (
+            "release smoke: deleting Data/ and launching recreated the fresh skeleton and "
+            "opened the embedded test-vault copy"
+            if fresh_data
+            else "release smoke: CLI --test-vault opened the embedded fixture copy and deleted it on close"
+        ),
         flush=True,
     )
 
@@ -652,7 +682,7 @@ def find_pdfium(app: pathlib.Path, explicit: str | None) -> pathlib.Path | None:
         path = pathlib.Path(env)
         return path if path.is_file() else None
     candidates = [
-        app.parent / "Data" / "libpdfium.so",
+        app.parent / "Bin" / "libpdfium.so",
         app.parent / "libpdfium.so",
         ROOT / "libpdfium.so",
         ROOT / "target" / "debug" / "libpdfium.so",
@@ -701,7 +731,7 @@ def resolve_tools(base_env: dict[str, str]) -> tuple[dict[str, str], str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, help="release binary to stage and run")
-    parser.add_argument("--pdfium", default=None, help="libpdfium.so to stage in Data/")
+    parser.add_argument("--pdfium", default=None, help="libpdfium.so to stage in Bin/")
     parser.add_argument("--keep", action="store_true",
                         help="keep the temporary staging and guard folders for inspection")
     args = parser.parse_args()
@@ -712,7 +742,11 @@ def main() -> int:
         return 1
     found_pdfium = find_pdfium(app, args.pdfium)
     if found_pdfium is None:
-        named = args.pdfium or os.environ.get("REGOLITH_PDFIUM") or str(app.parent / "libpdfium.so")
+        named = (
+            args.pdfium
+            or os.environ.get("REGOLITH_PDFIUM")
+            or str(app.parent / "Bin" / "libpdfium.so")
+        )
         print(
             f"release smoke: libpdfium.so is missing ({named}); pass --pdfium PATH or set REGOLITH_PDFIUM",
             file=sys.stderr,
@@ -745,10 +779,15 @@ def main() -> int:
                 raise RuntimeError(f"the smoke install path is not long enough: {probe}")
         print(f"release smoke: staged portable layout for Regolith {version} under {staged}", flush=True)
         run_cli_smoke(cli_stage, scratch, base_env, xdotool, xvfb, version)
+        shutil.rmtree(cli_stage / "Data")
+        if (cli_stage / "Data").exists():
+            raise RuntimeError("could not delete Data/ before the fresh-start launch")
+        run_cli_smoke(cli_stage, scratch, base_env, xdotool, xvfb, version, fresh_data=True)
         run_menu_smoke(menu_stage, scratch, base_env, tools)
         succeeded = True
         print(
-            "release smoke: PASS (portable layout, embedded test vault, no writes outside Data/)",
+            "release smoke: PASS (portable layout, fresh Data/ start, embedded test vault, "
+            "no writes outside Data/)",
             flush=True,
         )
         return 0

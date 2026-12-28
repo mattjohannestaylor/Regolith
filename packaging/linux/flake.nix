@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
-# Regolith 0.5.6 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
+# Regolith 0.5.7 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
 # a third-party binary and this repository does not redistribute it. At run time set
 #   REGOLITH_PDFIUM=/path/to/libpdfium.so regolith ...
 # (crates/pdf-core/src/pdfium_backend.rs reads that variable first). Without it the app is
@@ -26,8 +26,9 @@
           value = f system;
         }) systems);
 
-      # Icons are generated, not committed, and the package licence files live in the source tree.
-      # Drop build outputs and VCS metadata from the source, but keep generated notices if present.
+      # Icons are generated, not committed; the combined LICENSE.md, which carries the generated
+      # third-party notices, and the component licence files live in the source tree.
+      # Drop build outputs and VCS metadata from the source.
       sourceTree = pkgs: pkgs.lib.cleanSourceWith {
         src = ./../..;
         filter = path: type:
@@ -46,7 +47,7 @@
         in
         pkgs.rustPlatform.buildRustPackage {
           pname = "regolith";
-          version = "0.5.6";
+          version = "0.5.7";
           src = sourceTree pkgs;
           cargoLock.lockFile = ./../../Cargo.lock;
           cargoBuildFlags = windowFlags;
@@ -92,12 +93,11 @@
             install -Dm644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
               $out/share/icons/hicolor/scalable/apps/regolith.svg
 
-            install -Dm644 LICENSE-AGPL-3.0-or-later $out/share/doc/regolith/copyright
+            install -Dm644 LICENSE.md $out/share/doc/regolith/LICENSE.md
             install -Dm644 crates/app-ui/assets/fonts/LICENSE-CommitMono.txt $out/share/doc/regolith/LICENSE-CommitMono.txt
-            if [ -f THIRD_PARTY_NOTICES.md ]; then
-              install -Dm644 THIRD_PARTY_NOTICES.md $out/share/doc/regolith/THIRD_PARTY_NOTICES.md
-            else
-              echo "THIRD_PARTY_NOTICES.md is missing: run scripts/gen_notices.py and include it in the source" >&2
+            if ! grep -qF -- "Cargo.lock sha256: $(sha256sum Cargo.lock | cut -d ' ' -f 1)" LICENSE.md; then
+              echo "the notices in LICENSE.md are missing or made for another Cargo.lock: run scripts/gen_notices.py and include it in the source" >&2
+              exit 1
             fi
           '' + pkgs.lib.optionalString (pdfiumLib != null) ''
             wrapProgram $out/bin/regolith --set REGOLITH_PDFIUM ${pdfiumLib}/lib/libpdfium.so

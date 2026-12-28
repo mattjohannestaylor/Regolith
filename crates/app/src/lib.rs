@@ -26,10 +26,10 @@ pub fn repo_logs_at(manifest_dir: &Path) -> Option<PathBuf> {
 
 /// The `Data/Logs` folder beside the executable `exe` (owner, 2026-12-23; portable install layout
 /// owner, 2026-12-24): a shipped binary keeps its log inside its own `Data` folder, beside it,
-/// so the install directory (`LICENSE.md`, `Regolith`, `Data/`) is self-contained. `None` when the
-/// folder cannot be made there (a read-only system install such as `/usr/bin`); the caller then
-/// keeps a stderr log instead of falling back to a system folder. `exe` is a parameter so the
-/// probe is testable without a running binary.
+/// so the install directory is self-contained. `None` when the folder cannot be made there (a
+/// read-only system install such as `/usr/bin`); the caller then keeps a stderr log instead of
+/// falling back to a system folder. `exe` is a parameter so the probe is testable without a running
+/// binary.
 pub fn exe_logs_at(exe: &Path) -> Option<PathBuf> {
     let parent = exe.parent().filter(|p| !p.as_os_str().is_empty())?;
     let dir = parent.join("Data").join("Logs");

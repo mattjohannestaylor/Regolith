@@ -1,6 +1,8 @@
 """Tests for gen_notices.py. Run with `python3 -m unittest scripts/test_gen_notices.py` (no cargo and no network needed)."""
 
 import concurrent.futures
+import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -161,6 +163,82 @@ class GenNoticesTests(unittest.TestCase):
         for expected in ("## alpha 2.0.0", "License: MIT", "Source: https://example.org/a", "Permission is hereby granted",
                          "Taken from: shipped with the crate", "No file.", "### MIT (standard text)"):
             self.assertIn(expected, text)
+
+    def test_replace_notices_keeps_the_fixed_prefix_and_replaces_only_the_generated_section(self):
+        fixed = "# Regolith licences\n\nGNU Affero General Public License\n\nCommitMono\n\n"
+        existing = f"{fixed}{g.NOTICES_MARKER}\n\nold notices\n\n<!-- Cargo.lock sha256: old -->\n"
+        rendered = "# Third-party notices\n\nnew notices\n"
+        stamp = "\n<!-- Cargo.lock sha256: new -->\n"
+        updated = g.replace_notices(existing, rendered, stamp)
+        self.assertTrue(updated.startswith(fixed + g.NOTICES_MARKER + "\n\n"))
+        self.assertIn("new notices", updated)
+        self.assertNotIn("old notices", updated)
+        self.assertNotIn("sha256: old", updated)
+        self.assertTrue(updated.endswith("new notices\n" + stamp))
+        self.assertEqual(g.replace_notices(updated, rendered, stamp), updated, "replacing twice is stable")
+
+    def test_a_license_without_the_marker_is_not_overwritten(self):
+        with self.assertRaises(ValueError):
+            g.replace_notices(
+                "# Regolith licences\n\nGNU Affero General Public License\n",
+                "# Third-party notices\n",
+                "\n<!-- Cargo.lock sha256: new -->\n",
+            )
+
+    def test_the_marker_must_be_on_a_line_of_its_own(self):
+        with self.assertRaises(ValueError):
+            g.replace_notices(f"fixed {g.NOTICES_MARKER}\n", "# Third-party notices\n", "\n<!-- stamp -->\n")
+
+    def test_main_writes_license_md_and_keeps_the_stamp(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "scripts").mkdir()
+            license_path = root / "LICENSE.md"
+            license_path.write_text(f"fixed\n\n{g.NOTICES_MARKER}\n\nold\n", encoding="utf-8")
+            (root / "Cargo.lock").write_text("lock", encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(g, "__file__", str(root / "scripts" / "gen_notices.py")), \
+                 mock.patch.object(g, "cargo_metadata", return_value={"workspace_members": [], "packages": []}), \
+                 mock.patch.object(g, "bundled_texts", return_value=[]), \
+                 contextlib.redirect_stdout(out):
+                code = g.main()
+            self.assertEqual(code, 0)
+            self.assertIn("wrote LICENSE.md", out.getvalue())
+            text = license_path.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(f"fixed\n\n{g.NOTICES_MARKER}\n\n# Third-party notices"))
+            self.assertIn("Cargo.lock sha256:", text)
+            self.assertNotIn("\nold\n", text)
+
+    def test_main_refuses_to_overwrite_a_license_without_the_marker(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            license_path = root / "LICENSE.md"
+            license_path.write_text("fixed only\n", encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(g, "__file__", str(root / "scripts" / "gen_notices.py")), \
+                 mock.patch.object(g, "cargo_metadata", side_effect=AssertionError("cargo must not run")), \
+                 contextlib.redirect_stdout(out):
+                code = g.main()
+            self.assertEqual(code, 1)
+            self.assertIn("NOTICES NOT WRITTEN", out.getvalue())
+            self.assertEqual(license_path.read_text(encoding="utf-8"), "fixed only\n")
+
+
+class RepositoryLicenseTests(unittest.TestCase):
+    def test_license_md_is_the_single_root_licence_with_the_notices_marker(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        text = (root / "LICENSE.md").read_text(encoding="utf-8")
+        for expected in (
+            "GNU AFFERO GENERAL PUBLIC LICENSE",
+            "PDFium",
+            "CommitMono",
+            g.NOTICES_MARKER,
+            "# Third-party notices",
+            "Cargo.lock sha256:",
+        ):
+            self.assertIn(expected, text)
+        self.assertFalse((root / "LICENSE-AGPL-3.0-or-later").exists())
+        self.assertFalse((root / "THIRD_PARTY_NOTICES.md").exists())
 
 
 class BundledTests(unittest.TestCase):

@@ -6,7 +6,7 @@
 //!
 //! 1. the file named by the environment variable `REGOLITH_PDFIUM`;
 //! 2. the system package folders (`/usr/lib/regolith`, `/usr/lib64/regolith`);
-//! 3. the program's portable `Data` folder (`<exe folder>/Data/libpdfium.so`), then the folder the
+//! 3. the program's portable `Bin` folder (`<exe folder>/Bin/libpdfium.so`), then the folder the
 //!    program is in;
 //! 4. the `../lib` folder beside the program (a package that keeps libraries there);
 //! 5. the system's library folders.
@@ -71,7 +71,7 @@ fn library_candidates() -> Vec<PathBuf> {
 }
 
 /// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, the folders the rpm and deb packages
-/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the portable tarball's `<exe folder>/Data`
+/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the portable tarball's `<exe folder>/Bin`
 /// folder, the executable's folder and `../lib` beside it (the AppImage). The current folder is deliberately
 /// not a candidate: loading a library the launch directory happens to hold would run whatever that folder
 /// contains. The system's own search comes after all of them.
@@ -87,9 +87,9 @@ fn library_candidates_from(
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
     }
     if let Some(dir) = exe_dir {
-        // The portable tarball keeps the library in `<exe folder>/Data` (owner, 2026-12-24).
+        // The portable tarball keeps the library in `<exe folder>/Bin` (owner, 2026-12-28).
         out.push(Pdfium::pdfium_platform_library_name_at_path(
-            &dir.join("Data"),
+            &dir.join("Bin"),
         ));
         out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
         // A package may keep the library one level up in `lib` (for example /usr/bin with
@@ -839,7 +839,7 @@ mod tests {
         assert_eq!(names[0], "/opt/x/libpdfium.so");
         assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
         assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
-        assert!(names[3].starts_with("/app/bin/Data"), "{names:?}");
+        assert!(names[3].starts_with("/app/bin/Bin"), "{names:?}");
         assert!(names[4].starts_with("/app/bin"), "{names:?}");
         // The current folder is not a candidate (a library dropped in the launch directory must not
         // be loaded); the last candidate is the executable's `../lib` folder.

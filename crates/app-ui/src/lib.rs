@@ -75,7 +75,7 @@ mod themepref;
 
 pub use applog::{
     AppLog, KEEP_RUNS, cache_dir, data_dir, default_log_dir, describe_key, device_name,
-    install_panic_hook, logs_dir, models_dir, state_dir, user_settings_path,
+    ensure_data_layout, install_panic_hook, logs_dir, models_dir, state_dir, user_settings_path,
 };
 pub use catalog::english_catalog;
 pub use contract::*;

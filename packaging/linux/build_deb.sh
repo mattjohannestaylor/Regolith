@@ -7,7 +7,7 @@
 # Usage (from the repository root, after `cargo build --release --bin regolith --features window`):
 #
 #     python3 scripts/gen_icons.py
-#     python3 scripts/gen_notices.py                     # generates THIRD_PARTY_NOTICES.md
+#     python3 scripts/gen_notices.py                     # updates the notices in LICENSE.md
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
 #         packaging/linux/build_deb.sh target/release 0.4.1 [output.deb]
 #
@@ -16,7 +16,8 @@
 # with your PDFium build; the default is the copy in fixtures/pdf-corpus, which holds both BSD-3-Clause
 # and Apache-2.0. Override the control file's maintainer with DEBFULLNAME and DEBEMAIL.
 #
-# The icons and notices are generated and are not committed, so this script requires them to exist first.
+# The icons are generated and are not committed, and LICENSE.md must carry the notices for this Cargo.lock,
+# so this script requires them to exist first.
 # Staging happens in a private mktemp directory that is always removed, so rerunning is safe.
 set -euo pipefail
 
@@ -77,17 +78,16 @@ fi
 
 for required in \
     "$HERE/regolith.desktop" \
-    "$ROOT/LICENSE-AGPL-3.0-or-later" \
+    "$ROOT/LICENSE.md" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
-    "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
 do
     [[ -f "$required" ]] || die "required file '$required' is missing; see packaging/linux/README.md for how to generate it"
 done
 # The notices name the exact crates, so they must come from this Cargo.lock (scripts/gen_notices.py writes the line).
 LOCK="$(sha256sum -- "$ROOT/Cargo.lock" | cut -d ' ' -f 1)"
-grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/THIRD_PARTY_NOTICES.md" \
-    || die "THIRD_PARTY_NOTICES.md was made for another Cargo.lock; run: python3 scripts/gen_notices.py"
+grep -qF -- "Cargo.lock sha256: $LOCK" "$ROOT/LICENSE.md" \
+    || die "the notices in LICENSE.md were made for another Cargo.lock; run: python3 scripts/gen_notices.py"
 for size in "${SIZES[@]}"; do
     [[ -f "$ICONS/hicolor/${size}x${size}/apps/regolith.png" ]] || die "missing ${size}x${size} icon; run: python3 scripts/gen_icons.py"
 done
@@ -122,10 +122,9 @@ install -Dm 0644 \
     "$ICONS/hicolor/scalable/apps/regolith.svg" \
     "$PKG/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
-# Debian puts the package licence in `copyright`; the other notices keep their own names.
-install -Dm 0644 "$ROOT/LICENSE-AGPL-3.0-or-later" "$PKG/usr/share/doc/regolith/copyright"
+# Debian puts the package licence in `copyright`; it is the combined LICENSE.md with the notices.
+install -Dm 0644 "$ROOT/LICENSE.md" "$PKG/usr/share/doc/regolith/copyright"
 install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$PKG/usr/share/doc/regolith/LICENSE-CommitMono.txt"
-install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$PKG/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 
 INSTALLED_SIZE="$(du -sk "$PKG" | cut -f1)"
 # Keep the Depends line in step with the GPUI window backends actually linked; check with `ldd` on the

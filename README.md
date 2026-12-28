@@ -43,7 +43,7 @@ One command, from the repository root, runs the whole matrix — the headless ch
 ```
 cargo xtask logged cargo xtask verify
 ```
-`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless` skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally demands a clean tree and no remaining stubs, builds the release binary, and runs `scripts/release_smoke.py` (the portable-layout binary from a long host path and an empty working folder: `--test-vault`, File -> Open/Close test vault, log location, temporary copy deletion, and no writes outside `Data/`).
+`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless` skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally demands a clean tree and no remaining stubs, builds the release binary, and runs `scripts/release_smoke.py` (the portable install from a long host path and an empty working folder: `--test-vault`, File -> Open/Close test vault, log location, temporary copy deletion, and no writes outside `Data/`).
 
 The PDF backend is found without a flag: `REGOLITH_PDFIUM`, then `libpdfium.so` in the repository root, `target/debug/` or `../tmp/lib/`. Somewhere else, add `--pdfium /path/to/libpdfium.so`; without it that layer is reported blocked and the run fails, it is not skipped. The window layers need sway, `xdotool`, `grim`, `wtype` and ImageMagick — the commands that install them are in `AGENTS.md`.
 
@@ -59,17 +59,9 @@ target/release/regolith /path/to/your/vault
 ```
 See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
 
-### Portable install directory
-
-The release tarball unpacks to one folder with exactly three top-level items: `LICENSE.md`, `Regolith` and `Data/`. Inside `Data/` are `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and `share/icons/`. Everything the application writes stays inside that folder: logs, settings, the recent-vault list, caches, dictionaries, optional OCR models in `Data/Models`, and the temporary copy of the developer test vault under `Data/Cache/test-vaults`, which is deleted when the test vault is closed. Vaults remain ordinary folders on your system; there are no permanent vault copies inside the install folder.
-
-```
-./Regolith [FILE]
-```
-
 ### Opening a Markdown file with Regolith ("Open With")
 
-The desktop entry lives in the repository as `packaging/linux/regolith.desktop`; the portable tarball ships only its icons under `Data/share/icons` and installs nothing into the system. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache:
+The desktop entry lives in the repository as `packaging/linux/regolith.desktop`; the portable tarball installs nothing into the system. To register Regolith for Markdown files, copy the entry into your user applications folder and refresh the MIME cache:
 
 ```
 mkdir -p ~/.local/share/applications

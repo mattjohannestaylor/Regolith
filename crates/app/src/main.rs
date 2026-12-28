@@ -9,7 +9,7 @@
 //! current folder is never opened unless it is named, for example as `.`.
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors). A debug build logs to
 //! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `Data/Logs` beside its
-//! executable, inside the portable install folder (`LICENSE.md`, `Regolith`, `Data/`; owner, 2026-12-24).
+//! executable, inside the portable install folder (owner, 2026-12-24).
 //! Nothing is written outside that folder: when `Data/Logs` cannot be opened the log becomes a stderr sink
 //! rather than falling back to a system folder. A shipped binary's log home never depends on the builder's
 //! tree (audit F4, D356). The
@@ -102,14 +102,14 @@ fn refuse(log: &Arc<AppLog>, detail: &str) -> ExitCode {
 /// Point the XDG cache root and the temporary folder at `<Data>/Cache` before any library starts a
 /// thread (owner, 2026-12-24: nothing is written outside the portable install directory). Mesa,
 /// NVIDIA's GLCache, fontconfig and standard temporary files otherwise write to `$HOME/.cache` or
-/// `/tmp`; inside the app they stay in the one data folder. `REGOLITH_DATA_DIR` overrides the root
-/// just as it does for the app's own state.
+/// `/tmp`; inside the app they stay in the one data folder. Also rebuilds the fresh `Data/` skeleton
+/// when the folder was deleted (owner, 2026-12-28). `REGOLITH_DATA_DIR` overrides the root just as it
+/// does for the app's own state.
 fn localise_libraries() {
-    let Some(data) = regolith_markdown_app_ui::data_dir() else {
+    let Some(data) = regolith_markdown_app_ui::ensure_data_layout() else {
         return;
     };
     let cache = data.join("Cache");
-    let _ = std::fs::create_dir_all(&cache);
     // SAFETY: called first in `main`, before any thread or library starts, so no other thread can
     // read or write the environment concurrently.
     unsafe {

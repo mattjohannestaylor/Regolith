@@ -51,48 +51,51 @@ The release tarball is a portable, self-contained install directory. Do not add,
 
 ```text
 Regolith-<version>-x86_64/
-├── LICENSE.md
 ├── Regolith
+├── README.md
+├── LICENSE.md
+├── DEPENDENCIES.md
+├── Bin
+│   ├── libpdfium.so
+│   └── share
+│       └── icons
+│           └── hicolor
+│               ├── 128x128
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 16x16
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 24x24
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 256x256
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 32x32
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 48x48
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 512x512
+│               │   └── apps
+│               │       └── regolith.png
+│               ├── 64x64
+│               │   └── apps
+│               │       └── regolith.png
+│               └── scalable
+│                   └── apps
+│                       └── regolith.svg
 └── Data
     ├── Cache
     ├── Logs
     ├── Models
     ├── State
-    ├── libpdfium.so
-    ├── settings.toml
-    └── share
-        └── icons
-            └── hicolor
-                ├── 128x128
-                │   └── apps
-                │       └── regolith.png
-                ├── 16x16
-                │   └── apps
-                │       └── regolith.png
-                ├── 24x24
-                │   └── apps
-                │       └── regolith.png
-                ├── 256x256
-                │   └── apps
-                │       └── regolith.png
-                ├── 32x32
-                │   └── apps
-                │       └── regolith.png
-                ├── 48x48
-                │   └── apps
-                │       └── regolith.png
-                ├── 512x512
-                │   └── apps
-                │       └── regolith.png
-                ├── 64x64
-                │   └── apps
-                │       └── regolith.png
-                └── scalable
-                    └── apps
-                        └── regolith.svg
+    └── settings.toml
 ```
 
-`LICENSE.md` is the repository's combined AGPL-3.0-or-later, PDFium and CommitMono licence with `THIRD_PARTY_NOTICES.md` appended. `Regolith` is the application binary. The application keeps everything it needs and writes inside this folder: `Data/` holds `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the icons, and nothing is written outside the install directory. Vaults are ordinary folders on the user's system; a test vault opens as a temporary copy under `Data/Cache/test-vaults` and is deleted when closed. The tarball layout is produced and verified by `packaging/linux/tarball.sh`.
+`LICENSE.md` is the single licence document: the repository's AGPL-3.0-or-later, PDFium and CommitMono licences with the generated third-party notices included. `Regolith` is the application binary. `Bin/` is the fixed installation payload (`libpdfium.so` and the icons under `share/icons/hicolor`); the application never writes there. `Data/` is the only writable folder: it holds `Logs/`, `Models/`, `Cache/`, `State/` and `settings.toml`, and nothing is written outside the install directory. Deleting `Data/` leaves a valid install; the next launch recreates the fresh `Data/` skeleton and behaves like a fresh extraction. Vaults are ordinary folders on the user's system; a test vault opens as a temporary copy under `Data/Cache/test-vaults` and is deleted when closed. The tarball layout is produced and verified by `packaging/linux/tarball.sh`.
 
 ## Tests
 
