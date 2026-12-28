@@ -1,6 +1,6 @@
 //! The `index` interface contract (task G0-5; REQ-SRCH-1 to REQ-SRCH-11, REQ-LNK-2, REQ-LNK-3,
 //! REQ-LNK-7, REQ-VLT-10). A compiling sketch; prose and rationale are in
-//! `docs/contributor/interfaces/index.md`.
+//! `docs/code_documentation/interfaces/index.md`.
 //!
 //! The index holds everything derived from the vault: a full-text index, a metadata store (links,
 //! tags, headings, block IDs, properties, tasks, file table) and a quick-switch matcher. All of it

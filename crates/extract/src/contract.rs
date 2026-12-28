@@ -1,5 +1,5 @@
 //! The `extract` interface contract (task G0-5; REQ-OCR-1 to REQ-OCR-4, D7, D8). A compiling
-//! sketch; prose and rationale are in `docs/contributor/interfaces/extract.md`.
+//! sketch; prose and rationale are in `docs/code_documentation/interfaces/extract.md`.
 //!
 //! `extract` turns PDFs and images into text for the `extracted` search field (6.3, 6.9). It does
 //! not decode images, render PDF pages or recognize text itself: those are **backends** handed in at

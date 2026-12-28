@@ -751,7 +751,7 @@ impl Render for RootView {
         });
         let view = self.tab().view;
         // Every view is a tab: the tab strip stays visible and the centre shows the active tab's content
-        // (owner order 2026-11-23, /workspace/UNFINISHED_WORK.md A1).
+        // (owner order 2026-11-23, A1).
         let page: AnyElement = match view {
             TabView::Pdf => self.pdf_pane(window, cx),
             TabView::Graph => self.graph_pane(cx),

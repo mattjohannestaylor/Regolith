@@ -1,6 +1,6 @@
 //! The `editor-core` interface contract (task G0-5; section 5.2, 5.5, 5.6, 5.11, REQ-ED-1 to
 //! REQ-ED-6, REQ-ED-11 to REQ-ED-13, invariants INV-ED-1 to INV-ED-6). A compiling sketch; prose
-//! and rationale are in `docs/contributor/interfaces/editor-core.md`.
+//! and rationale are in `docs/code_documentation/interfaces/editor-core.md`.
 //!
 //! This crate is headless: no window, no GPU, no toolkit (INV-ARCH-1). Geometry (rectangles, hit
 //! testing, scrolling) lives in the engine adapter in `editor-ui`; here positions are expressed in

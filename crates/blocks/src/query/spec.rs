@@ -2,7 +2,7 @@
 //! REQ-QRY-11): parsing the strict YAML subset into a typed [`Query`] and checking every field and
 //! value against the source. A query is data (D66): no variables, functions or loops.
 //!
-//! Decisions recorded in `CHANGELOG.md` (D73): on a list field a bare value, `is` and `contains`
+//! Decisions recorded in `docs/changelogs/0.2.4_changelog.md` (D73): on a list field a bare value, `is` and `contains`
 //! test membership and a nested tag counts under its parent; a bare list is `in`; `not:` with a
 //! list means not all of them; aggregates are written `count`, `sum(field)`, `min(field)`,
 //! `max(field)`, `avg(field)`; `priority` is a number, 5 for highest to 1 for lowest, and names

@@ -1,5 +1,5 @@
 //! The `pdf-core` interface contract (task G0-5; REQ-PDF-1 to REQ-PDF-8, D7, D14, D32). A compiling
-//! sketch; prose and rationale are in `docs/contributor/interfaces/pdf-core.md`.
+//! sketch; prose and rationale are in `docs/code_documentation/interfaces/pdf-core.md`.
 //!
 //! `pdf-core` has no workspace dependencies (section 4.2). It holds what a PDF viewer needs that is
 //! not drawing: the backend trait (REQ-PDF-2), the page cache (REQ-PDF-8), page virtualization and

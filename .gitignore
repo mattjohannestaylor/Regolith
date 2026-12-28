@@ -1,5 +1,5 @@
-# Build output. Not anchored on purpose: the workspace builds into /target, but the crates it excludes (third_party/*,
-# fuzz, docs/evidence/*) are built on their own and each makes its own target/ folder.
+# Build output. Not anchored on purpose: the workspace builds into /target, but the folders it excludes (third_party/*,
+# fuzz) are built on their own and each makes its own target/ folder.
 target/
 
 # cargo-fuzz output

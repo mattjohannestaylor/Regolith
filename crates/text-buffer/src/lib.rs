@@ -5,7 +5,7 @@
 //! Licence: AGPL-3.0-or-later (D102, D369).
 //!
 //! Status: implemented. See [`contract`] and
-//! `docs/contributor/interfaces/text-buffer.md`.
+//! `docs/code_documentation/interfaces/text-buffer.md`.
 
 #![forbid(unsafe_code)]
 

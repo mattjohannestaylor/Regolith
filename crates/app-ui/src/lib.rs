@@ -5,7 +5,7 @@
 //! Licence: AGPL-3.0-or-later (D102, D369).
 //!
 //! Status: implemented. See [`contract`] and
-//! `docs/contributor/interfaces/app-ui.md`.
+//! `docs/code_documentation/interfaces/app-ui.md`.
 
 #![forbid(unsafe_code)]
 // Most models here have the window as their only caller. The build with the window still finds dead code.

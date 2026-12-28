@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """REQ-QC-1: the formatting row and every top-menu row have a real XTEST click.
 
-This covers the 55-button formatting row built for D192 and the rows of the nine top-level
+This covers the 62-button formatting row and the rows of the nine top-level
 menus (including the Mermaid, Excalidraw, draw.io and Graph rows). The lists are read from the
 sources: the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids
 from `menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in

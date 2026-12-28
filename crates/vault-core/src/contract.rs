@@ -1,6 +1,6 @@
 //! The `vault-core` interface contract (task G0-5; REQ-VLT-1 to REQ-VLT-11, REQ-LNK-1 to
 //! REQ-LNK-7, REQ-FOLD-1 to REQ-FOLD-3, REQ-DAILY-1 to REQ-DAILY-4, REQ-TPL-1 to REQ-TPL-5). A
-//! compiling sketch; prose and rationale are in `docs/contributor/interfaces/vault-core.md`.
+//! compiling sketch; prose and rationale are in `docs/code_documentation/interfaces/vault-core.md`.
 //!
 //! `vault-core` owns everything that touches files: reading, atomic writing, watching, conflicts,
 //! recovery, the link graph and rename. Its one rule is INV-NOWRITE: it writes a note only when a
@@ -289,7 +289,7 @@ pub struct LinkCandidate {
 
 /// Resolve `link`, as written in `from`, among `candidates` (REQ-LNK-1). Pure: no disk, so the index
 /// (which stores resolved links) and rename planning use the same rules as `Vault::resolve_link`,
-/// which delegates here. The rules are in `docs/contributor/interfaces/vault-core.md`.
+/// which delegates here. The rules are in `docs/code_documentation/interfaces/vault-core.md`.
 ///
 /// Implemented in `src/resolve.rs`. Written, not compiled.
 pub fn resolve_link_among(

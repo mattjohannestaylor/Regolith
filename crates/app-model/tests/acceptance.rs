@@ -5,7 +5,7 @@
 //! Everything is `todo!()` until Gate 1 task B12, so every test fails until then and must pass
 //! unedited afterwards. What needs a toolkit (the pseudo-locale scan of the interface sources, the
 //! RTL snapshot, locale number and date formatting) stays pending. `[A]` marks expectations where the
-//! specification is silent; they are listed in `docs/contributor/interfaces/app-model.md`.
+//! specification is silent; they are listed in `docs/code_documentation/interfaces/app-model.md`.
 
 use std::sync::{Arc, Mutex};
 

@@ -4,7 +4,7 @@
 //!
 //! `parse_args`, `run`, `run_args` and `usage_text` are `todo!()` until Gate 1 task B15, so every test
 //! fails until then and must pass unedited afterwards. The output formats are `[A]`: the specification
-//! lists the commands but not what they print; they are listed in `docs/contributor/interfaces/cli.md`.
+//! lists the commands but not what they print; they are listed in `docs/code_documentation/interfaces/cli.md`.
 //! There is no `export` command (D50); `export` on the command line is a usage error.
 
 use std::path::{Path, PathBuf};

@@ -14,7 +14,7 @@
 //! (D125) for callers that draw with Inter.
 //!
 //! The input types here are plain data, so this crate keeps no dependency on `blocks`
-//! (`docs/contributor/crate-graph.toml`). The conversion from the sanitizer's tree is in `blocks`.
+//! (`docs/code_documentation/crate-graph.toml`). The conversion from the sanitizer's tree is in `blocks`.
 //!
 //! Nothing here runs code, opens the network or reads and writes files (P12). Layout is bounded:
 //! depth, and a cap on the number of drawing operations, after which `truncated` is set.

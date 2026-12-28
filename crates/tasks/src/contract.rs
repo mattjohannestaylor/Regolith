@@ -1,5 +1,5 @@
 //! The `tasks` interface contract (task G0-5; REQ-TASK-1 to REQ-TASK-8, section 6.5, D24, D27). A
-//! compiling sketch; prose and rationale are in `docs/contributor/interfaces/tasks.md`.
+//! compiling sketch; prose and rationale are in `docs/code_documentation/interfaces/tasks.md`.
 //!
 //! A task is a list item with a checkbox, and its metadata is plain text in the same line (P1, P4).
 //! Everything here is a **pure function over text** that returns the exact edit to make: the crate

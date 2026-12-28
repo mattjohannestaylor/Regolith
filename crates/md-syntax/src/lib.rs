@@ -5,7 +5,7 @@
 //! Licence: AGPL-3.0-or-later (D102, D369).
 //!
 //! Status: implemented. See [`contract`] and
-//! `docs/contributor/interfaces/md-syntax.md`.
+//! `docs/code_documentation/interfaces/md-syntax.md`.
 
 #![forbid(unsafe_code)]
 

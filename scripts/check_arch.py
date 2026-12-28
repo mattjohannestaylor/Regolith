@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check the workspace manifests against docs/contributor/crate-graph.toml.
+"""Check the workspace manifests against docs/code_documentation/crate-graph.toml.
 
 Checks (exit 1 on any failure):
   1. Package names follow D29: regolith-markdown-<dir> (a leading md- is dropped).
-  2. Workspace dependency edges equal docs/contributor/crate-graph.toml exactly.
+  2. Workspace dependency edges equal docs/code_documentation/crate-graph.toml exactly.
   3. The license field of each crate matches the graph file.
   4. Every regolith-markdown crate in the workspace is listed in the graph.
 
@@ -13,7 +13,7 @@ dependency wherever it is needed, and the whole workspace is AGPL-3.0-or-later (
 import json, subprocess, sys, tomllib, pathlib
 
 root = pathlib.Path(__file__).resolve().parent.parent
-graph = tomllib.loads((root / "docs/contributor/crate-graph.toml").read_text())["crate"]
+graph = tomllib.loads((root / "docs/code_documentation/crate-graph.toml").read_text())["crate"]
 
 
 def pkg_name(d):

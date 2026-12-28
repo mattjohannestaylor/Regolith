@@ -17,8 +17,8 @@ Follow the current handoff or design document to the letter. Do not deviate with
 2. Never weaken a test to make it pass; ask the owner.
 3. Check the licence before adding a dependency (rule 7). `scripts/check_arch.py` checks names, edges and licences.
 4. Never add a path that parses a note and serializes it back (P2).
-7. A new dependency needs a license check and a reason recorded in CHANGELOG.md.
-8. If reality contradicts the spec, record the evidence in `CHANGELOG.md` and ask the owner before deviating. In an unattended run, follow "Unattended runs".
+7. A new dependency needs a license check and a reason recorded in the current version changelog.
+8. If reality contradicts the spec, record the evidence in the current version changelog and ask the owner before deviating. In an unattended run, follow "Unattended runs".
 10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).
 11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. The harness, screenshot, bench and corpus suites are exempt and keep descriptive names: `crates/app-ui/tests/x11_capture.rs` and `wayland_capture.rs` (they drive the real window and assert on its log), `crates/app-ui/tests/screenshots.rs` (golden captures), `crates/app-ui/tests/gui_bench.rs` and any `*_bench` file, and the corpus runners (`crates/pdf-core/tests/hayro_corpus.rs` and `pdfium_corpus.rs`, `crates/render-diagrams/tests/mermaid_corpus.rs`, and the OCR corpus test in `crates/media/tests/acceptance.rs`); unit tests inside `src/` are likewise outside this rule, which covers the `tests/` acceptance suites. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
 12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect them. Export `TMPDIR=/workspace/tmp` for commands whose children use the system temp folder. Clean up scratch files afterwards. Nothing there counts as evidence.
@@ -31,7 +31,7 @@ One handoff document is one handoff, one version and one commit. Work the handof
 2. Run one scoped clippy.
 3. Run the handoff's own tests once.
 4. Bump the version and lock entries.
-5. Write the `CHANGELOG.md` entry.
+5. Write the `docs/changelogs/<version>_changelog.md` entry.
 6. Commit as `<version> - <name>`.
 7. Push.
 8. Update `PROGRESS.md`.
@@ -99,7 +99,7 @@ Regolith-<version>-x86_64/
 
 ## Tests
 
-Tests prove the running app by driving it as a user does and checking what it drew, logged and saved. Each case has a control differing only in what the deliverable adds. A pass through a fallback, stub or disabled feature is a failure. Waits key on published state, not sleeps. A new test needs an approved handoff or owner approval; coverage required by `scripts/check_ui_coverage.py` counts as approved. A failure is "pre-existing" only when `CHANGELOG.md` records it with the key log lines and an owner or ticket. Test and judge the window at 1920x1080 first; a narrower window is a second check.
+Tests prove the running app by driving it as a user does and checking what it drew, logged and saved. Each case has a control differing only in what the deliverable adds. A pass through a fallback, stub or disabled feature is a failure. Waits key on published state, not sleeps. A new test needs an approved handoff or owner approval; coverage required by `scripts/check_ui_coverage.py` counts as approved. A failure is "pre-existing" only when the version changelog records it with the key log lines and an owner or ticket. Test and judge the window at 1920x1080 first; a narrower window is a second check.
 
 ## Scope and honesty
 
@@ -111,13 +111,13 @@ List only real blockers. Keep those needing an owner decision, credential or acc
 
 ## Unattended runs
 
-When told the run is unattended or "overnight mode", keep going. Take the best-supported default and record it and its reason in `CHANGELOG.md`, batch owner questions in `PROGRESS.md`, and open no question popups.
+When told the run is unattended or "overnight mode", keep going. Take the best-supported default and record it and its reason in the current version changelog, batch owner questions in `PROGRESS.md`, and open no question popups.
 
 ## Project files
 
 - **`PROGRESS.md` is the working file, not a record.** It holds current work, owner questions and blockers. Finished work moves out of it.
-- **`CHANGELOG.md` is the record.** It is the permanent version and decision history, newest first. It holds decisions, findings and their key evidence lines, written in the same turn, and lists checks run and not run.
-- **Docs.** Update affected docs with every change.
+- **`docs/changelogs/<version>_changelog.md` is the record.** `docs/changelogs/` holds one file per version. The current version's file is the permanent decision, finding and check history for that version: decisions, findings and their key evidence lines are written in the same turn, and it lists checks run and not run. There is no root changelog file.
+- **Docs layout.** `docs/code_documentation/` holds the contracts (`interfaces/`) and current code documentation; `docs/changelogs/` holds the per-version changelogs; `docs/user/` holds user documentation. Update affected docs with every change.
 
 ## Checkout safety
 
@@ -125,10 +125,10 @@ Inspect a checkout before changing it. Copy or overwrite files one by one, or ex
 
 ## Agents
 
-- **The main session orchestrates and owns every command.** It alone runs `cargo`, `cargo xtask`, the product binary (`target/debug/regolith`) and the real-window harnesses (`scripts/x11_capture.py`, `scripts/wayland_capture.py`, the XTEST and Wayland suites), edits `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `PROGRESS.md`, `README.md` or this file, and stages or commits. Subagents research, read, draft and review; they never run cargo or a harness, and never commit.
+- **The main session orchestrates and owns every command.** It alone runs `cargo`, `cargo xtask`, the product binary (`target/debug/regolith`) and the real-window harnesses (`scripts/x11_capture.py`, `scripts/wayland_capture.py`, the XTEST and Wayland suites), edits `Cargo.toml`, `Cargo.lock`, `docs/changelogs/`, `PROGRESS.md`, `README.md` or this file, and stages or commits. Subagents research, read, draft and review; they never run cargo or a harness, and never commit.
 - **Delegate when it is context-efficient.** Subagents keep long or wide reading out of the orchestrator's context: locating the source behind a behaviour, reading a large file or a `Logs/<run>/` log or app log, auditing docs against code, reviewing a diff or a proposed design, sweeping the workspace for every use of an API. Launch independent slices in parallel. Read short files and make the single blocking edit in the main session; a slice that needs a cargo result belongs to the orchestrator because it is the one that runs it.
 - **Every brief is scoped with a deliverable.** Before spawning, state the exact question or change, the paths and crates it may touch, what it must return (findings with `path:line` anchors, a proposed diff, a list of call sites, or a named file it writes), and what it must not do. Give it the decision id(s), any relevant `Logs/<run>/` folder, and the rules that bind it (P2, rule 12 `/workspace/tmp`, `req_<area>_<n>_<what>`, never weaken a test). No open-ended "look into this": an unbounded brief produces an unbounded report.
-- **Subagents do not decide product behaviour.** They may report a defect or a contradiction; the orchestrator records the decision in `CHANGELOG.md` and applies the change. A subagent may edit only files its brief names explicitly, and never `AGENTS.md`, `PROGRESS.md`, `CHANGELOG.md`, `README.md`, `Cargo.toml`, `Cargo.lock`, `fixtures/visual-reference/` or a migration. It cannot commit, push, bump versions or move handoff documents. The one extra file it may write is its own report.
+- **Subagents do not decide product behaviour.** They may report a defect or a contradiction; the orchestrator records the decision in the current version changelog and applies the change. A subagent may edit only files its brief names explicitly, and never `AGENTS.md`, `PROGRESS.md`, `docs/changelogs/`, `README.md`, `Cargo.toml`, `Cargo.lock`, `fixtures/visual-reference/` or a migration. It cannot commit, push, bump versions or move handoff documents. The one extra file it may write is its own report.
 - **Treat a subagent report as unverified until read.** Its claims are USER-PROVIDED-grade evidence: before acting on them, read the cited lines or run the command yourself, and label the result CONFIRMED/INFERRED/UNKNOWN like any other finding. A report that cites no `path:line` is not evidence.
 - **Keep commits single-author.** When a subagent returns a patch, the orchestrator applies it, reads the diff, runs fmt/clippy/tests itself, and commits. The model ID and technique stay out of the changelog and the commit message.
 - **Worktrees and reports.** Subagents work in separate worktrees unless there is a good reason not to. Anything beyond "done" goes in a written report file.
@@ -193,7 +193,7 @@ Never launch on `WAYLAND_DISPLAY=wayland-1`, the owner's desktop. Use the headle
 
 ## Logging (every cargo, rustc, rustfmt, clippy and script run)
 
-All cargo and rust commands and all script runs that check the code are recorded in `Logs/` at the repo root, through `cargo xtask logged`. Example: `cargo xtask logged cargo clippy -p <crate> --lib --locked`, or `cargo xtask logged python3 scripts/check_arch.py` for a script. The task is `crates/xtask` (standard library only). Each log begins with the command, the working directory, rustc and cargo versions, the git commit and the number of changed paths, and ends with the exit code. A failure is reported by sending the log file. Logs are not committed. `cargo xtask logged` writes each log into a run folder, `Logs/<run>/`. Set `export REGOLITH_RUN="$(date -u +%Y%m%d-%H%M%S)"` once at the start of a block so its commands share one run folder; a command run on its own is a run of its own. Only the newest five development run folders are kept, and separately only the newest three verification runs (`KEEP_RUNS` / `KEEP_VERIFICATION_RUNS` in `crates/xtask/src/main.rs`), so development logging cannot evict gate evidence; when a new run starts, the older ones are deleted whole. Because old run folders are deleted, copy the key lines of any result you rely on into `CHANGELOG.md` in the same turn; a log path alone is not a record. The application's own logs (`regolith-*.log`) are not touched by this. `cargo xtask logged` pins the child's `REGOLITH_LOG_DIR` to its run folder, so an app run under it keeps its own `regolith-*.log` inside the run folder; for xtask itself the variable names the base folder run folders are created in, and for the app it names the exact log folder.
+All cargo and rust commands and all script runs that check the code are recorded in `Logs/` at the repo root, through `cargo xtask logged`. Example: `cargo xtask logged cargo clippy -p <crate> --lib --locked`, or `cargo xtask logged python3 scripts/check_arch.py` for a script. The task is `crates/xtask` (standard library only). Each log begins with the command, the working directory, rustc and cargo versions, the git commit and the number of changed paths, and ends with the exit code. A failure is reported by sending the log file. Logs are not committed. `cargo xtask logged` writes each log into a run folder, `Logs/<run>/`. Set `export REGOLITH_RUN="$(date -u +%Y%m%d-%H%M%S)"` once at the start of a block so its commands share one run folder; a command run on its own is a run of its own. Only the newest five development run folders are kept, and separately only the newest three verification runs (`KEEP_RUNS` / `KEEP_VERIFICATION_RUNS` in `crates/xtask/src/main.rs`), so development logging cannot evict gate evidence; when a new run starts, the older ones are deleted whole. Because old run folders are deleted, copy the key lines of any result you rely on into the current version changelog in the same turn; a log path alone is not a record. The application's own logs (`regolith-*.log`) are not touched by this. `cargo xtask logged` pins the child's `REGOLITH_LOG_DIR` to its run folder, so an app run under it keeps its own `regolith-*.log` inside the run folder; for xtask itself the variable names the base folder run folders are created in, and for the app it names the exact log folder.
 
 ### The working tree after a run
 
@@ -201,4 +201,4 @@ For a handoff, format only the touched packages; `cargo fmt --all` is for releas
 
 ### Version bumps
 
-Each handoff bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock` and `CHANGELOG.md`. When a run's logs show a failure, fix it in the same version: read every log first, apply every fix, and record what the logs verify and what is still unknown.
+Each handoff bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock`, and the entry at `docs/changelogs/<version>_changelog.md`. When a run's logs show a failure, fix it in the same version: read every log first, apply every fix, and record what the logs verify and what is still unknown.

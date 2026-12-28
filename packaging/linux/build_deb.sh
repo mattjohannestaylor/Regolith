@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a Regolith .deb from an already built binary directory (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
+# Build a Regolith .deb from an already built binary directory (owner order 2026-11-23, DOD-9).
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -9,7 +9,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py                     # updates the notices in LICENSE.md
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/build_deb.sh target/release 0.4.1 [output.deb]
+#         packaging/linux/build_deb.sh target/release 0.5.7 [output.deb]
 #
 # Nothing is downloaded. PDFium's shared library must be supplied: either put `libpdfium.so` in the binary
 # directory or set REGOLITH_PDFIUM_LIB. Set REGOLITH_PDFIUM_LICENSE to override the licence file shipped
@@ -33,7 +33,7 @@ usage() {
     cat >&2 <<'USAGE'
 Usage: build_deb.sh BIN_DIR VERSION [OUTPUT.deb]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
-  VERSION   package version, e.g. 0.4.1
+  VERSION   package version, e.g. 0.5.7
   OUTPUT    output .deb (default ./regolith_VERSION_ARCH.deb)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, DEBFULLNAME, DEBEMAIL
 USAGE

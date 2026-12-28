@@ -1,5 +1,5 @@
 //! The `editor-ui` interface contract (task G0-5; REQ-ED-4, REQ-ED-7, REQ-ED-8, REQ-ED-10). A
-//! compiling sketch; prose and rationale are in `docs/contributor/interfaces/editor-ui.md`.
+//! compiling sketch; prose and rationale are in `docs/code_documentation/interfaces/editor-ui.md`.
 //!
 //! `editor-ui` sits on top of `editor-core` and is the layer a toolkit paints from (section 4.2: it
 //! depends on `editor-core` and nothing else in the workspace). Gate 0 fixes the part of it that is

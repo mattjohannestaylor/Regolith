@@ -5,7 +5,7 @@
 //! `scripts/check_arch.py`. Licence: AGPL-3.0-or-later (D102, D369).
 //!
 //! Status: implemented. See [`contract`] and
-//! `docs/contributor/interfaces/editor-ui.md`.
+//! `docs/code_documentation/interfaces/editor-ui.md`.
 
 #![forbid(unsafe_code)]
 

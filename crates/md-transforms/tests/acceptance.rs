@@ -10,7 +10,7 @@
 //! fail until then and must pass unedited afterwards.
 //!
 //! Where the specification is silent, the expected value is an assumption, marked `[A]` in the
-//! comment and recorded in `docs/contributor/interfaces/md-transforms.md`.
+//! comment and recorded in `docs/code_documentation/interfaces/md-transforms.md`.
 
 use regolith_markdown_syntax::Alignment;
 use regolith_markdown_testkit::notes::f1;

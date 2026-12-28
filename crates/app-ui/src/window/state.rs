@@ -4747,7 +4747,7 @@ pub(super) enum SaveToggle {
 }
 
 /// What a tab shows. A view (graph, PDF, and later settings/history/trash) is a first-class tab, not a mode
-/// that replaces the note (owner order 2026-11-23; `/workspace/UNFINISHED_WORK.md` A1).
+/// that replaces the note (owner order 2026-11-23, A1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(super) enum TabView {
     #[default]

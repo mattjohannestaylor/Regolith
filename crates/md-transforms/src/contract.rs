@@ -1,6 +1,6 @@
 //! The `md-transforms` interface contract (task G0-5; REQ-CMD-3, REQ-CMD-4, REQ-TBL-1 to
 //! REQ-TBL-7, REQ-XLS-1 to REQ-XLS-3, REQ-LNK-4). A compiling sketch; prose and rationale are in
-//! `docs/contributor/interfaces/md-transforms.md`.
+//! `docs/code_documentation/interfaces/md-transforms.md`.
 //!
 //! Every function here is pure: it reads text, syntax and selections and returns a [`Transaction`]
 //! that changes only the intended ranges (INV-RT-3). Nothing parses a note and writes it back (P2).

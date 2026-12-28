@@ -6,7 +6,7 @@
 //! until then and must pass unedited afterwards. They use no window and no GPU (INV-ARCH-1).
 //!
 //! Where the specification is silent, the expectation is an assumption marked `[A]` and recorded
-//! in `docs/contributor/interfaces/editor-core.md`.
+//! in `docs/code_documentation/interfaces/editor-core.md`.
 
 use regolith_markdown_editor_core::{
     Affinity, ClipboardPayload, DecorationKind, Editor, EditorError, EditorMode, FindQuery, Key,

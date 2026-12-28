@@ -1,6 +1,6 @@
 //! The `md-syntax` interface contract (task G0-5; section 5.4, REQ-LNK-2, REQ-LNK-5, REQ-LNK-6,
 //! Appendix A). A compiling sketch; prose and rationale are in
-//! `docs/contributor/interfaces/md-syntax.md`.
+//! `docs/code_documentation/interfaces/md-syntax.md`.
 //!
 //! Two tiers, held in agreement by the shared corpus F6 (D3):
 //!

@@ -1,5 +1,5 @@
 //! The `graph` interface contract (task G0-5; REQ-GRPH-1 to REQ-GRPH-4 and REQ-GRPH-7). A compiling
-//! sketch; prose and rationale are in `docs/contributor/interfaces/graph.md`.
+//! sketch; prose and rationale are in `docs/code_documentation/interfaces/graph.md`.
 //!
 //! `graph` is headless and has no workspace dependencies (section 4.2): it takes a node list and an
 //! edge list (the application builds them from `index`), and gives back filtered subgraphs, local

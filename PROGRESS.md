@@ -2,10 +2,11 @@
 
 ## Current work
 
-- None. The 0.5.7 tarball-layout rework (D372) and licence consolidation (D373) are recorded in `CHANGELOG.md`; remaining work is in the open findings below.
+- None.
 
 ## Open findings
 
+- [ ] Owner audit of `docs/user/` (left untouched by the 2026-12-28 documentation reorganisation).
 - [ ] `RUSTSEC-2026-0724`: `zbus` 5.19.0 stops reading D-Bus messages with an unknown header field. `cargo-deny` 0.22.3 reports it in `scripts/check-licenses.sh`, so advisories fail while bans, licences and sources pass (`Logs/20261228-140802/`). Needs a `zbus` upgrade (5.19.1 or later) or an owner decision; unrelated to the licence change (D369).
 - [ ] X1 Seen once: keys handled about 4 s late right after the quick switcher opened. Five repeats gave 13 to 119 ms. Cause unknown.
 - [ ] X2 Harness, each seen once in 0.5.4 with the cause unknown: `appearance-all` lost one click under six parallel sessions; the headless sway could not bind its IPC socket in the Wayland step (six repeats passed).
@@ -27,7 +28,6 @@
 - [ ] T17: `req_ocr_5_a_failed_extraction_surfaces_as_one_operation_failed_event` fails instead of saying NOT RUN without `REGOLITH_PDFIUM`. The gate sets it.
 - [ ] Small: a stray separator before a wrapped toolbar group; the rows of Backlinks and Tags are all built at once; the PDF find bar has larger text; image editing has no undo limit check; crate comments and `deny.toml` still name the design document that is not in the repository.
 - [ ] Not yet looked at live: mouse side buttons, unsaved diagrams and pictures at closing (D23), dropping files, scales above 125 %, notes of other vaults, Tags panel, picture editor with JPEG and WebP.
-- [ ] `docs/` is frozen pending owner approval after the 2026-12-28 read-only audit (52 files, ~225 KB): generated `docs/contributor/audit.md`, throwaway `docs/evidence/d6-git` spike code, unused `docs/bakeoff/`, stale 0.3.x notes, and a 25 KB `visual-review.md` mixing current rules with old defect logs are the main cleanup candidates; `docs/contributor/verification.md` still describes the old three-item tarball layout.
 
 ## How to work here
 
@@ -43,5 +43,5 @@
 
 ## Open items carried over from before this run
 
-- Owner D155 visual review and sign-off, including the recorded judgement calls in `docs/contributor/visual-review.md` (duplicated note name in header/tab, 55-icon formatting bar density).
+- Owner D155 visual review and sign-off, including the recorded judgement calls in `docs/code_documentation/visual-review.md` (duplicated note name in header/tab, 62-icon formatting bar density).
 - Desktop-only checks this container cannot run: the Orca screen-reader walkthrough, fractional scaling on the owner's Fedora desktop, and Windows.

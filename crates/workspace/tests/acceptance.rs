@@ -9,7 +9,7 @@
 //! tests do) and give each repository a local identity.
 //!
 //! Where the specification is silent, the expectation is marked `[A]` and listed in
-//! `docs/contributor/interfaces/workspace.md`. AC-WIN-3 (memory with 1, 2 and 5 windows) is a
+//! `docs/code_documentation/interfaces/workspace.md`. AC-WIN-3 (memory with 1, 2 and 5 windows) is a
 //! benchmark and stays pending in `acceptance_pending.rs`.
 
 use std::io::{Read, Write};

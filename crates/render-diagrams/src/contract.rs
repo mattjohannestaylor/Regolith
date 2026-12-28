@@ -1,5 +1,5 @@
 //! The `render-diagrams` interface contract (task G0-5; REQ-DGM-1 to REQ-DGM-4). A compiling
-//! sketch; prose and rationale are in `docs/contributor/interfaces/render-diagrams.md`.
+//! sketch; prose and rationale are in `docs/code_documentation/interfaces/render-diagrams.md`.
 //!
 //! This crate has no workspace dependencies (section 4.2). It does not draw Mermaid or math itself:
 //! a **backend** (`Renderer`) turns source text into SVG, and the **service** around it does what

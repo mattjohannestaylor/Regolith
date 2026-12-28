@@ -1,6 +1,6 @@
 //! The `app-ui` interface contract (task G0-5; REQ-CMD-2, REQ-GRPH-5, 6 and 8, REQ-PERF-1,
 //! REQ-VIS-2 to REQ-VIS-7). A compiling sketch; prose and rationale are in
-//! `docs/contributor/interfaces/app-ui.md`.
+//! `docs/code_documentation/interfaces/app-ui.md`.
 //!
 //! `app-ui` is the shell: windows, panes, viewers, the toolbar, the graph and PDF views. It is
 //! built on a toolkit that Gate 1 has not chosen yet (D1), so almost none of it can be tested at

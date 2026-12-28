@@ -1,5 +1,5 @@
 //! The `vcs` interface contract (REQ-GIT-1 to REQ-GIT-12, REQ-OFF-1, INV-GIT-1, D6, D185). Prose and
-//! rationale are in `docs/contributor/interfaces/vcs.md`.
+//! rationale are in `docs/code_documentation/interfaces/vcs.md`.
 //!
 //! `vcs` is the history layer: a private chain of **saves** (`refs/regolith/autosave/<device>`) and
 //! user-visible **versions** (real commits on the vault's branch), per-note history, restore, and sync.

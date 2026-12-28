@@ -1,5 +1,5 @@
 //! The `media` interface contract (task G0-5; REQ-IMG-1 to REQ-IMG-5, REQ-DRAW-1 to REQ-DRAW-4).
-//! A compiling sketch; prose and rationale are in `docs/contributor/interfaces/media.md`.
+//! A compiling sketch; prose and rationale are in `docs/code_documentation/interfaces/media.md`.
 //!
 //! `media` has no workspace dependencies (section 4.2), so everything here is plain data and pure
 //! functions: detecting what a file is, planning where an ingested image goes and what it is called,

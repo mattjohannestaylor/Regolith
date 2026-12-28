@@ -1,7 +1,7 @@
 //! The `text-buffer` interface contract (task G0-5, requirements REQ-BUF-1 to REQ-BUF-7).
 //!
 //! This file is a compiling sketch, not an implementation. Prose and rationale are in
-//! `docs/contributor/interfaces/text-buffer.md`.
+//! `docs/code_documentation/interfaces/text-buffer.md`.
 //!
 //! Conventions that hold for the whole crate:
 //!

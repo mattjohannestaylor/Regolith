@@ -35,7 +35,7 @@ Common (run all commands from the repository root):
   `pdfium.sha256`, the one the tests ran with, and refuse another; `REGOLITH_PDFIUM_UNTESTED=1` allows it
   (needed for aarch64, which has no tested library yet).
 
-Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; Nix with flakes enabled for the flake. The tarball needs only `tar` and `sha256sum`. (`appimagetool` is not needed: AppImage is retired, D269.)
+Per format: `dpkg`/`dpkg-deb` for deb; `rpm-build`, `librsvg2-tools` and `pkgconf-pkg-config` for rpm; Nix with flakes enabled for the flake. The tarball needs only `tar` and `sha256sum`. AppImage is kept for its later self-contained build (owner, 2026-12-24) and needs `appimagetool` on `PATH` when that build runs.
 
 The application enables its `window` feature by default (D183; see `crates/app/Cargo.toml`). Prepare it once:
 
@@ -210,6 +210,6 @@ loader names are present. It does not run cargo or any package builder.
 
 **Not verified here:** no cargo build was run for this deliverable; `dpkg-deb`, `appimagetool` and Nix are not
 installed in this sandbox, so no `.deb`, rpm or AppImage was built and no package was installed or uninstalled on a
-real system (DOD-9 and /workspace/UNFINISHED_WORK.md 12.7 remain open). The Nix expression was reviewed but not evaluated, and the
+real system (DOD-9 and item 12.7 of the owner's 2026-11-23 ticket remain open). The Nix expression was reviewed but not evaluated, and the
 GPUI system-library set in the flake and the Debian `Depends` line need checking with `ldd` on the target distribution.
 The rpm spec was parsed with `rpmspec -P` but not built.

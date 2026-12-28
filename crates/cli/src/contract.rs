@@ -1,5 +1,5 @@
 //! The `cli` interface contract (task G0-5; INV-ARCH-1, P9, R17). A compiling sketch; prose and
-//! rationale are in `docs/contributor/interfaces/cli.md`.
+//! rationale are in `docs/code_documentation/interfaces/cli.md`.
 //!
 //! The command line exists because the core is a library (P9): a headless way to rebuild the index,
 //! search, check a vault for broken links, and prove that opening and saving a note changes no byte.

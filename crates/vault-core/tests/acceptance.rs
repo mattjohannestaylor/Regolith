@@ -7,7 +7,7 @@
 //! They write only inside a temporary directory.
 //!
 //! Where the specification is silent, the expectation is an assumption marked `[A]` and recorded
-//! in `docs/contributor/interfaces/vault-core.md`.
+//! in `docs/code_documentation/interfaces/vault-core.md`.
 
 use std::time::{Duration, Instant};
 

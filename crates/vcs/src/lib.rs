@@ -5,7 +5,7 @@
 //! Licence: AGPL-3.0-or-later (D102, D369). D185 keeps local work on the hardened Git CLI; only explicit
 //! `fetch` and `push` may contact a remote.
 //!
-//! See [`contract`] and `docs/contributor/interfaces/vcs.md`.
+//! See [`contract`] and `docs/code_documentation/interfaces/vcs.md`.
 
 #![forbid(unsafe_code)]
 

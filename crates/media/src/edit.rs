@@ -5,8 +5,7 @@
 //! resize are in [`crate::contract`]; this module adds free rotation, the annotation tools, blur, pixelate,
 //! numbered markers, and an undo/redo history.
 //!
-//! Not in this module: the text tool. It needs an outline font, and the bundled test fonts arrive with
-//! `editor-ui`. Recorded as not done in `CHANGELOG.md`.
+//! Text annotations live in [`crate::text`].
 
 use crate::contract::{Axis, Raster, Rect, flip, resize, rotate90};
 

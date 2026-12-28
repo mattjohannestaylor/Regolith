@@ -5,7 +5,7 @@
 //! every test fails until then and must pass unedited afterwards. The filters are checked against a
 //! naive reference written here, on seeded random graphs; the local graph against a breadth-first
 //! reference. Where the specification is silent the expectation is marked `[A]` and listed in
-//! `docs/contributor/interfaces/graph.md`.
+//! `docs/code_documentation/interfaces/graph.md`.
 
 use regolith_markdown_graph::{
     CancelToken, Direction, Edge, EdgeKind, Filter, GraphData, LayoutOptions, Node, NodeKind,

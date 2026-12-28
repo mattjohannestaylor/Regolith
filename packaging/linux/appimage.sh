@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble a Regolith AppImage from an already built binary directory (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
+# Assemble a Regolith AppImage from an already built binary directory (owner order 2026-11-23, DOD-9).
 #
 # KEPT FOR LATER (owner, 2026-12-24): the owner kept AppImage because it can also be self-contained;
 # the tarball is shipped first, and this script gets its self-contained layout later.

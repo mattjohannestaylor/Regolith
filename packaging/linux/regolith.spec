@@ -1,4 +1,4 @@
-# RPM spec for Regolith (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
+# RPM spec for Regolith (owner order 2026-11-23, DOD-9).
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -103,19 +103,19 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
 %changelog
 * Mon Dec 28 2026 Blended Sigmoid - 0.5.7-1
-- Release 0.5.7: new tarball layout and single LICENSE.md (D372, D373); see CHANGELOG.md.
+- Release 0.5.7: new tarball layout and single LICENSE.md (D372, D373); see docs/changelogs/0.5.7_changelog.md.
 
 * Mon Dec 28 2026 Blended Sigmoid - 0.5.6-1
-- Release 0.5.6: AGPL-3.0-or-later licence (D369); see CHANGELOG.md.
+- Release 0.5.6: AGPL-3.0-or-later licence (D369); see docs/changelogs/0.5.6_changelog.md.
 
 * Tue Dec 22 2026 Blended Sigmoid - 0.5.0-1
-- Release 0.5.0: see CHANGELOG.md (D360).
+- Release 0.5.0: see docs/changelogs/0.5.0_changelog.md (D360).
 
 * Wed Dec 09 2026 Blended Sigmoid - 0.4.2-1
-- Release 0.4.2: version history rebuilt (D268); see CHANGELOG.md.
+- Release 0.4.2: version history rebuilt (D268); see docs/changelogs/0.4.2_changelog.md.
 
 * Mon Dec 07 2026 Blended Sigmoid - 0.4.1-1
-- Release 0.4.1: see CHANGELOG.md.
+- Release 0.4.1: see docs/changelogs/0.4.1_changelog.md.
 
 * Sun Nov 22 2026 Blended Sigmoid - 0.4.0-1
 - Linux package: built binary, desktop entry, icons, licences and PDFium library.

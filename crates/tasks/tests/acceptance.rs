@@ -5,7 +5,7 @@
 //!
 //! The parser, writer, recurrence and view functions are `todo!()` until Gate 1 task B6, so these
 //! tests fail until then and must pass unedited afterwards. Where the specification is silent, the
-//! expectation is marked `[A]`; the assumptions are listed in `docs/contributor/interfaces/tasks.md`.
+//! expectation is marked `[A]`; the assumptions are listed in `docs/code_documentation/interfaces/tasks.md`.
 //! The recurrence and date tables were produced by an independent Python reference implementation of
 //! the documented rules.
 

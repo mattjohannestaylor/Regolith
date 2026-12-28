@@ -6,7 +6,7 @@
 //! Painting, real IME and screen-reader plumbing, bidirectional shaping, emoji and CJK rendering,
 //! and the performance budgets (REQ-ED-9) need the toolkit and stay pending
 //! (`acceptance_pending.rs`). `[A]` marks expectations where the specification is silent; they are
-//! listed in `docs/contributor/interfaces/editor-ui.md`.
+//! listed in `docs/code_documentation/interfaces/editor-ui.md`.
 
 use std::ops::Range;
 

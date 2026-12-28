@@ -7,14 +7,14 @@ A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` 
 ## Layout
 
 ```
-docs/contributor/            the specification: one contract per crate in interfaces/, and invariants-and-acceptance.md
-CHANGELOG.md                 release notes with decisions attached to each change
-PROGRESS.md                  open work only; finished work and measurements are in CHANGELOG.md
+docs/code_documentation/     crate contracts in interfaces/, and current code documentation
+docs/changelogs/             one changelog per version: <version>_changelog.md
+docs/user/                   user documentation
+PROGRESS.md                  open work only; finished work and measurements are in docs/changelogs/
 AGENTS.md                    context file for people and coding tools
 crates/                      26 crates (short directory names; packages are regolith-markdown-<name>)
 third_party/                 pinned upstream dependencies with Regolith patches and provenance
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
-docs/                        bakeoff/ evidence/ user/ contributor/
 scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
 packaging/linux/             desktop entry, the tarball recipe, extra deb/rpm/Nix files and their checker
@@ -73,11 +73,11 @@ The entry runs `regolith` from `PATH`; put the binary on `PATH` or edit `Exec=` 
 
 ## Seeing the real window in CI/headless environments
 
-`docs/contributor/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.
+`docs/code_documentation/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.
 
 ## Acceptance tests
 
-Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine, cross-platform path tests, measured performance budgets) is not yet present; they are named in `docs/contributor/feature_inventory.md` and in the test files themselves. They are never weakened or ignored to make a run green. When a contract lands, the real test is written in `acceptance.rs` and the stub is deleted.
+Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine, cross-platform path tests, measured performance budgets) is not yet present; they are named in the test files themselves. They are never weakened or ignored to make a run green. When a contract lands, the real test is written in `acceptance.rs` and the stub is deleted.
 
 ## Licences
 

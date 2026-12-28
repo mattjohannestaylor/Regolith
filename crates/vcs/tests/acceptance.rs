@@ -5,7 +5,7 @@
 //! bare remote on disk for the sync tests, AC-GIT-2) and then ask `vcs` about them. They need `git` on
 //! `PATH`. D185 keeps these operations on the hardened CLI; `offline.rs` covers REQ-OFF-1. Where the
 //! specification is silent, the expectation is marked `[A]` and listed in
-//! `docs/contributor/interfaces/vcs.md`.
+//! `docs/code_documentation/interfaces/vcs.md`.
 //!
 //! Each test repository gets a local `user.name` and `user.email`, because commits made by the code
 //! under test need an identity and a clean machine may have no global git configuration.

@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["docs/evidence", "fuzz", "third_party"]   # throwaway spikes, fuzz targets and vendored dependencies are separate
+exclude = ["fuzz", "third_party"]   # fuzz targets and vendored dependencies are separate
 resolver = "3"
 
 [workspace.package]

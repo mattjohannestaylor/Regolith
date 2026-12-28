@@ -7,7 +7,7 @@
 //! unedited afterwards. Rendering comparison against a reference renderer, the 1,000-page budget and
 //! the viewer itself need a backend and a window, and stay pending (`acceptance_pending.rs`).
 //! `[A]` marks expectations where the specification is silent; they are listed in
-//! `docs/contributor/interfaces/pdf-core.md`.
+//! `docs/code_documentation/interfaces/pdf-core.md`.
 
 use regolith_markdown_pdf_core::{
     Annotation, AnnotationKind, FitMode, PageImage, PageKey, PageLink, PdfError, PdfLink, RectF,

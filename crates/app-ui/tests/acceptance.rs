@@ -6,7 +6,7 @@
 //! unedited afterwards. What needs a window (REQ-VIS-1 and 3, REQ-VIS-7, REQ-WIN-11, REQ-FOLD-2,
 //! the drawing itself, pan and zoom) stays pending (`acceptance_pending.rs`). `[A]` marks
 //! expectations where the specification is silent; they are listed in
-//! `docs/contributor/interfaces/app-ui.md`.
+//! `docs/code_documentation/interfaces/app-ui.md`.
 
 use std::collections::BTreeSet;
 use std::path::Path;

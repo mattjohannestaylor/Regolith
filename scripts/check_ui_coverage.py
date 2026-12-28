@@ -11,7 +11,7 @@ Checks, from the sources only:
    test reads would run without anyone checking it.
 4. Every row of the nine top-level menus (including the diagram and graph rows) is mouse-clicked
    by a named scenario, or listed with a reason in `inventory_buttons.MENU_NOT_RUN` (currently
-   empty). The 55 formatting buttons are fully clicked too (delegated to `inventory_buttons.py`).
+   empty). The 62 formatting buttons are fully clicked too (delegated to `inventory_buttons.py`).
 5. Every clickable control in `window.rs` (buttons, tabs, rows, toolbar entries) is mouse-clicked by
    a named scenario with an asserted log marker, or listed with a reason in
    `inventory_controls.CONTROL_NOT_RUN` (delegated to `inventory_controls.py`).

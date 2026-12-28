@@ -1,5 +1,5 @@
 //! The `app-model` interface contract (task G0-5; REQ-CMD-1, REQ-CMD-5, REQ-SET-1 to REQ-SET-4). A
-//! compiling sketch; prose and rationale are in `docs/contributor/interfaces/app-model.md`.
+//! compiling sketch; prose and rationale are in `docs/code_documentation/interfaces/app-model.md`.
 //!
 //! `app-model` has no workspace dependencies (section 4.2). It holds the application's vocabulary
 //! with no toolkit in it: the command registry every surface dispatches through, keymaps, layered

@@ -1,6 +1,6 @@
 //! The `workspace` interface contract (task G0-5; REQ-WIN-1 to REQ-WIN-10, REQ-DAILY-1 to 3,
 //! REQ-TPL-1 and 3, and the session-level parts of REQ-VLT-5 and REQ-VLT-7). A compiling sketch;
-//! prose and rationale are in `docs/contributor/interfaces/workspace.md`.
+//! prose and rationale are in `docs/code_documentation/interfaces/workspace.md`.
 //!
 //! `workspace` is the headless middle layer between the cores and the windows. One process holds
 //! any number of vaults (a [`Workspace`]); each open vault has one [`Session`] that owns everything

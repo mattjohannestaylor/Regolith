@@ -5737,7 +5737,7 @@ def main() -> int:
     parser.add_argument("--update-references", action="store_true",
                         help="run the six reference scenarios and copy their captures into "
                              "fixtures/visual-reference/x11/ (D262); name the change that moved them "
-                             "in CHANGELOG.md")
+                             "in the version changelog")
     parser.add_argument("--print-steps", action="store_true",
                         help="print each scenario's resolved pointer steps and exit (D249)")
     args = parser.parse_args()

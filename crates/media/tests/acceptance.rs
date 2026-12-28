@@ -8,7 +8,7 @@
 //! lossy encoders, SVG goldens, annotation tools, thumbnails, applying a batch): see
 //! `acceptance_pending.rs`. The pipeline tests use PNG files from the testkit generator.
 //! `[A]` marks expectations where the specification is silent; they are listed in
-//! `docs/contributor/interfaces/media.md`.
+//! `docs/code_documentation/interfaces/media.md`.
 
 use regolith_markdown_media::{
     Axis, BatchItem, BatchOp, ImageClass, IngestOptions, LinkStyle, MediaError, MediaKind,
