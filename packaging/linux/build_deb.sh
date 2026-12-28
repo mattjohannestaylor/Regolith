@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a Regolith .deb from an already built binary directory (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
 #
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
 # Usage (from the repository root, after `cargo build --release --bin regolith --features window`):
@@ -77,7 +77,7 @@ fi
 
 for required in \
     "$HERE/regolith.desktop" \
-    "$ROOT/LICENSE-GPL-3.0-or-later" \
+    "$ROOT/LICENSE-AGPL-3.0-or-later" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
@@ -123,7 +123,7 @@ install -Dm 0644 \
     "$PKG/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
 # Debian puts the package licence in `copyright`; the other notices keep their own names.
-install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$PKG/usr/share/doc/regolith/copyright"
+install -Dm 0644 "$ROOT/LICENSE-AGPL-3.0-or-later" "$PKG/usr/share/doc/regolith/copyright"
 install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$PKG/usr/share/doc/regolith/LICENSE-CommitMono.txt"
 install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$PKG/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 
@@ -143,7 +143,7 @@ Description: a local-first Markdown notebook with live blocks
  Regolith keeps plain .md files in a folder and adds live-preview editing,
  links, tasks, search, git-backed history, PDFs and images, with a
  terminal-inspired, vector-only interface.
-X-License: GPL-3.0-or-later (app), OFL-1.1 (CommitMono), BSD-3-Clause/Apache-2.0 (PDFium)
+X-License: AGPL-3.0-or-later (app), OFL-1.1 (CommitMono), BSD-3-Clause/Apache-2.0 (PDFium)
 EOF
 
 dpkg-deb --root-owner-group --build "$PKG" "$OUT"

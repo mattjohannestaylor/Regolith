@@ -92,7 +92,7 @@ Regolith-<version>-x86_64/
                         └── regolith.svg
 ```
 
-`LICENSE.md` is the repository's combined GPL-3.0-or-later, PDFium and CommitMono licence with `THIRD_PARTY_NOTICES.md` appended. `Regolith` is the application binary. The application keeps everything it needs and writes inside this folder: `Data/` holds `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the icons, and nothing is written outside the install directory. Vaults are ordinary folders on the user's system; a test vault opens as a temporary copy under `Data/Cache/test-vaults` and is deleted when closed. The tarball layout is produced and verified by `packaging/linux/tarball.sh`.
+`LICENSE.md` is the repository's combined AGPL-3.0-or-later, PDFium and CommitMono licence with `THIRD_PARTY_NOTICES.md` appended. `Regolith` is the application binary. The application keeps everything it needs and writes inside this folder: `Data/` holds `Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the icons, and nothing is written outside the install directory. Vaults are ordinary folders on the user's system; a test vault opens as a temporary copy under `Data/Cache/test-vaults` and is deleted when closed. The tarball layout is produced and verified by `packaging/linux/tarball.sh`.
 
 ## Tests
 
@@ -141,7 +141,7 @@ Inspect a checkout before changing it. Copy or overwrite files one by one, or ex
 ## Facts to keep in mind
 
 - Name: Regolith. Crates are `regolith-markdown-<crate>`; directories under `crates/` are short (D29).
-- Licences: every crate is GPL-3.0-or-later (D102). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`.
+- Licences: every crate is AGPL-3.0-or-later (D102, D369). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`.
 - Reference machine: Fedora 44 KDE, NVIDIA RTX 3060 Mobile plus Intel iGPU, 32 GB RAM. Windows 11 runs in a GPU-passthrough VM. Platforms: Linux first, Windows second; macOS is not supported at all (D107, D46).
 
 ## Commands

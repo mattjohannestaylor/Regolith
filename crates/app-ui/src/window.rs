@@ -10123,6 +10123,11 @@ pub fn run_window(
     }
     let startup_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let startup_failed_in_app = Arc::clone(&startup_failed);
+    // Keep the primary handoff in a slot `run_window` still owns after the GPUI event loop stops.
+    // A clean exit can return before the detached polling task wakes, so relying on that task to
+    // drop the primary left its lock and socket files behind for the next launch (D370).
+    let instance = Rc::new(RefCell::new(instance));
+    let instance_in_app = Rc::clone(&instance);
     gpui_platform::application()
         .with_assets(crate::bundled::BundledAssets)
         .run(move |cx: &mut App| {
@@ -10484,7 +10489,8 @@ pub fn run_window(
             }
             // A second launch hands its request to this process (REQ-WIN-4): a new window, or the window that already
             // shows the vault is brought forward.
-            if let Some(mut instance) = instance {
+            if instance_in_app.borrow().is_some() {
+                let instance = Rc::clone(&instance_in_app);
                 let (ws, windows, layouts, options, log) = (
                     ws.clone(),
                     windows.clone(),
@@ -10497,7 +10503,10 @@ pub fn run_window(
                         cx.background_executor()
                             .timer(Duration::from_millis(250))
                             .await;
-                        let requests = instance.poll_requests();
+                        let requests = match instance.borrow_mut().as_mut() {
+                            Some(primary) => primary.poll_requests(),
+                            None => break,
+                        };
                         let any_window = cx.update(|app| {
                             for request in &requests {
                                 handle_launch_request(
@@ -10507,6 +10516,7 @@ pub fn run_window(
                             !app.windows().is_empty()
                         });
                         if !any_window {
+                            let _ = instance.borrow_mut().take();
                             break;
                         }
                     }
@@ -10515,6 +10525,9 @@ pub fn run_window(
             }
             cx.activate(true);
         });
+    // Drop the primary before this function returns to `main`, which exits the process at once.
+    // `Primary::drop` removes the lock and socket files while the acquisition try-lock is free.
+    let _ = instance.borrow_mut().take();
     if startup_failed.load(std::sync::atomic::Ordering::SeqCst) {
         std::process::ExitCode::FAILURE
     } else {

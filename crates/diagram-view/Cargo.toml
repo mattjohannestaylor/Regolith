@@ -3,7 +3,7 @@ name = "regolith-markdown-diagram-view"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Native Excalidraw and draw.io viewing: detection, SVG conversion and PNG export"
 publish = false
 
@@ -17,11 +17,11 @@ base64 = "0.22"
 flate2 = "1"
 # Apache-2.0 OR MIT, already used by media. Renders the generated SVG to PNG for the view.
 resvg = "0.49"
-# In-house, GPL-3.0-or-later. A draw.io SVG is somebody's text, so it is sanitized before it is drawn
+# In-house, AGPL-3.0-or-later. A draw.io SVG is somebody's text, so it is sanitized before it is drawn
 # (D360). The sanitizer also drops the paint of shapes drawn with a `style` attribute, so the tests
 # run the real filter.
 regolith-markdown-blocks = { path = "../blocks" }
 
 [dev-dependencies]
-# In-house, GPL-3.0-or-later. Temporary folders.
+# In-house, AGPL-3.0-or-later. Temporary folders.
 regolith-markdown-testkit = { path = "../testkit" }

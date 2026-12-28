@@ -3,7 +3,7 @@ name = "regolith-markdown-editor-engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "The editor engine (D1, D2, D68, D77, D101): zorite-editor 0.11.2 with the Regolith patches, its Markdown syntax module and gpui-bidi"
 publish = false
 

@@ -30,14 +30,14 @@ SIZE_DECL = re.compile(
 # File names the packages must mention. The first three also have to exist in the repository;
 # THIRD_PARTY_NOTICES.md and libpdfium.so are generated or supplied by the packager.
 LICENSE_NAMES = (
-    "LICENSE-GPL-3.0-or-later",
+    "LICENSE-AGPL-3.0-or-later",
     "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt",
     "THIRD_PARTY_NOTICES.md",
     "libpdfium.so",
 )
 LICENSE_SOURCES = {
-    "LICENSE-GPL-3.0-or-later": ROOT / "LICENSE-GPL-3.0-or-later",
+    "LICENSE-AGPL-3.0-or-later": ROOT / "LICENSE-AGPL-3.0-or-later",
     "LICENSE-CommitMono.txt": ROOT / "crates" / "app-ui" / "assets" / "fonts" / "LICENSE-CommitMono.txt",
     "PDFIUM-LICENSE.txt": ROOT / "fixtures" / "pdf-corpus" / "PDFIUM-LICENSE.txt",
 }
@@ -164,10 +164,10 @@ def main() -> int:
     )
     check(
         (ROOT / "LICENSE.md").is_file()
-        and "GNU General Public License" in read(ROOT / "LICENSE.md")
+        and "GNU Affero General Public License" in read(ROOT / "LICENSE.md")
         and "PDFium" in read(ROOT / "LICENSE.md")
         and "CommitMono" in read(ROOT / "LICENSE.md"),
-        "the repository LICENSE.md combines the GPL, PDFium and CommitMono licences",
+        "the repository LICENSE.md combines the AGPL, PDFium and CommitMono licences",
     )
     appimage = read(LINUX / "appimage.sh")
     check(

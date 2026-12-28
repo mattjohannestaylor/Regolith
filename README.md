@@ -89,4 +89,4 @@ Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A
 
 ## Licences
 
-Every crate is GPL-3.0-or-later. Forked MIT code keeps its notices in `crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.
+Every crate is AGPL-3.0-or-later (D102, D369). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.

@@ -524,6 +524,7 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
             ));
         }
     }
+    let mut configured_filters: Vec<(String, String)> = Vec::new();
     for record in out
         .stdout
         .split(|byte| *byte == 0)
@@ -553,10 +554,15 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
             && (key.ends_with(".clean") || key.ends_with(".smudge") || key.ends_with(".process"))
             && (valueless || nonempty)
         {
-            return Err(offline_refusal(
-                &key,
-                "custom filter commands are not run; bypassing one could store the wrong bytes",
-            ));
+            let suffix_len = if key.ends_with(".clean") {
+                ".clean".len()
+            } else if key.ends_with(".smudge") {
+                ".smudge".len()
+            } else {
+                ".process".len()
+            };
+            let driver = key["filter.".len()..key.len() - suffix_len].to_ascii_lowercase();
+            configured_filters.push((driver, key.clone()));
         }
         if key.starts_with("merge.") && key.ends_with(".driver") && (valueless || nonempty) {
             return Err(offline_refusal(
@@ -591,6 +597,88 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
                 &key,
                 "partial/promisor clones can lazily fetch objects; hydrate with an explicit Git fetch before reopening",
             ));
+        }
+    }
+    if !configured_filters.is_empty() {
+        // A global filter such as Git LFS's `filter.lfs.*` is ordinary user configuration and is
+        // harmless when no path in this repository uses that driver. Refuse a configured command
+        // only when `.gitattributes` (or info/attributes) actually selects its driver for a path.
+        let used = attribute_filter_drivers(binary, cwd)?;
+        if let Some((_, key)) = configured_filters
+            .iter()
+            .find(|(driver, _)| used.contains(driver))
+        {
+            return Err(offline_refusal(
+                key,
+                "custom filter commands are not run; bypassing one could store the wrong bytes",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Filter driver names currently assigned by attributes to a path in this repository.
+///
+/// Reads attribute sources with `git check-attr` (which never runs a filter). Both the working
+/// tree paths and `HEAD`'s tree are inspected so a staged clone with no checkout, a freshly
+/// edited `.gitattributes`, and a deleted worktree copy are all covered.
+fn attribute_filter_drivers(binary: &Path, cwd: &Path) -> Result<HashSet<String>, VcsError> {
+    let mut used = HashSet::new();
+    let worktree = Git::local(binary, cwd).work_tree(cwd).run(&[
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ])?;
+    if worktree.ok && !worktree.stdout.is_empty() {
+        collect_filter_attributes(binary, cwd, &worktree.stdout, None, &mut used)?;
+    }
+    let tree = Git::local(binary, cwd).work_tree(cwd).run(&[
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "HEAD",
+    ])?;
+    if tree.ok && !tree.stdout.is_empty() {
+        collect_filter_attributes(binary, cwd, &tree.stdout, Some("HEAD"), &mut used)?;
+    }
+    Ok(used)
+}
+
+fn collect_filter_attributes(
+    binary: &Path,
+    cwd: &Path,
+    paths: &[u8],
+    source: Option<&str>,
+    used: &mut HashSet<String>,
+) -> Result<(), VcsError> {
+    let mut args: Vec<&str> = vec!["check-attr", "-z", "--stdin"];
+    let source_arg = source.map(|source| format!("--source={source}"));
+    if let Some(arg) = &source_arg {
+        args.push(arg.as_str());
+    }
+    args.push("filter");
+    let out = Git::local(binary, cwd)
+        .work_tree(cwd)
+        .stdin(paths.to_vec())
+        .run(&args)?;
+    if !out.ok {
+        return Err(failure(&out, "check-attr"));
+    }
+    let mut fields: Vec<&[u8]> = out.stdout.split(|byte| *byte == 0).collect();
+    if fields.last().is_some_and(|field| field.is_empty()) {
+        fields.pop();
+    }
+    if !fields.len().is_multiple_of(3) {
+        return Err(VcsError::Git(
+            "git check-attr returned a malformed attribute list".to_string(),
+        ));
+    }
+    for field in fields.as_chunks::<3>().0 {
+        if field[1] == b"filter" {
+            used.insert(String::from_utf8_lossy(field[2]).to_ascii_lowercase());
         }
     }
     Ok(())

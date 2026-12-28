@@ -39,7 +39,7 @@ import urllib.error
 import urllib.request
 
 # Licenses whose text must be reproduced in the notices. A permissive crate must carry its text.
-NEEDS_TEXT = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0", "GPL", "LGPL", "Unicode")
+NEEDS_TEXT = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0", "GPL", "AGPL", "LGPL", "Unicode")
 # Files that carry license or attribution text inside a crate's package directory.
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
 # Names tried in a repository, after the ones built from the declared licenses. Chosen from the names that matched on the

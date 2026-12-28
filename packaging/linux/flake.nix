@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
-# Regolith 0.5.5 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
+# Regolith 0.5.6 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
 # a third-party binary and this repository does not redistribute it. At run time set
 #   REGOLITH_PDFIUM=/path/to/libpdfium.so regolith ...
 # (crates/pdf-core/src/pdfium_backend.rs reads that variable first). Without it the app is
@@ -46,7 +46,7 @@
         in
         pkgs.rustPlatform.buildRustPackage {
           pname = "regolith";
-          version = "0.5.5";
+          version = "0.5.6";
           src = sourceTree pkgs;
           cargoLock.lockFile = ./../../Cargo.lock;
           cargoBuildFlags = windowFlags;
@@ -92,7 +92,7 @@
             install -Dm644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
               $out/share/icons/hicolor/scalable/apps/regolith.svg
 
-            install -Dm644 LICENSE-GPL-3.0-or-later $out/share/doc/regolith/copyright
+            install -Dm644 LICENSE-AGPL-3.0-or-later $out/share/doc/regolith/copyright
             install -Dm644 crates/app-ui/assets/fonts/LICENSE-CommitMono.txt $out/share/doc/regolith/LICENSE-CommitMono.txt
             if [ -f THIRD_PARTY_NOTICES.md ]; then
               install -Dm644 THIRD_PARTY_NOTICES.md $out/share/doc/regolith/THIRD_PARTY_NOTICES.md
@@ -105,7 +105,7 @@
 
           meta = {
             description = "A local-first Markdown notebook with live blocks";
-            license = pkgs.lib.licenses.gpl3Plus;
+            license = pkgs.lib.licenses.agpl3Plus;
             platforms = [ "x86_64-linux" "aarch64-linux" ];
             mainProgram = "regolith";
           };

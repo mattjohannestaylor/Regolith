@@ -1,6 +1,6 @@
 # RPM spec for Regolith (/workspace/UNFINISHED_WORK.md 3.7, DOD-9).
 #
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
 # Source preparation, done by the packager (this spec downloads nothing):
@@ -19,11 +19,11 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.5.5
+Version:        0.5.6
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
-License:        GPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND Apache-2.0
+License:        AGPL-3.0-or-later AND OFL-1.1 AND BSD-3-Clause AND Apache-2.0
 Source0:        regolith-%{version}.tar.gz
 Source1:        libpdfium.so
 ExclusiveArch:  x86_64 aarch64
@@ -73,7 +73,7 @@ done
 install -Dpm 0644 packaging/linux/icons/hicolor/scalable/apps/regolith.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/regolith.svg
 
-install -Dpm 0644 LICENSE-GPL-3.0-or-later %{buildroot}%{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
+install -Dpm 0644 LICENSE-AGPL-3.0-or-later %{buildroot}%{_datadir}/doc/regolith/LICENSE-AGPL-3.0-or-later
 install -Dpm 0644 crates/app-ui/assets/fonts/LICENSE-CommitMono.txt %{buildroot}%{_datadir}/doc/regolith/LICENSE-CommitMono.txt
 install -Dpm 0644 THIRD_PARTY_NOTICES.md %{buildroot}%{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 
@@ -86,7 +86,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
 %files
-%license %{_datadir}/doc/regolith/LICENSE-GPL-3.0-or-later
+%license %{_datadir}/doc/regolith/LICENSE-AGPL-3.0-or-later
 %license %{_datadir}/doc/regolith/LICENSE-CommitMono.txt
 %license %{_datadir}/doc/regolith/THIRD_PARTY_NOTICES.md
 %license %{pdfiumdir}/PDFIUM-LICENSE.txt
@@ -99,6 +99,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Mon Dec 28 2026 Blended Sigmoid - 0.5.6-1
+- Release 0.5.6: AGPL-3.0-or-later licence (D369); see CHANGELOG.md.
+
 * Tue Dec 22 2026 Blended Sigmoid - 0.5.0-1
 - Release 0.5.0: see CHANGELOG.md (D360).
 

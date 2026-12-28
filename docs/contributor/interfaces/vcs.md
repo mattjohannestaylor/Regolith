@@ -37,10 +37,13 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
   clock boundaries. `max_drops` bounds one run. Thinning **may rewrite save commit ids**, so tests
   identify saves by time and content, never by id.
 - **Restore** returns bytes; the caller applies them as an ordinary undoable edit (REQ-GIT-6).
-- **Unsafe Git configuration** (D185): custom clean/smudge/process filters, merge drivers,
+- **Unsafe Git configuration** (D185, D371): custom clean/smudge/process filters, merge drivers,
   `branch.*.mergeOptions` and `pull.twohead` are refused, not bypassed, because they can change the
-  command or store the wrong bytes. Partial/promisor clones, including a leftover `.promisor` pack
-  marker, are refused rather than lazily fetched. The typed `VcsError::OfflinePolicyRefusal` names the
+  command or store the wrong bytes. A configured filter is refused only when the repository's
+  attributes select its driver for a path, so a global Git LFS configuration (`filter.lfs.*`) does not
+  block a vault with no LFS attributes; a repository that uses `filter=lfs` is still refused.
+  Partial/promisor clones, including a leftover `.promisor` pack marker, are refused rather than
+  lazily fetched. The typed `VcsError::OfflinePolicyRefusal` names the
   setting but never its command value. `workspace` reports it through `SessionEvent::VcsRefused` and
   keeps note editing available.
 - **Inherited Git environment**: repository/index/object redirects, alternate `GIT_CONFIG`, helper
@@ -71,7 +74,7 @@ ones in rolling buckets and honours the per-run cap; versions, their preconditio
 against a local bare remote; warnings; git's standard error is kept for the log panel (REQ-GIT-9) and
 authentication stays git's own. The offline suite also exercises real promisor clones, marker-writing
 hooks/fsmonitor/filters, configured diff/signing programs, merge-option injection, inherited Git
-environment redirects, global clone-time filters, UNC clone refusal, credential redaction, local-only
+environment redirects, global clone-time filters, unused global filters, UNC clone refusal, credential redaction, local-only
 clone and explicit fetch/push with recursive submodules enabled. D186 regressions cover Trace2
 configuration, effective/duplicate configuration environment values, local binary/PATH checks,
 gitfile/commondir targets, alternates, unsafe Git-reported pack/exclude paths, temporary indexes,

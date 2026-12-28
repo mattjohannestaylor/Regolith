@@ -1,6 +1,6 @@
 //! `regolith-markdown-platform`: narrow OS calls needed by the offline policy (REQ-OFF-1, D186).
 //!
-//! Licence: GPL-3.0-or-later (D102). The crate denies unsafe code except inside the documented
+//! Licence: AGPL-3.0-or-later (D102, D369). The crate denies unsafe code except inside the documented
 //! Windows FFI wrappers; callers never see a raw Windows handle or pointer.
 
 #![deny(unsafe_code)]

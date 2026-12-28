@@ -3,7 +3,7 @@ name = "regolith-markdown-graph"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Graph model from a node and edge list, filters, local-graph extraction, force-directed layout (deterministic, cancellable), hit-testing"
 publish = false
 

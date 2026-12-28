@@ -7,7 +7,7 @@
 //! source mutations (its [`SourceEdit`] values map straight onto text-buffer edits) and
 //! [`render_svg`] for the preview. Chart-shaped kinds expose [`ChartView`] instead of node editing.
 //!
-//! Licence: GPL-3.0-or-later (D102). The renderer is MIT.
+//! Licence: AGPL-3.0-or-later (D102, D369). The renderer is MIT.
 
 #![forbid(unsafe_code)]
 

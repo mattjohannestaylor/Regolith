@@ -3,109 +3,109 @@
 # Directory names; package names are regolith-markdown-<name> (D29, md- dropped).
 
 [crate.editor-engine]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.text-buffer]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.md-syntax]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["text-buffer"]
 
 [crate.md-transforms]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax"]
 
 [crate.editor-core]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax", "md-transforms"]
 
 [crate.platform]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.vault-core]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["md-syntax", "platform"]
 
 [crate.index]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core", "md-syntax"]
 
 [crate.extract]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core"]
 
 [crate.vcs]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core"]
 
 [crate.tasks]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["index"]
 
 [crate.graph]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.workspace]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core", "editor-core", "index", "vcs", "media", "platform", "extract", "pdf-core"]
 
 [crate.media]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.render-diagrams]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["media"]
 
 # Native Excalidraw/draw.io viewing (D151, D161-D163, D165) and the visual Mermaid editor model
 # (D164, REQ-DGM-6). The viewer sanitizes a draw.io SVG with the blocks filter (D360); the editor
 # model depends only on external crates already used in the workspace.
 [crate.diagram-view]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["blocks"]
 
 [crate.mermaid-editor]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.blocks]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["md-syntax", "index", "tasks", "render-diagrams"]
 
 [crate.pdf-core]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.app-model]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []
 
 [crate.editor-ui]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["editor-core", "editor-engine"]
 
 [crate.app-ui]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "diagram-view", "mermaid-editor", "pdf-core", "app-model", "editor-ui", "editor-engine"]
 
 [crate.app]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core", "workspace", "app-ui"]
 
 [crate.cli]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["editor-core", "vault-core", "index", "workspace"]
 
 [crate.testkit]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = ["vault-core"]
 
 
 [crate.xtask]
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 depends_on = []

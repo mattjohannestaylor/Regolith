@@ -4,7 +4,7 @@
 # under `Data/` (`Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`, `libpdfium.so` and the
 # icons under `share/icons/hicolor`), and nothing is stored outside it.
 #
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
 # Usage (from the repository root):
@@ -12,7 +12,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.5.5 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.5.6 [output.tar.gz]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -72,7 +72,7 @@ fi
 
 for required in \
     "$ROOT/LICENSE.md" \
-    "$ROOT/LICENSE-GPL-3.0-or-later" \
+    "$ROOT/LICENSE-AGPL-3.0-or-later" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
@@ -101,7 +101,7 @@ trap cleanup EXIT
 # Exactly three top-level items (owner, 2026-12-24): LICENSE.md, Regolith and Data/.
 install -Dm 0755 "$BIN_DIR/regolith" "$STAGE/$PKG/Regolith"
 
-# The single license document: the repository's LICENSE.md (GPL, PDFium and CommitMono) with
+# The single license document: the repository's LICENSE.md (AGPL, PDFium and CommitMono) with
 # the generated third-party notices appended.
 install -Dm 0644 "$ROOT/LICENSE.md" "$STAGE/$PKG/LICENSE.md"
 {
@@ -148,8 +148,8 @@ for size in "${SIZES[@]}"; do
 done
 member="$PKG/Data/share/icons/hicolor/scalable/apps/regolith.svg"
 grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
-grep -qF -- "The GNU General Public License" "$STAGE/$PKG/LICENSE.md" \
-    || die "LICENSE.md does not contain the GNU GPL text"
+grep -qF -- "The GNU Affero General Public License" "$STAGE/$PKG/LICENSE.md" \
+    || die "LICENSE.md does not contain the GNU AGPL text"
 grep -qF -- "Third-party notices" "$STAGE/$PKG/LICENSE.md" \
     || die "LICENSE.md does not contain the third-party notices"
 

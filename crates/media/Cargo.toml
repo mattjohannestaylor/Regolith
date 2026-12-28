@@ -3,7 +3,7 @@ name = "regolith-markdown-media"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Image pipeline, SVG and draw.io detection, thumbnails"
 publish = false
 

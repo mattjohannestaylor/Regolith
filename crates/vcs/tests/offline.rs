@@ -319,6 +319,60 @@ fn req_off_1_custom_filter_commands_are_refused_before_they_run() {
 }
 
 #[test]
+fn req_off_1_unused_global_filter_is_allowed_and_lfs_attributes_refuse_it() {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let source = child_path("REGOLITH_TEST_SOURCE");
+        let marker = child_path("REGOLITH_TEST_MARKER");
+        let mut v = open(&source);
+        let snapshot = v
+            .snapshot(&request(None))
+            .expect("a global filter that no attribute selects is never run");
+        assert!(snapshot.created, "the snapshot is written");
+        assert!(
+            !marker.exists(),
+            "an unused global filter command must not be run"
+        );
+        std::fs::write(source.join(".gitattributes"), b"*.md filter=lfs\n")
+            .expect("select the LFS filter");
+        refusal(
+            expect_refusal(
+                detect(&source, &options()),
+                "repository whose attributes select the global LFS filter",
+            ),
+            "filter.lfs.clean",
+        );
+        assert!(!marker.exists(), "the refused filter never runs");
+        return;
+    }
+
+    let source = repo_with(&[("n.md", "base\n")]);
+    let marker = source.path().join("global-filter-ran");
+    let (program, _program_dir) = marker_program(&marker);
+    let global = TempDir::new("offline-lfs-filter").expect("temp dir");
+    let config = global.path().join("gitconfig");
+    let program = program.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        &config,
+        format!(
+            "[filter \"lfs\"]\n\tclean = {program}\n\tsmudge = {program}\n\tprocess = {program}\n\trequired = true\n"
+        )
+        .as_bytes(),
+    )
+    .expect("global filter config");
+    let source_path = source.path().to_str().expect("UTF-8 source").to_owned();
+    let marker_path = marker.to_str().expect("UTF-8 marker").to_owned();
+    let config_path = config.to_str().expect("UTF-8 config").to_owned();
+    assert_child(run_child(
+        "req_off_1_unused_global_filter_is_allowed_and_lfs_attributes_refuse_it",
+        &[
+            ("GIT_CONFIG_GLOBAL", &config_path),
+            ("REGOLITH_TEST_SOURCE", &source_path),
+            ("REGOLITH_TEST_MARKER", &marker_path),
+        ],
+    ));
+}
+
+#[test]
 fn req_off_1_custom_merge_drivers_are_refused_before_they_run() {
     let dir = repo_with(&[("n.md", "base\n")]);
     let marker = dir.path().join("merge-driver-ran");
@@ -883,6 +937,8 @@ fn req_off_1_remote_names_cannot_use_a_helper_transport() {
 #[test]
 fn req_off_1_explicit_snapshot_push_rechecks_the_repository_policy() {
     let dir = repo_with(&[("n.md", "base\n")]);
+    dir.write(".gitattributes", b"*.md filter=marker\n")
+        .expect("attributes");
     let mut v = open(dir.path());
     git(
         dir.path(),
@@ -1057,7 +1113,10 @@ fn req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty() {
         return;
     }
 
-    let source = repo_with(&[("n.md", "local\n")]);
+    let source = repo_with(&[
+        ("n.md", "local\n"),
+        (".gitattributes", "*.md filter=marker\n"),
+    ]);
     let destination = TempDir::new("offline-clone-cleanup").expect("temp dir");
     let target = destination.path().join("copy");
     std::fs::create_dir(&target).expect("existing empty destination");

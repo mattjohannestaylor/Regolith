@@ -2,10 +2,11 @@
 
 ## Current work
 
-None. 0.5.5 is finished and released as a tarball; its record is in `CHANGELOG.md` (D368).
+None. 0.5.6 is the AGPL-3.0-or-later licence change (D369) plus the clean-exit runtime cleanup fix (D370) and the offline Git policy fix for unused global filters such as `filter.lfs.*` (D371); their record is in `CHANGELOG.md`. The 0.5.5 release tarball stands; no 0.5.6 tarball has been rebuilt.
 
 ## Open findings
 
+- [ ] `RUSTSEC-2026-0724`: `zbus` 5.19.0 stops reading D-Bus messages with an unknown header field. `cargo-deny` 0.22.3 reports it in `scripts/check-licenses.sh`, so advisories fail while bans, licences and sources pass (`Logs/20261228-140802/`). Needs a `zbus` upgrade (5.19.1 or later) or an owner decision; unrelated to the licence change (D369).
 - [ ] X1 Seen once: keys handled about 4 s late right after the quick switcher opened. Five repeats gave 13 to 119 ms. Cause unknown.
 - [ ] X2 Harness, each seen once in 0.5.4 with the cause unknown: `appearance-all` lost one click under six parallel sessions; the headless sway could not bind its IPC socket in the Wayland step (six repeats passed).
 - [ ] D8 rest: link rename has no journal; a crash between the link edits and the move leaves links to the new name.

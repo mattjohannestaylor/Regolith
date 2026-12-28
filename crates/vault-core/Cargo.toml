@@ -3,7 +3,7 @@ name = "regolith-markdown-vault-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Vault model, file watching, atomic I/O, conflicts, recovery, link graph, properties, rename"
 publish = false
 

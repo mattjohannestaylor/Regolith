@@ -42,15 +42,17 @@ allow = [
     # `index` crate may use, and for spellbook (spelling, D360), which only `app-ui` uses. List both in the
     # third-party notices.
     "MPL-2.0",
-    # GPL-3.0-or-later is the licence of every workspace crate (D102). Third-party GPL code is allowed under D103;
-    # `jpegxl-rs` and `jpegxl-sys` come in through the optional `jpegxl` feature of `media`.
+    # Third-party GPL-3.0-or-later code is allowed under D103 (`jpegxl-rs` and `jpegxl-sys` come in through
+    # the optional `jpegxl` feature of `media`). The workspace crates themselves are AGPL-3.0-or-later (D102,
+    # D369) and are private, so they stay outside this list.
     "GPL-3.0-or-later",
 ]
 confidence-threshold = 0.9
 # Workspace crates are publish = false and carry their own licenses (D9).
 private = { ignore = true }
-# Not allowed by default: LGPL and AGPL in third-party code (D103). MuPDF (AGPL) needs a recorded
-# decision and an isolated, optional feature (11.1).
+# Not allowed by default: LGPL and AGPL in third-party code (D103). Third-party AGPL code still needs a
+# recorded decision and an isolated, optional feature (11.1); the workspace itself is AGPL-3.0-or-later
+# (D102, D369). MuPDF (AGPL) is not used.
 
 [bans]
 multiple-versions = "warn"

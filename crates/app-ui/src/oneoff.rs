@@ -5,7 +5,7 @@
 //! window: there is no session, no index, no recent entry and no `.regolith` folder beside it. Every
 //! rule here is a pure function of paths, so they are tested without a window.
 //!
-//! Licence: GPL-3.0-or-later (D102).
+//! Licence: AGPL-3.0-or-later (D102, D369).
 
 use std::path::{Path, PathBuf};
 

@@ -3,7 +3,7 @@ name = "regolith-markdown-render-diagrams"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Mermaid and math to SVG and bitmap, with cache"
 publish = false
 

@@ -2,7 +2,7 @@
 //!
 //! Requirements: all. Allowed dependencies are defined in section 4.2 of
 //! `ARCHITECTURE_AND_DESIGN.md` and enforced by `scripts/check_arch.py`.
-//! Licence: GPL-3.0-or-later (D102).
+//! Licence: AGPL-3.0-or-later (D102, D369).
 //!
 //! `regolith [FOLDER|FILE] [--dark] [--new-window] [--log-dir DIR]` opens that vault (a file opens the vault
 //! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The

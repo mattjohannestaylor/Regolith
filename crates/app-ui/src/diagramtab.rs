@@ -4,7 +4,7 @@
 //! open, its source text, the last parse/export result and a status line. Keeping the state plain
 //! Rust means the source-sync and export rules can be tested without opening a window.
 //!
-//! Licence: GPL-3.0-or-later (D102).
+//! Licence: AGPL-3.0-or-later (D102, D369).
 
 use std::fmt;
 

@@ -18,7 +18,7 @@ The editor engine for Regolith (D1, D2, D68, D77, D101). This is a hard fork, no
 
 ## Licence
 
-This crate is GPL-3.0-or-later, as the rest of the workspace (D102). The upstream MIT notices are kept in `licenses/`.
+This crate is AGPL-3.0-or-later, as the rest of the workspace (D102, D369). The upstream MIT notices are kept in `licenses/`.
 
 ## Patches
 

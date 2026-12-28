@@ -44,7 +44,7 @@ class GenNoticesTests(unittest.TestCase):
         meta = {
             "workspace_members": ["ws 0.1.0 (path+file:///x)"],
             "packages": [
-                {"id": "ws 0.1.0 (path+file:///x)", "name": "ws", "version": "0.1.0", "license": "GPL-3.0"},
+                {"id": "ws 0.1.0 (path+file:///x)", "name": "ws", "version": "0.1.0", "license": "AGPL-3.0-or-later"},
                 {"id": "z 1.0.0 (registry+x)", "name": "zed", "version": "1.0.0", "license": "MIT"},
                 {"id": "a 2.0.0 (registry+x)", "name": "alpha", "version": "2.0.0", "license": "MIT"},
             ],

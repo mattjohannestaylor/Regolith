@@ -8,7 +8,7 @@ Checks (exit 1 on any failure):
   4. Every regolith-markdown crate in the workspace is listed in the graph.
 
 Withdrawn in D102: the no-GUI rule for core crates (INV-ARCH-1) and the permissive/GPL layering (D9). GPUI is a
-dependency wherever it is needed, and the whole workspace is GPL-3.0-or-later.
+dependency wherever it is needed, and the whole workspace is AGPL-3.0-or-later (D102, D369).
 """
 import json, subprocess, sys, tomllib, pathlib
 

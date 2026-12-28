@@ -3,7 +3,7 @@ name = "regolith-markdown-editor-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 description = "Adapter implementing the editor-engine boundary (5.11)"
 publish = false
 

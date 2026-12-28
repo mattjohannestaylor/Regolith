@@ -6,7 +6,7 @@
 # `packaging/linux/check_packages.py` still syntax-checks it so it does not rot, but nothing in the
 # tarball release path calls it.
 #
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
 # Usage (from the repository root):
@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.5.5 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.5.6 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -69,7 +69,7 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 
 for required in \
     "$HERE/regolith.desktop" \
-    "$ROOT/LICENSE-GPL-3.0-or-later" \
+    "$ROOT/LICENSE-AGPL-3.0-or-later" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$ROOT/THIRD_PARTY_NOTICES.md" \
     "$PDFIUM_LICENSE"
@@ -115,7 +115,7 @@ install -Dm 0644 \
     "$ICONS/hicolor/scalable/apps/regolith.svg" \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
-install -Dm 0644 "$ROOT/LICENSE-GPL-3.0-or-later" "$APPDIR/usr/share/doc/regolith/copyright"
+install -Dm 0644 "$ROOT/LICENSE-AGPL-3.0-or-later" "$APPDIR/usr/share/doc/regolith/copyright"
 install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APPDIR/usr/share/doc/regolith/LICENSE-CommitMono.txt"
 install -Dm 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/doc/regolith/THIRD_PARTY_NOTICES.md"
 

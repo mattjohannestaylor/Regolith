@@ -24,7 +24,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             pdfium = root / "libpdfium.so"
             pdfium.write_bytes(b"pdfium")
             license_path = root / "LICENSE.md"
-            license_path.write_text("The GNU General Public License\n", encoding="utf-8")
+            license_path.write_text("The GNU Affero General Public License\n", encoding="utf-8")
             notices_path = root / "THIRD_PARTY_NOTICES.md"
             notices_path.write_text("Third-party notices\n", encoding="utf-8")
             icons = root / "icons"
@@ -65,7 +65,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             pdfium = root / "libpdfium.so"
             pdfium.write_bytes(b"pdfium")
             license_path = root / "LICENSE.md"
-            license_path.write_text("GPL\n", encoding="utf-8")
+            license_path.write_text("AGPL\n", encoding="utf-8")
             stage = smoke.stage_install(
                 root / "install",
                 app,
