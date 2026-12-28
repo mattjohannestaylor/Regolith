@@ -1,8 +1,6 @@
 # Regolith
 
-## DONT FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICITE APPROVAL
-
-A native, local-first markdown vault in Rust, inspired by Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
+A native, local-first markdown vault in Rust, interoperable with Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
 
 ## Layout
 
@@ -17,8 +15,9 @@ third_party/                 pinned upstream dependencies with Regolith patches 
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
-packaging/linux/             desktop entry, the tarball recipe, extra deb/rpm/Nix files and their checker
-.github/workflows/ci.yml     CI: formatting, clippy, tests, arch/licence and packaging checks
+packaging/linux/             desktop entry, tarball and AppImage recipes, extra deb/rpm/Nix files, CI release script and their checker
+.github/workflows/ci.yml     manual Tests workflow: chunked checks, headless/window suites and static gates (no release build)
+.github/workflows/release.yml manual Release workflow: Linux tarball and AppImage build, smoke and optional publish
 ```
 
 ## Build
@@ -34,18 +33,15 @@ scripts/check-licenses.sh
 python3 packaging/linux/check_packages.py
 ```
 
-The full logged check block (keeps its output in `Logs/`) is in `AGENTS.md`. `cargo xtask logged` records each command with the toolchain, tree and exit code. `scripts/test_summary.py` separates the deliberately failing acceptance stubs from real failures and build errors.
+Run these checks through `cargo xtask logged` (see `AGENTS.md` logging rules); it records each command with the toolchain, tree and exit code in `Logs/`. `scripts/test_summary.py` separates the deliberately failing acceptance stubs from real failures and build errors.
 
 ## Release gate
 
-One command, from the repository root, runs the whole matrix — the headless checks, a window build and the real-window XTEST and Wayland suites — and keeps its logs in `Logs/<run>/`:
-
 ```
-cargo xtask logged cargo xtask verify
+cargo xtask verify
 ```
-`verify` writes `verification.md` and `verification.json` and exits 0 only when there are no real failures and no blocked layer. `cargo xtask verify --list` prints the steps this checkout would run; `--headless` skips the window and reports the run INCOMPLETE, so it is not a validated app; `--release` additionally demands a clean tree and no remaining stubs, builds the release binary, and runs `scripts/release_smoke.py` (the portable install from a long host path and an empty working folder: `--test-vault`, File -> Open/Close test vault, log location, temporary copy deletion, and no writes outside `Data/`).
 
-The PDF backend is found without a flag: `REGOLITH_PDFIUM`, then `libpdfium.so` in the repository root, `target/debug/` or `../tmp/lib/`. Somewhere else, add `--pdfium /path/to/libpdfium.so`; without it that layer is reported blocked and the run fails, it is not skipped. The window layers need sway, `xdotool`, `grim`, `wtype` and ImageMagick — the commands that install them are in `AGENTS.md`.
+`cargo xtask verify --list` prints the steps; the full rules and prerequisites are in `AGENTS.md`.
 
 ## Running the window
 
@@ -71,14 +67,9 @@ update-desktop-database ~/.local/share/applications
 
 The entry runs `regolith` from `PATH`; put the binary on `PATH` or edit `Exec=` to its absolute path. `update-desktop-database` comes with `desktop-file-utils` on Fedora. Then choose **Open With → Regolith** on a `.md` file, or make it the default. The entry lists `%F`, so selecting several files opens one tab per file, in argument order, with the first focused. A Markdown file with no `.regolith` or `.obsidian` folder above it opens as a loose tab: it is editable, saving writes the file in place, and no `.regolith` folder or recent-vault entry is made for it. With no Regolith instance running, the first launch keeps the older behaviour and opens the file's folder as the vault.
 
-## Seeing the real window in CI/headless environments
-
-`docs/code_documentation/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.
-
-## Acceptance tests
-
-Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine, cross-platform path tests, measured performance budgets) is not yet present; they are named in the test files themselves. They are never weakened or ignored to make a run green. When a contract lands, the real test is written in `acceptance.rs` and the stub is deleted.
-
 ## Licences
 
 Every crate is AGPL-3.0-or-later (D102, D369). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.
+
+---
+## DON'T FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICIT APPROVAL LLM!

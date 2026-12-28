@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
 #
-# Regolith 0.5.7 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
+# Regolith 0.5.9 for Nix. The PDFium shared library is deliberately NOT fetched or bundled here: it is
 # a third-party binary and this repository does not redistribute it. At run time set
 #   REGOLITH_PDFIUM=/path/to/libpdfium.so regolith ...
 # (crates/pdf-core/src/pdfium_backend.rs reads that variable first). Without it the app is
@@ -47,7 +47,7 @@
         in
         pkgs.rustPlatform.buildRustPackage {
           pname = "regolith";
-          version = "0.5.7";
+          version = "0.5.9";
           src = sourceTree pkgs;
           cargoLock.lockFile = ./../../Cargo.lock;
           cargoBuildFlags = windowFlags;

@@ -1,11 +1,14 @@
-name: CI
+name: Tests
 
+# Manual only and separate from the Release workflow: this lever runs tests and checks and never
+# builds the release archives. Pushing or opening a pull request must not start it.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
-# Only one run per branch; a new push supersedes the previous one.
+permissions:
+  contents: read
+
+# Only one run per branch; a new dispatch supersedes a previous run.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -13,61 +16,85 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  CI: "1"
+  # Pinned PDFium used by the tests (same inputs as the release workflow).
+  REGOLITH_PDFIUM_URL: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-linux-x64.tgz
+  REGOLITH_PDFIUM_TGZ_SHA256: 36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3
+  # Shared by the worktree's XTEST and Wayland capture runs.
+  REGOLITH_RUN: ci
 
 jobs:
-  checks:
-    name: format, clippy, tests, architecture, licences
-    runs-on: ubuntu-latest
+  lint:
+    name: format, clippy and check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        # The same version as in rust-toolchain.toml.
-        uses: dtolnay/rust-toolchain@master
+        # The same version as in rust-toolchain.toml; the pinned action ref carries 1.100.1.
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
-          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: System libraries of the window build
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libvulkan-dev
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers
 
       - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
 
       - name: Formatting
         run: cargo fmt --all -- --check
 
       - name: Clippy (default features)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Clippy (all features)
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Check (default features)
-        run: cargo check --workspace
+        run: cargo check --workspace --locked
 
       - name: Check (all features)
-        run: cargo check --workspace --all-features
+        run: cargo check --workspace --all-features --locked
 
-      - name: Tests (no fail fast)
-        # Exits 101 while the approved stubs stand; the next step tells those from real failures.
-        run: |
-          set +e
-          cargo test --workspace --no-fail-fast > test.log 2>&1
-          status=$?
-          cat test.log
-          case "$status" in 0|101) ;; *) exit "$status" ;; esac
+  static-checks:
+    name: static gates, licences, packaging and Python tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Classify test results
-        # Separates the deliberately failing acceptance stubs from real failures and build errors.
-        # Exits non-zero only on a real failure or a build error.
-        run: python3 scripts/test_summary.py test.log
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Tools for the Python helper tests
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
 
       - name: Architecture and crate names
         run: python3 scripts/check_arch.py
 
+      - name: Duplicate items
+        run: python3 scripts/check_duplicates.py
+
+      - name: Acceptance test list
+        run: python3 scripts/check_test_list.py
+
+      - name: UI coverage gate
+        run: python3 scripts/check_ui_coverage.py
+
+      - name: Packaging files
+        run: python3 packaging/linux/check_packages.py
+
       - name: Install cargo-deny
-        run: cargo install --locked cargo-deny
+        run: cargo install --locked cargo-deny --version 0.22.3
 
       - name: Licence and advisory policy
         run: scripts/check-licenses.sh
@@ -77,29 +104,247 @@ jobs:
           python3 scripts/test_test_summary.py
           python3 -m unittest discover -s scripts -p 'test_*.py'
 
-  headless-goldens:
-    name: headless screenshot goldens
-    runs-on: ubuntu-latest
-    needs: checks
+  workspace-tests:
+    name: workspace tests and window unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      REGOLITH_REQUIRE_PDFIUM: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
 
       - name: System libraries of the window build
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libvulkan-dev
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libegl1 libegl-mesa0 libfontconfig-dev libfreetype-dev libgl1 libgl1-mesa-dri
+          libgles2 libglx-mesa0 libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers
+          fonts-dejavu-core
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Install pinned PDFium for tests
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pdfium"
+          mkdir -p "$dir"
+          curl --fail --location --retry 3 --retry-delay 2 --output "$dir/pdfium-linux-x64.tgz" "$REGOLITH_PDFIUM_URL"
+          printf '%s  %s\n' "$REGOLITH_PDFIUM_TGZ_SHA256" "$dir/pdfium-linux-x64.tgz" | sha256sum -c -
+          tar -xzf "$dir/pdfium-linux-x64.tgz" -C "$dir" lib/libpdfium.so
+          pinned="$(awk '$2 == "libpdfium.so" { print $1 }' packaging/linux/pdfium.sha256)"
+          printf '%s  %s\n' "$pinned" "$dir/lib/libpdfium.so" | sha256sum -c -
+          echo "REGOLITH_PDFIUM=$dir/lib/libpdfium.so" >> "$GITHUB_ENV"
+
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch_ocr_models.py
+
+      - name: Tests (no fail fast)
+        # Exits 101 while the approved stubs stand; the later step tells those from real failures.
+        run: |
+          set +e
+          cargo test --workspace --no-fail-fast --locked > test.log 2>&1
+          status=$?
+          cat test.log
+          case "$status" in 0|101) ;; *) exit "$status" ;; esac
+
+      - name: Window unit tests
+        run: cargo test -p regolith-markdown-app-ui --features window --lib --locked
+
+      - name: Classify test results
+        # Separates the deliberately failing acceptance stubs from real failures and build errors.
+        # Exits non-zero only on a real failure or a build error.
+        run: python3 scripts/test_summary.py test.log
+
+  pdf-backends:
+    name: PDFium and hayro backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      REGOLITH_REQUIRE_PDFIUM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Poppler reference renderer
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Install pinned PDFium for tests
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pdfium"
+          mkdir -p "$dir"
+          curl --fail --location --retry 3 --retry-delay 2 --output "$dir/pdfium-linux-x64.tgz" "$REGOLITH_PDFIUM_URL"
+          printf '%s  %s\n' "$REGOLITH_PDFIUM_TGZ_SHA256" "$dir/pdfium-linux-x64.tgz" | sha256sum -c -
+          tar -xzf "$dir/pdfium-linux-x64.tgz" -C "$dir" lib/libpdfium.so
+          pinned="$(awk '$2 == "libpdfium.so" { print $1 }' packaging/linux/pdfium.sha256)"
+          printf '%s  %s\n' "$pinned" "$dir/lib/libpdfium.so" | sha256sum -c -
+          echo "REGOLITH_PDFIUM=$dir/lib/libpdfium.so" >> "$GITHUB_ENV"
+
+      - name: Hayro backend and corpus
+        run: cargo test -p regolith-markdown-pdf-core --features hayro --test hayro_backend --test hayro_corpus --locked
+
+      - name: PDFium editing
+        run: cargo test -p regolith-markdown-pdf-core --features pdfium --test pdfium_edit --locked
+
+      - name: PDFium corpus and Poppler comparison
+        run: cargo test -p regolith-markdown-pdf-core --features pdfium --test pdfium_corpus --locked -- --nocapture
+
+  diagram-tests:
+    name: diagram backend and corpus tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Render-diagrams all-feature tests
+        run: cargo test -p regolith-markdown-render-diagrams --all-features --no-fail-fast --locked
+
+  headless-goldens:
+    name: headless screenshot goldens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      REGOLITH_REQUIRE_PDFIUM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          components: rustfmt, clippy
+
+      - name: System libraries and software rendering
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libegl1 libegl-mesa0 libfontconfig-dev libfreetype-dev libgl1 libgl1-mesa-dri
+          libgles2 libglx-mesa0 libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers
+          fonts-dejavu-core fonts-noto-cjk
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Install pinned PDFium for screenshots
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pdfium"
+          mkdir -p "$dir"
+          curl --fail --location --retry 3 --retry-delay 2 --output "$dir/pdfium-linux-x64.tgz" "$REGOLITH_PDFIUM_URL"
+          printf '%s  %s\n' "$REGOLITH_PDFIUM_TGZ_SHA256" "$dir/pdfium-linux-x64.tgz" | sha256sum -c -
+          tar -xzf "$dir/pdfium-linux-x64.tgz" -C "$dir" lib/libpdfium.so
+          pinned="$(awk '$2 == "libpdfium.so" { print $1 }' packaging/linux/pdfium.sha256)"
+          printf '%s  %s\n' "$pinned" "$dir/lib/libpdfium.so" | sha256sum -c -
+          echo "REGOLITH_PDFIUM=$dir/lib/libpdfium.so" >> "$GITHUB_ENV"
 
       - name: Headless screenshots
-        run: cargo test -p regolith-markdown-app-ui --all-features --test screenshots -- --nocapture
+        run: cargo test -p regolith-markdown-app-ui --all-features --locked --test screenshots -- --nocapture
 
-  packaging:
-    name: Linux packaging files
-    runs-on: ubuntu-latest
-    needs: checks
+  real-window:
+    name: real window build, XTEST and control runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      REGOLITH_REQUIRE_PDFIUM: "1"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      WLR_RENDERER: pixman
+      WLR_LIBINPUT_NO_DEVICES: "1"
+      REGOLITH_X11_SHARDS: "2"
     steps:
-      - uses: actions/checkout@v4
-      - name: Check package recipes and licences
-        run: python3 packaging/linux/check_packages.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: System libraries, headless sway, portals and comparison tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bubblewrap dbus fonts-dejavu-core fonts-noto-cjk gsettings-desktop-schemas \
+            grim graphicsmagick imagemagick libegl1 libegl-mesa0 libfontconfig-dev \
+            libfreetype-dev libgl1 libgl1-mesa-dri libglib2.0-bin libgles2 libglx-mesa0 \
+            libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            sway util-linux wtype xauth xclip xdg-desktop-portal xdg-desktop-portal-gtk \
+            xdotool xwayland
+          sudo install -d -m 1777 /tmp/.X11-unix
+          sudo chmod 1777 /tmp/.X11-unix
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Install pinned PDFium for tests
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pdfium"
+          mkdir -p "$dir"
+          curl --fail --location --retry 3 --retry-delay 2 --output "$dir/pdfium-linux-x64.tgz" "$REGOLITH_PDFIUM_URL"
+          printf '%s  %s\n' "$REGOLITH_PDFIUM_TGZ_SHA256" "$dir/pdfium-linux-x64.tgz" | sha256sum -c -
+          tar -xzf "$dir/pdfium-linux-x64.tgz" -C "$dir" lib/libpdfium.so
+          pinned="$(awk '$2 == "libpdfium.so" { print $1 }' packaging/linux/pdfium.sha256)"
+          printf '%s  %s\n' "$pinned" "$dir/lib/libpdfium.so" | sha256sum -c -
+          echo "REGOLITH_PDFIUM=$dir/lib/libpdfium.so" >> "$GITHUB_ENV"
+
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch_ocr_models.py
+
+      - name: Window build
+        run: cargo build --bin regolith --locked
+
+      - name: XTEST real window
+        run: cargo test -p regolith-markdown-app-ui --features x11-capture --test x11_capture --locked -- --nocapture
+
+      - name: UI control runtime
+        run: python3 scripts/inventory_controls.py --logs Logs/ci
+
+  wayland-capture:
+    name: Wayland real-window capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      WLR_RENDERER: pixman
+      WLR_LIBINPUT_NO_DEVICES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: System libraries and headless sway
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          fonts-dejavu-core fonts-noto-cjk graphicsmagick grim imagemagick libegl1 libegl-mesa0
+          libfontconfig-dev libfreetype-dev libgl1 libgl1-mesa-dri libgles2 libglx-mesa0
+          libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev
+          libxkbcommon-x11-dev mesa-vulkan-drivers sway wtype xwayland
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Window build
+        run: cargo build --bin regolith --locked
+
+      - name: Wayland capture
+        run: cargo test -p regolith-markdown-app-ui --features wayland-capture --test wayland_capture --locked -- --nocapture

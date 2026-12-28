@@ -921,8 +921,9 @@ pub trait Session {
     /// note, and `Templates/` holds one (D260).
     fn template_folder(&self) -> String;
 
-    /// Whether `path` is a note in the resolved template folder or below it (D260). Tasks, Bases and
-    /// the graph leave such notes out: a template's tasks and fields are not real ones.
+    /// Whether `path` is a note in the resolved template folder or below it (D260). Tasks, the
+    /// frontmatter index and the graph leave such notes out: a template's tasks and fields are not
+    /// real ones.
     fn is_template_path(&self, path: &VaultPath) -> bool {
         let folder = self.template_folder();
         !folder.is_empty()

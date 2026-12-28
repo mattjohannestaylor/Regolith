@@ -21,7 +21,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 LINUX = ROOT / "packaging" / "linux"
 
 SCRIPTS = ("build_deb.sh", "appimage.sh", "tarball.sh", "flake.nix", "regolith.spec")
-ALL_FILES = SCRIPTS + ("check_packages.py", "regolith.desktop", "README.md")
+ALL_FILES = SCRIPTS + (
+    "appimage_release.sh",
+    "ci_release.sh",
+    "check_packages.py",
+    "regolith.desktop",
+    "README.md",
+)
 
 # SIZES=(...), sizes = [ ... ], `for size in ...` and iconSizes = [ ... ] in the deliverables.
 SIZE_DECL = re.compile(
@@ -179,6 +185,41 @@ def main() -> int:
         '"$APPDIR/regolith.desktop"' in appimage,
         "appimage.sh puts the desktop entry at the AppDir root for appimagetool",
     )
+    check(
+        "REGOLITH_DATA_DIR" in appimage and 'Data"' in appimage,
+        "AppRun points REGOLITH_DATA_DIR at the Data folder beside the AppImage",
+    )
+    appimage_release = read(LINUX / "appimage_release.sh")
+    check(
+        "appimage.sh" in appimage_release
+        and '-AppImage"' in appimage_release
+        and "$PKG/Data/Logs" in appimage_release
+        and "settings.toml" in appimage_release,
+        "appimage_release.sh packages the AppImage with Data/ and the docs beside it",
+    )
+    check(
+        'releases/AppImage/$VERSION' in appimage_release and '.zip}"' in appimage_release,
+        "appimage_release.sh defaults to releases/AppImage/<version>/ and a .zip archive",
+    )
+    check(
+        'releases/Tarball/$VERSION' in read(LINUX / "tarball.sh"),
+        "tarball.sh defaults to releases/Tarball/<version>/",
+    )
+    ci_release = read(LINUX / "ci_release.sh")
+    for needle in (
+        "set -euo pipefail",
+        'VERSION_ID:-}" == "22.04"',
+        "REGOLITH_RUSTUP_SHA256",
+        "REGOLITH_PDFIUM_TGZ_SHA256",
+        "REGOLITH_APPIMAGETOOL_SHA256",
+        "GLIBC_",
+        "scripts/gen_icons.py",
+        "packaging/linux/tarball.sh",
+        "packaging/linux/appimage_release.sh",
+        "scripts/release_smoke.py",
+        "APPIMAGE_EXTRACT_AND_RUN",
+    ):
+        check(needle in ci_release, f"ci_release.sh contains {needle!r}")
 
     # The version is written once, in Cargo.toml; the recipes that repeat it must agree.
     version = re.search(r'^version = "([^"]+)"', read(ROOT / "Cargo.toml"), re.MULTILINE)
@@ -194,7 +235,7 @@ def main() -> int:
     for name in SCRIPTS:
         text = read(LINUX / name)
         check("Cargo.lock sha256" in text, f"{name} refuses notices made for another Cargo.lock")
-    for name in ("build_deb.sh", "tarball.sh"):
+    for name in ("build_deb.sh", "tarball.sh", "appimage.sh"):
         check("pdfium.sha256" in read(LINUX / name), f"{name} checks PDFium against pdfium.sha256")
     pinned = [line.split() for line in read(LINUX / "pdfium.sha256").splitlines() if line and line[0] != "#"]
     check(
@@ -203,6 +244,8 @@ def main() -> int:
     )
     check(os.access(LINUX / "build_deb.sh", os.X_OK), "build_deb.sh is executable")
     check(os.access(LINUX / "appimage.sh", os.X_OK), "appimage.sh is executable")
+    check(os.access(LINUX / "appimage_release.sh", os.X_OK), "appimage_release.sh is executable")
+    check(os.access(LINUX / "ci_release.sh", os.X_OK), "ci_release.sh is executable")
     check(os.access(LINUX / "tarball.sh", os.X_OK), "tarball.sh is executable")
 
     # Licences and the PDFium library have to be named by the packaging files, not assumed.

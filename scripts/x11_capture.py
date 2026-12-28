@@ -776,7 +776,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menu.file": (55, 40),  # menu title in the 32 px top row (D257)
     "menurow.file.new_tab": (102, 146),  # menu row under its title
     "menu.view": (317, 40),  # menu title in the 32 px top row (D257)
-    "menurow.view.bases": (358, 258),  # menu row under its title
+    "menurow.view.frontmatter_index": (358, 258),  # menu row under its title
     "menurow.note.properties": (495, 137),  # menu row under its title
     "menurow.note.monthly": (495, 258),  # menu row under its title
     "menurow.file.save": (102, 211),  # menu row under its title
@@ -1182,7 +1182,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "trash.delete": (1817, 163),  # the first row's Delete forever button (D260)
     "menurow.context.copy_path": (1609, 530),  # under the sidebar tab row (D260)
     "editor.callout.header": (826, 235),  # the callout title line, first line of the note under the toolbar (D257)
-    "bases.sort.note": (300, 154),  # the Bases table's Note header, non-note tab (D260)
+    "frontmatter_index.sort.note": (300, 154),  # the frontmatter index's Note header, non-note tab (D260)
     "attachment.open": (856, 217),  # Open with default app, under the attachment's caption (D260)
     "attachment.reveal": (1059, 217),  # Reveal in file manager (D260)
     "canvas.board.empty": (1220, 823),  # empty canvas space, bottom right of the board (D260)
@@ -1426,7 +1426,7 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.insert.media": "menu.insert_media",
     "menurow.insert.media.mermaid": "insert.mermaid",
     "menurow.file.new_tab": "menu.new_tab",
-    "menurow.view.bases": "menu.bases",
+    "menurow.view.frontmatter_index": "menu.frontmatter_index",
     "menurow.note.properties": "menu.properties",
     "menurow.note.monthly": "menu.monthly_note",
     "menurow.note.previous_daily": "menu.previous_daily",
@@ -1776,8 +1776,8 @@ SCENARIOS: dict[str, list[str]] = {
     # (menu-edit-rest) have their own scenarios.
     "menu-rows-more": [
         "click:@menu.view=menu-view",
-        "click:@menurow.view.bases=view-bases",
-        "wait:1=bases-open",
+        "click:@menurow.view.frontmatter_index=view-frontmatter-index",
+        "wait:1=frontmatter-index-open",
         "click:@menu.note=menu-note",
         "click:@menurow.note.templates=note-templates",
         "wait:1=templates-open",
@@ -2663,7 +2663,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=no-next-shot",
         "key:ctrl+alt+d=today",
         "waitlog:opened Daily/2026-12|5=today-open",
-        "clip:image/png|test-vault/attachments/swatch.png=picture-copied",
+        "clip:image/png|test_vaults/test_vault_primary/attachments/swatch.png=picture-copied",
         "key:ctrl+v=picture-pasted",
         "waitlog:paste    added media/new/Pasted picture|10=picture-added",
         "wait:1=picture-shot",
@@ -2714,7 +2714,7 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=welcome-open",
         "click:@editor.body=editor-focus",
         "key:ctrl+End=note-end",
-        "clip:image/png|test-vault/attachments/swatch.png=picture-copied",
+        "clip:image/png|test_vaults/test_vault_primary/attachments/swatch.png=picture-copied",
         "key:ctrl+v=picture-pasted",
         "waitlog:paste    added attachments/Pasted picture|10=picture-added",
         "wait:1=picture-shown",
@@ -2829,7 +2829,7 @@ SCENARIOS: dict[str, list[str]] = {
         "key:Escape=menu-escape",
         "wait:1=menu-escaped",
     ],
-    # D266: the one scenario the harness hands the repository's own `test-vault`, not a copy of it.
+    # D266: the one scenario the harness hands the repository's own `test_vaults/test_vault_primary`, not a copy of it.
     # The app must open a copy and the save must land there; the Rust test asserts the committed
     # vault's digest is unchanged afterwards.
     "fixture-vault": [
@@ -3695,14 +3695,14 @@ SCENARIOS: dict[str, list[str]] = {
         "key:ctrl+s=edges-saved",
         "waitlog:canvas   saved Board.canvas|20=edges-saved-on-disk",
     ],
-    # Bases view (item 13): a table of every note with its frontmatter properties.
-    "bases": [
-        "key:ctrl+alt+shift+b=bases-view",
-        "wait:2=bases-open",
+    # Frontmatter index view (item 13): a read-only table of every note with its frontmatter properties.
+    "frontmatter-index": [
+        "key:ctrl+alt+shift+b=frontmatter-index-view",
+        "wait:2=frontmatter-index-open",
         # D260: the table sorts by a column header; a second click reverses it.
-        "click:@bases.sort.note=sort-note",
+        "click:@frontmatter_index.sort.note=sort-note",
         "wait:1=sorted",
-        "click:@bases.sort.note=sort-note-again",
+        "click:@frontmatter_index.sort.note=sort-note-again",
         "wait:1=sorted-again",
     ],
     # Daily and weekly notes (item 15): both open a real, dated note.
@@ -5704,7 +5704,7 @@ def main() -> int:
     parser.add_argument("--out", default=None,
                         help="directory for PNGs, logs and manifest.json (not needed with "
                              "--print-steps)")
-    parser.add_argument("--vault", default=str(ROOT / "test-vault"))
+    parser.add_argument("--vault", default=str(ROOT / "test_vaults" / "test_vault_primary"))
     parser.add_argument("--app", default=str(ROOT / "target/debug/regolith"))
     parser.add_argument("--app-cwd", default=None,
                         help="folder the app (and a second launch) runs in; default is the "

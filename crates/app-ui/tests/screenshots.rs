@@ -38,7 +38,7 @@ fn screenshot_folder() -> PathBuf {
 #[test]
 fn every_test_vault_page_is_drawn_and_saved() {
     let _turn = take_turn();
-    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_vaults/test_vault_primary");
     let out = screenshot_folder();
     let shots = regolith_markdown_app_ui::capture_vault_pages(&vault, &out)
         .expect("capture the test vault");
@@ -141,7 +141,7 @@ fn every_test_vault_page_is_drawn_and_saved() {
 #[test]
 fn the_block_pages_are_drawn_in_a_dark_window() {
     let _turn = take_turn();
-    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_vaults/test_vault_primary");
     let out = screenshot_folder();
     let pages = ["Welcome.md", "blocks/Queries.md", "blocks/Rich blocks.md"];
     let shots = regolith_markdown_app_ui::capture_vault_pages_with(&vault, &out, &pages)
@@ -180,7 +180,7 @@ fn the_block_pages_are_drawn_in_a_dark_window() {
 #[test]
 fn every_surface_is_drawn_at_both_reference_sizes() {
     let _turn = take_turn();
-    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_vaults/test_vault_primary");
     let out = screenshot_folder();
     for (width, height) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
         let dir = out.join(format!("surfaces-{width:.0}x{height:.0}"));
@@ -285,7 +285,7 @@ fn every_surface_is_drawn_at_both_reference_sizes() {
 #[test]
 fn every_surface_tabs_through_its_controls_with_a_visible_focus_ring() {
     let _turn = take_turn();
-    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_vaults/test_vault_primary");
     let out = screenshot_folder().join("focus");
     let audits = regolith_markdown_app_ui::capture_focus_audit(&vault, &out, 1920.0, 1080.0)
         .expect("audit keyboard focus");
@@ -353,7 +353,7 @@ fn every_surface_tabs_through_its_controls_with_a_visible_focus_ring() {
 #[test]
 fn surfaces_and_pages_render_at_ui_scale_125() {
     let _turn = take_turn();
-    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vault");
+    let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_vaults/test_vault_primary");
     let out = screenshot_folder();
     for (width, height) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
         let dir = out.join(format!("surfaces-125-{width:.0}x{height:.0}"));

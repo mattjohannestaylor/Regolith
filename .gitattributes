@@ -14,7 +14,7 @@
 fixtures/f6-roundtrip/* -text
 
 # The test vault is data; never rewrite its line endings.
-test-vault/** -text
+test_vaults/** -text
 fixtures/pdf-corpus/** -text
 fixtures/ocr-corpus/** -text
 fixtures/mermaid-official/** -text

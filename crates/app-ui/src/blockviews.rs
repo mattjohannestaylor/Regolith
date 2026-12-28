@@ -721,6 +721,15 @@ impl CardState {
                 }
                 // Rows the result holds, not its `total`: a count view's total is the count, and it has no rows.
                 let available: usize = q.result.groups.iter().map(|g| g.rows.len()).sum();
+                if available == 0 && !matches!(q.result.view, ViewKind::Count) {
+                    // An empty result says so in the result's own words (`empty:` or "No results.").
+                    st.rows.push(CardRow {
+                        cells: vec![q.result.empty_text.clone()],
+                        open: None,
+                        toggle: None,
+                        done: false,
+                    });
+                }
                 if available > shown {
                     let left = available - shown;
                     st.alt = format!(
@@ -1590,6 +1599,29 @@ mod tests {
         assert_eq!(v.pending(), 0);
         let (cards, ready) = v.card_counts();
         assert_eq!((cards, ready), (1, 1));
+    }
+
+    #[test]
+    fn an_empty_query_shows_its_empty_text_and_the_default_without_one() {
+        let mut v = BlockViews::new("light", Duration::from_secs(30), 16);
+        v.set_data(Some(index_of(1, &["a.md"])));
+        let custom = v
+            .request(
+                QUERY_KIND,
+                "from: notes\nwhere:\n  name: missing\nempty: Nothing yet\n",
+                600,
+            )
+            .expect("drawn");
+        let default = v
+            .request(QUERY_KIND, "from: notes\nwhere:\n  name: missing\n", 600)
+            .expect("drawn");
+        v.take_new_requests();
+        let custom = wait_for(&mut v, &custom, |c| c.ready && !c.refreshing);
+        assert_eq!(custom.rows.len(), 1);
+        assert_eq!(custom.rows[0].cells, vec!["Nothing yet".to_string()]);
+        let default = wait_for(&mut v, &default, |c| c.ready && !c.refreshing);
+        assert_eq!(default.rows.len(), 1);
+        assert_eq!(default.rows[0].cells, vec!["No results.".to_string()]);
     }
 
     #[test]

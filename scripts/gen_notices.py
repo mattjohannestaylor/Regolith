@@ -23,6 +23,11 @@ It exits non-zero, and writes nothing, when a crate has no text from any of the 
 reached, or when `LICENSE.md` has no marker, so the notices can never silently lack a license or overwrite the fixed
 licence text.
 
+Each crate entry names its license files and links to the shared appendix. Standard MIT and Apache-2.0 license bodies
+are canonicalised once in the `# Third-party license texts` appendix and referenced by number; every file's
+copyright, attribution and unmatched/custom text stays verbatim in `# Third-party license notices` and is linked
+from its crate entry. All other identical license texts are written once in the appendix and referenced by number.
+
 It prints a line for every crate it has to look up, as it finishes. Everything fetched is kept in `target/notices-cache/`
 (a file that is not there is kept too), so Ctrl-C and a second run carry on from where the first stopped, and crates from
 the same repository share their lookups. If GitHub answers "too many requests", set `GITHUB_TOKEN` to a personal access
@@ -54,6 +59,8 @@ LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
 BASE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "NOTICE")
 RAW = "https://raw.githubusercontent.com"
 SPDX_TEXT = RAW + "/spdx/license-list-data/main/text/{}.txt"
+# Standard bodies that are canonicalised once; the per-file copyright/attribution text stays beside the entry.
+TEMPLATE_IDS = ("MIT", "Apache-2.0")
 # The line in LICENSE.md that separates the fixed licence text from the generated notices.
 NOTICES_MARKER = "<!-- BEGIN GENERATED THIRD-PARTY NOTICES (scripts/gen_notices.py) -->"
 # Things that ship with the app and are not crates: (name, license, where it comes from, license file in the repository).
@@ -347,17 +354,165 @@ def resolve(pkg: dict, fetch) -> dict:
         return {"files": [], "note": None, "problem": f"could not be looked up: {e}"}
 
 
-def render(packages: list[dict], resolved: dict, bundled=()) -> str:
-    """The notices document. Each crate gets its name, version, license expression, source link and license text. `bundled`
-    is a list of (name, license, source, text) for what ships with the app and is not a crate."""
+def normalise_for_match(text: str) -> str:
+    """Whitespace and quote normalisation used only to compare standard license bodies, never to print text."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    for curly, straight in (("\u201c", '"'), ("\u201d", '"'), ("\u2018", "'"), ("\u2019", "'")):
+        text = text.replace(curly, straight)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def template_body(license_id: str, text: str):
+    """The reusable body of one fetched SPDX license text, or None when it has no recognisable body."""
+    if license_id == "MIT":
+        match = re.search(r"Permission\s+is\s+hereby\s+granted", text, re.IGNORECASE)
+        return text[match.start():].rstrip() if match else None
+    if license_id == "Apache-2.0":
+        match = re.search(r"(?m)^[ \t]*Apache License[ \t]*$", text)
+        if not match:
+            return None
+        end = text.find("END OF TERMS AND CONDITIONS", match.start())
+        if end == -1:
+            return None
+        return text[match.start():end + len("END OF TERMS AND CONDITIONS")]
+    return None
+
+
+def load_templates(fetch) -> dict[str, str]:
+    """Fetch the canonical SPDX bodies used for conservative deduplication; unavailable templates stay verbatim."""
+    templates = {}
+    for license_id in TEMPLATE_IDS:
+        try:
+            data = fetch(SPDX_TEXT.format(license_id))
+        except FetchError as error:
+            print(f"license template {license_id} unavailable ({error}); its texts stay verbatim", file=sys.stderr)
+            continue
+        if data is None:
+            print(f"license template {license_id} not found; its texts stay verbatim", file=sys.stderr)
+            continue
+        body = template_body(license_id, data.decode("utf-8", errors="replace").rstrip())
+        if body is None:
+            print(f"license template {license_id} has no recognisable body; its texts stay verbatim", file=sys.stderr)
+            continue
+        templates[license_id] = body
+    return templates
+
+
+APACHE_URLS = (
+    "https://www.apache.org/licenses/LICENSE-2.0.html",
+    "https://www.apache.org/licenses/LICENSE-2.0",
+    "https://www.apache.org/licenses/",
+    "http://www.apache.org/licenses/LICENSE-2.0.html",
+    "http://www.apache.org/licenses/LICENSE-2.0",
+)
+
+
+def apache_key(text: str) -> str:
+    key = normalise_for_match(text)
+    for url in APACHE_URLS:
+        key = key.replace(url, "http://www.apache.org/licenses/")
+    return key.replace("{}", "[]")
+
+
+def mit_key(text: str) -> str:
+    return normalise_for_match(text).rstrip(".")
+
+
+MIT_START = re.compile(r"Permission\s+is\s+hereby\s+granted,\s*free\s+of\s+charge", re.IGNORECASE)
+MIT_END = re.compile(r"OTHER\s+DEALINGS\s+IN\s+THE\s+SOFTWARE\.?", re.IGNORECASE)
+
+
+def verbatim_notices(prefix: str, suffix: str) -> str:
+    """Non-template text from before and after a matched standard body, preserved as written."""
+    parts = []
+    for part in (prefix, suffix):
+        part = part.strip("\r\n")
+        if part.strip():
+            parts.append(part)
+    return "\n\n".join(parts)
+
+
+def split_apache(text: str, template: str):
+    match = re.search(r"(?m)^[ \t]*Apache License[ \t]*$", text)
+    if not match:
+        return None
+    end = text.find("END OF TERMS AND CONDITIONS", match.start())
+    if end == -1:
+        return None
+    end += len("END OF TERMS AND CONDITIONS")
+    if apache_key(text[match.start():end]) != apache_key(template):
+        return None
+    return template, verbatim_notices(text[:match.start()], text[end:])
+
+
+def split_mit(text: str, template: str):
+    start = MIT_START.search(text)
+    if not start:
+        return None
+    end = MIT_END.search(text, start.start())
+    if not end:
+        return None
+    if mit_key(text[start.start():end.end()]) != mit_key(template):
+        return None
+    return template, verbatim_notices(text[:start.start()], text[end.end():])
+
+
+def split_license_text(text: str, templates=None) -> tuple[str, str]:
+    """(appendix body, verbatim per-file notices) for one license file.
+
+    A standard MIT or Apache-2.0 body is replaced by its one canonical copy. Anything that does not match a
+    template exactly is left whole, so custom clauses and composite texts are never dropped."""
+    templates = templates or {}
+    if "Apache-2.0" in templates:
+        result = split_apache(text, templates["Apache-2.0"])
+        if result is not None:
+            return result
+    if "MIT" in templates:
+        result = split_mit(text, templates["MIT"])
+        if result is not None:
+            return result
+    return text, ""
+
+
+def fence_for(text: str) -> str:
+    longest = max((len(match.group(0)) for match in re.finditer(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def render(packages: list[dict], resolved: dict, bundled=(), templates=None) -> str:
+    """The notices document. Each crate gets its name, version, license expression, source link and license-file
+    references. Each distinct license body appears once in the `# Third-party license texts` section at the end;
+    matched standard bodies keep their per-file copyright/attribution notices verbatim in
+    `# Third-party license notices`, linked from the entry. `bundled` is a list of (name, license, source, text) for
+    what ships with the app and is not a crate."""
+    templates = templates or {}
+    texts: list[str] = []
+    text_numbers: dict[str, int] = {}
+    notices: list[str] = []
+    notice_numbers: dict[str, int] = {}
+
+    def text_number(text: str) -> int:
+        if text not in text_numbers:
+            text_numbers[text] = len(texts) + 1
+            texts.append(text)
+        return text_numbers[text]
+
+    def notice_number(text: str) -> int:
+        if text not in notice_numbers:
+            notice_numbers[text] = len(notices) + 1
+            notices.append(text)
+        return notice_numbers[text]
+
     lines = [
         "# Third-party notices",
         "",
         "This section is generated by `scripts/gen_notices.py`. Do not edit it by hand.",
         "",
         f"It lists {len(packages)} crates that Regolith uses but does not own. Each one is used under the license",
-        "named beside it. The license text follows the entry: the crate's own file where it ships one, otherwise the file",
-        "from its source repository, otherwise the standard text of the license (and the entry says so).",
+        "named beside it. Each crate entry names its license files: the crate's own file where it ships one,",
+        "otherwise the file from its source repository, otherwise the standard text of the license (and the entry",
+        "says so). Each distinct license text is reproduced once in `# Third-party license texts` below, and each",
+        "distinct set of non-template notices is kept verbatim in `# Third-party license notices`.",
         "",
     ]
     for p in packages:
@@ -371,11 +526,41 @@ def render(packages: list[dict], resolved: dict, bundled=()) -> str:
         if entry["note"]:
             lines += [entry["note"], ""]
         for name, source, text in entry["files"]:
-            lines += [f"### {name}", "", f"Taken from: {source}", "", "```text", text, "```", ""]
+            body, kept = split_license_text(text, templates)
+            number = text_number(body)
+            lines += [
+                f"### {name}",
+                "",
+                f"Taken from: {source}",
+                f"Text: [License text {number}](#license-text-{number})",
+            ]
+            if kept:
+                notice = notice_number(kept)
+                lines.append(f"Notices: [License notices {notice}](#license-notices-{notice})")
+            lines.append("")
     if bundled:
         lines += ["# Bundled with the app", ""]
         for name, license_name, source, text in bundled:
             lines += [f"## {name}", "", f"License: {license_name}", f"Source: {source}", "", "```text", text.rstrip(), "```", ""]
+    if texts:
+        lines += [
+            "# Third-party license texts",
+            "",
+            "Each distinct license text is reproduced once here; the crate entries above link to it by number. Standard MIT and Apache-2.0 bodies appear once, with each file's copyright and attribution notices kept verbatim under `# Third-party license notices`.",
+            "",
+        ]
+        for number, text in enumerate(texts, 1):
+            lines += [f"## License text {number}", "", "```text", text, "```", ""]
+    if notices:
+        lines += [
+            "# Third-party license notices",
+            "",
+            "Each distinct set of non-template notices is kept verbatim here; the crate entries above link to it by number.",
+            "",
+        ]
+        for number, text in enumerate(notices, 1):
+            fence = fence_for(text)
+            lines += [f"## License notices {number}", "", f"{fence}text", text, fence, ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -460,16 +645,17 @@ def main() -> int:
         print("\nInterrupted. Nothing was written. What was fetched is kept: run the script again to carry on.", flush=True)
         return 130
     pool.shutdown()
-    print(f"{fetcher.requests} requests to the web, {fetcher.hits} answered from the cache, {time.monotonic() - started:.0f} s.", flush=True)
     problems = [f"  {key}: {r['problem']}" for key, r in resolved.items() if r["problem"]]
     if problems:
         print("NOTICES NOT WRITTEN: these crates have no license text from any source:")
         print("\n".join(problems))
         return 1
+    templates = load_templates(fetcher) if any(r["files"] for r in resolved.values()) else {}
+    print(f"{fetcher.requests} requests to the web, {fetcher.hits} answered from the cache, {time.monotonic() - started:.0f} s.", flush=True)
     # The packaging scripts compare this line, so a package cannot carry the notices of another set of crates.
     stamp = f"\n<!-- Cargo.lock sha256: {hashlib.sha256((root / 'Cargo.lock').read_bytes()).hexdigest()} -->\n"
     try:
-        updated = replace_notices(existing, render(packages, resolved, bundled_texts(root)), stamp)
+        updated = replace_notices(existing, render(packages, resolved, bundled_texts(root), templates), stamp)
     except ValueError as e:
         print(f"NOTICES NOT WRITTEN: {e}")
         return 1

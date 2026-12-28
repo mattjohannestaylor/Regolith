@@ -115,10 +115,10 @@ regolith --locked`) and runs `scripts/release_smoke.py --app target/release/rego
 The smoke stages the portable install layout (`Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/`, `Data/`) in a fresh folder
 outside the repository whose path is longer than the 107-byte AF_UNIX socket limit, and runs the
 release binary from an empty working folder with isolated `HOME`/`XDG_*`/`TMPDIR` guards: `--version`, `--test-vault` (the embedded fixture's temporary copy
-under `Data/Cache/test-vaults`, compared file for file with `test-vault/`, deleted on close, log in
+under `Data/Cache/test-vaults`, compared file for file with `test_vaults/test_vault_primary/`, deleted on close, log in
 `Data/Logs`), and the real-window File -> Open test vault / Close test vault rows through
 `scripts/x11_capture.py --scenario menu-rows --app-cwd <empty folder>`. It fails if the binary needs
-a `test-vault` folder beside it, cannot start or write its log from the long install path, writes
+a fixture folder beside it, cannot start or write its log from the long install path, writes
 outside `Data/`, leaves a test-vault copy behind, or exits non-zero on Quit. The long path covers the
 0.5.3 launch bug where the host's 111-byte workspace prefix pushed the single-instance socket past
 the AF_UNIX limit; the 0.5.2 test vault gap was the earlier release-only failure, when source-tree

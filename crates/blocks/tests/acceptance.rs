@@ -212,8 +212,8 @@ fn is_error(o: &BlockOutput) -> bool {
 fn req_blk_1_the_sample_notes_hold_exactly_the_registered_blocks_and_they_all_render() {
     let data = sample();
     for file in [
-        "test-vault/blocks/Rich blocks.md",
-        "test-vault/blocks/Queries.md",
+        "test_vaults/test_vault_primary/blocks/Rich blocks.md",
+        "test_vaults/test_vault_primary/blocks/Queries.md",
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

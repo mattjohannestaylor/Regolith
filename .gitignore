@@ -25,7 +25,8 @@ __pycache__/
 # Generated fixtures and per-machine vault state
 /fixtures/vaults/generated/
 /fixtures/generated/
-/test-vault/.regolith/
+/test_vaults/test_vault_primary/.regolith/
+/test_vaults/test_vault_other/.regolith/
 
 # Run logs (`cargo xtask logged`), at the root and anywhere below it
 Logs/
@@ -35,3 +36,11 @@ golden-failures/
 
 # Icons are generated from assets/icon/regolith.svg by scripts/gen_icons.py (REQ-VIS-7c).
 /packaging/linux/icons/
+
+# Optional local release staging, recreated by tarball.sh and appimage_release.sh when run:
+# Tarball/<version>/ and AppImage/<version>/. Not committed; CI release builds and their artifacts
+# live on GitHub Actions, not here.
+/releases/
+
+# Local downloaded tools (PDFium, appimagetool, cargo-deny, linker shim) and their ignore file.
+/tools/

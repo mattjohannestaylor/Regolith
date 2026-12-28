@@ -4,7 +4,7 @@ Run with a screen reader on the owner's machine (Orca on Fedora, KDE). Each step
 must be heard. A step that fails is a bug against the requirement named in its heading. Record the result and
 the reader's version in the table below.
 
-Preparation: open the vault in `test-vault/blocks/`, which holds one note with a chart, a query showing a table,
+Preparation: open the vault in `test_vaults/test_vault_primary/blocks/`, which holds one note with a chart, a query showing a table,
 a query showing tasks, and an `rg-html` block with a removed script (the badge).
 
 ## Step 1: a chart (REQ-BLK-13)

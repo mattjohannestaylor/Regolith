@@ -404,8 +404,8 @@ impl RootView {
                     ("menu.tasks", |t, w, c| {
                         t.open_panel_tab(TabView::Tasks, w, c)
                     }),
-                    ("menu.bases", |t, w, c| {
-                        t.open_panel_tab(TabView::Bases, w, c)
+                    ("menu.frontmatter_index", |t, w, c| {
+                        t.open_panel_tab(TabView::FrontmatterIndex, w, c)
                     }),
                     ("menu.backlinks", |t, _, c| {
                         // D260: Backlinks, Tags and Properties are sidebar tabs now.
@@ -768,7 +768,7 @@ impl RootView {
                 | "menu.canvas_delete"
                 | "menu.canvas_group_background_clear"
                 | "menu.graph_filter_tag"
-                | "menu.bases"
+                | "menu.frontmatter_index"
                 | "menu.tags"
                 | "menu.templates"
                 | "menu.next_daily"

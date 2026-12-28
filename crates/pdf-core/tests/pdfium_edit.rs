@@ -52,7 +52,7 @@ fn pdf_with_two_pages_and_a_field() -> Vec<u8> {
 fn req_pdf_1_a_found_word_is_marked_where_it_is_drawn() {
     common::require();
     let backend = PdfiumBackend::new().expect("load the PDFium library");
-    let bytes = include_bytes!("../../../test-vault/attachments/sample.pdf");
+    let bytes = include_bytes!("../../../test_vaults/test_vault_primary/attachments/sample.pdf");
     let doc = backend.open(bytes, None).expect("open the sample PDF");
     let runs = doc.text_layer(0).expect("text layer");
     let zoom = 4.0;

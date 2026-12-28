@@ -145,7 +145,7 @@ MENU_CLICKS = {
     "menu.backlinks": ("menu-views-rest", "view-backlinks"),
     "menu.tags": ("menu-views-rest", "view-tags"),
     "menu.tasks": ("menu-views-rest", "view-tasks"),
-    "menu.bases": ("menu-rows-more", "view-bases"),
+    "menu.frontmatter_index": ("menu-rows-more", "view-frontmatter-index"),
     "menu.canvas": ("menu-views-rest", "view-canvas"),
     "diagram.menu_mermaid": ("menu-views-rest", "view-mermaid"),
     "diagram.menu_excalidraw": ("menu-views-rest", "view-excalidraw"),

@@ -22,6 +22,7 @@ scratch path, whose prefix is not part of the surface being compared.
 
 import argparse
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,16 @@ MASK_BANDS = {
 }
 
 
+def magick_command() -> str:
+    """ImageMagick's command name: `magick` on version 7, `convert` on version 6
+    (the one Ubuntu 24.04 ships). Both accept the same options used here."""
+    for name in ("magick", "convert"):
+        found = shutil.which(name)
+        if found:
+            return found
+    raise RuntimeError("ImageMagick is required (`magick` or `convert` was not found on PATH)")
+
+
 def image_size(path: pathlib.Path) -> tuple[int, int]:
     out = subprocess.run(
         ["identify", "-format", "%w %h", str(path)], capture_output=True, text=True, check=True
@@ -64,7 +75,7 @@ def _masked_copy(source: pathlib.Path, bands: list[tuple[int, int]], out: pathli
     draws: list[str] = []
     for y0, y1 in bands:
         draws += ["-fill", "black", "-draw", f"rectangle 0,{y0} 100000,{y1}"]
-    subprocess.run(["magick", str(source), *draws, str(out)], check=True)
+    subprocess.run([magick_command(), str(source), *draws, str(out)], check=True)
     return out
 
 
@@ -89,7 +100,7 @@ def differing_pixels(reference: pathlib.Path, capture: pathlib.Path, diff: pathl
     if shown.returncode not in (0, 1):
         raise RuntimeError(f"compare failed on {capture}: {shown.stderr.strip()}")
     counted = subprocess.run(
-        ["magick", str(reference), str(capture), "-compose", "difference", "-composite",
+        [magick_command(), str(reference), str(capture), "-compose", "difference", "-composite",
          "-separate", "-evaluate-sequence", "max", "-threshold", FUZZ,
          "-format", "%[fx:round(mean*w*h)]", "info:"],
         capture_output=True,

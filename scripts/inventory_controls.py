@@ -175,7 +175,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "attachment-extract-text": ("ocr", "ocr      run attachments/hello.png"),
     "panel-row": ("panel-controls", "panel    opened Daily/2026-10-23.md from a row"),
     "task-check": ("panel-controls", "tasks    toggled a task in Daily/"),
-    "bases-sort": ("bases", "bases    sorted by"),
+    "frontmatter-index-sort": ("frontmatter-index", "frontmatter sorted by"),
     # --- the right sidebar (D260) -----------------------------------------------------------
     "sidebar-tab": ("sidebar", "sidebar  tab history"),
     "sidebar-row": ("panel-controls", "sidebar  row opens Welcome.md"),

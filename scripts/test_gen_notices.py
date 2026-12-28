@@ -161,8 +161,59 @@ class GenNoticesTests(unittest.TestCase):
         }
         text = g.render(pkgs, resolved)
         for expected in ("## alpha 2.0.0", "License: MIT", "Source: https://example.org/a", "Permission is hereby granted",
-                         "Taken from: shipped with the crate", "No file.", "### MIT (standard text)"):
+                         "Taken from: shipped with the crate", "No file.", "### MIT (standard text)",
+                         "Text: [License text 1](#license-text-1)", "Text: [License text 2](#license-text-2)",
+                         "# Third-party license texts", "## License text 1", "## License text 2"):
             self.assertIn(expected, text)
+        self.assertEqual(text.count("Permission is hereby granted"), 1)
+        self.assertEqual(text.count("```text\nstandard\n```"), 1, "the standard text is reproduced once in the appendix")
+
+    def test_identical_license_texts_are_written_once_and_linked_from_every_entry(self):
+        pkgs = [
+            {"name": "alpha", "version": "1.0.0", "license": "MIT", "repository": "https://example.org/a"},
+            {"name": "beta", "version": "2.0.0", "license": "MIT OR Apache-2.0", "repository": None},
+        ]
+        shared = "Permission is hereby granted, free of charge"
+        other = "Apache License, Version 2.0"
+        resolved = {
+            "alpha 1.0.0": {
+                "files": [
+                    ("LICENSE-MIT", "shipped with the crate", shared),
+                    ("NOTICE", "shipped with the crate", shared),
+                ],
+                "note": None,
+                "problem": None,
+            },
+            "beta 2.0.0": {
+                "files": [
+                    ("LICENSE-MIT", "https://github.com/o/r/abc/LICENSE-MIT", shared),
+                    ("LICENSE-APACHE", "https://github.com/o/r/abc/LICENSE-APACHE", other),
+                ],
+                "note": "No file; taken from the repository.",
+                "problem": None,
+            },
+        }
+        text = g.render(pkgs, resolved)
+        entries, appendix = text.split("\n# Third-party license texts\n", 1)
+        for expected in ("## alpha 1.0.0", "## beta 2.0.0", "License: MIT OR Apache-2.0",
+                         "Source: https://example.org/a", "### LICENSE-MIT", "### NOTICE", "### LICENSE-APACHE",
+                         "Taken from: shipped with the crate",
+                         "Taken from: https://github.com/o/r/abc/LICENSE-MIT",
+                         "Taken from: https://github.com/o/r/abc/LICENSE-APACHE",
+                         "No file; taken from the repository.",
+                         "Text: [License text 1](#license-text-1)", "Text: [License text 2](#license-text-2)"):
+            self.assertIn(expected, entries)
+        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 3)
+        self.assertEqual(entries.count("Text: [License text 2](#license-text-2)"), 1)
+        self.assertEqual(entries.count("Taken from: shipped with the crate"), 2)
+        self.assertNotIn(shared, entries, "the text lives only in the shared appendix")
+        self.assertNotIn(other, entries)
+        self.assertEqual(appendix.count(shared), 1)
+        self.assertEqual(appendix.count(other), 1)
+        self.assertLess(appendix.index(shared), appendix.index(other), "texts keep first-seen order")
+        self.assertIn("## License text 1", appendix)
+        self.assertIn("## License text 2", appendix)
+        self.assertEqual(text, g.render(pkgs, resolved), "rendering is deterministic")
 
     def test_replace_notices_keeps_the_fixed_prefix_and_replaces_only_the_generated_section(self):
         fixed = "# Regolith licences\n\nGNU Affero General Public License\n\nCommitMono\n\n"
@@ -223,6 +274,130 @@ class GenNoticesTests(unittest.TestCase):
             self.assertIn("NOTICES NOT WRITTEN", out.getvalue())
             self.assertEqual(license_path.read_text(encoding="utf-8"), "fixed only\n")
 
+    def test_a_standard_mit_body_and_repeated_notices_are_shared(self):
+        mit = (
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and "
+            "associated documentation files (the \"Software\"), to deal in the Software without restriction, "
+            "including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, "
+            "and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, "
+            "subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be "
+            "included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", "
+            "WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF "
+            "MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR "
+            "COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF "
+            "CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR "
+            "OTHER DEALINGS IN THE SOFTWARE."
+        )
+        raw = "MIT License\n\nCopyright (c) <year> <copyright holders>\n\n" + mit
+        templates = g.load_templates(Fake({g.SPDX_TEXT.format("MIT"): raw}))
+        self.assertEqual(set(templates), {"MIT"})
+        pkgs = [
+            {"name": "alpha", "version": "1.0.0", "license": "MIT", "repository": None},
+            {"name": "beta", "version": "2.0.0", "license": "MIT", "repository": None},
+            {"name": "gamma", "version": "3.0.0", "license": "MIT", "repository": None},
+        ]
+        resolved = {
+            "alpha 1.0.0": {
+                "files": [("LICENSE-MIT", "shipped with the crate",
+                           "Copyright (c) 2020 Alice\n\n" + mit.replace('"', "\u201c"))],
+                "note": None, "problem": None,
+            },
+            "beta 2.0.0": {
+                "files": [("LICENSE-MIT", "shipped with the crate",
+                           "MIT License\n\nCopyright (c) 2021 Bob\n\n" + mit + "\n\nExtra notice kept.")],
+                "note": None, "problem": None,
+            },
+            "gamma 3.0.0": {
+                "files": [("LICENSE-MIT", "shipped with the crate", "Copyright (c) 2020 Alice\n\n" + mit)],
+                "note": None, "problem": None,
+            },
+        }
+        text = g.render(pkgs, resolved, templates=templates)
+        entries, rest = text.split("\n# Third-party license texts\n", 1)
+        license_texts, notices_section = rest.split("\n# Third-party license notices\n", 1)
+        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 3)
+        self.assertEqual(entries.count("Notices: [License notices 1](#license-notices-1)"), 2)
+        self.assertEqual(entries.count("Notices: [License notices 2](#license-notices-2)"), 1)
+        self.assertNotIn("Copyright (c) 2020 Alice", entries)
+        self.assertNotIn("Copyright (c) 2021 Bob", entries)
+        self.assertEqual(notices_section.count("Copyright (c) 2020 Alice"), 1,
+                         "an identical notice is stored once and linked from every file")
+        self.assertEqual(notices_section.count("Copyright (c) 2021 Bob"), 1)
+        self.assertIn("Extra notice kept.", notices_section)
+        self.assertEqual(license_texts.count("Permission is hereby granted"), 1,
+                         "the standard MIT body is reproduced once")
+        self.assertEqual(license_texts.count("Copyright (c) 2020 Alice"), 0)
+        self.assertIn("## License text 1", license_texts)
+        self.assertIn("## License notices 1", notices_section)
+        self.assertIn("## License notices 2", notices_section)
+        self.assertEqual(text, g.render(pkgs, resolved, templates=templates))
+
+    def test_apache_body_variants_share_one_body_and_keep_prefix_and_appendix_verbatim(self):
+        apache = (
+            "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\n"
+            "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n"
+            "END OF TERMS AND CONDITIONS"
+        )
+        raw = apache + "\n\nAPPENDIX: standard appendix"
+        templates = g.load_templates(Fake({g.SPDX_TEXT.format("Apache-2.0"): raw}))
+        self.assertEqual(set(templates), {"Apache-2.0"})
+        variant = (
+            "Copyright 2024 Example Corp\n\n"
+            + apache.replace("http://www.apache.org/licenses/", "https://www.apache.org/licenses/LICENSE-2.0")
+            + "\n\nAPPENDIX: this crate's appendix\n"
+        )
+        resolved = {
+            "alpha 1.0.0": {
+                "files": [("LICENSE-APACHE", "shipped with the crate", variant)],
+                "note": None, "problem": None,
+            }
+        }
+        text = g.render([{"name": "alpha", "version": "1.0.0", "license": "Apache-2.0", "repository": None}],
+                        resolved, templates=templates)
+        entries, rest = text.split("\n# Third-party license texts\n", 1)
+        license_texts, notices_section = rest.split("\n# Third-party license notices\n", 1)
+        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 1)
+        self.assertEqual(entries.count("Notices: [License notices 1](#license-notices-1)"), 1)
+        self.assertNotIn("Copyright 2024 Example Corp", entries)
+        self.assertNotIn("this crate's appendix", entries)
+        self.assertIn("Copyright 2024 Example Corp", notices_section)
+        self.assertIn("this crate's appendix", notices_section)
+        self.assertEqual(license_texts.count("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"), 1)
+        self.assertNotIn("this crate's appendix", license_texts)
+        self.assertIn("## License notices 1", notices_section)
+
+    def test_modified_standard_text_and_unavailable_templates_stay_verbatim(self):
+        mit = (
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and "
+            "associated documentation files (the \"Software\"), to deal in the Software without restriction, "
+            "including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, "
+            "and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, "
+            "subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be "
+            "included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", "
+            "WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF "
+            "MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR "
+            "COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF "
+            "CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR "
+            "OTHER DEALINGS IN THE SOFTWARE."
+        )
+        raw = "MIT License\n\nCopyright (c) <year> <copyright holders>\n\n" + mit
+        templates = g.load_templates(Fake({g.SPDX_TEXT.format("MIT"): raw}))
+        modified = mit.replace("THE SOFTWARE IS PROVIDED", "ADDITIONAL CLAUSE.\n\nTHE SOFTWARE IS PROVIDED")
+        resolved = {"alpha 1.0.0": {
+            "files": [("LICENSE-MIT", "shipped with the crate", modified)],
+            "note": None, "problem": None,
+        }}
+        text = g.render([{"name": "alpha", "version": "1.0.0", "license": "MIT", "repository": None}],
+                        resolved, templates=templates)
+        entries, appendix = text.split("\n# Third-party license texts\n", 1)
+        self.assertIn("ADDITIONAL CLAUSE.", appendix)
+        self.assertNotIn("Notices:", entries)
+        self.assertNotIn("\n# Third-party license notices\n", text)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(g.load_templates(Fake({})), {})
+        self.assertIn("stay verbatim", err.getvalue())
+
 
 class RepositoryLicenseTests(unittest.TestCase):
     def test_license_md_is_the_single_root_licence_with_the_notices_marker(self):
@@ -232,8 +407,11 @@ class RepositoryLicenseTests(unittest.TestCase):
             "GNU AFFERO GENERAL PUBLIC LICENSE",
             "PDFium",
             "CommitMono",
+            "## Contents",
             g.NOTICES_MARKER,
             "# Third-party notices",
+            "# Third-party license texts",
+            "# Third-party license notices",
             "Cargo.lock sha256:",
         ):
             self.assertIn(expected, text)
@@ -244,9 +422,13 @@ class RepositoryLicenseTests(unittest.TestCase):
 class BundledTests(unittest.TestCase):
     def test_what_ships_with_the_app_is_in_the_notices_with_its_license_text(self):
         text = g.render([], {}, [("Inter 4.1", "SIL Open Font License 1.1", "https://example.org/inter", "OFL text")])
-        for expected in ("# Bundled with the app", "## Inter 4.1", "License: SIL Open Font License 1.1", "OFL text"):
+        for expected in ("# Bundled with the app", "## Inter 4.1", "License: SIL Open Font License 1.1",
+                         "Source: https://example.org/inter", "OFL text"):
             self.assertIn(expected, text)
-        self.assertNotIn("# Bundled with the app", g.render([], {}), "nothing bundled, no section")
+        self.assertNotIn("\n# Third-party license texts\n", text, "bundled texts stay in the bundled section")
+        empty = g.render([], {})
+        self.assertNotIn("# Bundled with the app", empty, "nothing bundled, no section")
+        self.assertNotIn("\n# Third-party license texts\n", empty, "no crate license texts, no appendix")
 
     def test_the_license_file_of_every_bundled_component_is_in_the_repository(self):
         root = pathlib.Path(__file__).resolve().parent.parent

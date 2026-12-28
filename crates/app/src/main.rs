@@ -8,8 +8,9 @@
 //! that holds it, with the file active), otherwise the last vault, otherwise the vault picker (D250). The
 //! current folder is never opened unless it is named, for example as `.`.
 //! Every run writes its own log file (keys, actions, clicks, opens, saves, errors). A debug build logs to
-//! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `Data/Logs` beside its
-//! executable, inside the portable install folder (owner, 2026-12-24).
+//! the `Logs` folder in the repository root (see `repo_logs`); a release build logs to `<Data>/Logs`, which is
+//! `Data/Logs` beside its executable or under `REGOLITH_DATA_DIR` when that override is set (owner, 2026-12-24;
+//! AppImage, 2026-12-28).
 //! Nothing is written outside that folder: when `Data/Logs` cannot be opened the log becomes a stderr sink
 //! rather than falling back to a system folder. A shipped binary's log home never depends on the builder's
 //! tree (audit F4, D356). The
@@ -40,17 +41,6 @@ fn repo_logs() -> Option<PathBuf> {
     regolith_markdown_app::repo_logs_at(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
-/// The `Data/Logs` folder beside the release binary itself (owner, 2026-12-23; install layout owner,
-/// 2026-12-24), so the unpacked install directory is self-contained and keeps its log inside the
-/// application folder the owner is looking at. `None` when that folder cannot be written; the caller
-/// then uses a stderr log rather than writing outside the install directory.
-#[cfg(all(feature = "window", not(debug_assertions)))]
-fn exe_logs() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| regolith_markdown_app::exe_logs_at(&exe))
-}
-
 /// Where this run's log goes when neither `--log-dir` nor `REGOLITH_LOG_DIR` names a folder.
 #[cfg(all(feature = "window", debug_assertions))]
 fn launch_logs() -> Option<PathBuf> {
@@ -58,9 +48,11 @@ fn launch_logs() -> Option<PathBuf> {
 }
 
 /// Where this run's log goes when neither `--log-dir` nor `REGOLITH_LOG_DIR` names a folder.
+/// The release log lives in `<Data>/Logs`: `Data/Logs` beside the executable for a portable install,
+/// or `$REGOLITH_DATA_DIR/Logs` when the AppImage or an override moves the data root beside the archive.
 #[cfg(all(feature = "window", not(debug_assertions)))]
 fn launch_logs() -> Option<PathBuf> {
-    exe_logs()
+    regolith_markdown_app_ui::logs_dir()
 }
 
 /// Open this primary run's log after the vault validation and single-instance handoff have decided
@@ -167,7 +159,7 @@ fn main() -> ExitCode {
     // D357: `--test-vault` is the hidden developer option for the built-in fixture vault. It is
     // absent from the usage line above on purpose; the fixture is embedded in the binary
     // (crates/app-ui/build.rs) and the window opens a temporary copy under
-    // `<Data>/Cache/test-vaults` anywhere, with no `test-vault` folder beside the launch folder
+    // `<Data>/Cache/test-vaults` anywhere, with no fixture folder beside the launch folder
     // (owner bug fix, 2026-12-24). A bare launch still never defaults to the fixture vault.
     // Where this run's log goes: --log-dir, then REGOLITH_LOG_DIR, then `Logs` (the source tree's for a
     // debug build, `Data/Logs` beside the executable for a release build; owner, 2026-12-24), then

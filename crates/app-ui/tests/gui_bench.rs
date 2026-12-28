@@ -67,7 +67,9 @@ fn the_real_window_shapes_once_per_edit_and_loads_every_file_type_within_budget(
         "--app".into(),
         app.clone().into_os_string(),
         "--vault".into(),
-        root.join("test-vault").into_os_string(),
+        root.join("test_vaults")
+            .join("test_vault_primary")
+            .into_os_string(),
     ];
     if let Some(pdfium) = std::env::var_os("REGOLITH_PDFIUM").filter(|path| !path.is_empty()) {
         args.push("--pdfium".into());

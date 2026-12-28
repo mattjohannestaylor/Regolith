@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless sway (Wayland) screen capture of the real Regolith window.
 
-    python3 scripts/wayland_capture.py --out Logs/<run>/screenshots --vault test-vault
+    python3 scripts/wayland_capture.py --out Logs/<run>/screenshots --vault test_vaults/test_vault_primary
     python3 scripts/wayland_capture.py --app target/debug/regolith --out /tmp/shots --keys-only
 
 No root, no X server and no DRM device are needed: sway's wlroots headless backend makes a virtual
@@ -364,7 +364,7 @@ def run_capture(args) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default="Logs/unlogged/screenshots", help="folder for PNGs, logs and manifest.json")
-    parser.add_argument("--vault", default="test-vault", help="vault to open in the app")
+    parser.add_argument("--vault", default="test_vaults/test_vault_primary", help="vault to open in the app")
     parser.add_argument("--app", default="target/debug/regolith", help="window-enabled app binary")
     parser.add_argument("--settle", type=float, default=1.0, help="seconds to wait before each capture")
     args = parser.parse_args(argv)

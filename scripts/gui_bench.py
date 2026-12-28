@@ -43,7 +43,7 @@ import x11_capture as x11  # noqa: E402
 
 ROOT = x11.ROOT
 TMP_ROOT = x11.TMP_ROOT
-TEST_VAULT = ROOT / "test-vault"
+TEST_VAULT = ROOT / "test_vaults" / "test_vault_primary"
 TWO_THOUSAND = 2000
 
 # 42 characters at xdotool's 60 ms delay: long enough for a median, short enough for a smoke run.

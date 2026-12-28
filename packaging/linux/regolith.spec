@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.5.7
+Version:        0.5.9
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
@@ -40,8 +40,8 @@ Requires:       freetype
 %description
 Regolith keeps plain Markdown files in a folder and adds live-preview editing,
 links, tasks, search, git-backed history, PDFs and images. The interface is
-terminal-inspired and vector-only. The PDF engine is PDFium when its library
-is present and the bundled hayro renderer otherwise.
+terminal-inspired and vector-only. PDF pages use PDFium; when its library is
+absent the app reports why and has no hayro fallback.
 
 %prep
 %autosetup -n regolith-%{version}
@@ -102,6 +102,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Mon Dec 28 2026 Blended Sigmoid - 0.5.9-1
+- Release 0.5.9: manual-only Tests and Release workflows, AppImage release reinstated beside the tarball, LICENSE.md notices compacted, zbus 5.19.1, vault fixture moved; see docs/changelogs/0.5.9_changelog.md.
+
 * Mon Dec 28 2026 Blended Sigmoid - 0.5.7-1
 - Release 0.5.7: new tarball layout and single LICENSE.md (D372, D373); see docs/changelogs/0.5.7_changelog.md.
 

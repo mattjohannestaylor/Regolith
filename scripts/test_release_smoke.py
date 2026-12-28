@@ -59,10 +59,39 @@ class ReleaseSmokeTests(unittest.TestCase):
             )
             self.assertTrue((stage / "Bin" / "libpdfium.so").is_file())
             self.assertEqual(smoke.stage_problems(stage), [])
-            (stage / "test-vault").mkdir()
+            (stage / "test_vaults").mkdir()
             self.assertTrue(
                 any("top level" in problem for problem in smoke.stage_problems(stage))
             )
+
+    def test_stage_install_from_copies_an_extracted_release_install(self):
+        with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
+            root = pathlib.Path(tmp)
+            source = root / "Regolith-0.5.9-x86_64"
+            source.mkdir()
+            binary = source / "Regolith"
+            binary.write_bytes(b"binary")
+            binary.chmod(0o755)
+            for name in ("README.md", "LICENSE.md", "DEPENDENCIES.md"):
+                (source / name).write_text(f"{name}\n", encoding="utf-8")
+            (source / "Bin" / "share").mkdir(parents=True)
+            (source / "Bin" / "libpdfium.so").write_bytes(b"pdfium")
+            for name in ("Cache", "Logs", "Models", "State"):
+                (source / "Data" / name).mkdir(parents=True)
+            (source / "Data" / "settings.toml").write_text("", encoding="utf-8")
+            staged = smoke.stage_install_from(source, root / "copy")
+            self.assertEqual(smoke.stage_problems(staged), [])
+            self.assertEqual((staged / "Regolith").read_bytes(), b"binary")
+            self.assertTrue((staged / "Regolith").stat().st_mode & 0o111)
+            self.assertEqual((staged / "LICENSE.md").read_text(encoding="utf-8"), "LICENSE.md\n")
+            self.assertFalse((source / "Data" / "Logs" / "run.log").exists())
+            (source / "Data" / "Logs" / "run.log").write_text("log\n", encoding="utf-8")
+            self.assertFalse((staged / "Data" / "Logs" / "run.log").exists())
+            bad = root / "bad"
+            bad.mkdir()
+            (bad / "stray.txt").write_text("x\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                smoke.stage_install_from(bad, root / "bad-copy")
 
     def test_the_release_smoke_stages_under_a_long_host_path(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
@@ -103,7 +132,7 @@ class ReleaseSmokeTests(unittest.TestCase):
     def test_fixture_comparison_ignores_local_state_and_catches_drift(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
             root = pathlib.Path(tmp)
-            repository = root / "test-vault"
+            repository = root / "test_vaults" / "test_vault_primary"
             (repository / "notes").mkdir(parents=True)
             (repository / "notes" / "Note.md").write_text("# Note\n", encoding="utf-8")
             (repository / "README.md").write_text("# Regolith test vault\n", encoding="utf-8")
@@ -142,7 +171,7 @@ class ReleaseSmokeTests(unittest.TestCase):
                 )
             with self.assertRaises(RuntimeError):
                 smoke.parse_copy_path(
-                    f"opened a copy of the test vault at {stage / 'test-vault'}\n",
+                    f"opened a copy of the test vault at {stage / 'test_vaults' / 'test_vault_primary'}\n",
                     "opened a copy of the test vault at ",
                     stage,
                 )

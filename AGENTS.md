@@ -1,6 +1,6 @@
 # AGENTS.md
 
-## DONT FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICITE APPROVAL
+## DON'T FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICIT APPROVAL LLM!
 
 ## User toggles
 
@@ -18,14 +18,15 @@ Follow the current handoff or design document to the letter. Do not deviate with
 3. Check the licence before adding a dependency (rule 7). `scripts/check_arch.py` checks names, edges and licences.
 4. Never add a path that parses a note and serializes it back (P2).
 7. A new dependency needs a license check and a reason recorded in the current version changelog.
-8. If reality contradicts the spec, record the evidence in the current version changelog and ask the owner before deviating. In an unattended run, follow "Unattended runs".
+8. If reality contradicts the spec, record the evidence in the current version changelog and ask the owner before deviating. Don't stop while work remains unfinished.
+9. Documentation (`README.md`, `packaging/linux/README.md`, `docs/user/`, `docs/code_documentation/`) describes current behaviour and usage only. Checks run or not run, verified/not-verified claims, commands, and session/release evidence go only in `docs/changelogs/<version>_changelog.md`.
 10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).
 11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. The harness, screenshot, bench and corpus suites are exempt and keep descriptive names: `crates/app-ui/tests/x11_capture.rs` and `wayland_capture.rs` (they drive the real window and assert on its log), `crates/app-ui/tests/screenshots.rs` (golden captures), `crates/app-ui/tests/gui_bench.rs` and any `*_bench` file, and the corpus runners (`crates/pdf-core/tests/hayro_corpus.rs` and `pdfium_corpus.rs`, `crates/render-diagrams/tests/mermaid_corpus.rs`, and the OCR corpus test in `crates/media/tests/acceptance.rs`); unit tests inside `src/` are likewise outside this rule, which covers the `tests/` acceptance suites. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
 12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect them. Export `TMPDIR=/workspace/tmp` for commands whose children use the system temp folder. Clean up scratch files afterwards. Nothing there counts as evidence.
 
-## Handoff loop
+## Work Loop
 
-One handoff document is one handoff, one version and one commit. Work the handoffs the owner names, one at a time, and implement each one's whole contract. Write all of a handoff's code first, then:
+Write all of a tasks/handoffs/instruction's code first, then:
 
 1. Format the touched packages.
 2. Run one scoped clippy.
@@ -34,8 +35,8 @@ One handoff document is one handoff, one version and one commit. Work the handof
 5. Write the `docs/changelogs/<version>_changelog.md` entry.
 6. Commit as `<version> - <name>`.
 7. Push.
-8. Update `PROGRESS.md`.
-9. Reread this file.
+8. Update `PROGRESS.md` and move ALL finished work to the changelog entry. That's the durable record!
+9. PROGRESS.md should be empty after all your work is complete unless otherwise directed.
 
 ## Code and builds
 
@@ -101,6 +102,8 @@ Regolith-<version>-x86_64/
 
 Tests prove the running app by driving it as a user does and checking what it drew, logged and saved. Each case has a control differing only in what the deliverable adds. A pass through a fallback, stub or disabled feature is a failure. Waits key on published state, not sleeps. A new test needs an approved handoff or owner approval; coverage required by `scripts/check_ui_coverage.py` counts as approved. A failure is "pre-existing" only when the version changelog records it with the key log lines and an owner or ticket. Test and judge the window at 1920x1080 first; a narrower window is a second check.
 
+Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. A small set of `acceptance_pending.rs` stubs still fail on purpose because their interface (a real OCR engine, cross-platform path tests, measured performance budgets) is not yet present; they are named in the test files themselves. They are never weakened or ignored to make a run green. When a contract lands, the real test is written in `acceptance.rs` and the stub is deleted.
+
 ## Scope and honesty
 
 Check the owner's rulings in the changelog and approved handoffs before asking or building. Do only the authorized task. Fix small unowned leftovers; list larger unrelated defects in `PROGRESS.md` as work to do. Never invent data, fixtures or results. For missing dependencies, use an explicit unavailable state.
@@ -108,10 +111,6 @@ Check the owner's rulings in the changelog and approved handoffs before asking o
 ## Blockers
 
 List only real blockers. Keep those needing an owner decision, credential or access. Build missing prerequisites that are yours to build, fix what is clearly broken, and name the later handoff for anything deferred.
-
-## Unattended runs
-
-When told the run is unattended or "overnight mode", keep going. Take the best-supported default and record it and its reason in the current version changelog, batch owner questions in `PROGRESS.md`, and open no question popups.
 
 ## Project files
 
@@ -155,7 +154,7 @@ Per handoff, check only affected packages: `cargo xtask logged cargo clippy -p <
 cargo xtask verify
 ```
 
-It runs the whole matrix in one `Logs/<run>/` folder — the headless checks plus a window build and the real-window XTEST and Wayland suites — and writes `verification.md` and `verification.json`. It exits 0 only when there are no real failures and no blocked layer; a passing but incomplete run exits 2 (failure is 1; D324). `--headless` skips the window and reports the run INCOMPLETE; `--no-wayland` skips only that layer; `--pdfium PATH` names `libpdfium.so` (otherwise `REGOLITH_PDFIUM`, the repository root, `target/debug/` or `../tmp/lib/` is used). Never treat a headless pass as a validated app.
+It runs the whole matrix in one `Logs/<run>/` folder — the headless checks plus a window build and the real-window XTEST and Wayland suites — and writes `verification.md` and `verification.json`. It exits 0 only when there are no real failures and no blocked layer; a passing but incomplete run exits 2 (failure is 1; D324). `--headless` skips the window and reports the run INCOMPLETE; `--no-wayland` skips only that layer; `--pdfium PATH` names `libpdfium.so` (otherwise `REGOLITH_PDFIUM`, the repository root, `target/debug/` or `../tmp/lib/` is used; without it that layer is reported blocked and the run fails, it is not skipped). `--release` additionally demands a clean tree and no remaining stubs, builds the release binary, and runs `scripts/release_smoke.py` (the portable install from a long host path and an empty working folder: `--test-vault`, File -> Open/Close test vault, log location, temporary copy deletion, and no writes outside `Data/`). Never treat a headless pass as a validated app.
 
 `cargo xtask verify --list` prints the exact steps this checkout would run, in order, with the same flags and preflights (`--headless`, `--no-wayland`, `--pdfium`, the window tools and PDFium); it runs nothing. **That list is the authority — do not copy it into this file.** A copy drifts: the block that used to sit here omitted the real-window suites while `verify` ran them, so a green read of it proved nothing about the window. It also runs every step with default and all features, since the window, PDFium and engine code is only built with `--all-features`.
 
@@ -168,6 +167,8 @@ The OCR tests run for real when the `ocrs` models are installed: `python3 script
 `scripts/check_ui_coverage.py` is the completeness gate for the real-window suite: the Python and Rust scenario lists must match, every scenario must be referenced by a test assertion, and every formatting button must have a measured click. It also runs `scripts/inventory_controls.py`, which requires every clickable control in `window.rs` (buttons, tabs, rows, toolbar entries) to be clicked by a named scenario with a log marker the Rust suite asserts, or to carry a written reason for not being run; add a control without its click and the gate fails. Add a control or scenario without its test and the gate fails. `scripts/test_summary.py` separates the pending stubs from real failures and build errors, and exits 0 only when there are no real failures and no build errors. With no path it reads the newest cargo-test log in `Logs/`; pass a path to choose another. Expected: "REAL failures: 0" and "build errors: 0"; the pending count is the number of stubs. Golden harness, benchmarks and fuzzing: see `fuzz/README.md`.
 
 ### Seeing the real window in this container (opt-in, D137)
+
+`docs/code_documentation/` describes both harnesses. In short: the Wayland harness (`wayland_capture`) draws in a headless sway session; the XTEST harness (`x11_capture.py`, D138) adds pointer input via Xwayland and is the one that produces the clickable-evidence PNGs under `Logs/`. Neither weakens a test; both are opt-in features so the normal workspace suite stays headless.
 
 The normal suite uses GPUI's headless harness. To *see* and *drive* the real window, run a headless sway compositor:
 
@@ -189,7 +190,14 @@ cargo xtask logged cargo test -p regolith-markdown-app-ui --features x11-capture
 
 For other pointer sequences use `python3 scripts/x11_capture.py --help` (scenarios: smoke, appearance, tree, graph, pdf, editing, callouts, print), and set `--pdfium /path/to/libpdfium.so` to open the sample PDF. `--scenario print` implies `--portal`, starts a private D-Bus session plus the system's `xdg-desktop-portal(-gtk)` after Xwayland is up, and drives the real GTK folder chooser; pass `--dest DIR` to choose where the PDF lands. Scratch files go in `/workspace/tmp` (rule 12). Function keys arrive as `alt-fN` under Xwayland, so rename is not automated. A plain `xdotool key Return` reaches the editor as Newline; hold the key (`keydown`/`keyup`) to submit a text-box row. The XTEST tests also guard D139 (editor keys are registered after the app's global bindings so `ctrl-c` in a note copies from the editor) and D140 (Print writes a real PDF through the portal).
 
-Never launch on `WAYLAND_DISPLAY=wayland-1`, the owner's desktop. Use the headless harnesses, and confirm from the log which display and graphics adapter were used.
+Never launch on `WAYLAND_DISPLAY=wayland-1`, the owner's desktop: `unset WAYLAND_DISPLAY DISPLAY` before cargo, the app or a harness, because `wayland-1`, `:0` and `:1` belong to the owner's desktop, and never open windows or take captures there. Use the headless harnesses, and confirm from the log which display and graphics adapter were used. The capture harness draws in software, so a gate run is no proof for the GPU.
+
+### Container environment
+
+- In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to a local `libpdfium.so` (for example `Bin/libpdfium.so` from an extracted portable release, or `lib/libpdfium.so` from the pinned PDFium archive).
+- Headless sway is installed under `~/.local/share/regolith-sway/usr/bin/sway` for real-window tests.
+- The Linux release ships both the self-contained AppImage and the binary tarball; the Windows release is deferred.
+- **Older-glibc release builds** (glibc 2.36 for Debian 12/13) run in a Debian 12 bookworm amd64 rootfs unpacked from the Docker Hub `debian:bookworm` layers under `/workspace/tmp/debian-bookworm/rootfs`, because this container's seccomp blocks `chroot` (rootless Podman fails applying layers with `chroot ... operation not permitted`, and has no subuid ranges). Run the rootfs with `unshare -r /usr/sbin/bwrap`, binding the rootfs at `/`, `/proc`, `/dev`, a tmpfs `/dev/shm`, `/etc/resolv.conf`, `/home/agent/.cargo` at `/root/.cargo`, `/home/agent/.rustup` at `/root/.rustup`, the repo at the same path, and `/workspace/tmp/debian12-target` at `/build/target`; clear the environment and set `HOME=/root`, `PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `CARGO_HOME=/root/.cargo`, `RUSTUP_HOME=/root/.rustup`, `CARGO_TARGET_DIR=/build/target`, `TMPDIR=/tmp`. The host `rustc 1.100.1` needs only glibc 2.17, so it runs in the rootfs. Install `gcc g++ make cmake pkg-config libc6-dev ca-certificates curl xz-utils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libvulkan-dev` with `apt-get -o APT::Sandbox::User=root install` (the `_apt` user's `setgroups`/`seteuid` fail in the user namespace), run `cargo build --release --bin regolith --features window --locked` inside, verify `readelf --version-info` shows no `GLIBC_` version above 2.36, then package with the normal host `tarball.sh`/`appimage_release.sh` pointing at `/workspace/tmp/debian12-target/release` and rerun the release smokes. The rootfs and helper script are scratch under `/workspace/tmp` and can be recreated; clean them up after use.
 
 ## Logging (every cargo, rustc, rustfmt, clippy and script run)
 
@@ -201,4 +209,6 @@ For a handoff, format only the touched packages; `cargo fmt --all` is for releas
 
 ### Version bumps
 
-Each handoff bumps the version in `Cargo.toml`, every `regolith-markdown-*` entry in `Cargo.lock`, and the entry at `docs/changelogs/<version>_changelog.md`. When a run's logs show a failure, fix it in the same version: read every log first, apply every fix, and record what the logs verify and what is still unknown.
+1. Major versions get the first version number updated.
+2. Releases get the second version number updated.
+3. Dev commits and incremental versions not user releases get the 3rd version number bumped.

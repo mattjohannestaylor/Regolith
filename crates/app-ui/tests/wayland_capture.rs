@@ -52,7 +52,9 @@ fn headless_sway_capture_shows_the_window_and_a_key_changes_it() {
             "--out".as_ref(),
             out.as_os_str(),
             "--vault".as_ref(),
-            root.join("test-vault").as_os_str(),
+            root.join("test_vaults")
+                .join("test_vault_primary")
+                .as_os_str(),
             "--app".as_ref(),
             app.as_os_str(),
         ])

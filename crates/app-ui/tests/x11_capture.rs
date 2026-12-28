@@ -30,7 +30,6 @@ const SCENARIOS: &[&str] = &[
     "attachment",
     "attachment-edit",
     "autocomplete",
-    "bases",
     "callouts",
     "canvas",
     "canvas-create",
@@ -58,6 +57,7 @@ const SCENARIOS: &[&str] = &[
     "divider-drag",
     "editing",
     "formatting",
+    "frontmatter-index",
     "graph-close",
     "graph-controls",
     "graph-filter-typing",
@@ -226,7 +226,9 @@ fn batch_command(
         "--out".as_ref(),
         out.as_os_str(),
         "--vault".as_ref(),
-        root.join("test-vault").as_os_str(),
+        root.join("test_vaults")
+            .join("test_vault_primary")
+            .as_os_str(),
         "--app".as_ref(),
         app.as_os_str(),
         "--scenarios".as_ref(),
@@ -276,7 +278,7 @@ fn batch() -> &'static Result<(), String> {
             );
             let out = out_dir();
             let _ = FIXTURE_BEFORE.set(
-                tree_digest(&root.join("test-vault")).expect("digest the repository's test vault"),
+                tree_digest(&root.join("test_vaults").join("test_vault_primary")).expect("digest the repository's test vault"),
             );
             // A named subset lets a failed scenario be re-run alone without weakening any
             // assertion; the full suite still uses every scenario when this is unset.
@@ -633,8 +635,8 @@ fn properties_panel_edits_one_frontmatter_value() {
     // (deleted) scratch vault; pin its new content against the pristine fixture here.
     let saved = std::fs::read_to_string(out.join("saved-Welcome.md"))
         .expect("the harness must copy out the saved Welcome.md (D292)");
-    let pristine =
-        std::fs::read_to_string(root.join("test-vault/Welcome.md")).expect("read the fixture");
+    let pristine = std::fs::read_to_string(root.join("test_vaults/test_vault_primary/Welcome.md"))
+        .expect("read the fixture");
     assert_ne!(saved, pristine, "the property edit was never saved to disk");
     assert!(
         saved.contains("title: Renamed"),
@@ -1096,9 +1098,9 @@ fn canvas_cards_move_and_link_with_arrows() {
     }
 }
 
-/// A Bases-style table lists every note with its frontmatter properties (item 13).
+/// The frontmatter index lists every note with its frontmatter properties (item 13).
 #[test]
-fn bases_view_lists_notes_and_their_properties() {
+fn frontmatter_index_view_lists_notes_and_their_properties() {
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1109,7 +1111,7 @@ fn bases_view_lists_notes_and_their_properties() {
         app.is_file(),
         "build the window binary first (see the test above)"
     );
-    let out = out_dir().with_file_name("x11-screenshots-bases");
+    let out = out_dir().with_file_name("x11-screenshots-frontmatter-index");
     ensure_batch();
     let logs: Vec<_> = std::fs::read_dir(out.join("app-log"))
         .expect("read the app log directory")
@@ -1118,20 +1120,20 @@ fn bases_view_lists_notes_and_their_properties() {
         .collect();
     assert!(
         logs.iter()
-            .any(|log| log.contains("panel    opened a Bases tab")),
-        "missing Bases log: {logs:?}"
+            .any(|log| log.contains("panel    opened a FrontmatterIndex tab")),
+        "missing frontmatter index log: {logs:?}"
     );
     // D260 (SURF-4): the table sorts by its Note header, and a second click reverses it.
     for marker in [
-        "bases    sorted by note ascending",
-        "bases    sorted by note descending",
+        "frontmatter sorted by note ascending",
+        "frontmatter sorted by note descending",
     ] {
         assert!(
             logs.iter().any(|log| log.contains(marker)),
             "missing {marker}: {logs:?}"
         );
     }
-    assert!(out.join("bases-open.png").is_file());
+    assert!(out.join("frontmatter-index-open.png").is_file());
 }
 
 /// Daily and weekly notes open real, dated documents from the Note menu and keys (item 15).
@@ -1241,7 +1243,8 @@ fn every_formatting_button_is_reachable_by_mouse() {
     let saved = std::fs::read_to_string(out.join("saved-Tables.md"))
         .expect("the harness must copy out the saved Tables.md (D292)");
     let pristine =
-        std::fs::read_to_string(root.join("test-vault/notes/Tables.md")).expect("read the fixture");
+        std::fs::read_to_string(root.join("test_vaults/test_vault_primary/notes/Tables.md"))
+            .expect("read the fixture");
     assert_ne!(saved, pristine, "no formatting edit was ever saved to disk");
     let has_iso_date = saved.as_bytes().windows(10).any(|w| {
         w[4] == b'-'
@@ -2117,8 +2120,8 @@ fn print_on_a_pdf_tab_writes_the_pdf_itself() {
     let bytes = std::fs::read(&written).unwrap_or_else(|error| {
         panic!("the PDF was not written to {}: {error}", written.display())
     });
-    let source =
-        std::fs::read(root.join("test-vault/attachments/pages.pdf")).expect("read the source PDF");
+    let source = std::fs::read(root.join("test_vaults/test_vault_primary/attachments/pages.pdf"))
+        .expect("read the source PDF");
     assert_eq!(
         bytes, source,
         "print on a PDF tab must write the file's own bytes"
@@ -3194,14 +3197,18 @@ fn more_menu_rows_perform_their_commands() {
     run_scenario(
         "menu-rows-more",
         &[
-            "menu item menu.bases",
+            "menu item menu.frontmatter_index",
             "menu item menu.templates",
             "menu item menu.monthly_note",
             "menu item menu.save",
             "menu item menu.close_tab",
             "closed",
         ],
-        &["bases-open.png", "monthly-open.png", "tab-closed.png"],
+        &[
+            "frontmatter-index-open.png",
+            "monthly-open.png",
+            "tab-closed.png",
+        ],
     );
     // D241: the capture clock is pinned, so the month row must open that fixed note.
     let logs = scenario_logs("menu-rows-more");
@@ -3659,7 +3666,7 @@ fn menus_close_after_the_pointer_leaves_them() {
     );
 }
 
-/// D266: the harness hands the application the repository's own `test-vault`, and the application
+/// D266: the harness hands the application the repository's own `test_vaults/test_vault_primary`, and the application
 /// must open a copy of it. The save shown here has to land in that copy: this compares the committed
 /// tree with the digest taken before the batch started, so a write into the fixture fails the gate.
 #[test]
@@ -3677,7 +3684,7 @@ fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
     let before = FIXTURE_BEFORE
         .get()
         .expect("the batch digests the repository's test vault before it runs");
-    let vault = root().join("test-vault");
+    let vault = root().join("test_vaults").join("test_vault_primary");
     assert_eq!(
         tree_digest(&vault).expect("digest the repository's test vault"),
         *before,

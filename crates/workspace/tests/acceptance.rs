@@ -5367,6 +5367,12 @@ fn req_ocr_5_a_failed_extraction_surfaces_as_one_operation_failed_event() {
     // failure as exactly one `OperationFailed{operation: "extract"}` event (the
     // synchronous path discarded it), and the fingerprint guard keeps it at one —
     // the job is not retried until the file itself changes.
+    // Without PDFium the adapter reports the backend unavailable and never runs the
+    // PDF job, so there is no failure event to observe; report NOT RUN instead.
+    if let Err(reason) = regolith_markdown_pdf_core::PdfiumBackend::new() {
+        println!("REQ-OCR-5 damaged PDF extraction skipped: {reason}");
+        return;
+    }
     let dir = vault_with(&[
         ("bad.pdf", "this is not a pdf at all"),
         ("note.md", "# Note\n\nordinary searchable prose\n"),

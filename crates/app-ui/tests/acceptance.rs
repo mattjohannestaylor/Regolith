@@ -4352,13 +4352,13 @@ fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
 }
 
 #[test]
-fn req_win_5_a_bases_row_receives_selection_and_open_clicks() {
+fn req_win_5_a_frontmatter_index_row_receives_selection_and_open_clicks() {
     let source = window_source();
     for name in ["select_panel_row", "open_panel_row"] {
         let body = fn_body(&source, name);
         assert!(
-            body.contains("TabView::Bases"),
-            "{name} handles the Bases panel"
+            body.contains("TabView::FrontmatterIndex"),
+            "{name} handles the frontmatter index"
         );
     }
 }
@@ -4761,13 +4761,14 @@ fn req_tasks_tpl_1_template_tasks_are_excluded() {
 }
 
 #[test]
-fn req_bases_tpl_1_template_notes_are_not_rows() {
+fn req_frontmatter_index_tpl_1_template_notes_are_not_rows() {
     let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
     let session = ws.session_mut(id).expect("session");
-    let mut paths: Vec<String> = regolith_markdown_app_ui::surfaces::base_notes(&*session)
-        .into_iter()
-        .map(|(n, _)| n.path)
-        .collect();
+    let mut paths: Vec<String> =
+        regolith_markdown_app_ui::surfaces::frontmatter_index_notes(&*session)
+            .into_iter()
+            .map(|(n, _)| n.path)
+            .collect();
     paths.sort();
     assert_eq!(
         paths,

@@ -14,7 +14,10 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.5.7 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.5.9 [output.tar.gz]
+#
+# The default output is `releases/Tarball/<version>/Regolith-<version>-<arch>.tar.gz` at the
+# repository root (gitignored).
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -35,7 +38,7 @@ usage() {
 Usage: tarball.sh BIN_DIR VERSION [OUTPUT.tar.gz]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
   VERSION   version used in the archive name
-  OUTPUT    output archive (default ./Regolith-VERSION-ARCH.tar.gz)
+  OUTPUT    output archive (default releases/Tarball/VERSION/Regolith-VERSION-ARCH.tar.gz)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, TARBALL_KEEP
 USAGE
 }
@@ -53,7 +56,7 @@ case "$(uname -m)" in
 esac
 
 PKG="Regolith-${VERSION}-${ARCH}"
-OUT="${3:-$PWD/${PKG}.tar.gz}"
+OUT="${3:-$ROOT/releases/Tarball/$VERSION/${PKG}.tar.gz}"
 case "$OUT" in
     /*) ;;
     *) OUT="$PWD/$OUT" ;;
@@ -152,10 +155,15 @@ for size in "${SIZES[@]}"; do
 done
 member="$PKG/Bin/share/icons/hicolor/scalable/apps/regolith.svg"
 grep -qxF -- "$member" <<<"$members" || die "the archive is missing $member"
-grep -qF -- "The GNU Affero General Public License" "$STAGE/$PKG/LICENSE.md" \
-    || die "LICENSE.md does not contain the GNU AGPL text"
-grep -qF -- "Third-party notices" "$STAGE/$PKG/LICENSE.md" \
-    || die "LICENSE.md does not contain the third-party notices"
+for text in \
+    "The GNU Affero General Public License" \
+    "PDFium (BSD-3-Clause and Apache-2.0)" \
+    "CommitMono (SIL Open Font License 1.1)" \
+    "Third-party notices"
+do
+    grep -qF -- "$text" "$STAGE/$PKG/LICENSE.md" \
+        || die "LICENSE.md does not contain '$text'"
+done
 
 # The name alone, so that `sha256sum -c` works wherever the two files are copied.
 (cd -- "$(dirname -- "$OUT")" && sha256sum -- "$(basename -- "$OUT")") > "$OUT.sha256"

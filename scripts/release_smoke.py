@@ -2,7 +2,7 @@
 """Exercise the shipped layout outside the repository (owner bug fix, 2026-12-24).
 
 The 0.5.2 release could not open the test vault from File -> Open test vault or from `--test-vault`:
-both looked for a `test-vault` folder beside the launch folder, which a shipped install does not
+both looked for a fixture folder beside the launch folder, which a shipped install does not
 have, and the test suites only drove the source tree's copy. This smoke stages the portable layout
 (`Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/`, `Data/`) in a fresh folder outside
 the repository whose install path is longer than the 107-byte AF_UNIX pathname limit (the owner's host
@@ -22,9 +22,14 @@ and checks:
   * neither run writes anywhere outside the install folder, and nothing is left in the empty working
     folder or the isolated HOME/XDG/TMPDIR folders.
 
-Run standalone:
+Run standalone against a built binary:
 
     python3 scripts/release_smoke.py --app target/release/regolith --pdfium /path/to/libpdfium.so
+
+Or against an extracted release install directory (the CI release script uses this so the smoke
+runs the shipped archive layout itself):
+
+    python3 scripts/release_smoke.py --install /path/to/Regolith-0.5.9-x86_64
 
 It is also run by `cargo xtask verify --release` after the release binary is built.
 """
@@ -42,7 +47,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (the Ubuntu 22.04 CI container) uses tomli.
+    import tomli as tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
@@ -183,12 +192,32 @@ def stage_install(
     return dest
 
 
+def stage_install_from(source: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
+    """Copy an extracted release install directory into a fresh long-path staging folder."""
+    if dest.exists():
+        raise RuntimeError(f"the install staging folder already exists: {dest}")
+    if not source.is_dir():
+        raise RuntimeError(f"the extracted release install is missing: {source}")
+    problems = stage_problems(source)
+    if problems:
+        raise RuntimeError(f"the extracted release install is wrong: {problems}")
+    shutil.copytree(source, dest, symlinks=True)
+    return dest
+
+
 def stage_problems(stage: pathlib.Path) -> list[str]:
     """Everything about the install directory that is not the pinned portable layout."""
+    if not stage.is_dir():
+        return [f"{stage} is not a directory"]
     problems: list[str] = []
     top = sorted(entry.name for entry in stage.iterdir())
     if top != STAGE_TOP_ENTRIES:
         problems.append(f"top level is {top}, expected {STAGE_TOP_ENTRIES}")
+    binary = stage / "Regolith"
+    if not binary.is_file():
+        problems.append("Regolith is missing or not a file")
+    elif not os.access(binary, os.X_OK):
+        problems.append("Regolith is not executable")
     payload = stage / "Bin"
     if payload.is_dir():
         present = {entry.name for entry in payload.iterdir()}
@@ -196,6 +225,11 @@ def stage_problems(stage: pathlib.Path) -> list[str]:
             problems.append(
                 f"Bin/ entries are {sorted(present)}, expected {sorted(STAGE_BIN_ENTRIES)}"
             )
+        else:
+            if not (payload / "libpdfium.so").is_file():
+                problems.append("Bin/libpdfium.so is not a file")
+            if not (payload / "share").is_dir():
+                problems.append("Bin/share is not a directory")
     else:
         problems.append("Bin/ is missing")
     data = stage / "Data"
@@ -205,6 +239,12 @@ def stage_problems(stage: pathlib.Path) -> list[str]:
             problems.append(
                 f"Data/ entries are {sorted(present)}, expected {sorted(STAGE_DATA_ENTRIES)}"
             )
+        else:
+            for name in ("Cache", "Logs", "Models", "State"):
+                if not (data / name).is_dir():
+                    problems.append(f"Data/{name} is not a directory")
+            if not (data / "settings.toml").is_file():
+                problems.append("Data/settings.toml is not a file")
     else:
         problems.append("Data/ is missing")
     return problems
@@ -472,7 +512,7 @@ def run_cli_smoke(
                 )
                 text = log_text(log_dir)
                 copy = parse_copy_path(text, "opened a copy of the test vault at ", stage)
-                assert_same_fixture(copy, ROOT / "test-vault")
+                assert_same_fixture(copy, ROOT / "test_vaults" / "test_vault_primary")
                 wait_for(
                     lambda: bool(
                         run_xdotool(
@@ -607,7 +647,7 @@ def run_menu_smoke(
         "--app",
         str(wrapper),
         "--vault",
-        str(ROOT / "test-vault"),
+        str(ROOT / "test_vaults" / "test_vault_primary"),
         "--app-cwd",
         str(guards["cwd"]),
     ]
@@ -730,29 +770,43 @@ def resolve_tools(base_env: dict[str, str]) -> tuple[dict[str, str], str, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--app", required=True, help="release binary to stage and run")
+    parser.add_argument("--app", default=None, help="release binary to stage and run")
+    parser.add_argument(
+        "--install",
+        default=None,
+        help="extracted release install directory to stage and smoke instead of --app/--pdfium",
+    )
     parser.add_argument("--pdfium", default=None, help="libpdfium.so to stage in Bin/")
     parser.add_argument("--keep", action="store_true",
                         help="keep the temporary staging and guard folders for inspection")
     args = parser.parse_args()
+    if bool(args.app) == bool(args.install):
+        parser.error("give exactly one of --app or --install")
 
-    app = pathlib.Path(args.app).resolve()
-    if not app.is_file():
-        print(f"release smoke: the app binary is missing: {app}", file=sys.stderr)
+    app = None
+    pdfium = None
+    if args.app:
+        app = pathlib.Path(args.app).resolve()
+        if not app.is_file():
+            print(f"release smoke: the app binary is missing: {app}", file=sys.stderr)
+            return 1
+        found_pdfium = find_pdfium(app, args.pdfium)
+        if found_pdfium is None:
+            named = (
+                args.pdfium
+                or os.environ.get("REGOLITH_PDFIUM")
+                or str(app.parent / "Bin" / "libpdfium.so")
+            )
+            print(
+                f"release smoke: libpdfium.so is missing ({named}); pass --pdfium PATH or set REGOLITH_PDFIUM",
+                file=sys.stderr,
+            )
+            return 1
+        pdfium = found_pdfium.resolve()
+    install_source = pathlib.Path(args.install).resolve() if args.install else None
+    if install_source is not None and not install_source.is_dir():
+        print(f"release smoke: the extracted install is missing: {install_source}", file=sys.stderr)
         return 1
-    found_pdfium = find_pdfium(app, args.pdfium)
-    if found_pdfium is None:
-        named = (
-            args.pdfium
-            or os.environ.get("REGOLITH_PDFIUM")
-            or str(app.parent / "Bin" / "libpdfium.so")
-        )
-        print(
-            f"release smoke: libpdfium.so is missing ({named}); pass --pdfium PATH or set REGOLITH_PDFIUM",
-            file=sys.stderr,
-        )
-        return 1
-    pdfium = found_pdfium.resolve()
     base_env = dict(os.environ)
     try:
         tools, xdotool, xvfb = resolve_tools(base_env)
@@ -768,8 +822,12 @@ def main() -> int:
     try:
         version = workspace_version()
         staged = stage_root(scratch)
-        cli_stage = stage_install(staged / "cli-install", app, pdfium)
-        menu_stage = stage_install(staged / "menu-install", app, pdfium)
+        if install_source is not None:
+            cli_stage = stage_install_from(install_source, staged / "cli-install")
+            menu_stage = stage_install_from(install_source, staged / "menu-install")
+        else:
+            cli_stage = stage_install(staged / "cli-install", app, pdfium)
+            menu_stage = stage_install(staged / "menu-install", app, pdfium)
         for stage in (cli_stage, menu_stage):
             problems = stage_problems(stage)
             if problems:

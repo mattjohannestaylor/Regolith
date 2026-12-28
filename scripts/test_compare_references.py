@@ -1,4 +1,4 @@
-"""Tests for scripts/compare_references.py (QA-4, D262). Needs ImageMagick's `magick` and `compare`."""
+"""Tests for scripts/compare_references.py (QA-4, D262). Needs ImageMagick's `magick` or `convert`, and `compare`."""
 
 import pathlib
 import subprocess
@@ -11,7 +11,7 @@ import compare_references as c  # noqa: E402
 
 
 def solid(path: pathlib.Path, colour: str, size: str = "100x100") -> None:
-    subprocess.run(["magick", "-size", size, f"xc:{colour}", str(path)], check=True)
+    subprocess.run([c.magick_command(), "-size", size, f"xc:{colour}", str(path)], check=True)
 
 
 class CompareReferencesTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class CompareReferencesTests(unittest.TestCase):
         capture = self.caps / "x11-screenshots-s" / "a.png"
         # 100 of 10,000 pixels (1 %) turn white: over the 0.5 % limit (50 pixels).
         subprocess.run(
-            ["magick", "-size", "100x100", "xc:#102030", "(", "-size", "10x10", "xc:white", ")",
+            [c.magick_command(), "-size", "100x100", "xc:#102030", "(", "-size", "10x10", "xc:white", ")",
              "-geometry", "+0+0", "-composite", str(capture)],
             check=True,
         )
@@ -58,7 +58,7 @@ class CompareReferencesTests(unittest.TestCase):
 
         def painted(y: int) -> None:
             subprocess.run(
-                ["magick", "-size", "100x100", "xc:#102030", "(", "-size", "100x50", "xc:white", ")",
+                [c.magick_command(), "-size", "100x100", "xc:#102030", "(", "-size", "100x50", "xc:white", ")",
                  "-geometry", f"+0+{y}", "-composite", str(capture)],
                 check=True,
             )

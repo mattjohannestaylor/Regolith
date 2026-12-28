@@ -1,4 +1,4 @@
-//! The navigation panels: backlinks, tags, bases and tasks.
+//! The navigation panels: backlinks, tags, frontmatter index and tasks.
 //!
 //! Each panel builds its rows from the index and opens them through the shared row target, so the
 //! four lists cannot invent different open behaviour.
@@ -7,7 +7,7 @@ use super::*;
 use crate::surfaces::{TaskGroup, TaskShow};
 
 impl RootView {
-    /// Opens one of the navigation-panel tabs (backlinks, tags, tasks), building its rows from the index.
+    /// Opens one of the navigation-panel tabs (backlinks, tags, frontmatter index, tasks), building its rows from the index.
     pub(super) fn open_panel_tab(
         &mut self,
         view: TabView,
@@ -36,7 +36,7 @@ impl RootView {
         let rows = match view {
             TabView::Tags => self.tag_rows(),
             TabView::Tasks => self.task_rows(),
-            TabView::Bases => self.bases_rows(),
+            TabView::FrontmatterIndex => self.frontmatter_index_rows(),
             _ => Vec::new(),
         };
         self.stash_active_tab();
@@ -81,13 +81,13 @@ impl RootView {
             filter: Some(filter),
             rows,
             selected: None,
-            table: (view == TabView::Bases).then(|| self.bases_table()),
+            table: (view == TabView::FrontmatterIndex).then(|| self.frontmatter_index()),
             ..Default::default()
         };
         match view {
             TabView::Tags => self.tags = Some(state),
             TabView::Tasks => self.tasks = Some(state),
-            TabView::Bases => self.bases = Some(state),
+            TabView::FrontmatterIndex => self.frontmatter_index = Some(state),
             _ => {}
         }
         self.log.event("panel", &format!("opened a {view:?} tab"));
@@ -180,12 +180,12 @@ impl RootView {
         cx.notify();
     }
 
-    /// A Bases-style table over the vault: every note with its typed frontmatter properties (item 13). Reading the
-    /// index copies is enough; no note is parsed here and nothing is written.
-    pub(super) fn bases_rows(&self) -> Vec<PanelRow> {
+    /// The frontmatter index over the vault: every note with its typed frontmatter properties (item 13). It reads
+    /// the index, not Obsidian `.base` files; no note is parsed here and nothing is written.
+    pub(super) fn frontmatter_index_rows(&self) -> Vec<PanelRow> {
         self.with_session(|s| {
             // D260: the template folder's notes are left out.
-            crate::surfaces::base_notes(&*s)
+            crate::surfaces::frontmatter_index_notes(&*s)
                 .into_iter()
                 .map(|(note, props)| {
                     let detail = if props.is_empty() {
@@ -320,12 +320,12 @@ impl RootView {
     }
 
     /// The panel state belongs to the tab, not to the window: taking and putting it back on tab change keeps
-    /// a Backlinks/Tags/Tasks/Bases tab from showing another tab's rows (items 21/22/25, D179 audit).
+    /// a Backlinks/Tags/Tasks/Frontmatter Index tab from showing another tab's rows (items 21/22/25, D179 audit).
     pub(super) fn take_panel(&mut self, view: TabView) -> Option<PanelState> {
         match view {
             TabView::Tags => self.tags.take(),
             TabView::Tasks => self.tasks.take(),
-            TabView::Bases => self.bases.take(),
+            TabView::FrontmatterIndex => self.frontmatter_index.take(),
             _ => None,
         }
     }
@@ -334,7 +334,7 @@ impl RootView {
         match view {
             TabView::Tags => self.tags = state,
             TabView::Tasks => self.tasks = state,
-            TabView::Bases => self.bases = state,
+            TabView::FrontmatterIndex => self.frontmatter_index = state,
             _ => {}
         }
     }
@@ -343,7 +343,7 @@ impl RootView {
         let changed = match view {
             TabView::Tags => self.tags.as_mut(),
             TabView::Tasks => self.tasks.as_mut(),
-            TabView::Bases => self.bases.as_mut(),
+            TabView::FrontmatterIndex => self.frontmatter_index.as_mut(),
             _ => None,
         };
         if let Some(state) = changed {
@@ -364,7 +364,7 @@ impl RootView {
         let row = match view {
             TabView::Tags => self.tags.as_ref(),
             TabView::Tasks => self.tasks.as_ref(),
-            TabView::Bases => self.bases.as_ref(),
+            TabView::FrontmatterIndex => self.frontmatter_index.as_ref(),
             _ => None,
         }
         .and_then(|s| s.selected.and_then(|i| s.rows.get(i)).cloned());
@@ -431,13 +431,17 @@ impl RootView {
         cx.notify();
     }
 
-    /// Sort the Bases table by a header (`None` is the Note column); a second click reverses it.
-    pub(super) fn sort_bases_by(&mut self, column: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(state) = self.bases.as_mut() {
+    /// Sort the frontmatter index by a header (`None` is the Note column); a second click reverses it.
+    pub(super) fn sort_frontmatter_index_by(
+        &mut self,
+        column: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.frontmatter_index.as_mut() {
             let ascending = !matches!(state.sort, Some((c, true)) if c == column);
             state.sort = Some((column, ascending));
             if let Some(table) = state.table.as_mut() {
-                crate::surfaces::sort_bases(table, column, ascending);
+                crate::surfaces::sort_frontmatter_index(table, column, ascending);
             }
             let name = column.map_or("note".to_string(), |c| {
                 state
@@ -447,7 +451,7 @@ impl RootView {
                     .unwrap_or_default()
             });
             self.log.event(
-                "bases",
+                "frontmatter",
                 &format!(
                     "sorted by {name} {}",
                     if ascending { "ascending" } else { "descending" }
@@ -457,14 +461,17 @@ impl RootView {
         cx.notify();
     }
 
-    /// The Bases table of the vault, without template notes.
-    pub(super) fn bases_table(&self) -> crate::surfaces::BasesTable {
-        self.with_session(|s| crate::surfaces::bases_table(&crate::surfaces::base_notes(&*s)))
-            .unwrap_or_default()
+    /// The frontmatter index of the vault, without template notes.
+    pub(super) fn frontmatter_index(&self) -> crate::surfaces::FrontmatterIndex {
+        self.with_session(|s| {
+            crate::surfaces::frontmatter_index(&crate::surfaces::frontmatter_index_notes(&*s))
+        })
+        .unwrap_or_default()
     }
 
     /// Shared renderer for the navigation-panel tabs (D260, plan §9.2): a page title, then full-width rows that open
-    /// on a click. Tasks rows start with a checkbox that toggles the task in its note; Bases is a table.
+    /// on a click. Tasks rows start with a checkbox that toggles the task in its note; the frontmatter index is a
+    /// table.
     pub(super) fn panel_pane(&mut self, view: TabView, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let (title, state) = match view {
@@ -476,7 +483,10 @@ impl RootView {
                 (title, self.tags.as_ref())
             }
             TabView::Tasks => (self.msg("menu.tasks"), self.tasks.as_ref()),
-            TabView::Bases => (self.msg("menu.bases"), self.bases.as_ref()),
+            TabView::FrontmatterIndex => (
+                self.msg("menu.frontmatter_index"),
+                self.frontmatter_index.as_ref(),
+            ),
             _ => (String::new(), None),
         };
         let Some(state) = state else {
@@ -537,10 +547,10 @@ impl RootView {
             .overflow_y_scroll()
             .flex()
             .flex_col();
-        if view == TabView::Bases
+        if view == TabView::FrontmatterIndex
             && let Some(table) = state.table.as_ref()
         {
-            list = list.child(self.bases_grid(table, &shown, state.sort, cx));
+            list = list.child(self.frontmatter_index_grid(table, &shown, state.sort, cx));
         }
         if shown.is_empty() {
             let text = if filter.trim().is_empty() {
@@ -550,7 +560,7 @@ impl RootView {
             };
             list = list.child(quiet(self.msg(text)));
         }
-        if view != TabView::Bases {
+        if view != TabView::FrontmatterIndex {
             let mut group = None;
             for (i, row) in shown.iter().map(|&i| (i, &state.rows[i])) {
                 let chosen = state.selected == Some(i);
@@ -643,11 +653,11 @@ impl RootView {
             .into_any_element()
     }
 
-    /// The Bases table (SURF-4): a header of sortable columns, 28 px rows with 1 px subtle dividers, empty cells
-    /// where a note has no such key. It scrolls sideways when it is wider than the pane.
-    fn bases_grid(
+    /// The frontmatter index (SURF-4): a header of sortable columns, 28 px rows with 1 px subtle dividers, empty
+    /// cells where a note has no such key. It scrolls sideways when it is wider than the pane.
+    fn frontmatter_index_grid(
         &self,
-        table: &crate::surfaces::BasesTable,
+        table: &crate::surfaces::FrontmatterIndex,
         shown: &[usize],
         sort: Option<(Option<usize>, bool)>,
         cx: &mut Context<Self>,
@@ -661,8 +671,8 @@ impl RootView {
         };
         let mut head_cell = |id: usize, column: Option<usize>, text: String, w: f32| {
             self.clickable(
-                ("bases-sort", id),
-                act(move |this, _window, cx| this.sort_bases_by(column, cx)),
+                ("frontmatter-index-sort", id),
+                act(move |this, _window, cx| this.sort_frontmatter_index_by(column, cx)),
                 cx,
             )
             .w(px(w * self.metrics.ui_scale))
@@ -684,7 +694,12 @@ impl RootView {
             .flex_row()
             .border_b_1()
             .border_color(rgb(p.border_subtle))
-            .child(head_cell(0, None, self.msg("bases.note"), NOTE_W));
+            .child(head_cell(
+                0,
+                None,
+                self.msg("frontmatter_index.note"),
+                NOTE_W,
+            ));
         for (c, name) in table.columns.iter().enumerate() {
             head = head.child(head_cell(c + 1, Some(c), name.clone(), COL_W));
         }
@@ -738,7 +753,7 @@ impl RootView {
             grid = grid.child(line);
         }
         div()
-            .id("bases-scroll")
+            .id("frontmatter-index-scroll")
             .overflow_x_scroll()
             .child(grid)
             .into_any_element()

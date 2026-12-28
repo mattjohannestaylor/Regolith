@@ -1,6 +1,6 @@
-User documentation for the running window. The first three pages describe the app itself; the block
-pages describe the fenced-block languages. Examples on these pages have been exercised in the XTEST
-harness, whose screenshots and app logs are kept under `Logs/`.
+# User documentation
+
+User documentation for the Regolith window. The first three pages describe the app itself; the block pages describe the fenced-block languages and `[TOC]`.
 
 - [The window and its tabs](window.md): menus, shortcuts, splitting and editing.
 - [Views beyond notes](views.md): graph, PDF, attachments, history, trash and settings.

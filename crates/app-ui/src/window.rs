@@ -165,7 +165,7 @@ actions!(
         OpenBacklinks,
         OpenTags,
         OpenTasks,
-        OpenBases,
+        OpenFrontmatterIndex,
         OpenCanvas,
         OpenTemplates,
         OpenProperties,
@@ -804,11 +804,11 @@ struct RootView {
     trash_state: Option<TrashState>,
     /// The open attachment tab, while it is active (item 4).
     attachment: Option<AttachmentState>,
-    /// Navigation-panel state: tags (22), tasks (25), bases (13); backlinks are in the sidebar (D260). Panels are transient views; their state
+    /// Navigation-panel state: tags (22), tasks (25), frontmatter index (13); backlinks are in the sidebar (D260). Panels are transient views; their state
     /// lives here rather than in the tab payload and is kept while switching tabs.
     tags: Option<PanelState>,
     tasks: Option<PanelState>,
-    bases: Option<PanelState>,
+    frontmatter_index: Option<PanelState>,
     canvas: Option<CanvasTab>,
     /// Space is currently held down, as the root capture key handler last saw it (D4
     /// space-drag). Recorded window-wide because the key-down/-up reach the root whatever
@@ -2189,15 +2189,15 @@ impl RootView {
                 None => self.tag_rows(),
             }),
             TabView::Tasks => Some(self.task_rows()),
-            TabView::Bases => Some(self.bases_rows()),
+            TabView::FrontmatterIndex => Some(self.frontmatter_index_rows()),
             _ => None,
         };
-        if view == TabView::Bases {
-            let table = self.bases_table();
-            if let Some(state) = self.bases.as_mut() {
+        if view == TabView::FrontmatterIndex {
+            let table = self.frontmatter_index();
+            if let Some(state) = self.frontmatter_index.as_mut() {
                 let mut table = table;
                 if let Some((column, ascending)) = state.sort {
-                    crate::surfaces::sort_bases(&mut table, column, ascending);
+                    crate::surfaces::sort_frontmatter_index(&mut table, column, ascending);
                 }
                 state.table = Some(table);
             }
@@ -2206,7 +2206,7 @@ impl RootView {
             && let Some(state) = match view {
                 TabView::Tags => self.tags.as_mut(),
                 TabView::Tasks => self.tasks.as_mut(),
-                TabView::Bases => self.bases.as_mut(),
+                TabView::FrontmatterIndex => self.frontmatter_index.as_mut(),
                 _ => None,
             }
         {
@@ -2642,7 +2642,7 @@ impl RootView {
                     TabView::Trash => self.msg("menu.trash"),
                     TabView::Tags => self.msg("menu.tags"),
                     TabView::Tasks => self.msg("menu.tasks"),
-                    TabView::Bases => self.msg("menu.bases"),
+                    TabView::FrontmatterIndex => self.msg("menu.frontmatter_index"),
                     TabView::Canvas => {
                         let state = if is_active {
                             self.canvas.as_ref()
@@ -3050,7 +3050,7 @@ impl RootView {
             attachment: None,
             tags: None,
             tasks: None,
-            bases: None,
+            frontmatter_index: None,
             canvas: None,
             canvas_space_held: false,
             canvas_space_last_down: None,
@@ -7094,7 +7094,7 @@ impl RootView {
     /// this window (owner, D357): the button is the visible GUI ask beside the hidden
     /// `--test-vault` launch flag. The test vault is embedded in the binary
     /// (`crates/app-ui/build.rs`), so this writes a temporary copy under
-    /// `<Data>/Cache/test-vaults` anywhere, with no `test-vault` folder beside the launch folder
+    /// `<Data>/Cache/test-vaults` anywhere, with no fixture folder beside the launch folder
     /// (owner bug fix, 2026-12-24). Closing goes through [`Self::close_vault`] back to the
     /// picker and deletes the copy.
     fn open_test_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7826,7 +7826,7 @@ impl RootView {
             TabView::Trash => self.msg("menu.trash"),
             TabView::Tags => self.msg("menu.tags"),
             TabView::Tasks => self.msg("menu.tasks"),
-            TabView::Bases => self.msg("menu.bases"),
+            TabView::FrontmatterIndex => self.msg("menu.frontmatter_index"),
             TabView::Canvas => tab
                 .canvas
                 .as_ref()
@@ -8444,7 +8444,7 @@ impl RootView {
                 | TabView::Tags
                 | TabView::Tasks
                 | TabView::Templates
-                | TabView::Bases
+                | TabView::FrontmatterIndex
                 | TabView::Canvas
                 | TabView::ImageEditor
                 | TabView::Ocr
@@ -9452,14 +9452,18 @@ impl RootView {
             TabView::Graph => self.graph.as_ref().map_or_else(String::new, |g| {
                 self.count_text("status.graph_one", "status.graph_many", g.data.nodes.len())
             }),
-            TabView::Bases | TabView::Tasks | TabView::Tags => {
+            TabView::FrontmatterIndex | TabView::Tasks | TabView::Tags => {
                 let (state, one, many) = match self.tab().view {
                     TabView::Tasks => (&self.tasks, "status.tasks_one", "status.tasks_many"),
                     TabView::Tags if self.tags.as_ref().is_none_or(|s| s.tag_filter.is_none()) => {
                         (&self.tags, "status.tags_one", "status.tags_many")
                     }
                     TabView::Tags => (&self.tags, "status.notes_one", "status.notes_many"),
-                    _ => (&self.bases, "status.notes_one", "status.notes_many"),
+                    _ => (
+                        &self.frontmatter_index,
+                        "status.notes_one",
+                        "status.notes_many",
+                    ),
                 };
                 state.as_ref().map_or_else(String::new, |s| {
                     let rows = s.table.as_ref().map_or(s.rows.len(), |t| t.rows.len());
@@ -9533,7 +9537,7 @@ impl RootView {
             TabView::Tags => Some(self.msg("menu.tags")),
             TabView::Tasks => Some(self.msg("menu.tasks")),
             TabView::Templates => Some(self.msg("menu.templates")),
-            TabView::Bases => Some(self.msg("menu.bases")),
+            TabView::FrontmatterIndex => Some(self.msg("menu.frontmatter_index")),
             TabView::Canvas => Some(
                 self.canvas
                     .as_ref()
@@ -9635,7 +9639,7 @@ fn release_fixture_copy(root: &Path, ws: &SharedWorkspace, log: &AppLog) {
 /// The newest recent vault that is still a directory and passes the locality check (D250).
 /// Developer vaults are skipped: the repository's fixture vault and its copies (D357), and the
 /// Regolith checkout itself (owner, 2026-12-23). They are opened only on an explicit ask, never
-/// as the default vault of a no-argument launch - otherwise one dev session with `test-vault` or
+/// as the default vault of a no-argument launch - otherwise one dev session with the test vault or
 /// the repository would make every later launch open it.
 fn first_existing_recent(recent: &[PathBuf]) -> Option<PathBuf> {
     first_existing_recent_from(recent, &crate::fixture::fixture_copy_bases())
@@ -10234,7 +10238,7 @@ pub fn run_window(
                 KeyBinding::new("ctrl-alt-k", OpenBacklinks, None),
                 KeyBinding::new("ctrl-alt-l", OpenTags, None),
                 KeyBinding::new("ctrl-alt-j", OpenTasks, None),
-                KeyBinding::new("ctrl-alt-shift-b", OpenBases, None),
+                KeyBinding::new("ctrl-alt-shift-b", OpenFrontmatterIndex, None),
                 KeyBinding::new("ctrl-alt-shift-c", OpenCanvas, None),
                 KeyBinding::new("ctrl-alt-e", OpenTemplates, None),
                 KeyBinding::new("ctrl-alt-y", OpenProperties, None),
@@ -10743,9 +10747,12 @@ mod vault_management_tests {
         repo.write("Cargo.toml", b"[workspace]\n")
             .expect("manifest");
         repo.write("crates/app/x", b"").expect("crates");
-        repo.write("test-vault/README.md", b"# Regolith test vault\n")
-            .expect("marker");
-        let fixture_root = repo.path().join("test-vault");
+        repo.write(
+            "test_vaults/test_vault_primary/README.md",
+            b"# Regolith test vault\n",
+        )
+        .expect("marker");
+        let fixture_root = repo.path().join("test_vaults").join("test_vault_primary");
         let checkout_root = repo.path().to_path_buf();
 
         // The copy sits under a testkit temp root named as a base (rule 12; D357 review):

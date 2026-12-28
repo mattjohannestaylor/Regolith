@@ -73,7 +73,7 @@ pub struct LaunchArgs {
     pub log_dir: Option<PathBuf>,
     /// `--test-vault` (D357; owner bug fix 2026-12-24): the hidden developer option. It asks for
     /// the test vault embedded in the binary, opened as a temporary copy under
-    /// `<Data>/Cache/test-vaults` anywhere with no `test-vault` folder beside the launch folder,
+    /// `<Data>/Cache/test-vaults` anywhere with no fixture folder beside the launch folder,
     /// but it is deliberately absent from the usage line. A no-argument launch never opens the
     /// test vault by default; this flag (or File → Open test vault) is the explicit ask.
     pub test_vault: bool,

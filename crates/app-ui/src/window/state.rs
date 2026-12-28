@@ -4603,7 +4603,7 @@ impl CanvasTab {
     }
 }
 
-/// A frontmatter value as a single line for the Bases table (item 13).
+/// A frontmatter value as a single line for the frontmatter index (item 13).
 pub(super) fn property_text(value: &regolith_markdown_syntax::PropertyValue) -> String {
     use regolith_markdown_syntax::PropertyValue as V;
     match value {
@@ -4625,8 +4625,8 @@ pub(super) struct PanelState {
     pub(super) filter: Option<Entity<TextBox>>,
     /// Which tasks the Tasks view lists.
     pub(super) tasks_shown: crate::surfaces::TaskShow,
-    /// D260: the Bases surface as a table, and its sort (`None` column = the Note column; `true` = ascending).
-    pub(super) table: Option<crate::surfaces::BasesTable>,
+    /// D260: the frontmatter index, and its sort (`None` column = the Note column; `true` = ascending).
+    pub(super) table: Option<crate::surfaces::FrontmatterIndex>,
     pub(super) sort: Option<(Option<usize>, bool)>,
 }
 
@@ -4760,7 +4760,7 @@ pub(super) enum TabView {
     Tags,
     Tasks,
     Templates,
-    Bases,
+    FrontmatterIndex,
     Canvas,
     ImageEditor,
     Ocr,
@@ -4788,7 +4788,7 @@ impl TabView {
             self,
             TabView::Graph
                 | TabView::Tasks
-                | TabView::Bases
+                | TabView::FrontmatterIndex
                 | TabView::Pdf
                 | TabView::Trash
                 | TabView::History

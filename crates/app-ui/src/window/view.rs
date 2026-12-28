@@ -758,7 +758,7 @@ impl Render for RootView {
             TabView::History => self.history_pane(cx),
             TabView::Trash => self.trash_pane(cx),
             TabView::Attachment => self.attachment_pane(cx),
-            TabView::Tags | TabView::Tasks | TabView::Bases => self.panel_pane(view, cx),
+            TabView::Tags | TabView::Tasks | TabView::FrontmatterIndex => self.panel_pane(view, cx),
             TabView::Templates => self.templates_pane(cx),
             TabView::Canvas => self.canvas_pane(window, cx),
             TabView::ImageEditor => self.image_editor_pane(cx),
@@ -1249,8 +1249,8 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenCanvas, window, cx| {
                 this.open_canvas_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenBases, window, cx| {
-                this.open_panel_tab(TabView::Bases, window, cx);
+            .on_action(cx.listener(|this, _: &OpenFrontmatterIndex, window, cx| {
+                this.open_panel_tab(TabView::FrontmatterIndex, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenTasks, window, cx| {
                 this.open_panel_tab(TabView::Tasks, window, cx);

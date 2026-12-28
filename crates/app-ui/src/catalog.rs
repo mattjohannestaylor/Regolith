@@ -202,7 +202,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.next_daily", "Next daily note"),
     ("status.no_earlier_daily", "There is no earlier daily note"),
     ("status.no_later_daily", "There is no later daily note"),
-    ("menu.bases", "Bases"),
+    ("menu.frontmatter_index", "Frontmatter Index"),
     ("menu.canvas", "Canvas"),
     // MENU-2: the View submenu parents and their leaves. The leaves are new menu ids; their labels
     // say what the command does, while the toolbar's own labels stay on the toolbar.
@@ -970,7 +970,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("panel.none_open", "No panel is open"),
     ("panel.open_note", "Open the note"),
     ("panel.toggle_task", "Toggle the task"),
-    ("bases.note", "Note"),
+    ("frontmatter_index.note", "Note"),
     (
         "properties.empty",
         "This note has no frontmatter properties.",
@@ -1048,7 +1048,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "settings.help_tags",
-        "Tags (Ctrl+Alt+L), tasks (Ctrl+Alt+J), bases (Ctrl+Alt+Shift+B) and canvas (Ctrl+Alt+Shift+C) are views over the whole vault, not the open note.",
+        "Tags (Ctrl+Alt+L), tasks (Ctrl+Alt+J), the frontmatter index (Ctrl+Alt+Shift+B) and canvas (Ctrl+Alt+Shift+C) are views over the whole vault, not the open note.",
     ),
     ("settings.shortcuts", "Keyboard shortcuts"),
     ("settings.shortcuts_text", "Text"),

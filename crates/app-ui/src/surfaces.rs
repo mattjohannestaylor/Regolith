@@ -1,4 +1,4 @@
-//! The vault-wide lists behind the Tasks, Bases and Graph surfaces (D260, SURF-3/4/5), computed from a session.
+//! The vault-wide lists behind the Tasks, frontmatter index and Graph surfaces (D260, SURF-3/4/5), computed from a session.
 //!
 //! Notes in the session's resolved template folder (`Session::is_template_path`) are left out of all three: a
 //! template's unchecked tasks, placeholder fields and links are not the vault's. The window draws these lists;
@@ -90,7 +90,7 @@ pub fn listed_tasks(
 }
 
 /// Every note of the vault with its typed frontmatter properties, without the template folder's notes.
-pub fn base_notes(session: &dyn Session) -> Vec<(NoteInfo, Vec<PropertyRow>)> {
+pub fn frontmatter_index_notes(session: &dyn Session) -> Vec<(NoteInfo, Vec<PropertyRow>)> {
     let index = session.index();
     index
         .notes()
@@ -148,24 +148,25 @@ pub fn graph_node_ids(session: &dyn Session) -> Vec<String> {
     ids
 }
 
-/// The Bases surface as a table (D260, SURF-4): a `Note` column, then one column per frontmatter key that at least one
-/// row has, in alphabetical order. A row without a key has an empty cell.
+/// The frontmatter index surface (D260, SURF-4): a read-only table over the vault's `.md` notes, with a `Note`
+/// column and then one column per frontmatter key that at least one row has, in alphabetical order. It is built
+/// from indexed properties, not from Obsidian `.base` files. A row without a key has an empty cell.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct BasesTable {
+pub struct FrontmatterIndex {
     /// The property columns, after `Note`.
     pub columns: Vec<String>,
     /// The rows.
-    pub rows: Vec<BasesRow>,
+    pub rows: Vec<FrontmatterIndexRow>,
 }
 
-/// One note of the Bases table.
+/// One note of the frontmatter index.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BasesRow {
+pub struct FrontmatterIndexRow {
     /// The note's vault path.
     pub path: String,
     /// Its title.
     pub title: String,
-    /// One cell per column of [`BasesTable::columns`]; empty when the note has no such key.
+    /// One cell per column of [`FrontmatterIndex::columns`]; empty when the note has no such key.
     pub cells: Vec<String>,
 }
 
@@ -179,8 +180,8 @@ fn value_text(value: &regolith_markdown_syntax::PropertyValue) -> String {
     }
 }
 
-/// The table for `notes` (from [`base_notes`]), rows in the order given.
-pub fn bases_table(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> BasesTable {
+/// The table for `notes` (from [`frontmatter_index_notes`]), rows in the order given.
+pub fn frontmatter_index(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> FrontmatterIndex {
     let mut columns: Vec<String> = notes
         .iter()
         .flat_map(|(_, props)| props.iter().map(|p| p.key.clone()))
@@ -189,7 +190,7 @@ pub fn bases_table(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> BasesTable {
     columns.dedup();
     let rows = notes
         .iter()
-        .map(|(note, props)| BasesRow {
+        .map(|(note, props)| FrontmatterIndexRow {
             path: note.path.clone(),
             title: note.title.clone(),
             cells: columns
@@ -204,7 +205,7 @@ pub fn bases_table(notes: &[(NoteInfo, Vec<PropertyRow>)]) -> BasesTable {
                 .collect(),
         })
         .collect();
-    BasesTable { columns, rows }
+    FrontmatterIndex { columns, rows }
 }
 
 /// The most rows a panel draws at once. The filter reaches the rest.
@@ -240,8 +241,12 @@ where
 
 /// Sort the rows by a column: `None` is the `Note` column, `Some(i)` a property column. Text compares without case;
 /// empty cells go last either way.
-pub fn sort_bases(table: &mut BasesTable, column: Option<usize>, ascending: bool) {
-    let key = |r: &BasesRow| -> String {
+pub fn sort_frontmatter_index(
+    table: &mut FrontmatterIndex,
+    column: Option<usize>,
+    ascending: bool,
+) {
+    let key = |r: &FrontmatterIndexRow| -> String {
         match column {
             None => r.title.to_lowercase(),
             Some(i) => r.cells.get(i).map(|c| c.to_lowercase()).unwrap_or_default(),
@@ -341,8 +346,8 @@ mod tests {
     }
 
     #[test]
-    fn d260_bases_columns_are_every_key_once_and_missing_cells_are_empty() {
-        let mut t = bases_table(&[
+    fn d260_frontmatter_index_columns_are_every_key_once_and_missing_cells_are_empty() {
+        let mut t = frontmatter_index(&[
             note("b.md", &[("status", "done"), ("area", "x")]),
             note("a.md", &[("status", "open")]),
             note("c.md", &[]),
@@ -350,14 +355,14 @@ mod tests {
         assert_eq!(t.columns, vec!["area".to_string(), "status".to_string()]);
         assert_eq!(t.rows[1].cells, vec![String::new(), "open".to_string()]);
         assert_eq!(t.rows[2].cells, vec![String::new(), String::new()]);
-        sort_bases(&mut t, Some(1), true);
+        sort_frontmatter_index(&mut t, Some(1), true);
         let order: Vec<&str> = t.rows.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(
             order,
             vec!["b.md", "a.md", "c.md"],
             "done < open, empty last"
         );
-        sort_bases(&mut t, None, false);
+        sort_frontmatter_index(&mut t, None, false);
         let order: Vec<&str> = t.rows.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(order, vec!["c.md", "b.md", "a.md"]);
     }

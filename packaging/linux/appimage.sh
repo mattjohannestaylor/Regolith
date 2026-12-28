@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Assemble a Regolith AppImage from an already built binary directory (owner order 2026-11-23, DOD-9).
+# Assemble a Regolith AppImage from an already built binary directory (owner order 2026-11-23, DOD-9;
+# brought back by the owner on 2026-12-28).
 #
-# KEPT FOR LATER (owner, 2026-12-24): the owner kept AppImage because it can also be self-contained;
-# the tarball is shipped first, and this script gets its self-contained layout later.
-# `packaging/linux/check_packages.py` still syntax-checks it so it does not rot, but nothing in the
-# tarball release path calls it.
+# The AppImage carries the binary, PDFium, the desktop entry, the icons and the licences. Its writable
+# `Data/` folder lives beside the AppImage file (the AppRun sets `REGOLITH_DATA_DIR` to it), because the
+# mounted AppImage is read-only. `packaging/linux/appimage_release.sh` stages that portable release.
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.5.7 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.5.9 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -36,7 +36,7 @@ Usage: appimage.sh BIN_DIR VERSION [OUTPUT.AppImage]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
   VERSION   version used in the AppImage file name
   OUTPUT    output .AppImage (default ./Regolith-VERSION-ARCH.AppImage)
-Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, APPIMAGE_KEEP
+Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, REGOLITH_PDFIUM_UNTESTED, APPIMAGE_KEEP
 USAGE
 }
 
@@ -66,10 +66,17 @@ PDFIUM_LICENSE="${REGOLITH_PDFIUM_LICENSE:-$ROOT/fixtures/pdf-corpus/PDFIUM-LICE
 [[ -x "$BIN_DIR/regolith" ]] || die "expected an executable '$BIN_DIR/regolith'"
 [[ -f "$PDFIUM_LIB" ]] || die "PDFium library '$PDFIUM_LIB' is missing; put libpdfium.so in BIN_DIR or set REGOLITH_PDFIUM_LIB (see README.md)"
 [[ "$(basename -- "$PDFIUM_LIB")" == "libpdfium.so" ]] || die "the library must be named libpdfium.so"
+PINNED="$(awk '$2 == "libpdfium.so" { print $1 }' "$HERE/pdfium.sha256")"
+FOUND="$(sha256sum -- "$PDFIUM_LIB" | cut -d ' ' -f 1)"
+if [[ "$FOUND" != "$PINNED" && "${REGOLITH_PDFIUM_UNTESTED:-0}" != "1" ]]; then
+    die "'$PDFIUM_LIB' is not the PDFium this repository was tested with (sha256 $FOUND, expected $PINNED in packaging/linux/pdfium.sha256); set REGOLITH_PDFIUM_UNTESTED=1 to package it anyway"
+fi
 
 for required in \
     "$HERE/regolith.desktop" \
     "$ROOT/LICENSE.md" \
+    "$ROOT/README.md" \
+    "$ROOT/DEPENDENCIES.md" \
     "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" \
     "$PDFIUM_LICENSE"
 do
@@ -119,14 +126,26 @@ install -Dm 0644 \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps/regolith.svg"
 
 install -Dm 0644 "$ROOT/LICENSE.md" "$APPDIR/usr/share/doc/regolith/copyright"
+install -Dm 0644 "$ROOT/README.md" "$APPDIR/usr/share/doc/regolith/README.md"
+install -Dm 0644 "$ROOT/DEPENDENCIES.md" "$APPDIR/usr/share/doc/regolith/DEPENDENCIES.md"
 install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APPDIR/usr/share/doc/regolith/LICENSE-CommitMono.txt"
 
 # AppRun exports the library path because the binary is in usr/bin and the bundled library is in
 # usr/lib/regolith; pdfium_backend.rs checks REGOLITH_PDFIUM before the directory of the executable.
+# The mounted AppImage is read-only, so the writable Data folder sits beside the AppImage file;
+# REGOLITH_DATA_DIR points the app's one data root at it (and is overridable).
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-export REGOLITH_PDFIUM="$HERE/usr/lib/regolith/libpdfium.so"
+export REGOLITH_PDFIUM="${REGOLITH_PDFIUM:-$HERE/usr/lib/regolith/libpdfium.so}"
+if [ -z "${REGOLITH_DATA_DIR:-}" ]; then
+    if [ -n "${APPIMAGE:-}" ]; then
+        REGOLITH_DATA_DIR="$(dirname "$APPIMAGE")/Data"
+    else
+        REGOLITH_DATA_DIR="$HERE/usr/bin/Data"
+    fi
+    export REGOLITH_DATA_DIR
+fi
 exec "$HERE/usr/bin/regolith" "$@"
 APPRUN
 chmod 0755 "$APPDIR/AppRun"

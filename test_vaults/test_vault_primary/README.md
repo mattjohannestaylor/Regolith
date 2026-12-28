@@ -2,9 +2,9 @@
 
 A small vault to try Regolith by hand and to run the vault tests against. Open it with
 
-    cargo run --bin regolith -- test-vault
+    cargo run --bin regolith -- test_vaults/test_vault_primary
 
-The application opens a copy of this folder (in its state folder, under `vault-copies/`), so a manual
+The application opens a copy of this folder (under the data folder's `Cache/test-vaults/`), so a manual
 session never edits the committed notes; delete that copy to start again from these files.
 
 Every note exists for a reason; the reason is in the note. Do not put anything private here: the

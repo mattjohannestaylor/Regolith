@@ -1,16 +1,16 @@
 //! The test vault is shipped inside the binary and opened as a temporary copy, deleted when the
 //! vault is closed (D266; owner, 2026-12-24, bug fix 2026-12-24).
 //!
-//! `test-vault/` is a committed fixture: the tests read it, and a manual launch
-//! (`cargo run --bin regolith -- test-vault`) used to open it in place. The editor autosaves, so a
+//! `test_vaults/test_vault_primary/` is a committed fixture: the tests read it, and a manual launch
+//! (`cargo run --bin regolith -- test_vaults/test_vault_primary`) used to open it in place. The editor autosaves, so a
 //! note typed into that window landed in a tracked file and `git status` did not warn, because the
 //! only other thing the app wrote there (`.regolith/`) is ignored.
 //!
-//! A shipped install has no source checkout and no `test-vault` folder beside the executable, so
+//! A shipped install has no source checkout and no fixture folder beside the executable, so
 //! `crates/app-ui/build.rs` embeds the pristine fixture (everything except `.regolith/` and `.git/`)
 //! in the binary. [`open_builtin_path`] and [`open_builtin_in_state_copy`] write that embedded
 //! fixture into a fresh temporary copy; [`open_path`] and [`open_path_in_state_copy`] do the same for
-//! the repository's own `test-vault` folder when tests hand it over explicitly. Every open is a
+//! the repository's own `test_vaults/test_vault_primary` folder when tests hand it over explicitly. Every open is a
 //! fresh copy under `<Data>/Cache/test-vaults`, never the repository and never permanently: closing
 //! the vault releases the session and deletes the copy, and stale copies left by an interrupted run
 //! are swept at start-up. While a copy is open in the running application, another request for the
@@ -56,14 +56,21 @@ pub fn is_regolith_checkout(root: &Path) -> bool {
 
 /// True when `root` is the repository's fixture vault.
 ///
-/// Three things together: the folder is named `test-vault`, it sits directly beside a Regolith
-/// source tree ([`is_regolith_checkout`]), and its `README.md` carries [`MARKER`]. The source-tree
-/// test keeps a user's own `test-vault` folder, and this module's copies, out of it.
+/// Four things together: the folder is named `test_vault_primary`, it sits in `test_vaults/`
+/// directly under a Regolith source tree ([`is_regolith_checkout`]), and its `README.md` carries
+/// [`MARKER`]. The source-tree test keeps a user's own folder with that name, and this module's
+/// copies, out of it.
 pub fn is_repository_fixture(root: &Path) -> bool {
-    if root.file_name().and_then(|name| name.to_str()) != Some("test-vault") {
+    if root.file_name().and_then(|name| name.to_str()) != Some("test_vault_primary") {
         return false;
     }
-    let Some(parent) = root.parent() else {
+    let Some(folder) = root.parent() else {
+        return false;
+    };
+    if folder.file_name().and_then(|name| name.to_str()) != Some("test_vaults") {
+        return false;
+    }
+    let Some(parent) = folder.parent() else {
         return false;
     };
     if !is_regolith_checkout(parent) {
@@ -482,7 +489,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
-            .join("test-vault");
+            .join("test_vaults")
+            .join("test_vault_primary");
         let (dirs, files) = repository_fixture_files(&root);
         let embedded_dirs: Vec<String> = super::embedded::DIRS
             .iter()
@@ -490,7 +498,7 @@ mod tests {
             .collect();
         assert_eq!(
             embedded_dirs, dirs,
-            "the embedded test-vault folder list drifted from test-vault/; rebuild so build.rs embeds the current fixture"
+            "the embedded test vault folder list drifted from test_vaults/test_vault_primary/; rebuild so build.rs embeds the current fixture"
         );
         let embedded_files: BTreeMap<String, Vec<u8>> = super::embedded::FILES
             .iter()
@@ -499,13 +507,13 @@ mod tests {
         assert_eq!(
             embedded_files.keys().collect::<Vec<_>>(),
             files.keys().collect::<Vec<_>>(),
-            "the embedded test-vault file list drifted from test-vault/"
+            "the embedded test vault file list drifted from test_vaults/test_vault_primary/"
         );
         for (path, bytes) in &files {
             assert_eq!(
                 embedded_files.get(path),
                 Some(bytes),
-                "the embedded copy of {path} differs from test-vault/; rebuild so build.rs embeds the current fixture"
+                "the embedded copy of {path} differs from test_vaults/test_vault_primary/; rebuild so build.rs embeds the current fixture"
             );
         }
         assert_eq!(
@@ -523,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_note_inside_the_vault_follows_the_copy() {
-        let from = Path::new("/repo/test-vault");
+        let from = Path::new("/repo/test_vaults/test_vault_primary");
         let to = Path::new("/data/Cache/test-vaults/test-vault-0123456789abcdef");
         assert_eq!(
             map_note(Some(&from.join("notes/a.md")), from, to),
@@ -548,10 +556,14 @@ mod tests {
         repo.write("Cargo.toml", b"[workspace]\n")
             .expect("manifest");
         repo.write("crates/app/x", b"").expect("crates");
-        repo.write("test-vault/README.md", b"# Regolith test vault\n")
-            .expect("marker");
-        repo.write("test-vault/One.md", b"# One\n").expect("note");
-        let root = repo.path().join("test-vault");
+        repo.write(
+            "test_vaults/test_vault_primary/README.md",
+            b"# Regolith test vault\n",
+        )
+        .expect("marker");
+        repo.write("test_vaults/test_vault_primary/One.md", b"# One\n")
+            .expect("note");
+        let root = repo.path().join("test_vaults").join("test_vault_primary");
         let base = TempDir::new("fixture-fresh-base").expect("base");
 
         let first = open_path(&root, base.path()).expect("first copy");
