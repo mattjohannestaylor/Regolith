@@ -1,9 +1,9 @@
 # PROGRESS — open work
 
-## 0.5.11 push and CI validation
+## 0.5.12 push and CI validation
 
-- Push the 0.5.11 commit on top of `fd41eee1` (`0.5.10`) and dispatch the manual **Tests** workflow on that commit.
-- Collect the new run's job results; the 0.5.10 failure and the 0.5.11 fix are recorded in `docs/changelogs/0.5.11_changelog.md`.
+- Push the 0.5.12 commit on top of `b1ae47e` (`0.5.11`) and dispatch the manual **Tests** workflow on that commit.
+- Collect the new run's job results; the 0.5.11 failure, catalog fix and local check evidence are recorded in `docs/changelogs/0.5.12_changelog.md` and `docs/changelogs/0.5.11_changelog.md`.
 - **Release** workflow has not been dispatched yet; the release build/smokes remain untested on GitHub Actions.
 
 ## 1.1 diagram editing and Bases tickets

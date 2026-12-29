@@ -9743,7 +9743,11 @@ fn open_root_window(
             // here: sway applies its border rule when the window maps, and a no-vault picker
             // returns before `RootView::render` sets the full title.
             titlebar: Some(TitlebarOptions {
-                title: Some(SharedString::from("Regolith")),
+                title: Some(SharedString::from(
+                    lookup(&english_catalog(), "brand.name")
+                        .unwrap_or("Regolith")
+                        .to_string(),
+                )),
                 ..Default::default()
             }),
             ..Default::default()
