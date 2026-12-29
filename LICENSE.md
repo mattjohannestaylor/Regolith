@@ -1623,19 +1623,19 @@ Texts: [1](#license-text-1)
 - xmlwriter 0.1.0 — notices [323](#license-notices-323)
 - y4m 0.8.0 — notices [324](#license-notices-324)
 - yeslogic-fontconfig-sys 6.0.1 — notices [325](#license-notices-325)
-- zbus 5.19.1 — notices [326](#license-notices-326)
+- zbus 5.19.2 — notices [326](#license-notices-326)
 - zbus-lockstep 0.5.2
 - zbus-lockstep-macros 0.5.2
-- zbus_macros 5.19.1 — notices [326](#license-notices-326)
+- zbus_macros 5.19.2 — notices [326](#license-notices-326)
 - zbus_names 4.3.5 — notices [326](#license-notices-326)
 - zbus_xml 5.2.1 — notices [326](#license-notices-326)
 - zcheapstr 1.2.0 — notices [327](#license-notices-327)
 - zed-scap 0.0.8-zed — texts [85](#license-text-85)
 - zed-xim 0.4.0-zed — notices [318](#license-notices-318)
 - zmij 1.0.23
-- zvariant 5.15.1 — notices [326](#license-notices-326)
+- zvariant 5.15.2 — notices [326](#license-notices-326)
 - zvariant_derive 5.15.1 — notices [326](#license-notices-326)
-- zvariant_utils 4.2.0
+- zvariant_utils 4.2.1
 
 ## Apache-2.0 OR MIT
 
@@ -11143,4 +11143,4 @@ MIT License
 Copyright (c) zune-image developers
 ```
 
-<!-- Cargo.lock sha256: 6b9155f1c0f5928c5a8a49bd79edc5cc078e9fdd755b3532938974ca905e33c6 -->
+<!-- Cargo.lock sha256: 044e9aaef796c75a004379b3e30b7c1bd6ce7e7231d61052de13f8edf7c93610 -->
