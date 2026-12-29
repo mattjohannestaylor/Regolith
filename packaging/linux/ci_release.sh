@@ -13,6 +13,8 @@
 #   REGOLITH_PDFIUM_TGZ_SHA256    checksum of that archive
 #   REGOLITH_APPIMAGETOOL_URL     pinned appimagetool AppImage URL (appimage channel only)
 #   REGOLITH_APPIMAGETOOL_SHA256  checksum of that AppImage (appimage channel only)
+#   REGOLITH_APPIMAGE_RUNTIME_URL    pinned type2-runtime URL (appimage channel only)
+#   REGOLITH_APPIMAGE_RUNTIME_SHA256 checksum of that runtime (appimage channel only)
 # Optional: HOST_UID, HOST_GID (chown the generated ignored outputs before the container exits).
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -57,7 +59,8 @@ RELEASE_VERSION="${VERSION:-}"
 required_env=(RELEASE_VERSION REGOLITH_RUSTUP_URL REGOLITH_RUSTUP_SHA256 \
     REGOLITH_PDFIUM_URL REGOLITH_PDFIUM_TGZ_SHA256)
 if [[ "$FORMAT" == "appimage" ]]; then
-    required_env+=(REGOLITH_APPIMAGETOOL_URL REGOLITH_APPIMAGETOOL_SHA256)
+    required_env+=(REGOLITH_APPIMAGETOOL_URL REGOLITH_APPIMAGETOOL_SHA256 \
+        REGOLITH_APPIMAGE_RUNTIME_URL REGOLITH_APPIMAGE_RUNTIME_SHA256)
 fi
 for name in "${required_env[@]}"; do
     [[ -n "${!name:-}" ]] || die "$name must be set"
@@ -121,6 +124,11 @@ if [[ "$FORMAT" == "appimage" ]]; then
     printf '%s  %s\n' "$REGOLITH_APPIMAGETOOL_SHA256" "$APPIMAGETOOL_APPIMAGE" | sha256sum -c -
     chmod 0755 "$APPIMAGETOOL_APPIMAGE"
     (cd "$ASSETS/appimagetool" && ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null)
+    APPIMAGE_RUNTIME_FILE="$ASSETS/appimagetool/runtime-x86_64"
+    curl --fail --location --retry 3 --retry-delay 2 --output "$APPIMAGE_RUNTIME_FILE" "$REGOLITH_APPIMAGE_RUNTIME_URL"
+    printf '%s  %s\n' "$REGOLITH_APPIMAGE_RUNTIME_SHA256" "$APPIMAGE_RUNTIME_FILE" | sha256sum -c -
+    chmod 0755 "$APPIMAGE_RUNTIME_FILE"
+    export APPIMAGETOOL_RUNTIME_FILE="$APPIMAGE_RUNTIME_FILE"
     cat > /usr/local/bin/appimagetool <<'SH'
 #!/bin/sh
 exec /opt/regolith-ci/appimagetool/squashfs-root/AppRun "$@"

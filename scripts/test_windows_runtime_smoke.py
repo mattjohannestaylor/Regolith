@@ -14,7 +14,7 @@ import zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import windows_runtime_smoke as smoke  # noqa: E402
 
-SCRATCH = pathlib.Path(__file__).resolve().parent.parent / "tmp"
+SCRATCH = pathlib.Path(__file__).resolve().parents[2] / "tmp"
 
 
 def bgra_frame(width, height, fill=(0, 0, 0), marks=()):

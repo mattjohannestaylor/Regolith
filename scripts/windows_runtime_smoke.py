@@ -47,7 +47,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import release_smoke as rs  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
+# RUNNER_TEMP on GitHub Windows runners is the short D:\a\_temp, keeping the
+# single-instance AF_UNIX socket under Data/State/run within the 107-byte sun_path limit.
+TMP_ROOT = pathlib.Path(
+    os.environ.get("REGOLITH_TMP") or os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
+)
 
 BINARY_NAME = "Regolith.exe"
 PDFIUM_NAME = "pdfium.dll"
@@ -1145,11 +1149,12 @@ def run_smoke(
     if mode == "zip":
         assert archive is not None
         verify_checksum(archive)
-        extracted = extract_zip(archive, scratch / "extracted")
+        extracted = extract_zip(archive, scratch / "x")
         problems = layout_problems(extracted, version)
         if problems:
             raise RuntimeError("the release zip layout is wrong: " + "; ".join(problems))
-        portable_root = scratch / "portable user folder"
+        # A short folder with a space keeps the launch path inside the AF_UNIX 107-byte limit.
+        portable_root = scratch / "p q"
         portable_root.mkdir()
         package = portable_root / extracted.name
         shutil.copytree(extracted, package)
@@ -1171,7 +1176,7 @@ def run_smoke(
         if not exe.is_file():
             raise RuntimeError(f"the executable is missing: {exe}")
         package = None
-        data_dir = scratch / "app data" / "Data"
+        data_dir = scratch / "a" / "Data"
         env = build_app_env(dict(os.environ), guards, "app", data_dir)
         fixed_before = snapshot_files([exe])
         print(
@@ -1223,9 +1228,7 @@ def main() -> int:
         print("windows runtime smoke: this smoke runs on Windows only", file=sys.stderr)
         return 1
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
-    scratch = pathlib.Path(
-        tempfile.mkdtemp(prefix="regolith-windows-runtime-", dir=TMP_ROOT)
-    ).resolve()
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix="rw-", dir=TMP_ROOT)).resolve()
     evidence = (
         pathlib.Path(args.log_dir).resolve()
         if args.log_dir

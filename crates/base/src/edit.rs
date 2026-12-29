@@ -1727,9 +1727,9 @@ fn filter_group_block(key_indent: usize, exprs: &[String]) -> Vec<String> {
     lines
 }
 
-fn filter_group_parts<'a>(
-    entry: &'a YamlEntry,
-) -> Result<(&'a YamlEntry, &'a YamlNode, &'a [YamlNode]), EditError> {
+fn filter_group_parts(
+    entry: &YamlEntry,
+) -> Result<(&YamlEntry, &YamlNode, &[YamlNode]), EditError> {
     let YamlKind::Mapping(entries) = &entry.value.kind else {
         return Err(EditError::new(
             "`filters` must be a string or a group mapping",

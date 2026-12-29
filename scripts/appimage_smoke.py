@@ -29,6 +29,7 @@ import hashlib
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -160,11 +161,16 @@ def run_smoke(package: pathlib.Path, base_env: dict[str, str], scratch: pathlib.
     def run_test_vault(label: str, env: dict[str, str]) -> None:
         log_dir = data / "Logs"
         output_path = scratch / f"appimage-app-{label}.log"
+        launch_tmp = pathlib.Path(
+            tempfile.mkdtemp(prefix="appimage_extracted_", dir=guards["tmp"])
+        )
+        launch_env = dict(env)
+        launch_env.update(TMPDIR=str(launch_tmp), TMP=str(launch_tmp), TEMP=str(launch_tmp))
         with output_path.open("w", encoding="utf-8") as output:
             process = subprocess.Popen(
                 [str(staged_app), "--test-vault"],
                 cwd=guards["cwd"],
-                env=env,
+                env=launch_env,
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=subprocess.STDOUT,
@@ -181,19 +187,19 @@ def run_smoke(package: pathlib.Path, base_env: dict[str, str], scratch: pathlib.
                 copy = rs.parse_copy_path(text, "opened a copy of the test vault at ", staged)
                 rs.assert_same_fixture(copy, ROOT / "test_vaults" / "test_vault_primary")
                 rs.wait_for(
-                    lambda: bool(
-                        rs.run_xdotool(
-                            xdotool,
-                            ["search", "--onlyvisible", "--pid", str(process.pid)],
-                            env,
-                        ).stdout.strip()
-                    ),
+                    lambda: bool(rs.window_ids(xdotool, process.pid, launch_env)),
                     20,
                     f"the --test-vault window ({label})",
                 )
                 time.sleep(1.0)
                 rs.send_key(
-                    xdotool, process.pid, "ctrl+alt+q", log_dir, env, "vault    closed", 20
+                    xdotool,
+                    process.pid,
+                    "ctrl+alt+q",
+                    log_dir,
+                    launch_env,
+                    "vault    closed",
+                    20,
                 )
                 rs.wait_for(
                     lambda: "deleted temporary test vault copy at" in rs.log_text(log_dir),
@@ -210,7 +216,9 @@ def run_smoke(package: pathlib.Path, base_env: dict[str, str], scratch: pathlib.
                     raise RuntimeError(
                         f"the closed test vault left {rs.test_vault_entries(staged)} under test-vaults"
                     )
-                rs.send_key(xdotool, process.pid, "ctrl+q", log_dir, env, "command  quit", 15)
+                rs.send_key(
+                    xdotool, process.pid, "ctrl+q", log_dir, launch_env, "command  quit", 15
+                )
                 try:
                     code = process.wait(timeout=20)
                 except subprocess.TimeoutExpired:
@@ -228,12 +236,19 @@ def run_smoke(package: pathlib.Path, base_env: dict[str, str], scratch: pathlib.
                 )
             finally:
                 if process.poll() is None:
-                    process.terminate()
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
-                        process.kill()
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
                         process.wait(timeout=5)
+                shutil.rmtree(launch_tmp, ignore_errors=True)
 
     with rs.Xvfb(xvfb, scratch / "xvfb.log") as display:
         env = rs.app_env(env_base, guards, display.display)

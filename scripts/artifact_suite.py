@@ -175,7 +175,13 @@ def write_wrapper(path: pathlib.Path, executable: pathlib.Path, kind: str) -> No
         'export REGOLITH_DATA_DIR="${XDG_STATE_HOME:?}/regolith"',
     ]
     if kind == "appimage":
-        lines.append("export APPIMAGE_EXTRACT_AND_RUN=1")
+        lines.extend(
+            [
+                'mkdir -p "${XDG_STATE_HOME:?}/appimage-tmp"',
+                'export TMPDIR="${XDG_STATE_HOME:?}/appimage-tmp"',
+                "export APPIMAGE_EXTRACT_AND_RUN=1",
+            ]
+        )
     lines.append(f'exec {shlex.quote(str(executable))} "$@"')
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     path.chmod(0o755)
@@ -214,20 +220,54 @@ def portable_smoke_command(kind: str, package: pathlib.Path) -> list[str]:
     raise RuntimeError(f"unknown artifact kind {kind!r}")
 
 
-def run_portable_smoke(kind: str, package: pathlib.Path) -> None:
-    """Run the portable layout/CLI/real-window smoke on its own copy of the extracted package."""
+def run_portable_smoke(kind: str, package: pathlib.Path, log_dir: pathlib.Path) -> None:
+    """Run the portable layout/CLI/real-window smoke on its own copy of the extracted package.
+
+    Output goes to `<log_dir>/portable-smoke.log` as well as the console, and the smoke's scratch
+    folder lives under `<log_dir>/portable-smoke` so a failed smoke's kept staging and app logs are
+    uploaded with the artifact test logs rather than lost in the runner's temporary folder.
+    """
     command = portable_smoke_command(kind, package)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "portable-smoke.log"
+    smoke_scratch = log_dir / "portable-smoke"
+    smoke_scratch.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["REGOLITH_TMP"] = str(smoke_scratch)
     print(
-        f"artifact suite: running the portable {kind} smoke against {package}",
+        f"artifact suite: running the portable {kind} smoke against {package} "
+        f"(log: {log_path})",
         flush=True,
     )
     try:
-        result = subprocess.run(command, cwd=ROOT, timeout=1200, check=False)
+        result = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=1200,
+            check=False,
+        )
     except subprocess.TimeoutExpired as error:
-        raise RuntimeError(f"the portable {kind} smoke timed out after 1200s") from error
+        output = error.output or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        log_path.write_text(
+            output + f"\nartifact suite: the portable {kind} smoke timed out after 1200s\n",
+            encoding="utf-8",
+        )
+        print(output, end="", flush=True)
+        raise RuntimeError(
+            f"the portable {kind} smoke timed out after 1200s; see {log_path}"
+        ) from error
+    output = result.stdout or ""
+    log_path.write_text(output, encoding="utf-8")
+    print(output, end="", flush=True)
     if result.returncode != 0:
         raise RuntimeError(
-            f"the portable {kind} smoke exited {result.returncode}; see the output above"
+            f"the portable {kind} smoke exited {result.returncode}; see {log_path}"
         )
 
 
@@ -268,9 +308,7 @@ def run_suite(
     shards: int,
     scenarios: str | None,
 ) -> None:
-    if log_dir.exists():
-        shutil.rmtree(log_dir)
-    log_dir.mkdir(parents=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     for key in (
         "REGOLITH_PDFIUM",
@@ -376,6 +414,9 @@ def main() -> int:
         else ROOT / "Logs" / f"artifact-{args.kind}"
     )
     models_dir = pathlib.Path(args.ocr_models).resolve() if args.ocr_models else None
+    if log_dir.exists():
+        shutil.rmtree(log_dir)
+    log_dir.mkdir(parents=True)
     try:
         prepared = prepare_artifact(args.kind, artifact, staging, version)
         print(
@@ -383,7 +424,7 @@ def main() -> int:
             f"(version {version})",
             flush=True,
         )
-        run_portable_smoke(args.kind, prepared["package"])  # type: ignore[arg-type]
+        run_portable_smoke(args.kind, prepared["package"], log_dir)  # type: ignore[arg-type]
         prepared["models"] = install_ocr_models(prepared["package"], models_dir)  # type: ignore[arg-type]
         run_suite(prepared, log_dir, args.shards, args.scenarios)
         return 0

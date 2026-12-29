@@ -362,8 +362,11 @@ def check_release_workflow() -> None:
     check(
         "platforms:" in on_block
         and "default: both" in on_block
-        and all(f"- {target}" in on_block for target in ("both", "linux", "windows")),
-        "release.yml offers both/linux/windows platform selection defaulting to both",
+        and all(
+            f"- {target}" in on_block
+            for target in ("both", "linux", "windows", "tarball", "appimage")
+        ),
+        "release.yml offers both/linux/windows and single-channel tarball/appimage selection defaulting to both",
     )
     check(
         bool(re.search(r"(?m)^permissions:\s*\n  contents: read\s*$", workflow)),
@@ -422,8 +425,9 @@ def check_release_workflow() -> None:
     if tarball_build:
         check("name: Linux tarball build" in tarball_build, "the tarball build job is named")
         check(
-            "if: ${{ inputs.platforms != 'windows' }}" in tarball_build,
-            "the tarball build skips when only Windows is selected",
+            "if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}"
+            in tarball_build,
+            "the tarball build skips when Windows only or the AppImage channel is selected",
         )
         check("runs-on: ubuntu-24.04" in tarball_build, "the tarball build runs on ubuntu-24.04")
         check("timeout-minutes: 90" in tarball_build, "the tarball build has a bounded timeout")
@@ -472,9 +476,9 @@ def check_release_workflow() -> None:
         )
         check("needs: tarball_build" in tarball_tests, "tarball tests need the tarball build")
         check(
-            "if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' }}"
+            "if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}"
             in tarball_tests,
-            "tarball tests run only after a successful tarball build on Linux selections",
+            "tarball tests run only after a successful tarball build on tarball selections",
         )
         check(
             "runs-on: ubuntu-24.04" in tarball_tests
@@ -509,8 +513,9 @@ def check_release_workflow() -> None:
     if appimage_build:
         check("name: Linux AppImage build" in appimage_build, "the AppImage build job is named")
         check(
-            "if: ${{ inputs.platforms != 'windows' }}" in appimage_build,
-            "the AppImage build skips when only Windows is selected",
+            "if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}"
+            in appimage_build,
+            "the AppImage build skips when Windows only or the tarball channel is selected",
         )
         check("runs-on: ubuntu-24.04" in appimage_build, "the AppImage build runs on ubuntu-24.04")
         check("timeout-minutes: 90" in appimage_build, "the AppImage build has a bounded timeout")
@@ -564,9 +569,9 @@ def check_release_workflow() -> None:
             "AppImage tests need the AppImage build",
         )
         check(
-            "if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' }}"
+            "if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}"
             in appimage_tests,
-            "AppImage tests run only after a successful AppImage build on Linux selections",
+            "AppImage tests run only after a successful AppImage build on AppImage selections",
         )
         check(
             "runs-on: ubuntu-24.04" in appimage_tests
@@ -604,8 +609,9 @@ def check_release_workflow() -> None:
             "the Windows build job is named Windows portable zip build",
         )
         check(
-            "if: ${{ inputs.platforms != 'linux' }}" in windows_build,
-            "the Windows build skips when only Linux is selected",
+            "if: ${{ inputs.platforms == 'both' || inputs.platforms == 'windows' }}"
+            in windows_build,
+            "the Windows build runs only for both or Windows selections",
         )
         check("runs-on: windows-latest" in windows_build, "the Windows build runs on windows-latest")
         check("timeout-minutes: 120" in windows_build, "the Windows build has a bounded timeout")
@@ -660,7 +666,7 @@ def check_release_workflow() -> None:
             "the Windows artifact tests need the Windows build",
         )
         check(
-            "if: ${{ needs.windows_build.result == 'success' && inputs.platforms != 'linux' }}"
+            "if: ${{ needs.windows_build.result == 'success' && (inputs.platforms == 'both' || inputs.platforms == 'windows') }}"
             in windows_tests,
             "the Windows artifact tests run after a successful build on Windows selections",
         )
@@ -719,8 +725,11 @@ def check_release_workflow() -> None:
         check(
             "inputs.platforms == 'windows'" in publish
             and "inputs.platforms == 'linux'" in publish
+            and "inputs.platforms == 'tarball'" in publish
+            and "inputs.platforms == 'appimage'" in publish
             and "inputs.platforms != 'windows'" in publish
-            and "inputs.platforms != 'linux'" in publish,
+            and "inputs.platforms != 'appimage'" in publish
+            and "inputs.platforms != 'tarball'" in publish,
             "publish gates and downloads only the selected platform artifacts",
         )
         check("contents: write" in publish, "publish has contents: write only in its job")

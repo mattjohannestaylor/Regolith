@@ -432,6 +432,43 @@ def run_xdotool(
     )
 
 
+def process_tree(pid: int, proc_root: pathlib.Path = pathlib.Path("/proc")) -> list[int]:
+    """Return `pid` and every live descendant, parent first.
+
+    The AppImage type2 runtime forks the real application and waits for it, so the window belongs
+    to a child when an AppImage is launched with `APPIMAGE_EXTRACT_AND_RUN=1`. Linux exposes the
+    children under `/proc/<pid>/task/<pid>/children`; elsewhere only `pid` itself is returned.
+    """
+    found = [pid]
+    index = 0
+    while index < len(found):
+        current = found[index]
+        index += 1
+        try:
+            raw = (proc_root / str(current) / "task" / str(current) / "children").read_text(
+                encoding="ascii"
+            )
+        except OSError:
+            continue
+        for token in raw.split():
+            if token.isdigit():
+                child = int(token)
+                if child not in found:
+                    found.append(child)
+    return found
+
+
+def window_ids(xdotool: str, pid: int, env: dict[str, str]) -> list[str]:
+    """Visible X11 window ids owned by the launched app or an AppImage runtime child."""
+    windows: list[str] = []
+    for candidate in process_tree(pid):
+        found = run_xdotool(
+            xdotool, ["search", "--onlyvisible", "--pid", str(candidate)], env
+        )
+        windows.extend(found.stdout.split())
+    return windows
+
+
 def send_key(
     xdotool: str,
     pid: int,
@@ -443,8 +480,7 @@ def send_key(
 ) -> None:
     """Focus the app window, send one chord, and wait for its action marker."""
     def focus() -> None:
-        found = run_xdotool(xdotool, ["search", "--onlyvisible", "--pid", str(pid)], env)
-        windows = found.stdout.split()
+        windows = window_ids(xdotool, pid, env)
         if windows:
             run_xdotool(xdotool, ["windowfocus", "--sync", windows[-1]], env)
             time.sleep(0.2)
@@ -514,11 +550,7 @@ def run_cli_smoke(
                 copy = parse_copy_path(text, "opened a copy of the test vault at ", stage)
                 assert_same_fixture(copy, ROOT / "test_vaults" / "test_vault_primary")
                 wait_for(
-                    lambda: bool(
-                        run_xdotool(
-                            xdotool, ["search", "--onlyvisible", "--pid", str(process.pid)], env
-                        ).stdout.strip()
-                    ),
+                    lambda: bool(window_ids(xdotool, process.pid, env)),
                     20,
                     "the --test-vault window",
                 )

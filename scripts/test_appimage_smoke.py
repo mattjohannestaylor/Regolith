@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import appimage_smoke as ais  # noqa: E402
 
-SCRATCH = pathlib.Path(__file__).resolve().parent.parent / "tmp"
+SCRATCH = pathlib.Path(__file__).resolve().parents[2] / "tmp"
 VERSION = "1.2.3"
 
 

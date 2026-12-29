@@ -194,6 +194,10 @@ def main() -> int:
         "appimage.sh puts the desktop entry at the AppDir root for appimagetool",
     )
     check(
+        '"$APPDIR/regolith.png"' in appimage,
+        "appimage.sh puts the Icon= PNG at the AppDir root for appimagetool",
+    )
+    check(
         "REGOLITH_DATA_DIR" in appimage and 'Data"' in appimage,
         "AppRun points REGOLITH_DATA_DIR at the Data folder beside the AppImage",
     )
@@ -221,6 +225,9 @@ def main() -> int:
         "REGOLITH_PDFIUM_TGZ_SHA256",
         "REGOLITH_APPIMAGETOOL_URL",
         "REGOLITH_APPIMAGETOOL_SHA256",
+        "REGOLITH_APPIMAGE_RUNTIME_URL",
+        "REGOLITH_APPIMAGE_RUNTIME_SHA256",
+        "APPIMAGETOOL_RUNTIME_FILE",
         "GLIBC_",
         "scripts/gen_icons.py",
         "FORMAT",

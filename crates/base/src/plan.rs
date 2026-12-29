@@ -778,9 +778,7 @@ pub fn evaluate_prepared(
     let mut partial = false;
     let mut stop_reason: Option<String> = None;
     let row_span = view.entry_span;
-    let mut scanned_rows = 0usize;
-
-    for file in &snapshot.files {
+    for (scanned_rows, file) in snapshot.files.iter().enumerate() {
         if scanned_rows >= context.limits.max_rows {
             partial = true;
             stop_reason = Some(format!(
@@ -789,7 +787,6 @@ pub fn evaluate_prepared(
             ));
             break;
         }
-        scanned_rows += 1;
         let mut row = evaluator.row(&file.path);
         // Filters.
         let mut pass = true;

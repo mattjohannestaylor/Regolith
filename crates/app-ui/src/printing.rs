@@ -947,11 +947,11 @@ impl PrintSink for PortalSink {
     /// Without the `print-portal` feature this says so. With it, the system print dialog opens; the
     /// call waits for it, so the caller runs this off the interface thread.
     fn deliver(&self, bytes: &[u8], title: &str) -> Result<PathBuf, String> {
-        #[cfg(feature = "print-portal")]
+        #[cfg(all(feature = "print-portal", target_os = "linux"))]
         {
             portal::deliver(bytes, title)
         }
-        #[cfg(not(feature = "print-portal"))]
+        #[cfg(not(all(feature = "print-portal", target_os = "linux")))]
         {
             let _ = (bytes, title);
             Err("the system print dialog is not in this build; save the PDF and print it from a viewer".to_string())
@@ -959,8 +959,8 @@ impl PrintSink for PortalSink {
     }
 }
 
-/// The XDG print portal (D86): the dialog takes the PDF as a file descriptor. Written, not compiled.
-#[cfg(feature = "print-portal")]
+/// The XDG print portal (D86): the dialog takes the PDF as a file descriptor. Linux only.
+#[cfg(all(feature = "print-portal", target_os = "linux"))]
 mod portal {
     use std::path::PathBuf;
 

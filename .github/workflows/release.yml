@@ -16,6 +16,8 @@ on:
           - both
           - linux
           - windows
+          - tarball
+          - appimage
       publish_release:
         description: Publish the built artifacts to a GitHub Release
         required: false
@@ -40,6 +42,8 @@ env:
   REGOLITH_PDFIUM_TGZ_SHA256: 36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3
   REGOLITH_APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   REGOLITH_APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  REGOLITH_APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  REGOLITH_APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   # Windows x86_64 PDFium from the same chromium/8193 release. The archive is checked against
   # this SHA-256 and the extracted bin/pdfium.dll against packaging/windows/pdfium.sha256.
   REGOLITH_PDFIUM_WIN_URL: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-win-x64.tgz
@@ -48,7 +52,7 @@ env:
 jobs:
   tarball_build:
     name: Linux tarball build
-    if: ${{ inputs.platforms != 'windows' }}
+    if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -117,7 +121,7 @@ jobs:
   tarball_tests:
     name: Linux tarball artifact tests
     needs: tarball_build
-    if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' }}
+    if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -181,7 +185,7 @@ jobs:
 
   appimage_build:
     name: Linux AppImage build
-    if: ${{ inputs.platforms != 'windows' }}
+    if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -226,6 +230,8 @@ jobs:
             -e REGOLITH_PDFIUM_TGZ_SHA256 \
             -e REGOLITH_APPIMAGETOOL_URL \
             -e REGOLITH_APPIMAGETOOL_SHA256 \
+            -e REGOLITH_APPIMAGE_RUNTIME_URL \
+            -e REGOLITH_APPIMAGE_RUNTIME_SHA256 \
             -e PYTHONDONTWRITEBYTECODE \
             -e HOST_UID="$(id -u)" \
             -e HOST_GID="$(id -g)" \
@@ -252,7 +258,7 @@ jobs:
   appimage_tests:
     name: Linux AppImage artifact tests
     needs: appimage_build
-    if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' }}
+    if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -316,7 +322,7 @@ jobs:
 
   windows_build:
     name: Windows portable zip build
-    if: ${{ inputs.platforms != 'linux' }}
+    if: ${{ inputs.platforms == 'both' || inputs.platforms == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -462,7 +468,7 @@ jobs:
   windows_tests:
     name: Windows portable artifact tests
     needs: windows_build
-    if: ${{ needs.windows_build.result == 'success' && inputs.platforms != 'linux' }}
+    if: ${{ needs.windows_build.result == 'success' && (inputs.platforms == 'both' || inputs.platforms == 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -510,31 +516,32 @@ jobs:
     needs: [tarball_build, tarball_tests, appimage_build, appimage_tests, windows_build, windows_tests]
     if: >-
       ${{ !cancelled() && inputs.publish_release == true &&
-          (inputs.platforms == 'windows' ||
-            (needs.tarball_build.result == 'success' && needs.tarball_tests.result == 'success' &&
-             needs.appimage_build.result == 'success' && needs.appimage_tests.result == 'success')) &&
-          (inputs.platforms == 'linux' ||
+          (inputs.platforms == 'windows' || inputs.platforms == 'appimage' ||
+            (needs.tarball_build.result == 'success' && needs.tarball_tests.result == 'success')) &&
+          (inputs.platforms == 'windows' || inputs.platforms == 'tarball' ||
+            (needs.appimage_build.result == 'success' && needs.appimage_tests.result == 'success')) &&
+          (inputs.platforms == 'linux' || inputs.platforms == 'tarball' || inputs.platforms == 'appimage' ||
             (needs.windows_build.result == 'success' && needs.windows_tests.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - name: Download tarball artifact
-        if: ${{ inputs.platforms != 'windows' }}
+        if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarball-${{ needs.tarball_build.outputs.version }}
           path: dist/tarball
 
       - name: Download AppImage artifact
-        if: ${{ inputs.platforms != 'windows' }}
+        if: ${{ inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: appimage-${{ needs.appimage_build.outputs.version }}
           path: dist/appimage
 
       - name: Download Windows artifact
-        if: ${{ inputs.platforms != 'linux' }}
+        if: ${{ inputs.platforms == 'both' || inputs.platforms == 'windows' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-${{ needs.windows_build.outputs.version }}
@@ -547,11 +554,13 @@ jobs:
         run: |
           set -euo pipefail
           arch="$(uname -m)"
-          if [ "$PLATFORMS" != "windows" ]; then
+          if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "appimage" ]; then
             (cd dist/tarball && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
+          fi
+          if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "tarball" ]; then
             (cd dist/appimage && sha256sum -c -- "Regolith-${VERSION}-${arch}-AppImage.zip.sha256")
           fi
-          if [ "$PLATFORMS" != "linux" ]; then
+          if [ "$PLATFORMS" = "both" ] || [ "$PLATFORMS" = "windows" ]; then
             (cd dist/windows && sha256sum -c -- "Regolith-${VERSION}-x86_64-Windows.zip.sha256")
           fi
 
@@ -561,11 +570,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/release
-          if [ "$PLATFORMS" != "windows" ]; then
+          if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "appimage" ]; then
             cp -a dist/tarball/. dist/release/
+          fi
+          if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "tarball" ]; then
             cp -a dist/appimage/. dist/release/
           fi
-          if [ "$PLATFORMS" != "linux" ]; then
+          if [ "$PLATFORMS" = "both" ] || [ "$PLATFORMS" = "windows" ]; then
             cp -a dist/windows/. dist/release/
           fi
           ls -l dist/release

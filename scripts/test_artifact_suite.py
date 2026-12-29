@@ -16,7 +16,7 @@ import zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import artifact_suite as suite  # noqa: E402
 
-SCRATCH = pathlib.Path(__file__).resolve().parent.parent / "tmp"
+SCRATCH = pathlib.Path(__file__).resolve().parents[2] / "tmp"
 VERSION = "1.2.3"
 PACKAGE = f"Regolith-{VERSION}-x86_64"
 
@@ -139,7 +139,10 @@ class ArtifactSuiteTests(unittest.TestCase):
         self.assertNotIn("APPIMAGE_EXTRACT_AND_RUN", text)
         self.assertTrue(os.access(wrapper, os.X_OK))
         suite.write_wrapper(wrapper, self.root / "artifact", "appimage")
-        self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", wrapper.read_text(encoding="utf-8"))
+        appimage_wrapper = wrapper.read_text(encoding="utf-8")
+        self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", appimage_wrapper)
+        self.assertIn('mkdir -p "${XDG_STATE_HOME:?}/appimage-tmp"', appimage_wrapper)
+        self.assertIn('export TMPDIR="${XDG_STATE_HOME:?}/appimage-tmp"', appimage_wrapper)
 
     def test_install_ocr_models_copies_both_files_into_the_artifact_data(self):
         package = self.root / "package"

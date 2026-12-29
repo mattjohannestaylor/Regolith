@@ -99,6 +99,16 @@ class ReleaseSmokeTests(unittest.TestCase):
             probe = root / "cli-install" / "Data" / "State" / "run" / "regolith-0123456789abcdef.sock"
             self.assertGreater(len(str(probe)), 107)
 
+    def test_process_tree_includes_appimage_runtime_children(self):
+        with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
+            proc = pathlib.Path(tmp) / "proc"
+            for pid, children in ((100, "200 300"), (200, "400"), (300, ""), (400, "")):
+                task = proc / str(pid) / "task" / str(pid)
+                task.mkdir(parents=True)
+                (task / "children").write_text(children + "\n", encoding="ascii")
+            self.assertEqual(smoke.process_tree(100, proc), [100, 200, 300, 400])
+            self.assertEqual(smoke.process_tree(999, proc), [999])
+
     def test_the_staged_binary_is_executable_and_settings_is_empty(self):
         with tempfile.TemporaryDirectory(dir=smoke.TMP_ROOT) as tmp:
             root = pathlib.Path(tmp)

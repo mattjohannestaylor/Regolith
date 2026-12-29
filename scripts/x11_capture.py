@@ -51,6 +51,7 @@ from contextlib import nullcontext
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from menu_rows import row_heights
+import release_smoke
 import wayland_capture as wayland
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -245,10 +246,18 @@ def app_ready(app_log: pathlib.Path, scenario: str = "") -> bool:
     return False
 
 
+def app_windows(run, xdotool: str, pid: int) -> list[str]:
+    """X11 windows owned by the launched app or an AppImage runtime child process."""
+    found: list[str] = []
+    for candidate in release_smoke.process_tree(pid):
+        found.extend(run([xdotool, "search", "--pid", str(candidate)]).stdout.split())
+    return found
+
+
 def focus_app(run, xdotool: str, pid: int) -> None:
     """A previous scenario's window can still own the X focus when the next app maps. Give the
     fresh app's window focus explicitly before sending any clicks or keys (D187)."""
-    found = run([xdotool, "search", "--pid", str(pid)]).stdout.split()
+    found = app_windows(run, xdotool, pid)
     if found:
         run([xdotool, "windowactivate", "--sync", found[-1]])
         run([xdotool, "windowfocus", "--sync", found[-1]])
@@ -260,7 +269,7 @@ def wait_window_gone(run, xdotool: str, pid: int, timeout: float = 3.0) -> None:
     """Do not start the next scenario while the previous app's window is still mapped."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not run([xdotool, "search", "--pid", str(pid)]).stdout.strip():
+        if not app_windows(run, xdotool, pid):
             return
         time.sleep(0.1)
 
@@ -5733,8 +5742,7 @@ def run_capture_locked(args) -> dict:
                     app_started = time.perf_counter()
                     try:
                         def has_window():
-                            result = run([xdotool, "search", "--pid", str(process.pid)])
-                            return bool(result.stdout.strip())
+                            return bool(app_windows(run, xdotool, process.pid))
                         if not wayland.wait_for(has_window, 30, "the app window"):
                             raise RuntimeError(f"the app did not map an X11 window; see {out / 'app.log'}")
                         timing("app_start", time.perf_counter() - app_started)
@@ -6180,12 +6188,7 @@ def run_capture_locked(args) -> dict:
                     finally:
                         teardown_started = time.perf_counter()
                         if process.poll() is None:
-                            process.terminate()
-                            try:
-                                process.wait(timeout=5)
-                            except subprocess.TimeoutExpired:
-                                process.kill()
-                                process.wait(timeout=5)
+                            stop_processes([process])
                         wait_window_gone(run, xdotool, process.pid)
                         timing("teardown", time.perf_counter() - teardown_started)
                 finally:

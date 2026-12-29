@@ -50,7 +50,7 @@ python packaging/windows/package_release.py --verify releases/Windows/0.5.12/Reg
 
 ## CI release
 
-`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, default `both`) and the `publish_release` input defaulting to false. Each release channel has its own build/package job and its own artifact test-suite job on its own runner: `windows_build` and `windows_tests` on `windows-latest` (x64), alongside `tarball_build`/`tarball_tests` and `appimage_build`/`appimage_tests` on `ubuntu-24.04`. The channels run in parallel and never share a compile runner or container; selecting `linux` skips both Windows jobs and selecting `windows` skips all four Linux jobs. `windows_build` runs with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
+`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, `tarball`, `appimage`, default `both`) and the `publish_release` input defaulting to false. Each release channel has its own build/package job and its own artifact test-suite job on its own runner: `windows_build` and `windows_tests` on `windows-latest` (x64), alongside `tarball_build`/`tarball_tests` and `appimage_build`/`appimage_tests` on `ubuntu-24.04`. The channels run in parallel and never share a compile runner or container; selecting `linux` skips both Windows jobs, `windows` skips all four Linux jobs, and `tarball` or `appimage` runs only that one Linux channel. `windows_build` runs with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
 
 1. checks `Cargo.toml`, `Cargo.lock`, the `LICENSE.md` stamp and all static packaging checks with `python packaging/windows/check_packages.py --print-version`;
 2. keeps the main-only publish guard (`publish_release` requires `refs/heads/main`);
@@ -71,7 +71,7 @@ The separate `windows_tests` job downloads that artifact, verifies the zip with 
 
 The test job uploads its copied app logs and window screenshots as `windows-tests-logs-<version>` (`Logs/windows-runtime`). The Tests workflow (`.github/workflows/ci.yml`) has a `windows` job that compiles the workspace and runs the targeted Windows tests, builds `target/debug/regolith.exe`, and runs the same runtime smoke with `--app target/debug/regolith.exe --log-dir Logs/windows-runtime` against a sandbox `Data/` folder; its logs upload as `windows-runtime-logs`.
 
-When `publish_release` is true, the `publish` job needs the build and test jobs of every selected channel, downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball and AppImage when `both` or `linux` is selected, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` when `both` or `windows` is selected.
+When `publish_release` is true, the `publish` job needs the build and test jobs of every selected channel, downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball for `both`, `linux` or `tarball`, the AppImage for `both`, `linux` or `appimage`, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` for `both` or `windows`.
 
 ## Local constraints and verification
 

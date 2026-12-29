@@ -116,6 +116,11 @@ install -Dm 0644 "$HERE/regolith.desktop" "$APPDIR/usr/share/applications/regoli
 # appimagetool looks for the entry at the AppDir root; without this copy it aborts with
 # "Desktop file not found" even though the staged tree is complete (found 2026-12-03).
 install -Dm 0644 "$HERE/regolith.desktop" "$APPDIR/regolith.desktop"
+# appimagetool requires an icon named after the desktop entry's Icon= at the AppDir root, not only
+# in usr/share/icons/hicolor; it aborts when the root icon is missing.
+install -Dm 0644 \
+    "$ICONS/hicolor/256x256/apps/regolith.png" \
+    "$APPDIR/regolith.png"
 for size in "${SIZES[@]}"; do
     install -Dm 0644 \
         "$ICONS/hicolor/${size}x${size}/apps/regolith.png" \
