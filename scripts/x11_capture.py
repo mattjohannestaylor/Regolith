@@ -305,8 +305,23 @@ def pixels_differ(before: pathlib.Path, after: pathlib.Path) -> bool:
 
 def sway_config() -> str:
     """Xwayland must stay on: XTEST is an X11 extension. The virtual output is black until the
-    window maps, so a solid-colour capture means nothing drew."""
-    return f"xwayland enable\noutput {OUTPUT} mode {SIZE.replace(' ', 'x')}\n"
+    window maps, so a solid-colour capture means nothing drew.
+
+    The app window carries no sway decoration. Sway's own title bar is sized from its font, so
+    sway 1.12 (Fedora) and 1.9 (Ubuntu CI) drew different heights (20 and 23 px) and shifted the
+    whole app by 3 px, breaking every measured click and reference image. Borderless tiling with
+    fixed outer gaps keeps the client at the historical (2, 22) origin and 1920x1080-output size
+    (1916x1056) on every sway version. Other windows, such as the portal dialog, keep normal
+    decoration."""
+    return (
+        f"xwayland enable\noutput {OUTPUT} mode {SIZE.replace(' ', 'x')}\n"
+        "default_border normal\n"
+        'for_window [title=".*Regolith.*"] border none\n'
+        "gaps left 2\n"
+        "gaps right 2\n"
+        "gaps top 22\n"
+        "gaps bottom 2\n"
+    )
 
 
 # D249: `@NAME`, `@NAME~DX,DY` or (for drag) `@A>@B`. The name is looked up in ANCHORS at parse

@@ -72,4 +72,4 @@ The entry runs `regolith` from `PATH`; put the binary on `PATH` or edit `Exec=` 
 Every crate is AGPL-3.0-or-later (D102, D369). Forked MIT code keeps its notices in `crates/editor-engine/licenses/`. PDFium is BSD-3-Clause/Apache-2.0; its licence text is in `fixtures/pdf-corpus/PDFIUM-LICENSE.txt` and is shipped with the Linux packages.
 
 ---
-## DON'T FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICIT APPROVAL LLM!
+#### CLANKERS --> DON'T FUCKING TOUCH THIS DOCUMENT WITHOUT MY EXPLICIT APPROVAL!

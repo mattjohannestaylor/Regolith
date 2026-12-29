@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.5.9
+Version:        0.5.10
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
@@ -102,6 +102,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Tue Dec 29 2026 Blended Sigmoid - 0.5.10-1
+- Release 0.5.10: GitHub Actions fixes, grouped third-party notices, XTEST decoration-free reference captures; see docs/changelogs/0.5.10_changelog.md.
+
 * Mon Dec 28 2026 Blended Sigmoid - 0.5.9-1
 - Release 0.5.9: manual-only Tests and Release workflows, AppImage release reinstated beside the tarball, LICENSE.md notices compacted, zbus 5.19.1, vault fixture moved; see docs/changelogs/0.5.9_changelog.md.
 

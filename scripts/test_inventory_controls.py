@@ -86,6 +86,7 @@ fn clicks() {
 
 class ControlInventoryTests(unittest.TestCase):
     def setUp(self):
+        (inv.ROOT.parent / "tmp").mkdir(parents=True, exist_ok=True)
         self._tmp = tempfile.TemporaryDirectory(dir=inv.ROOT.parent / "tmp")
         self.root = pathlib.Path(self._tmp.name)
         (self.root / "crates/app-ui/src").mkdir(parents=True)
@@ -186,6 +187,7 @@ class ControlInventoryTests(unittest.TestCase):
 
 class MarkerLogTests(unittest.TestCase):
     def test_a_marker_absent_from_the_scenario_log_is_reported(self):
+        (inv.ROOT.parent / "tmp").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=inv.ROOT.parent / "tmp") as scratch:
             run = pathlib.Path(scratch)
             log = run / "x11-screenshots-alpha" / "app-log"

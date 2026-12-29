@@ -88,6 +88,7 @@ fn every_formatting_button_is_reachable_by_mouse() {
 
 class CoverageTests(unittest.TestCase):
     def setUp(self):
+        (inv.ROOT.parent / "tmp").mkdir(parents=True, exist_ok=True)
         self._tmp = tempfile.TemporaryDirectory(dir=inv.ROOT.parent / "tmp")
         self.root = pathlib.Path(self._tmp.name)
         (self.root / "crates/app-ui/src").mkdir(parents=True)

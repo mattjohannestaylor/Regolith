@@ -52,6 +52,7 @@ class ModelsDirTests(unittest.TestCase):
 
 class InstallTests(unittest.TestCase):
     def setUp(self):
+        SCRATCH.mkdir(parents=True, exist_ok=True)
         self._tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.dest = pathlib.Path(self._tmp.name)
         self.urls = []

@@ -604,9 +604,23 @@ fn ensure_git_config_safe(binary: &Path, cwd: &Path) -> Result<(), VcsError> {
         // harmless when no path in this repository uses that driver. Refuse a configured command
         // only when `.gitattributes` (or info/attributes) actually selects its driver for a path.
         let used = attribute_filter_drivers(binary, cwd)?;
+        // Pick the refusal deterministically rather than relying on `git config --list` order,
+        // which differs between Git versions: prefer `.clean`, then `.smudge`, then `.process`.
+        let rank = |key: &str| {
+            if key.ends_with(".clean") {
+                0
+            } else if key.ends_with(".smudge") {
+                1
+            } else {
+                2
+            }
+        };
         if let Some((_, key)) = configured_filters
             .iter()
-            .find(|(driver, _)| used.contains(driver))
+            .filter(|(driver, _)| used.contains(driver))
+            .min_by(|(driver_a, key_a), (driver_b, key_b)| {
+                (driver_a, rank(key_a), key_a).cmp(&(driver_b, rank(key_b), key_b))
+            })
         {
             return Err(offline_refusal(
                 key,

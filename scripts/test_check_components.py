@@ -13,6 +13,7 @@ import check_components as cc  # noqa: E402
 
 class ComponentCheckTests(unittest.TestCase):
     def setUp(self):
+        (cc.ROOT.parent / "tmp").mkdir(parents=True, exist_ok=True)
         self._tmp = tempfile.TemporaryDirectory(dir=cc.ROOT.parent / "tmp")
         self.root = pathlib.Path(self._tmp.name)
         (self.root / cc.WINDOW_DIR).mkdir(parents=True)

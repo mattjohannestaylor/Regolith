@@ -194,6 +194,7 @@ Never launch on `WAYLAND_DISPLAY=wayland-1`, the owner's desktop: `unset WAYLAND
 
 ### Container environment
 
+- The GitHub Actions PAT and the SSH push key are in `.git/` and are gitignored; they are never committed or pushed.
 - In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to a local `libpdfium.so` (for example `Bin/libpdfium.so` from an extracted portable release, or `lib/libpdfium.so` from the pinned PDFium archive).
 - Headless sway is installed under `~/.local/share/regolith-sway/usr/bin/sway` for real-window tests.
 - The Linux release ships both the self-contained AppImage and the binary tarball; the Windows release is deferred.

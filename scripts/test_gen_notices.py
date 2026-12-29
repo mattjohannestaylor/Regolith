@@ -150,7 +150,7 @@ class GenNoticesTests(unittest.TestCase):
             r = g.resolve(pkg, never)
         self.assertEqual(r, {"files": [], "note": None, "problem": None})
 
-    def test_the_rendered_notices_carry_each_crate_its_source_and_any_note(self):
+    def test_the_rendered_notices_group_crates_by_license_and_carry_notes(self):
         pkgs = [
             {"name": "alpha", "version": "2.0.0", "license": "MIT", "repository": "https://example.org/a"},
             {"name": "beta", "version": "1.0.0", "license": "MIT", "repository": None},
@@ -160,11 +160,16 @@ class GenNoticesTests(unittest.TestCase):
             "beta 1.0.0": {"files": [("MIT (standard text)", "the SPDX license list", "standard")], "note": "No file.", "problem": None},
         }
         text = g.render(pkgs, resolved)
-        for expected in ("## alpha 2.0.0", "License: MIT", "Source: https://example.org/a", "Permission is hereby granted",
-                         "Taken from: shipped with the crate", "No file.", "### MIT (standard text)",
-                         "Text: [License text 1](#license-text-1)", "Text: [License text 2](#license-text-2)",
-                         "# Third-party license texts", "## License text 1", "## License text 2"):
+        entries = text.split("\n# Third-party license texts\n", 1)[0]
+        lines = entries.splitlines()
+        for expected in ("## MIT", "- alpha 2.0.0", "Texts: [1](#license-text-1)",
+                         "texts [2](#license-text-2); No file.", "# Third-party license texts",
+                         "## License text 1", "## License text 2"):
             self.assertIn(expected, text)
+        self.assertEqual(lines.count("## MIT"), 1, "crates under the same declared license share one group")
+        self.assertIn("- beta 1.0.0 — texts [2](#license-text-2); No file.", lines)
+        self.assertNotIn("Source:", entries, "per-crate source URLs are not repeated")
+        self.assertNotIn("Taken from:", entries)
         self.assertEqual(text.count("Permission is hereby granted"), 1)
         self.assertEqual(text.count("```text\nstandard\n```"), 1, "the standard text is reproduced once in the appendix")
 
@@ -195,17 +200,17 @@ class GenNoticesTests(unittest.TestCase):
         }
         text = g.render(pkgs, resolved)
         entries, appendix = text.split("\n# Third-party license texts\n", 1)
-        for expected in ("## alpha 1.0.0", "## beta 2.0.0", "License: MIT OR Apache-2.0",
-                         "Source: https://example.org/a", "### LICENSE-MIT", "### NOTICE", "### LICENSE-APACHE",
-                         "Taken from: shipped with the crate",
-                         "Taken from: https://github.com/o/r/abc/LICENSE-MIT",
-                         "Taken from: https://github.com/o/r/abc/LICENSE-APACHE",
-                         "No file; taken from the repository.",
-                         "Text: [License text 1](#license-text-1)", "Text: [License text 2](#license-text-2)"):
-            self.assertIn(expected, entries)
-        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 3)
-        self.assertEqual(entries.count("Text: [License text 2](#license-text-2)"), 1)
-        self.assertEqual(entries.count("Taken from: shipped with the crate"), 2)
+        lines = entries.splitlines()
+        for expected in ("## MIT", "## MIT OR Apache-2.0", "- alpha 1.0.0",
+                         "Texts: [1](#license-text-1)",
+                         "Texts: [1](#license-text-1), [2](#license-text-2)",
+                         "- beta 2.0.0 — No file; taken from the repository."):
+            self.assertIn(expected, lines)
+        self.assertEqual(lines.count("## MIT"), 1)
+        self.assertEqual(lines.count("## MIT OR Apache-2.0"), 1)
+        self.assertNotIn("Source:", entries)
+        self.assertNotIn("Taken from:", entries)
+        self.assertNotIn("###", entries)
         self.assertNotIn(shared, entries, "the text lives only in the shared appendix")
         self.assertNotIn(other, entries)
         self.assertEqual(appendix.count(shared), 1)
@@ -315,9 +320,9 @@ class GenNoticesTests(unittest.TestCase):
         text = g.render(pkgs, resolved, templates=templates)
         entries, rest = text.split("\n# Third-party license texts\n", 1)
         license_texts, notices_section = rest.split("\n# Third-party license notices\n", 1)
-        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 3)
-        self.assertEqual(entries.count("Notices: [License notices 1](#license-notices-1)"), 2)
-        self.assertEqual(entries.count("Notices: [License notices 2](#license-notices-2)"), 1)
+        self.assertIn("Texts: [1](#license-text-1)", entries.splitlines())
+        self.assertEqual(entries.count("notices [1](#license-notices-1)"), 2)
+        self.assertEqual(entries.count("notices [2](#license-notices-2)"), 1)
         self.assertNotIn("Copyright (c) 2020 Alice", entries)
         self.assertNotIn("Copyright (c) 2021 Bob", entries)
         self.assertEqual(notices_section.count("Copyright (c) 2020 Alice"), 1,
@@ -356,8 +361,9 @@ class GenNoticesTests(unittest.TestCase):
                         resolved, templates=templates)
         entries, rest = text.split("\n# Third-party license texts\n", 1)
         license_texts, notices_section = rest.split("\n# Third-party license notices\n", 1)
-        self.assertEqual(entries.count("Text: [License text 1](#license-text-1)"), 1)
-        self.assertEqual(entries.count("Notices: [License notices 1](#license-notices-1)"), 1)
+        self.assertIn("## Apache-2.0", entries.splitlines())
+        self.assertIn("Texts: [1](#license-text-1)", entries.splitlines())
+        self.assertEqual(entries.count("notices [1](#license-notices-1)"), 1)
         self.assertNotIn("Copyright 2024 Example Corp", entries)
         self.assertNotIn("this crate's appendix", entries)
         self.assertIn("Copyright 2024 Example Corp", notices_section)
@@ -391,7 +397,7 @@ class GenNoticesTests(unittest.TestCase):
                         resolved, templates=templates)
         entries, appendix = text.split("\n# Third-party license texts\n", 1)
         self.assertIn("ADDITIONAL CLAUSE.", appendix)
-        self.assertNotIn("Notices:", entries)
+        self.assertNotIn("notices [", entries)
         self.assertNotIn("\n# Third-party license notices\n", text)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

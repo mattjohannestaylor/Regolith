@@ -62,8 +62,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.5.9 /tmp/regolith_0.5.9_amd64.deb
-sudo dpkg -i /tmp/regolith_0.5.9_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.5.10 /tmp/regolith_0.5.10_amd64.deb
+sudo dpkg -i /tmp/regolith_0.5.10_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -84,12 +84,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.5.9.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.5.10.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.5.9/,' .
+    --transform='s,^,regolith-0.5.10/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.5.9-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.5.10-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -107,19 +107,19 @@ icons and the licences are inside the one `.AppImage` file. An AppImage mounts r
 (overridable by setting `REGOLITH_DATA_DIR`) and `REGOLITH_PDFIUM` to the bundled library; the next launch
 recreates the fresh `Data/` skeleton if it was deleted.
 
-Build the portable release (the zip contains `Regolith-0.5.9-<arch>-AppImage/` with the `.AppImage`, its
+Build the portable release (the zip contains `Regolith-0.5.10-<arch>-AppImage/` with the `.AppImage`, its
 `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`):
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage_release.sh target/release 0.5.9
+    bash packaging/linux/appimage_release.sh target/release 0.5.10
 ```
 
 To build only the `.AppImage` file:
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.5.9
+    bash packaging/linux/appimage.sh target/release 0.5.10
 ```
 
 Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in `LICENSE.md`;
@@ -128,8 +128,8 @@ Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in 
 docs under `AppDir/usr/share/doc/regolith`, and `AppRun`; `.DirIcon` points at the 256-pixel PNG. It calls
 `appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it and exits 1
 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
-removed on exit. `appimage.sh` output defaults to `./Regolith-0.5.9-<arch>.AppImage`; the release script
-`appimage_release.sh` defaults to `releases/AppImage/0.5.9/Regolith-0.5.9-<arch>-AppImage.zip` and writes a
+removed on exit. `appimage.sh` output defaults to `./Regolith-0.5.10-<arch>.AppImage`; the release script
+`appimage_release.sh` defaults to `releases/AppImage/0.5.10/Regolith-0.5.10-<arch>-AppImage.zip` and writes a
 matching `.sha256`; set `APPIMAGE_RELEASE_KEEP=1` to keep the staging directory. AppImage files install by running them, so there is no system uninstall step; delete the
 file (and its `Data/` folder and any desktop integration made by your AppImage launcher).
 
@@ -137,14 +137,14 @@ file (and its `Data/` folder and any desktop integration made by your AppImage l
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.5.9
+    bash packaging/linux/tarball.sh target/release 0.5.10
 ```
 
-`tarball.sh` defaults to `releases/Tarball/0.5.9/Regolith-0.5.9-<arch>.tar.gz` and writes a matching
-`.sha256`. The archive holds one top-level directory, `Regolith-0.5.9-<arch>/`, with exactly six top-level items:
+`tarball.sh` defaults to `releases/Tarball/0.5.10/Regolith-0.5.10-<arch>.tar.gz` and writes a matching
+`.sha256`. The archive holds one top-level directory, `Regolith-0.5.10-<arch>/`, with exactly six top-level items:
 
 ```
-Regolith-0.5.9-x86_64/
+Regolith-0.5.10-x86_64/
 ├── Regolith              the application binary
 ├── README.md
 ├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
@@ -181,7 +181,7 @@ level is exactly `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/
 the `Data/` folders, `settings.toml` and every icon are present, and that `LICENSE.md` carries the AGPL, PDFium,
 CommitMono and third-party notices before reporting success, and it writes `<archive>.sha256` beside it. The archive is
 reproducible (sorted members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output
-defaults to `./Regolith-0.5.9-<arch>.tar.gz`.
+defaults to `./Regolith-0.5.10-<arch>.tar.gz`.
 
 ## Nix
 

@@ -1132,7 +1132,22 @@ fn req_off_1_a_failed_clone_into_an_existing_empty_directory_leaves_it_empty() {
     let global = destination.path().join("gitconfig");
     std::fs::write(&global, b"").expect("safe global config");
     let script = format!(
-        "#!/bin/sh\nclone=0\nfor arg do\n  if [ \"$arg\" = clone ]; then clone=1; fi\ndone\n{} \"$@\"\nstatus=$?\nif [ \"$clone\" = 1 ] && [ \"$status\" = 0 ]; then\n  printf '\\n[filter \\\"marker\\\"]\\n\\tclean = program-that-must-not-run\\n' >> \"$GIT_CONFIG_GLOBAL\"\nfi\nexit \"$status\"\n",
+        r#"#!/bin/sh
+clone=0
+for arg do
+  if [ "$arg" = clone ]; then clone=1; fi
+done
+{} "$@"
+status=$?
+if [ "$clone" = 1 ] && [ "$status" = 0 ]; then
+  cat >> "$GIT_CONFIG_GLOBAL" <<'EOF'
+
+[filter "marker"]
+	clean = program-that-must-not-run
+EOF
+fi
+exit "$status"
+"#,
         shell_quote(&real_git.to_string_lossy()),
     );
     std::fs::write(&wrapper, script).expect("write wrapper");
