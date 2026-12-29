@@ -1241,13 +1241,13 @@ pub(crate) fn form_edit_packet(
         .find(|field| field.key == key)
         .ok_or_else(|| EditorError::not_found(format!("packet selection '{key}' was not found")))?;
     let current_width = field.end.saturating_sub(field.start) + 1;
-    if let Some(label) = optional_form_value(values, "label") {
-        if label != field.label {
-            return Ok(Edit::Kind(KindEdit::Packet(PacketEdit::SetFieldLabel {
-                index: field.index,
-                label,
-            })));
-        }
+    if let Some(label) = optional_form_value(values, "label")
+        && label != field.label
+    {
+        return Ok(Edit::Kind(KindEdit::Packet(PacketEdit::SetFieldLabel {
+            index: field.index,
+            label,
+        })));
     }
     if let Some(width_text) = optional_form_value(values, "width") {
         let width = width_text
@@ -1357,15 +1357,14 @@ struct KanbanScan {
 
 fn kanban_parse_token(token: &str) -> (String, Option<String>) {
     let trimmed = token.trim();
-    if let Some(open) = trimmed.find('[') {
-        if let Some(close) = trimmed.rfind(']') {
-            if close > open {
-                let id = scan::unquote(trimmed[..open].trim()).to_string();
-                let label_raw = trimmed[open + 1..close].trim();
-                let label = scan::unquote(label_raw).to_string();
-                return (id, if label.is_empty() { None } else { Some(label) });
-            }
-        }
+    if let Some(open) = trimmed.find('[')
+        && let Some(close) = trimmed.rfind(']')
+        && close > open
+    {
+        let id = scan::unquote(trimmed[..open].trim()).to_string();
+        let label_raw = trimmed[open + 1..close].trim();
+        let label = scan::unquote(label_raw).to_string();
+        return (id, if label.is_empty() { None } else { Some(label) });
     }
     (scan::unquote(trimmed).to_string(), None)
 }
@@ -1628,10 +1627,10 @@ fn kanban_card_line(
     meta: Option<&str>,
 ) -> Result<String, EditorError> {
     let mut line = kanban_token(id, label)?;
-    if let Some(meta) = meta {
-        if let Some(meta) = validate_kanban_meta(meta)? {
-            line.push_str(&format!(" @{{ {meta} }}"));
-        }
+    if let Some(meta) = meta
+        && let Some(meta) = validate_kanban_meta(meta)?
+    {
+        line.push_str(&format!(" @{{ {meta} }}"));
     }
     Ok(line)
 }
@@ -1686,12 +1685,10 @@ fn kanban_indent_unit(scanned: &KanbanScan, source: &str) -> String {
             .columns
             .iter()
             .find(|column| column.key == card.column_key)
+            && let Some(rest) = card.indent.strip_prefix(&column.indent)
+            && !rest.is_empty()
         {
-            if let Some(rest) = card.indent.strip_prefix(&column.indent) {
-                if !rest.is_empty() {
-                    return rest.to_string();
-                }
-            }
+            return rest.to_string();
         }
     }
     for line in scan::lines_with_spans(source) {
@@ -2489,7 +2486,9 @@ struct ArchScan {
     edges: Vec<ArchEdgeScan>,
 }
 
-fn arch_parse_node(line: &str) -> Option<(String, String, String, Option<String>, Option<String>)> {
+type ArchNodeParts = (String, String, String, Option<String>, Option<String>);
+
+fn arch_parse_node(line: &str) -> Option<ArchNodeParts> {
     let mut parts = line.splitn(2, ' ');
     let kind = parts.next()?.trim().to_ascii_lowercase();
     let rest = parts.next()?.trim();
@@ -2532,16 +2531,16 @@ fn arch_parse_node(line: &str) -> Option<(String, String, String, Option<String>
     Some((kind, id, label, parent, icon))
 }
 
-fn arch_parse_edge(
-    line: &str,
-) -> Option<(
+type ArchEdgeParts = (
     String,
     String,
     Option<ArchPort>,
     Option<ArchPort>,
     bool,
     bool,
-)> {
+);
+
+fn arch_parse_edge(line: &str) -> Option<ArchEdgeParts> {
     let arrows = [
         ("<-->", true, true),
         ("<--", true, false),
@@ -2889,12 +2888,12 @@ pub(crate) fn apply_architecture(
                     "architecture element '{id}' already exists"
                 )));
             }
-            if let Some(parent) = parent {
-                if !arch_group_exists(&scanned, parent) {
-                    return Err(EditorError::not_found(format!(
-                        "architecture group '{parent}' was not found"
-                    )));
-                }
+            if let Some(parent) = parent
+                && !arch_group_exists(&scanned, parent)
+            {
+                return Err(EditorError::not_found(format!(
+                    "architecture group '{parent}' was not found"
+                )));
             }
             let line = arch_node_line(
                 "service",
@@ -2995,12 +2994,12 @@ pub(crate) fn apply_architecture(
                     "architecture element '{id}' already exists"
                 )));
             }
-            if let Some(parent) = parent {
-                if !arch_group_exists(&scanned, parent) {
-                    return Err(EditorError::not_found(format!(
-                        "architecture group '{parent}' was not found"
-                    )));
-                }
+            if let Some(parent) = parent
+                && !arch_group_exists(&scanned, parent)
+            {
+                return Err(EditorError::not_found(format!(
+                    "architecture group '{parent}' was not found"
+                )));
             }
             let mut line = format!("junction {id}");
             if let Some(parent) = parent {
@@ -3055,13 +3054,12 @@ pub(crate) fn apply_architecture(
                 loop {
                     let mut added = false;
                     for other in &scanned.elements {
-                        if let Some(parent) = &other.parent {
-                            if removed_ids.iter().any(|removed| removed == parent)
-                                && !removed_ids.iter().any(|removed| removed == &other.id)
-                            {
-                                removed_ids.push(other.id.clone());
-                                added = true;
-                            }
+                        if let Some(parent) = &other.parent
+                            && removed_ids.iter().any(|removed| removed == parent)
+                            && !removed_ids.iter().any(|removed| removed == &other.id)
+                        {
+                            removed_ids.push(other.id.clone());
+                            added = true;
                         }
                     }
                     if !added {
@@ -3125,7 +3123,7 @@ pub(crate) fn apply_architecture(
                     if view
                         .elements
                         .iter()
-                        .any(|element| removed_ids.iter().any(|removed| element.id == *removed))
+                        .any(|element| removed_ids.contains(&element.id))
                     {
                         return Err(EditorError::invalid(
                             "an architecture element survived deletion",
@@ -3663,30 +3661,29 @@ pub(crate) fn form_edit_architecture(
         .iter()
         .find(|element| element.key == key || element.id == key)
     {
-        if let Some(label) = optional_form_value(values, "label") {
-            if label != element.label {
-                return Ok(Edit::Kind(KindEdit::Architecture(
-                    ArchitectureEdit::RenameElement {
-                        id: element.id.clone(),
-                        label,
-                    },
-                )));
-            }
+        if let Some(label) = optional_form_value(values, "label")
+            && label != element.label
+        {
+            return Ok(Edit::Kind(KindEdit::Architecture(
+                ArchitectureEdit::RenameElement {
+                    id: element.id.clone(),
+                    label,
+                },
+            )));
         }
-        if let Some(icon) = optional_form_value(values, "icon") {
-            if (if icon.is_empty() {
+        if let Some(icon) = optional_form_value(values, "icon")
+            && (if icon.is_empty() {
                 None
             } else {
                 Some(icon.clone())
             }) != element.icon
-            {
-                return Ok(Edit::Kind(KindEdit::Architecture(
-                    ArchitectureEdit::SetIcon {
-                        id: element.id.clone(),
-                        icon,
-                    },
-                )));
-            }
+        {
+            return Ok(Edit::Kind(KindEdit::Architecture(
+                ArchitectureEdit::SetIcon {
+                    id: element.id.clone(),
+                    icon,
+                },
+            )));
         }
         if let Some(parent) = optional_form_value(values, "parent") {
             let parent = if parent.trim().is_empty() {
@@ -3840,6 +3837,16 @@ pub fn describe_gitgraph(edit: &GitGraphEdit) -> String {
     }
 }
 
+type GitCommitFull = (
+    String,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    String,
+    String,
+);
+type GitCommitCompare = (String, Option<String>, Option<String>, Vec<String>, String);
+
 #[derive(Debug, Clone)]
 struct GitCommitScan {
     index: usize,
@@ -3871,10 +3878,8 @@ fn gitgraph_attr(line: &str, key: &str) -> Option<String> {
     while let Some(idx) = lower[start..].find(&needle) {
         let offset = start + idx;
         let before_ok = offset == 0 || !line.as_bytes()[offset - 1].is_ascii_alphanumeric();
-        if before_ok {
-            if let Some(value) = gitgraph_attr_at(line, offset + needle.len()) {
-                return Some(value);
-            }
+        if before_ok && let Some(value) = gitgraph_attr_at(line, offset + needle.len()) {
+            return Some(value);
         }
         start = offset + needle.len();
     }
@@ -3889,12 +3894,12 @@ fn gitgraph_attrs(line: &str, key: &str) -> Vec<String> {
     while let Some(idx) = lower[start..].find(&needle) {
         let offset = start + idx;
         let before_ok = offset == 0 || !line.as_bytes()[offset - 1].is_ascii_alphanumeric();
-        if before_ok {
-            if let Some((value, next)) = gitgraph_attr_at_with_next(line, offset + needle.len()) {
-                out.push(value);
-                start = next.max(offset + needle.len());
-                continue;
-            }
+        if before_ok
+            && let Some((value, next)) = gitgraph_attr_at_with_next(line, offset + needle.len())
+        {
+            out.push(value);
+            start = next.max(offset + needle.len());
+            continue;
         }
         start = offset + needle.len();
     }
@@ -4158,10 +4163,10 @@ fn gitgraph_line(
     for tag in tags {
         line.push_str(&format!(" tag:{}", gitgraph_attr_value(tag)?));
     }
-    if let Some(commit_type) = commit_type {
-        if let Some(attr) = commit_type.attr() {
-            line.push_str(&format!(" type:{attr}"));
-        }
+    if let Some(commit_type) = commit_type
+        && let Some(attr) = commit_type.attr()
+    {
+        line.push_str(&format!(" type:{attr}"));
     }
     Ok(line)
 }
@@ -4536,14 +4541,7 @@ pub(crate) fn apply_gitgraph(
             }
             let before_commits = scanned.commits.len();
             let before_graph_commits = before.graph().gitgraph.commits.len();
-            let expected: Vec<(
-                String,
-                Option<String>,
-                Option<String>,
-                Vec<String>,
-                String,
-                String,
-            )> = scanned
+            let expected: Vec<GitCommitFull> = scanned
                 .commits
                 .iter()
                 .enumerate()
@@ -4578,26 +4576,20 @@ pub(crate) fn apply_gitgraph(
                             "deleting the commit changed the wrong count",
                         ));
                     }
-                    let actual: Vec<(String, Option<String>, Option<String>, Vec<String>, String)> =
-                        view.commits
-                            .iter()
-                            .map(|c| {
-                                (
-                                    c.branch.clone(),
-                                    c.id.clone(),
-                                    c.message.clone(),
-                                    c.tags.clone(),
-                                    c.commit_type.clone(),
-                                )
-                            })
-                            .collect();
-                    let expected_compare: Vec<(
-                        String,
-                        Option<String>,
-                        Option<String>,
-                        Vec<String>,
-                        String,
-                    )> = expected
+                    let actual: Vec<GitCommitCompare> = view
+                        .commits
+                        .iter()
+                        .map(|c| {
+                            (
+                                c.branch.clone(),
+                                c.id.clone(),
+                                c.message.clone(),
+                                c.tags.clone(),
+                                c.commit_type.clone(),
+                            )
+                        })
+                        .collect();
+                    let expected_compare: Vec<GitCommitCompare> = expected
                         .iter()
                         .map(|(branch, id, message, tags, ty, _)| {
                             (
@@ -4884,12 +4876,14 @@ fn treemap_split_suffix(content: &str) -> (&str, &str) {
             index += 1;
             continue;
         }
-        if ch == ':' {
-            if index + 2 < chars.len() && chars[index + 1].1 == ':' && chars[index + 2].1 == ':' {
-                let main = content[..byte].trim_end();
-                let suffix = &content[main.len()..];
-                return (main, suffix);
-            }
+        if ch == ':'
+            && index + 2 < chars.len()
+            && chars[index + 1].1 == ':'
+            && chars[index + 2].1 == ':'
+        {
+            let main = content[..byte].trim_end();
+            let suffix = &content[main.len()..];
+            return (main, suffix);
         }
         index += 1;
     }
@@ -5094,12 +5088,11 @@ fn treemap_resolve(scanned: &TreemapScan, key: &str) -> Result<usize, EditorErro
     if let Some(index) = scanned.rows.iter().position(|row| row.key == key) {
         return Ok(index);
     }
-    if let Some(rest) = key.strip_prefix("treemap_") {
-        if let Ok(index) = rest.parse::<usize>() {
-            if index < scanned.rows.len() {
-                return Ok(index);
-            }
-        }
+    if let Some(rest) = key.strip_prefix("treemap_")
+        && let Ok(index) = rest.parse::<usize>()
+        && index < scanned.rows.len()
+    {
+        return Ok(index);
     }
     let matches: Vec<usize> = scanned
         .rows
@@ -5123,10 +5116,10 @@ fn treemap_indent_unit(scanned: &TreemapScan, source: &str) -> String {
     for row in &scanned.rows {
         if let Some(parent) = row.parent {
             let parent_indent = &scanned.rows[parent].indent;
-            if let Some(rest) = row.indent.strip_prefix(parent_indent) {
-                if !rest.is_empty() {
-                    return rest.to_string();
-                }
+            if let Some(rest) = row.indent.strip_prefix(parent_indent)
+                && !rest.is_empty()
+            {
+                return rest.to_string();
             }
         }
     }
@@ -5179,7 +5172,7 @@ pub(crate) fn apply_treemap(
                         .iter()
                         .find(|row| row.level == 0)
                         .map(|row| row.indent.clone())
-                        .unwrap_or_else(|| format!("  "));
+                        .unwrap_or_else(|| "  ".to_string());
                     (indent, source.len())
                 }
             };
@@ -5463,23 +5456,23 @@ pub(crate) fn form_edit_treemap(
     let row = view.rows.iter().find(|row| row.key == key).ok_or_else(|| {
         EditorError::not_found(format!("treemap selection '{key}' was not found"))
     })?;
-    if let Some(label) = optional_form_value(values, "label") {
-        if label != row.label {
-            return Ok(Edit::Kind(KindEdit::Treemap(TreemapEdit::RenameNode {
-                key: row.key.clone(),
-                label,
-            })));
-        }
+    if let Some(label) = optional_form_value(values, "label")
+        && label != row.label
+    {
+        return Ok(Edit::Kind(KindEdit::Treemap(TreemapEdit::RenameNode {
+            key: row.key.clone(),
+            label,
+        })));
     }
-    if let Some(value_text) = optional_form_value(values, "value") {
-        if !value_text.trim().is_empty() {
-            let value = scan::parse_finite(&value_text, "a treemap value")?;
-            if row.value.as_deref() != Some(scan::format_number(value).as_str()) {
-                return Ok(Edit::Kind(KindEdit::Treemap(TreemapEdit::SetLeafValue {
-                    key: row.key.clone(),
-                    value,
-                })));
-            }
+    if let Some(value_text) = optional_form_value(values, "value")
+        && !value_text.trim().is_empty()
+    {
+        let value = scan::parse_finite(&value_text, "a treemap value")?;
+        if row.value.as_deref() != Some(scan::format_number(value).as_str()) {
+            return Ok(Edit::Kind(KindEdit::Treemap(TreemapEdit::SetLeafValue {
+                key: row.key.clone(),
+                value,
+            })));
         }
     }
     Err(EditorError::invalid("the treemap row did not change"))

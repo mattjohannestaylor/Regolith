@@ -1603,25 +1603,26 @@ fn frontmatter_hits(text: &str) -> Vec<FrontmatterHit> {
             return out;
         }
         let indented = body.starts_with([' ', '\t']) || body == "-" || body.starts_with("- ");
-        if !indented && !body.starts_with('#') {
-            if let Some((key, _value)) = body.split_once(':') {
-                let key = key.trim().trim_matches(['"', '\'']).to_string();
-                let colon = body.find(':').unwrap_or(0);
-                let after = &body[colon + 1..];
-                let lead = after.len() - after.trim_start().len();
-                let vstart = at + colon + 1 + lead;
-                let vend = at + body.len();
-                out.push(FrontmatterHit {
-                    key,
-                    line: at..at + line.len(),
-                    range: vstart.min(vend)..vend,
-                    raw: if vstart <= vend {
-                        body[(colon + 1 + lead).min(body.len())..].to_string()
-                    } else {
-                        String::new()
-                    },
-                });
-            }
+        if !indented
+            && !body.starts_with('#')
+            && let Some((key, _value)) = body.split_once(':')
+        {
+            let key = key.trim().trim_matches(['"', '\'']).to_string();
+            let colon = body.find(':').unwrap_or(0);
+            let after = &body[colon + 1..];
+            let lead = after.len() - after.trim_start().len();
+            let vstart = at + colon + 1 + lead;
+            let vend = at + body.len();
+            out.push(FrontmatterHit {
+                key,
+                line: at..at + line.len(),
+                range: vstart.min(vend)..vend,
+                raw: if vstart <= vend {
+                    body[(colon + 1 + lead).min(body.len())..].to_string()
+                } else {
+                    String::new()
+                },
+            });
         }
         at += line.len();
     }

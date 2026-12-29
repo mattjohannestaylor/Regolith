@@ -1224,29 +1224,27 @@ impl RootView {
                 .as_ref()
                 .map(|state| state.source.clone())
                 .unwrap_or_default();
-            if let Some(input) = self.diagram_source_input.as_ref() {
-                if input.read(cx).text(cx) != source {
-                    input.update(cx, |box_, cx| box_.set_text(&source, cx));
-                }
+            if let Some(input) = self.diagram_source_input.as_ref()
+                && input.read(cx).text(cx) != source
+            {
+                input.update(cx, |box_, cx| box_.set_text(&source, cx));
             }
             if let Some(state) = self.diagram.as_mut() {
                 state.form = None;
             }
-            if let Some(input) = self.diagram_property_input.as_ref() {
-                if let Some(state) = self.diagram.as_ref() {
-                    if let Some(selected) = state.selected.as_ref() {
-                        if let Some(form) = state.selection_form(selected) {
-                            let value = form
-                                .fields
-                                .iter()
-                                .find(|field| field.key == "label")
-                                .or_else(|| form.fields.first())
-                                .map(|field| field.value.clone())
-                                .unwrap_or_default();
-                            input.update(cx, |box_, cx| box_.set_text(&value, cx));
-                        }
-                    }
-                }
+            if let Some(input) = self.diagram_property_input.as_ref()
+                && let Some(state) = self.diagram.as_ref()
+                && let Some(selected) = state.selected.as_ref()
+                && let Some(form) = state.selection_form(selected)
+            {
+                let value = form
+                    .fields
+                    .iter()
+                    .find(|field| field.key == "label")
+                    .or_else(|| form.fields.first())
+                    .map(|field| field.value.clone())
+                    .unwrap_or_default();
+                input.update(cx, |box_, cx| box_.set_text(&value, cx));
             }
             let message = if redo {
                 format!("redo diagram edit: {description}")

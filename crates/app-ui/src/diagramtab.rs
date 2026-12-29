@@ -122,11 +122,11 @@ impl EditHistory {
 
     /// Commit an active source typing burst as one undo step if anything changed.
     pub fn commit_typing(&mut self, current_source: &str, current_selected: Option<&str>) {
-        if let Some(base) = self.typing_base.take() {
-            if base.source != current_source || base.selected.as_deref() != current_selected {
-                self.future.clear();
-                self.push_past(base);
-            }
+        if let Some(base) = self.typing_base.take()
+            && (base.source != current_source || base.selected.as_deref() != current_selected)
+        {
+            self.future.clear();
+            self.push_past(base);
         }
     }
 
@@ -286,14 +286,13 @@ impl DiagramState {
             Ok(diagram) => {
                 self.parsed = Some(diagram);
                 self.parse_error = None;
-                if let Some(selected) = self.selected.clone() {
-                    if !self
+                if let Some(selected) = self.selected.clone()
+                    && !self
                         .parsed
                         .as_ref()
                         .is_some_and(|parsed| parsed.has_selection_key(&selected))
-                    {
-                        self.selected = None;
-                    }
+                {
+                    self.selected = None;
                 }
             }
             Err(error) => {
@@ -444,14 +443,13 @@ impl DiagramState {
             Ok(diagram) => {
                 self.parsed = Some(diagram);
                 self.parse_error = None;
-                if let Some(selected) = self.selected.clone() {
-                    if !self
+                if let Some(selected) = self.selected.clone()
+                    && !self
                         .parsed
                         .as_ref()
                         .is_some_and(|parsed| parsed.has_selection_key(&selected))
-                    {
-                        self.selected = None;
-                    }
+                {
+                    self.selected = None;
                 }
                 self.message = format!("{} source updated", self.doc.label());
                 Ok(())
@@ -657,7 +655,7 @@ mod tests {
             })
             .expect_err("visual edits are refused while the source is invalid");
         assert!(refused.to_string().contains("fix the source"));
-        assert_eq!(state.svg().unwrap_err().0.contains("source invalid"), true);
+        assert!(state.svg().unwrap_err().0.contains("source invalid"));
     }
 
     #[test]

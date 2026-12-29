@@ -1054,7 +1054,7 @@ impl RootView {
         self.insert_editor_text(&embed, cx);
         self.log
             .event("base", &format!("inserted {} at the caret", path.as_str()));
-        self.status = self.msgf("base.inserted", &[("name", &path.file_name())]);
+        self.status = self.msgf("base.inserted", &[("name", path.file_name())]);
         cx.notify();
     }
 
@@ -1940,12 +1940,11 @@ impl RootView {
         }
         let has_source_editor = source_editor.is_some();
         // A rename changes `open.path`; keep the base payload's path in step when it is shown.
-        if let Some(open_path) = self.open_ref().map(|open| open.path.clone()) {
-            if let Some(state) = self.active_base_mut() {
-                if state.path.as_ref() != Some(&open_path) {
-                    state.sync_path(open_path);
-                }
-            }
+        if let Some(open_path) = self.open_ref().map(|open| open.path.clone())
+            && let Some(state) = self.active_base_mut()
+            && state.path.as_ref() != Some(&open_path)
+        {
+            state.sync_path(open_path);
         }
         // Refresh when the vault index changed since the last evaluation (new/edited notes).
         if let Some(version) = self.with_session(|s| s.index().version()) {

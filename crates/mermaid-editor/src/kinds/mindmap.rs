@@ -456,10 +456,10 @@ fn node_text(id: Option<&str>, label: &str, shape: MindmapShape) -> Result<Strin
 fn indent_unit(scanned: &MindmapScan, source: &str) -> String {
     if let Some(node) = &scanned.nodes.first() {
         for other in &scanned.nodes {
-            if other.indent_width > node.indent_width {
-                if let Some(rest) = other.indent.strip_prefix(&node.indent) {
-                    return rest.to_string();
-                }
+            if other.indent_width > node.indent_width
+                && let Some(rest) = other.indent.strip_prefix(&node.indent)
+            {
+                return rest.to_string();
             }
         }
     }
@@ -524,12 +524,13 @@ pub(crate) fn apply(
                     (unit, Some(index), indent)
                 }
                 None => {
-                    if let Some(root) = scanned.nodes.iter().find(|node| node.level == 0) {
-                        if root.level == 0 && !scanned.nodes.is_empty() {
-                            return Err(EditorError::invalid(
-                                "the mindmap already has a root node; select a parent to add a child",
-                            ));
-                        }
+                    if let Some(root) = scanned.nodes.iter().find(|node| node.level == 0)
+                        && root.level == 0
+                        && !scanned.nodes.is_empty()
+                    {
+                        return Err(EditorError::invalid(
+                            "the mindmap already has a root node; select a parent to add a child",
+                        ));
                     }
                     let unit = indent_unit(&scanned, source);
                     let root_indent = scanned
@@ -587,18 +588,16 @@ pub(crate) fn apply(
                     if new_node.shape != expected_shape {
                         return Err(EditorError::invalid("the mindmap node shape is wrong"));
                     }
-                    if let Some(parent_key) = &parent_key {
-                        if let Some(parent) = view
+                    if let Some(parent_key) = &parent_key
+                        && let Some(parent) = view
                             .nodes
                             .iter()
                             .find(|node| node.key == *parent_key || node.id == *parent_key)
-                        {
-                            if new_node.parent.as_deref() != Some(parent.key.as_str()) {
-                                return Err(EditorError::invalid(
-                                    "the new mindmap node was not attached to its parent",
-                                ));
-                            }
-                        }
+                        && new_node.parent.as_deref() != Some(parent.key.as_str())
+                    {
+                        return Err(EditorError::invalid(
+                            "the new mindmap node was not attached to its parent",
+                        ));
                     }
                     Ok(())
                 },

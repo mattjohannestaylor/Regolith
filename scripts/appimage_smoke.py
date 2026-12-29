@@ -145,7 +145,7 @@ def run_smoke(package: pathlib.Path, base_env: dict[str, str], scratch: pathlib.
     if problems:
         raise RuntimeError("AppImage package layout is wrong: " + "; ".join(problems))
     staged_root = rs.stage_root(scratch) / "appimage-install"
-    staged = stage_package(package, staged_root)
+    staged = stage_package(package, staged_root / package.name)
     staged_app, problems = package_layout_problems(staged, version)
     if problems:
         raise RuntimeError("staged AppImage package is wrong: " + "; ".join(problems))

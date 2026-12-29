@@ -364,11 +364,11 @@ fn split_card_left(text: &str) -> (&str, Option<&str>, usize) {
             return (entity, Some(last_two), last_two_start);
         }
     }
-    if let Some(&(idx, ch)) = chars.last() {
-        if matches!(ch, '|' | 'o' | '{' | '}') {
-            let entity = trimmed[..idx].trim_end();
-            return (entity, Some(&trimmed[idx..]), idx);
-        }
+    if let Some(&(idx, ch)) = chars.last()
+        && matches!(ch, '|' | 'o' | '{' | '}')
+    {
+        let entity = trimmed[..idx].trim_end();
+        return (entity, Some(&trimmed[idx..]), idx);
     }
     (trimmed, None, trimmed.len())
 }
@@ -388,11 +388,11 @@ fn split_card_right(text: &str) -> (&str, Option<&str>, usize) {
             return (rest, Some(first_two), 0);
         }
     }
-    if let Some(&(_, ch)) = chars.first() {
-        if matches!(ch, '|' | 'o' | '{' | '}') {
-            let rest = trimmed[ch.len_utf8()..].trim_start();
-            return (rest, Some(&trimmed[..ch.len_utf8()]), 0);
-        }
+    if let Some(&(_, ch)) = chars.first()
+        && matches!(ch, '|' | 'o' | '{' | '}')
+    {
+        let rest = trimmed[ch.len_utf8()..].trim_start();
+        return (rest, Some(&trimmed[..ch.len_utf8()]), 0);
     }
     (trimmed, None, 0)
 }
@@ -420,10 +420,9 @@ fn parse_relation(line: &Line<'_>, trimmed: &str, base: usize) -> Option<Relatio
     let relation_start = relation_base + relation_offset;
     let (sep_pos, identifying) = if let Some(idx) = relation_part.find("--") {
         (idx, true)
-    } else if let Some(idx) = relation_part.find("..") {
-        (idx, false)
     } else {
-        return None;
+        let idx = relation_part.find("..")?;
+        (idx, false)
     };
     let left_part = &relation_part[..sep_pos];
     let right_part = &relation_part[sep_pos + 2..];
@@ -548,14 +547,13 @@ fn parse_attribute(text: &str) -> ParsedAttr {
         return ParsedAttr::default();
     }
     let mut comment = None;
-    if let Some(last) = tokens.last().cloned() {
-        if last.len() >= 2
-            && ((last.starts_with('"') && last.ends_with('"'))
-                || (last.starts_with('\'') && last.ends_with('\'')))
-        {
-            comment = Some(scan::unquote(&last).to_string());
-            tokens.pop();
-        }
+    if let Some(last) = tokens.last().cloned()
+        && last.len() >= 2
+        && ((last.starts_with('"') && last.ends_with('"'))
+            || (last.starts_with('\'') && last.ends_with('\'')))
+    {
+        comment = Some(scan::unquote(&last).to_string());
+        tokens.pop();
     }
     if tokens.len() < 2 {
         return ParsedAttr {
@@ -673,16 +671,12 @@ fn entity_view(
             raw: attr_display_text(attr),
         })
         .collect();
-    let span = entity.decl_line.and_then(|decl| {
+    let span = entity.decl_line.map(|decl| {
         let line = source
             .get(decl.content_start..decl.content_end)
             .unwrap_or("");
         let _ = line;
-        Some(SourceSpan::new(
-            decl.start,
-            decl.end,
-            line_number_at(source, decl.start),
-        ))
+        SourceSpan::new(decl.start, decl.end, line_number_at(source, decl.start))
     });
     ErEntityItem {
         key: entity.name.clone(),
@@ -768,16 +762,16 @@ fn attribute_line(
         line.push(' ');
         line.push_str(&keys.join(", "));
     }
-    if let Some(comment) = comment {
-        if !comment.trim().is_empty() {
-            scan::require_one_line(comment, "an attribute comment")?;
-            if comment.contains('"') {
-                return Err(EditorError::invalid(
-                    "an attribute comment cannot contain a double quote",
-                ));
-            }
-            line.push_str(&format!(" \"{comment}\""));
+    if let Some(comment) = comment
+        && !comment.trim().is_empty()
+    {
+        scan::require_one_line(comment, "an attribute comment")?;
+        if comment.contains('"') {
+            return Err(EditorError::invalid(
+                "an attribute comment cannot contain a double quote",
+            ));
         }
+        line.push_str(&format!(" \"{comment}\""));
     }
     Ok(line)
 }
@@ -942,13 +936,13 @@ pub(crate) fn apply(
             }
             let mut edits = Vec::new();
             for entity in &scanned.entities {
-                if entity.name == *old {
-                    if let Some(range) = entity.name_range.clone() {
-                        edits.push(SourceEdit {
-                            range,
-                            replacement: new.clone(),
-                        });
-                    }
+                if entity.name == *old
+                    && let Some(range) = entity.name_range.clone()
+                {
+                    edits.push(SourceEdit {
+                        range,
+                        replacement: new.clone(),
+                    });
                 }
             }
             for relation in &scanned.relations {
@@ -1264,47 +1258,47 @@ pub(crate) fn apply(
                     });
                 }
             }
-            if let Some(card) = left_cardinality {
-                if relation.left_card_token.as_deref() != Some(card.token()) {
-                    match &relation.left_card_range {
-                        Some(range) => edits.push(SourceEdit {
-                            range: range.clone(),
-                            replacement: card.token().to_string(),
-                        }),
-                        None => {
-                            let pos = relation.left_range.end;
-                            edits.push(SourceEdit {
-                                range: pos..pos,
-                                replacement: format!(" {}", card.token()),
-                            });
-                        }
+            if let Some(card) = left_cardinality
+                && relation.left_card_token.as_deref() != Some(card.token())
+            {
+                match &relation.left_card_range {
+                    Some(range) => edits.push(SourceEdit {
+                        range: range.clone(),
+                        replacement: card.token().to_string(),
+                    }),
+                    None => {
+                        let pos = relation.left_range.end;
+                        edits.push(SourceEdit {
+                            range: pos..pos,
+                            replacement: format!(" {}", card.token()),
+                        });
                     }
                 }
             }
-            if let Some(card) = right_cardinality {
-                if relation.right_card_token.as_deref() != Some(card.token()) {
-                    match &relation.right_card_range {
-                        Some(range) => edits.push(SourceEdit {
-                            range: range.clone(),
+            if let Some(card) = right_cardinality
+                && relation.right_card_token.as_deref() != Some(card.token())
+            {
+                match &relation.right_card_range {
+                    Some(range) => edits.push(SourceEdit {
+                        range: range.clone(),
+                        replacement: card.token().to_string(),
+                    }),
+                    None => {
+                        let pos = relation.sep_range.end;
+                        edits.push(SourceEdit {
+                            range: pos..pos,
                             replacement: card.token().to_string(),
-                        }),
-                        None => {
-                            let pos = relation.sep_range.end;
-                            edits.push(SourceEdit {
-                                range: pos..pos,
-                                replacement: card.token().to_string(),
-                            });
-                        }
+                        });
                     }
                 }
             }
-            if let Some(identifying) = identifying {
-                if *identifying != relation.identifying {
-                    edits.push(SourceEdit {
-                        range: relation.sep_range.clone(),
-                        replacement: if *identifying { "--" } else { ".." }.to_string(),
-                    });
-                }
+            if let Some(identifying) = identifying
+                && *identifying != relation.identifying
+            {
+                edits.push(SourceEdit {
+                    range: relation.sep_range.clone(),
+                    replacement: if *identifying { "--" } else { ".." }.to_string(),
+                });
             }
             if let Some(new_label) = label {
                 if let Some(new_label) = new_label {
@@ -1354,39 +1348,39 @@ pub(crate) fn apply(
                     .relationships
                     .get(*index)
                     .ok_or_else(|| EditorError::invalid("the relationship disappeared"))?;
-                if let Some(left) = &expected_left {
-                    if relation.left != *left {
-                        return Err(EditorError::invalid("the left entity did not change"));
-                    }
+                if let Some(left) = &expected_left
+                    && relation.left != *left
+                {
+                    return Err(EditorError::invalid("the left entity did not change"));
                 }
-                if let Some(right) = &expected_right {
-                    if relation.right != *right {
-                        return Err(EditorError::invalid("the right entity did not change"));
-                    }
+                if let Some(right) = &expected_right
+                    && relation.right != *right
+                {
+                    return Err(EditorError::invalid("the right entity did not change"));
                 }
-                if let Some(card) = expected_lc {
-                    if ErCardinality::from_token(&relation.left_cardinality) != Some(card) {
-                        return Err(EditorError::invalid("the left cardinality did not change"));
-                    }
+                if let Some(card) = expected_lc
+                    && ErCardinality::from_token(&relation.left_cardinality) != Some(card)
+                {
+                    return Err(EditorError::invalid("the left cardinality did not change"));
                 }
-                if let Some(card) = expected_rc {
-                    if ErCardinality::from_token(&relation.right_cardinality) != Some(card) {
-                        return Err(EditorError::invalid("the right cardinality did not change"));
-                    }
+                if let Some(card) = expected_rc
+                    && ErCardinality::from_token(&relation.right_cardinality) != Some(card)
+                {
+                    return Err(EditorError::invalid("the right cardinality did not change"));
                 }
-                if let Some(identifying) = expected_identifying {
-                    if relation.identifying != identifying {
-                        return Err(EditorError::invalid(
-                            "the relationship style did not change",
-                        ));
-                    }
+                if let Some(identifying) = expected_identifying
+                    && relation.identifying != identifying
+                {
+                    return Err(EditorError::invalid(
+                        "the relationship style did not change",
+                    ));
                 }
-                if let Some(label) = expected_label {
-                    if relation.label != label {
-                        return Err(EditorError::invalid(
-                            "the relationship label did not change",
-                        ));
-                    }
+                if let Some(label) = expected_label
+                    && relation.label != label
+                {
+                    return Err(EditorError::invalid(
+                        "the relationship label did not change",
+                    ));
                 }
                 Ok(())
             })

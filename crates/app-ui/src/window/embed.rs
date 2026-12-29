@@ -1545,37 +1545,37 @@ impl RootView {
         use crate::blockviews::BaseEmbedResolution;
         let target = parsed.target.clone();
         let mut resolution = BaseEmbedResolution::Missing;
-        if let Some(from) = embedding {
-            if let Some(found) = self.with_session(|s| s.resolve_link(from, &target)) {
-                match found {
-                    Resolution::Resolved(path) if crate::basetab::is_base_path(path.as_str()) => {
-                        resolution = BaseEmbedResolution::Found(path);
-                    }
-                    Resolution::Ambiguous(paths) => {
-                        let bases: Vec<VaultPath> = paths
-                            .into_iter()
-                            .filter(|path| crate::basetab::is_base_path(path.as_str()))
-                            .collect();
-                        match bases.len() {
-                            1 => {
-                                if let Some(path) = bases.into_iter().next() {
-                                    resolution = BaseEmbedResolution::Found(path);
-                                }
-                            }
-                            n if n > 1 => {
-                                resolution = BaseEmbedResolution::Ambiguous {
-                                    target: target.clone(),
-                                    matches: bases
-                                        .iter()
-                                        .map(|path| path.as_str().to_string())
-                                        .collect(),
-                                };
-                            }
-                            _ => {}
-                        }
-                    }
-                    _ => {}
+        if let Some(from) = embedding
+            && let Some(found) = self.with_session(|s| s.resolve_link(from, &target))
+        {
+            match found {
+                Resolution::Resolved(path) if crate::basetab::is_base_path(path.as_str()) => {
+                    resolution = BaseEmbedResolution::Found(path);
                 }
+                Resolution::Ambiguous(paths) => {
+                    let bases: Vec<VaultPath> = paths
+                        .into_iter()
+                        .filter(|path| crate::basetab::is_base_path(path.as_str()))
+                        .collect();
+                    match bases.len() {
+                        1 => {
+                            if let Some(path) = bases.into_iter().next() {
+                                resolution = BaseEmbedResolution::Found(path);
+                            }
+                        }
+                        n if n > 1 => {
+                            resolution = BaseEmbedResolution::Ambiguous {
+                                target: target.clone(),
+                                matches: bases
+                                    .iter()
+                                    .map(|path| path.as_str().to_string())
+                                    .collect(),
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
         }
         if matches!(resolution, BaseEmbedResolution::Missing) {

@@ -657,7 +657,7 @@ pub fn base_result_to_block_output(
                     .rows
                     .iter()
                     .filter_map(|&index| result.rows.get(index))
-                    .map(|row| row_of(row))
+                    .map(&row_of)
                     .collect(),
             })
             .collect()
@@ -666,7 +666,7 @@ pub fn base_result_to_block_output(
     } else {
         vec![ResultGroup {
             title: None,
-            rows: result.rows.iter().map(|row| row_of(row)).collect(),
+            rows: result.rows.iter().map(&row_of).collect(),
         }]
     };
     let empty_text = result
@@ -866,7 +866,7 @@ fn base_surface_table(
                     }
                 }
             } else {
-                rows.extend(cards.cards.iter().map(|card| row_of(card)));
+                rows.extend(cards.cards.iter().map(&row_of));
             }
             ("cards", columns, rows)
         }

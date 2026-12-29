@@ -165,20 +165,20 @@ fn ico_from_pngs(icons_dir: &Path) -> Option<Vec<u8>> {
 /// Find `rc.exe`: `RC` or `RC_<target>` overrides, then `PATH`, then the Windows 10/11 SDK folders.
 fn find_rc() -> Option<PathBuf> {
     let existing = |path: PathBuf| path.is_file().then_some(path);
-    if let Some(path) = env::var_os("RC").filter(|value| !value.is_empty()) {
-        if let Some(found) = existing(PathBuf::from(path)) {
-            return Some(found);
-        }
+    if let Some(path) = env::var_os("RC").filter(|value| !value.is_empty())
+        && let Some(found) = existing(PathBuf::from(path))
+    {
+        return Some(found);
     }
     if let Ok(target) = env::var("TARGET") {
         for key in [
             format!("RC_{target}"),
             format!("RC_{}", target.replace('-', "_")),
         ] {
-            if let Some(path) = env::var_os(&key).filter(|value| !value.is_empty()) {
-                if let Some(found) = existing(PathBuf::from(path)) {
-                    return Some(found);
-                }
+            if let Some(path) = env::var_os(&key).filter(|value| !value.is_empty())
+                && let Some(found) = existing(PathBuf::from(path))
+            {
+                return Some(found);
             }
         }
     }

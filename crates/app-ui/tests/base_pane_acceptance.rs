@@ -1135,7 +1135,7 @@ fn req_base_50_search_diacritics_and_limit_message() {
             .contains("Showing 1 of 2")
     );
     assert!(result_status(&result).contains("Showing 1 of 2"));
-    assert!(tab.needs_eval_for_version(7) == false);
+    assert!(!tab.needs_eval_for_version(7));
     assert!(tab.needs_eval_for_version(8));
 
     assert!(tab.set_search("cafe lodz"));

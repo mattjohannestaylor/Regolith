@@ -1479,8 +1479,8 @@ mod tests {
             let after = FORMAT_BAR_HEIGHT * unit;
             assert!((after - before * 0.75).abs() < 0.001, "unit {unit}");
         }
-        assert!(FORMAT_BAR_BUTTON_SIZE >= 24.0, "still a clickable height");
-        assert!(FORMAT_BAR_ICON_SIZE >= 15.0, "still a readable icon");
+        const { assert!(FORMAT_BAR_BUTTON_SIZE >= 24.0, "still a clickable height") };
+        const { assert!(FORMAT_BAR_ICON_SIZE >= 15.0, "still a readable icon") };
     }
 
     /// Every Insert button either lists files or puts in a diagram that draws.

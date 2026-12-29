@@ -129,7 +129,7 @@ fn home_dir() -> Option<PathBuf> {
             from_env("USERPROFILE").or_else(|| {
                 let drive = from_env("HOMEDRIVE")?;
                 let path = from_env("HOMEPATH")?;
-                let mut joined = std::ffi::OsString::from(drive);
+                let mut joined = drive;
                 joined.push(path);
                 Some(joined)
             })
@@ -137,7 +137,7 @@ fn home_dir() -> Option<PathBuf> {
             None
         }
     })?;
-    regolith_markdown_vault_core::canonical_path(&PathBuf::from(raw)).ok()
+    regolith_markdown_vault_core::canonical_path(PathBuf::from(raw)).ok()
 }
 
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so

@@ -634,32 +634,30 @@ fn parse_relation(line: &Line<'_>) -> Option<(RelationScan, usize, usize)> {
     None
 }
 
+type MultiplicityValue = (String, Range<usize>);
+
 fn split_left_multiplicity(
     text: &str,
     base: usize,
-) -> (
-    &str,
-    Option<(String, Range<usize>)>,
-    Option<(String, Range<usize>)>,
-) {
+) -> (&str, Option<MultiplicityValue>, Option<MultiplicityValue>) {
     let trimmed = text.trim();
     let trimmed_start = base + (text.len() - text.trim_start().len());
-    if let Some(rel) = trimmed.rfind('"') {
-        if rel > 0 {
-            let before = &trimmed[..rel];
-            if let Some(open) = before.rfind('"') {
-                let after_quote = &trimmed[rel + 1..];
-                if after_quote.trim().is_empty() {
-                    let entity = trimmed[..open].trim_end();
-                    if !entity.is_empty() {
-                        let value = trimmed[open + 1..rel].to_string();
-                        let range = trimmed_start + open..trimmed_start + rel + 1;
-                        return (
-                            entity,
-                            Some((value.clone(), range.clone())),
-                            Some((value, range)),
-                        );
-                    }
+    if let Some(rel) = trimmed.rfind('"')
+        && rel > 0
+    {
+        let before = &trimmed[..rel];
+        if let Some(open) = before.rfind('"') {
+            let after_quote = &trimmed[rel + 1..];
+            if after_quote.trim().is_empty() {
+                let entity = trimmed[..open].trim_end();
+                if !entity.is_empty() {
+                    let value = trimmed[open + 1..rel].to_string();
+                    let range = trimmed_start + open..trimmed_start + rel + 1;
+                    return (
+                        entity,
+                        Some((value.clone(), range.clone())),
+                        Some((value, range)),
+                    );
                 }
             }
         }
@@ -670,25 +668,21 @@ fn split_left_multiplicity(
 fn split_right_multiplicity(
     text: &str,
     base: usize,
-) -> (
-    &str,
-    Option<(String, Range<usize>)>,
-    Option<(String, Range<usize>)>,
-) {
+) -> (&str, Option<MultiplicityValue>, Option<MultiplicityValue>) {
     let trimmed = text.trim();
     let trimmed_start = base + (text.len() - text.trim_start().len());
-    if trimmed.starts_with('"') {
-        if let Some(close) = trimmed[1..].find('"').map(|i| i + 1) {
-            let rest = trimmed[close + 1..].trim_start();
-            if !rest.is_empty() {
-                let value = trimmed[1..close].to_string();
-                let range = trimmed_start..trimmed_start + close + 1;
-                return (
-                    rest,
-                    Some((value.clone(), range.clone())),
-                    Some((value, range)),
-                );
-            }
+    if trimmed.starts_with('"')
+        && let Some(close) = trimmed[1..].find('"').map(|i| i + 1)
+    {
+        let rest = trimmed[close + 1..].trim_start();
+        if !rest.is_empty() {
+            let value = trimmed[1..close].to_string();
+            let range = trimmed_start..trimmed_start + close + 1;
+            return (
+                rest,
+                Some((value.clone(), range.clone())),
+                Some((value, range)),
+            );
         }
     }
     (trimmed, None, None)
@@ -859,17 +853,17 @@ fn find_decl<'a>(scanned: &'a ClassScan, id: &str) -> Option<&'a Range<usize>> {
 }
 
 fn plan_block_insertion(source: &str, scanned: &ClassScan, id: &str, text: String) -> SourceEdit {
-    if let Some((_open_line, close_line)) = scanned.decl_block_open.get(id) {
-        if let Some(close_index) = close_line {
-            let lines = scan::lines_with_spans(source);
-            if let Some(line) = lines.iter().find(|line| line.index == *close_index) {
-                let indent = if line.indent().is_empty() {
-                    format!("{}  ", first_indent(source))
-                } else {
-                    line.indent().to_string()
-                };
-                return scan::insert_before_line(source, line, &[format!("{indent}{text}")]);
-            }
+    if let Some((_open_line, close_line)) = scanned.decl_block_open.get(id)
+        && let Some(close_index) = close_line
+    {
+        let lines = scan::lines_with_spans(source);
+        if let Some(line) = lines.iter().find(|line| line.index == *close_index) {
+            let indent = if line.indent().is_empty() {
+                format!("{}  ", first_indent(source))
+            } else {
+                line.indent().to_string()
+            };
+            return scan::insert_before_line(source, line, &[format!("{indent}{text}")]);
         }
     }
     append_line(source, &format!("{id} : {text}"))
@@ -1520,11 +1514,7 @@ fn plan_multiplicity_edit(
         }
         (None, Some(value)) => {
             let quoted = scan::double_quoted(value, "a relation multiplicity")?;
-            let pos = if entity_range.end < source.len() {
-                entity_range.end
-            } else {
-                entity_range.end
-            };
+            let pos = entity_range.end;
             edits.push(SourceEdit {
                 range: pos..pos,
                 replacement: format!(" {quoted}"),

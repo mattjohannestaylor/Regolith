@@ -202,8 +202,8 @@ impl RootView {
     }
 
     fn calendar_time_text(&self, entry: &CalendarEntry) -> Option<String> {
-        let start = entry.start.as_ref().map(|t| t.clone().format());
-        let end = entry.end.as_ref().map(|t| t.clone().format());
+        let start = entry.start.as_ref().map(|t| t.format());
+        let end = entry.end.as_ref().map(|t| t.format());
         match (start, end) {
             (Some(start), Some(end)) => Some(self.msgf(
                 "calendar.time_range",

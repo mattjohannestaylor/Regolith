@@ -1427,7 +1427,7 @@ fn req_dgm_6_domain_kinds_architecture_gitgraph_and_treemap() {
     );
     assert!(arrows.source.contains("web:T <-- R:api"));
     let renamed = apply_kind(
-        &architecture,
+        architecture,
         KindEdit::Architecture(ArchitectureEdit::RenameElement {
             id: "web".into(),
             label: "Frontend".into(),
@@ -1439,7 +1439,7 @@ fn req_dgm_6_domain_kinds_architecture_gitgraph_and_treemap() {
             .contains("service web(server)[Frontend] in cloud")
     );
     let parent = apply_kind(
-        &architecture,
+        architecture,
         KindEdit::Architecture(ArchitectureEdit::SetParent {
             id: "db".into(),
             parent: None,
@@ -1450,7 +1450,7 @@ fn req_dgm_6_domain_kinds_architecture_gitgraph_and_treemap() {
             || parent.source.contains("service db(database)[DB] ")
     );
     let deleted = apply_kind(
-        &architecture,
+        architecture,
         KindEdit::Architecture(ArchitectureEdit::DeleteElement {
             id: "web".into(),
             cascade: false,
@@ -1469,7 +1469,7 @@ fn req_dgm_6_domain_kinds_architecture_gitgraph_and_treemap() {
     .unwrap_err();
     assert_eq!(cycle.kind, ErrorKind::InvalidEdit);
     let bad_port = apply_edit(
-        &architecture,
+        architecture,
         &Edit::Kind(KindEdit::Architecture(ArchitectureEdit::AddEdge {
             from: "web".into(),
             to: "db".into(),
@@ -1714,7 +1714,7 @@ fn req_dgm_6_radar_zenuml_and_source_only_kinds() {
     );
     assert!(styled.source.contains("Alice-->Bob: Hello"));
     let moved = apply_kind(
-        &zen,
+        zen,
         KindEdit::ZenUml(ZenUmlEdit::MoveMessage {
             index: 1,
             before: Some(0),
@@ -1723,7 +1723,7 @@ fn req_dgm_6_radar_zenuml_and_source_only_kinds() {
     );
     assert!(moved.source.find("Bob->Alice").unwrap() < moved.source.find("Alice->Bob").unwrap());
     let deleted = apply_kind(
-        &zen,
+        zen,
         KindEdit::ZenUml(ZenUmlEdit::DeleteMessage { index: 1 }),
     );
     assert!(!deleted.source.contains("Hey"));

@@ -582,8 +582,8 @@ fn scan(source: &str) -> SequenceScan {
         if lower == "end" {
             if frames > 0 {
                 frames -= 1;
-            } else if boxes > 0 {
-                boxes -= 1;
+            } else {
+                boxes = boxes.saturating_sub(1);
             }
             boundary_lines.push(line.index);
             continue;
@@ -871,10 +871,10 @@ fn insert_after_participants_or_header(
 ) -> SourceEdit {
     let indent = first_indent(source);
     let full = format!("{indent}{line}");
-    if let Some(last) = scanned.participants.last() {
-        if let Some(line_ref) = line_at(source, last.line_index) {
-            return scan::insert_after_line(source, &line_ref, &[full]);
-        }
+    if let Some(last) = scanned.participants.last()
+        && let Some(line_ref) = line_at(source, last.line_index)
+    {
+        return scan::insert_after_line(source, &line_ref, &[full]);
     }
     let at = header_line_end(source);
     insert_lines_at(source, at, &[full])
@@ -1013,10 +1013,9 @@ pub(crate) fn apply(
                 if let Some(rest) = lower
                     .strip_prefix("activate ")
                     .or_else(|| lower.strip_prefix("deactivate "))
+                    && rest.trim() == id
                 {
-                    if rest.trim() == id {
-                        ranges.push(line.start..line.full_end);
-                    }
+                    ranges.push(line.start..line.full_end);
                 }
             }
             ranges.sort_by_key(|range| range.start);
@@ -1878,17 +1877,16 @@ pub(crate) fn form_edit(
                 },
             )));
         }
-        if let Some(kind_text) = optional_form_value(values, "kind") {
-            if let Some(kind) = ParticipantKind::parse(&kind_text) {
-                if kind.keyword() != participant.kind {
-                    return Ok(Edit::Kind(KindEdit::Sequence(
-                        SequenceEdit::SetParticipantKind {
-                            id: participant.id.clone(),
-                            kind,
-                        },
-                    )));
-                }
-            }
+        if let Some(kind_text) = optional_form_value(values, "kind")
+            && let Some(kind) = ParticipantKind::parse(&kind_text)
+            && kind.keyword() != participant.kind
+        {
+            return Ok(Edit::Kind(KindEdit::Sequence(
+                SequenceEdit::SetParticipantKind {
+                    id: participant.id.clone(),
+                    kind,
+                },
+            )));
         }
         return Err(EditorError::invalid("the participant did not change"));
     }

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use regolith_markdown_editor_core::{
@@ -73,7 +73,12 @@ pub struct FsSource {
     /// same-size edit with a preserved mtime is re-read too). Shared with the session
     /// so `pump_paths` can invalidate entries for changed and removed paths.
     enqueued: ExtractFingerprints,
-    worker_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Set under the extractor lock whenever `extracted_text` enqueues, and cleared by the
+    /// worker only under the same lock once the queue is empty. An idle worker sleeps
+    /// without touching the lock, so `try_lock` in `extracted_text` only contends with a
+    /// job actually running (D352) and never with an empty-queue poll.
+    worker_wake: Arc<AtomicBool>,
+    worker_stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -89,12 +94,17 @@ impl FsSource {
         extractor: Option<Box<dyn Extractor>>,
     ) -> FsSource {
         let finished = Arc::new(Mutex::new(Vec::new()));
-        let worker_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_wake = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::new(AtomicBool::new(false));
         let (extractor, worker) = match extractor {
             Some(extractor) => {
                 let extractor = Arc::new(Mutex::new(extractor));
-                let worker =
-                    spawn_extract_worker(extractor.clone(), finished.clone(), worker_stop.clone());
+                let worker = spawn_extract_worker(
+                    extractor.clone(),
+                    finished.clone(),
+                    worker_wake.clone(),
+                    worker_stop.clone(),
+                );
                 (Some(extractor), Some(worker))
             }
             None => (None, None),
@@ -105,6 +115,7 @@ impl FsSource {
             extractor,
             finished,
             enqueued: Arc::new(Mutex::new(BTreeMap::new())),
+            worker_wake,
             worker_stop,
             worker,
         }
@@ -132,16 +143,29 @@ impl Drop for FsSource {
 fn spawn_extract_worker(
     extractor: Arc<Mutex<Box<dyn Extractor>>>,
     finished: Arc<Mutex<Vec<ExtractFinished>>>,
-    stop: Arc<std::sync::atomic::AtomicBool>,
+    wake: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         loop {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) {
                 break;
+            }
+            if !wake.load(Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
             }
             let event = {
                 let mut extractor = extractor.lock().unwrap_or_else(|p| p.into_inner());
-                extractor.run_next()
+                let event = extractor.run_next();
+                // Clear the wake flag only under the extractor lock and only when no job
+                // remains queued. An enqueue also holds this lock and sets the flag before
+                // releasing it, so it either happened before this check (and the queue
+                // shows it) or after the lock is released (and sets the flag again).
+                if extractor.progress().queued == 0 {
+                    wake.store(false, Ordering::Release);
+                }
+                event
             };
             match event {
                 Some(event) => {
@@ -341,6 +365,7 @@ impl IndexSource for FsSource {
             .unwrap_or_else(|p| p.into_inner())
             .insert(path.to_string(), fingerprint);
         extractor.enqueue(&vault_path, kind, Priority::Background);
+        self.worker_wake.store(true, Ordering::Release);
         // A changed file's old text must not be served as current; an unchanged file
         // reaching here has no text yet (the branch above returned it).
         Ok(None)

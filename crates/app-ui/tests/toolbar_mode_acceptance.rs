@@ -80,7 +80,7 @@ fn req_cmd_2_the_formatting_bar_is_always_a_fixed_two_row_bar() {
     assert!(wide.button[1] >= FORMAT_BAR_BUTTON_SIZE);
     // At 1280 px and 125 % the blocks group leaves so every row-2 button stays clickable.
     assert_eq!(toolbar_lines(&groups, 1263.0, 1.25).moved, ["blocks"]);
-    assert!(FORMAT_BUTTON_MIN >= 20.0);
+    const { assert!(FORMAT_BUTTON_MIN >= 20.0) };
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn req_cmd_2_the_formatting_bar_height_is_exactly_25_percent_shorter() {
             "ui_scale {unit}: {after} vs 75 % of {before}"
         );
     }
-    assert!(FORMAT_BAR_BUTTON_SIZE >= 24.0, "clickable height at 100 %");
+    const { assert!(FORMAT_BAR_BUTTON_SIZE >= 24.0, "clickable height at 100 %") };
 }
 
 // ---- contract-to-builder correspondence -----------------------------------------------------------------
@@ -906,7 +906,7 @@ fn req_cmd_2_mode_contract_controls_match_the_rendered_window_builders() {
                     "{mode:?} {built_id}: contract label {label_key} is not rendered; builder uses {labels:?}"
                 );
                 assert!(
-                    has_key(*label_key),
+                    has_key(label_key),
                     "{mode:?} {built_id}: missing catalog label {label_key}"
                 );
                 for label in labels {

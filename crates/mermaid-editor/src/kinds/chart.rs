@@ -207,24 +207,23 @@ fn validate_pie_label(label: &str) -> Result<String, EditorError> {
             "a pie slice label containing both quote characters cannot be quoted safely",
         ));
     }
-    if trimmed.starts_with('"') || trimmed.starts_with('\'') {
-        if !((trimmed.starts_with('"') && trimmed.ends_with('"'))
+    if (trimmed.starts_with('"') || trimmed.starts_with('\''))
+        && !((trimmed.starts_with('"') && trimmed.ends_with('"'))
             || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
-        {
-            return Err(EditorError::invalid(
-                "a pie slice label cannot start with an unmatched quote",
-            ));
-        }
+    {
+        return Err(EditorError::invalid(
+            "a pie slice label cannot start with an unmatched quote",
+        ));
     }
     Ok(trimmed.to_string())
 }
 
 fn emit_pie_label(label: &str, quote_style: Option<char>) -> Result<String, EditorError> {
     let label = validate_pie_label(label)?;
-    if let Some(style) = quote_style {
-        if !label.contains(style) {
-            return Ok(format!("{style}{label}{style}"));
-        }
+    if let Some(style) = quote_style
+        && !label.contains(style)
+    {
+        return Ok(format!("{style}{label}{style}"));
     }
     if label.contains('"') {
         if label.contains('\'') {
@@ -234,8 +233,6 @@ fn emit_pie_label(label: &str, quote_style: Option<char>) -> Result<String, Edit
         }
         Ok(format!("'{label}'"))
     } else if label.contains('\'') {
-        Ok(format!("\"{label}\""))
-    } else if label.starts_with('"') || label.starts_with('\'') {
         Ok(format!("\"{label}\""))
     } else {
         Ok(label)
@@ -546,13 +543,13 @@ pub(crate) fn form_edit_pie(
             })));
         }
     }
-    if let Some(label) = optional_form_value(values, "label") {
-        if label != slice.label {
-            return Ok(Edit::Kind(KindEdit::Pie(PieEdit::SetSliceLabel {
-                index: slice.index,
-                label,
-            })));
-        }
+    if let Some(label) = optional_form_value(values, "label")
+        && label != slice.label
+    {
+        return Ok(Edit::Kind(KindEdit::Pie(PieEdit::SetSliceLabel {
+            index: slice.index,
+            label,
+        })));
     }
     Err(EditorError::invalid("the pie slice did not change"))
 }
@@ -626,23 +623,24 @@ struct AxisScan {
     right: String,
 }
 
+type QuadrantLine = (usize, Range<usize>, Range<usize>);
+
 #[derive(Debug, Clone)]
 struct QuadrantScan {
     title: Option<String>,
     x_axis: Option<AxisScan>,
     y_axis: Option<AxisScan>,
     quadrant_labels: [Option<String>; 4],
-    quadrant_lines: [Option<(usize, Range<usize>, Range<usize>)>; 4], // line idx, line_range, label_range
+    quadrant_lines: [Option<QuadrantLine>; 4], // line idx, line_range, label_range
     points: Vec<QuadrantPointScan>,
     has_class_style: bool,
 }
 
 fn parse_axis(text: &str, base: usize) -> Option<AxisScan> {
     let trimmed = text.trim();
-    let (kw_len, _) = if trimmed.to_ascii_lowercase().starts_with("x-axis") {
-        (6usize, 0)
-    } else if trimmed.to_ascii_lowercase().starts_with("y-axis") {
-        (6usize, 0)
+    let lower = trimmed.to_ascii_lowercase();
+    let kw_len = if lower.starts_with("x-axis") || lower.starts_with("y-axis") {
+        6usize
     } else {
         return None;
     };
@@ -669,8 +667,7 @@ fn quadrant_scan(source: &str) -> QuadrantScan {
     let mut x_axis = None;
     let mut y_axis = None;
     let mut quadrant_labels: [Option<String>; 4] = [None, None, None, None];
-    let mut quadrant_lines: [Option<(usize, Range<usize>, Range<usize>)>; 4] =
-        [None, None, None, None];
+    let mut quadrant_lines: [Option<QuadrantLine>; 4] = [None, None, None, None];
     let mut points = Vec::new();
     let mut has_class_style = false;
     for line in &lines {
@@ -706,19 +703,18 @@ fn quadrant_scan(source: &str) -> QuadrantScan {
         }
         if lower.starts_with("quadrant-") {
             let rest = &trimmed[9..];
-            if let Some(ch) = rest.chars().next().and_then(|c| c.to_digit(10)) {
-                if (1..=4).contains(&ch) {
-                    let label = trimmed[10..].trim();
-                    let label_start = content_start
-                        + 10
-                        + (trimmed[10..].len() - trimmed[10..].trim_start().len());
-                    quadrant_labels[(ch - 1) as usize] = Some(label.to_string());
-                    quadrant_lines[(ch - 1) as usize] = Some((
-                        line.index,
-                        line.start..line.full_end,
-                        label_start..label_start + label.len(),
-                    ));
-                }
+            if let Some(ch) = rest.chars().next().and_then(|c| c.to_digit(10))
+                && (1..=4).contains(&ch)
+            {
+                let label = trimmed[10..].trim();
+                let label_start =
+                    content_start + 10 + (trimmed[10..].len() - trimmed[10..].trim_start().len());
+                quadrant_labels[(ch - 1) as usize] = Some(label.to_string());
+                quadrant_lines[(ch - 1) as usize] = Some((
+                    line.index,
+                    line.start..line.full_end,
+                    label_start..label_start + label.len(),
+                ));
             }
             continue;
         }
@@ -967,10 +963,11 @@ pub(crate) fn apply_quadrant(
             } else {
                 append_quadrant_line(source, &format!("x-axis {emitted}"))
             };
-            if let Some(axis) = &scanned.x_axis {
-                if axis.left == left && axis.right == right {
-                    return Ok(super::no_op_result(source, describe_quadrant(edit)));
-                }
+            if let Some(axis) = &scanned.x_axis
+                && axis.left == left
+                && axis.right == right
+            {
+                return Ok(super::no_op_result(source, describe_quadrant(edit)));
             }
             let expected_left = left.clone();
             let expected_right = right.clone();
@@ -1001,10 +998,11 @@ pub(crate) fn apply_quadrant(
             } else {
                 append_quadrant_line(source, &format!("y-axis {emitted}"))
             };
-            if let Some(axis) = &scanned.y_axis {
-                if axis.left == bottom && axis.right == top {
-                    return Ok(super::no_op_result(source, describe_quadrant(edit)));
-                }
+            if let Some(axis) = &scanned.y_axis
+                && axis.left == bottom
+                && axis.right == top
+            {
+                return Ok(super::no_op_result(source, describe_quadrant(edit)));
             }
             let expected_bottom = bottom.clone();
             let expected_top = top.clone();
@@ -1818,9 +1816,8 @@ pub(crate) fn apply_xychart(
                         SourceEdit {
                             range: axis.line_range.clone(),
                             replacement: format!(
-                                "{}{}",
-                                line_indent_text(source, axis.line_index),
-                                format!("x-axis {emitted}")
+                                "{}x-axis {emitted}",
+                                line_indent_text(source, axis.line_index)
                             ),
                         },
                         axis.categories.clone(),
@@ -2102,13 +2099,13 @@ pub(crate) fn apply_xychart(
                 .get(*index)
                 .ok_or_else(|| EditorError::not_found(format!("series {index} was not found")))?;
             let mut edits: Vec<SourceEdit> = Vec::new();
-            if let Some(kind) = kind {
-                if *kind != series.kind {
-                    edits.push(SourceEdit {
-                        range: series.kind_range.clone(),
-                        replacement: kind.keyword().to_string(),
-                    });
-                }
+            if let Some(kind) = kind
+                && *kind != series.kind
+            {
+                edits.push(SourceEdit {
+                    range: series.kind_range.clone(),
+                    replacement: kind.keyword().to_string(),
+                });
             }
             let new_label = match label {
                 Some(label) => {
@@ -2120,7 +2117,7 @@ pub(crate) fn apply_xychart(
                 }
                 None => series.label.clone(),
             };
-            if &new_label != &series.label {
+            if new_label != series.label {
                 match (&series.label_range, &new_label) {
                     (Some(range), Some(label)) => edits.push(SourceEdit {
                         range: range.clone(),

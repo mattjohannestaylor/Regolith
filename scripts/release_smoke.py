@@ -664,8 +664,11 @@ def run_menu_smoke(
     guards = make_guards(scratch / "menu-outside")
     wrapper = scratch / "menu-app-wrapper.sh"
     write_app_wrapper(wrapper, stage / "Regolith", guards)
-    # Sway and x11_capture keep a harness environment of their own; a short TMP_ROOT keeps sway's
-    # IPC socket under the Unix sun_path limit (`sway-ipc.<uid>.<pid>.sock`).
+    # Sway and x11_capture keep a harness environment of their own. Sway's IPC socket lives
+    # under `<REGOLITH_TMP>/regolith-x11-batch-.../runtime/sway-ipc.<uid>.<pid>.sock`, so the
+    # harness temp must stay short: the artifact suite points REGOLITH_TMP at its long log
+    # folder to keep failed smoke output, which would push the socket past the 107-byte
+    # AF_UNIX sun_path limit.
     harness_guards = make_guards(scratch / "menu-harness-env")
     env = app_env(base_env, harness_guards)
     out = scratch / "menu-out"
@@ -683,7 +686,11 @@ def run_menu_smoke(
         "--app-cwd",
         str(guards["cwd"]),
     ]
-    with tempfile.TemporaryDirectory(prefix="rs-", dir=TMP_ROOT) as harness_tmp:
+    harness_base = pathlib.Path(tempfile.gettempdir())
+    if len(str(harness_base)) > 40:
+        harness_base = pathlib.Path("/tmp")
+    harness_base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rs-", dir=harness_base) as harness_tmp:
         for key in ("TMPDIR", "TMP", "TEMP", "REGOLITH_TMP"):
             env[key] = harness_tmp
         for key, value in tools.items():

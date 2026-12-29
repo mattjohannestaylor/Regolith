@@ -244,10 +244,9 @@ fn statement_range(line: &Line<'_>) -> Range<usize> {
 
 /// Replace a `<<...>>` stereotype outside quotes with spaces so offsets stay intact, returning its
 /// inner byte range and keyword.
-fn strip_stereotype(
-    text: &str,
-    base: usize,
-) -> (String, Option<(Range<usize>, Range<usize>, String)>) {
+type StereotypeParts = (Range<usize>, Range<usize>, String);
+
+fn strip_stereotype(text: &str, base: usize) -> (String, Option<StereotypeParts>) {
     let bytes = text.as_bytes();
     let mut quote: Option<u8> = None;
     let mut start = None;
@@ -381,36 +380,36 @@ fn scan(source: &str) -> StateScan {
         // Alias: state "Label" as id
         if let Some(rest) = clean_trimmed.strip_prefix("state ") {
             let rest_trim = rest.trim_start();
-            if rest_trim.starts_with('"') {
-                if let Some(rel) = rest_trim[1..].find('"') {
-                    let close = 1 + rel;
-                    let base_offset = clean_trimmed.len() - rest_trim.len();
-                    let label_inner_start = clean_base + base_offset + 1;
-                    let label_end = clean_base + base_offset + close;
-                    let label = clean_trimmed
-                        .get(base_offset + 1..base_offset + close)
-                        .unwrap_or("")
-                        .to_string();
-                    let after = &rest_trim[close + 1..];
-                    let after_trim = after.trim_start();
-                    if after_trim.to_ascii_lowercase().starts_with("as ") {
-                        let id_part = after_trim[3..].trim();
-                        let (id, _) = strip_inline_classes(id_part);
-                        if !id.is_empty() {
-                            let idx = ensure_state(&mut states, &id);
-                            let entry = &mut states[idx];
-                            entry.label = Some(label);
-                            entry.label_range = Some(label_inner_start..label_end);
-                            entry.alias_line = Some((line.index, content_range.clone()));
-                            entry.declaration_line = Some(line.index);
-                            if let Some((_, inner, keyword)) = &stereo {
-                                if let Some(kind) = StateKind::from_token(keyword) {
-                                    entry.kind = kind;
-                                }
-                                entry.kind_range = Some((content_range.clone(), inner.clone()));
+            if rest_trim.starts_with('"')
+                && let Some(rel) = rest_trim[1..].find('"')
+            {
+                let close = 1 + rel;
+                let base_offset = clean_trimmed.len() - rest_trim.len();
+                let label_inner_start = clean_base + base_offset + 1;
+                let label_end = clean_base + base_offset + close;
+                let label = clean_trimmed
+                    .get(base_offset + 1..base_offset + close)
+                    .unwrap_or("")
+                    .to_string();
+                let after = &rest_trim[close + 1..];
+                let after_trim = after.trim_start();
+                if after_trim.to_ascii_lowercase().starts_with("as ") {
+                    let id_part = after_trim[3..].trim();
+                    let (id, _) = strip_inline_classes(id_part);
+                    if !id.is_empty() {
+                        let idx = ensure_state(&mut states, &id);
+                        let entry = &mut states[idx];
+                        entry.label = Some(label);
+                        entry.label_range = Some(label_inner_start..label_end);
+                        entry.alias_line = Some((line.index, content_range.clone()));
+                        entry.declaration_line = Some(line.index);
+                        if let Some((_, inner, keyword)) = &stereo {
+                            if let Some(kind) = StateKind::from_token(keyword) {
+                                entry.kind = kind;
                             }
-                            continue;
+                            entry.kind_range = Some((content_range.clone(), inner.clone()));
                         }
+                        continue;
                     }
                 }
             }
@@ -480,26 +479,25 @@ fn scan(source: &str) -> StateScan {
             } else {
                 (StateNoteSide::Left, "", 0)
             };
-            if !target_part.is_empty() {
-                if let Some(colon) = target_part.find(':') {
-                    let target = target_part[..colon].trim();
-                    let text = target_part[colon + 1..].trim();
-                    if !target.is_empty() && !text.is_empty() {
-                        let text_lead = target_part[colon + 1..].len()
-                            - target_part[colon + 1..].trim_start().len();
-                        let text_abs =
-                            clean_base + rest_offset + side_offset + colon + 1 + text_lead;
-                        ensure_state(&mut states, target);
-                        notes.push(NoteScan {
-                            line_index: line.index,
-                            line_range: line.start..line.full_end,
-                            side,
-                            target: target.to_string(),
-                            text: text.to_string(),
-                            text_range: text_abs..text_abs + text.len(),
-                        });
-                        continue;
-                    }
+            if !target_part.is_empty()
+                && let Some(colon) = target_part.find(':')
+            {
+                let target = target_part[..colon].trim();
+                let text = target_part[colon + 1..].trim();
+                if !target.is_empty() && !text.is_empty() {
+                    let text_lead = target_part[colon + 1..].len()
+                        - target_part[colon + 1..].trim_start().len();
+                    let text_abs = clean_base + rest_offset + side_offset + colon + 1 + text_lead;
+                    ensure_state(&mut states, target);
+                    notes.push(NoteScan {
+                        line_index: line.index,
+                        line_range: line.start..line.full_end,
+                        side,
+                        target: target.to_string(),
+                        text: text.to_string(),
+                        text_range: text_abs..text_abs + text.len(),
+                    });
+                    continue;
                 }
             }
         }
@@ -894,21 +892,19 @@ pub(crate) fn apply(
             }
             let mut ranges: Vec<Range<usize>> = Vec::new();
             if let Some(state) = find_state(&scanned, id) {
-                if let Some((line_index, _)) = &state.alias_line {
-                    if let Some(line) = scan::lines_with_spans(source)
+                if let Some((line_index, _)) = &state.alias_line
+                    && let Some(line) = scan::lines_with_spans(source)
                         .into_iter()
                         .find(|line| line.index == *line_index)
-                    {
-                        ranges.push(line.start..line.full_end);
-                    }
+                {
+                    ranges.push(line.start..line.full_end);
                 }
-                if let Some((line_index, _, _)) = &state.simple_line {
-                    if let Some(line) = scan::lines_with_spans(source)
+                if let Some((line_index, _, _)) = &state.simple_line
+                    && let Some(line) = scan::lines_with_spans(source)
                         .into_iter()
                         .find(|line| line.index == *line_index)
-                    {
-                        ranges.push(line.start..line.full_end);
-                    }
+                {
+                    ranges.push(line.start..line.full_end);
                 }
                 for desc in &state.descriptions {
                     ranges.push(desc.line_range.clone());

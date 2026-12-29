@@ -1377,29 +1377,28 @@ pub(crate) fn form_edit(
         .iter()
         .find(|node| node.key == key || node.name == key)
     {
-        if let Some(kind_text) = optional_form_value(values, "kind") {
-            if let Some(kind) = RequirementKind::parse(&kind_text) {
-                if node.kind != kind.token() {
-                    return Ok(Edit::Kind(KindEdit::Requirement(
-                        RequirementEdit::SetRequirementKind {
-                            name: node.name.clone(),
-                            kind,
-                        },
-                    )));
-                }
-            }
+        if let Some(kind_text) = optional_form_value(values, "kind")
+            && let Some(kind) = RequirementKind::parse(&kind_text)
+            && node.kind != kind.token()
+        {
+            return Ok(Edit::Kind(KindEdit::Requirement(
+                RequirementEdit::SetRequirementKind {
+                    name: node.name.clone(),
+                    kind,
+                },
+            )));
         }
         for field in &node.fields {
-            if let Some(new_value) = optional_form_value(values, &field.0) {
-                if new_value != field.1 {
-                    return Ok(Edit::Kind(KindEdit::Requirement(
-                        RequirementEdit::EditField {
-                            name: node.name.clone(),
-                            key: field.0.clone(),
-                            value: new_value,
-                        },
-                    )));
-                }
+            if let Some(new_value) = optional_form_value(values, &field.0)
+                && new_value != field.1
+            {
+                return Ok(Edit::Kind(KindEdit::Requirement(
+                    RequirementEdit::EditField {
+                        name: node.name.clone(),
+                        key: field.0.clone(),
+                        value: new_value,
+                    },
+                )));
             }
         }
         return Err(EditorError::invalid("the requirement did not change"));

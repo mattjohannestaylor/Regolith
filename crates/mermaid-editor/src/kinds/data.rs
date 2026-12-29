@@ -215,10 +215,10 @@ fn timeline_scan(source: &str) -> TimelineScan {
         if skip_header && lower.starts_with("timeline") {
             skip_header = false;
             let rest = trimmed["timeline".len()..].trim();
-            if let Some(token) = rest.split_whitespace().next() {
-                if mermaid_rs_renderer::Direction::from_timeline_token(token).is_some() {
-                    direction = Some(token.to_ascii_uppercase());
-                }
+            if let Some(token) = rest.split_whitespace().next()
+                && mermaid_rs_renderer::Direction::from_timeline_token(token).is_some()
+            {
+                direction = Some(token.to_ascii_uppercase());
             }
             continue;
         }
@@ -782,15 +782,15 @@ pub(crate) fn form_edit_timeline(
         .ok_or_else(|| {
             EditorError::not_found(format!("timeline selection '{key}' was not found"))
         })?;
-    if let Some(time) = optional_form_value(values, "time") {
-        if time != period.time {
-            return Ok(Edit::Kind(KindEdit::Timeline(
-                TimelineEdit::SetPeriodTime {
-                    index: period.index,
-                    time,
-                },
-            )));
-        }
+    if let Some(time) = optional_form_value(values, "time")
+        && time != period.time
+    {
+        return Ok(Edit::Kind(KindEdit::Timeline(
+            TimelineEdit::SetPeriodTime {
+                index: period.index,
+                time,
+            },
+        )));
     }
     if let Some(events_text) = optional_form_value(values, "events") {
         let events: Vec<String> = events_text
@@ -1214,12 +1214,12 @@ pub(crate) fn apply_journey(
             let label = validate_journey_label(label, "a journey task label")?;
             let score_text = validate_journey_score(*score)?;
             let actors = validate_actors(actors)?;
-            if let Some(section) = section {
-                if !journey_section_exists(&scanned, section) {
-                    return Err(EditorError::not_found(format!(
-                        "journey section '{section}' was not found"
-                    )));
-                }
+            if let Some(section) = section
+                && !journey_section_exists(&scanned, section)
+            {
+                return Err(EditorError::not_found(format!(
+                    "journey section '{section}' was not found"
+                )));
             }
             let line = render_journey_task(&label, &score_text, &actors);
             let indent = first_indent(source);
@@ -1337,70 +1337,69 @@ pub(crate) fn apply_journey(
                     replacement: line,
                 });
             } else {
-                if let Some(label) = &new_label {
-                    if label != &task.label {
+                if let Some(label) = &new_label
+                    && label != &task.label
+                {
+                    edits.push(SourceEdit {
+                        range: task.label_range.clone(),
+                        replacement: label.clone(),
+                    });
+                }
+                if let Some(score) = &new_score
+                    && Some(score) != task.score.as_ref()
+                {
+                    if let Some(range) = &task.score_range {
                         edits.push(SourceEdit {
-                            range: task.label_range.clone(),
-                            replacement: label.clone(),
+                            range: range.clone(),
+                            replacement: score.clone(),
+                        });
+                    } else {
+                        let line = render_journey_task(&expected_label, score, &expected_actors);
+                        edits.push(SourceEdit {
+                            range: task.content_range.clone(),
+                            replacement: line,
                         });
                     }
                 }
-                if let Some(score) = &new_score {
-                    if Some(score) != task.score.as_ref() {
-                        if let Some(range) = &task.score_range {
-                            edits.push(SourceEdit {
-                                range: range.clone(),
-                                replacement: score.clone(),
-                            });
-                        } else {
-                            let line =
-                                render_journey_task(&expected_label, score, &expected_actors);
-                            edits.push(SourceEdit {
-                                range: task.content_range.clone(),
-                                replacement: line,
-                            });
-                        }
-                    }
-                }
-                if let Some(actors) = &new_actors {
-                    if actors != &task.actors {
-                        match &task.actors_range {
-                            Some(range) => {
-                                let replacement = actors.join(", ");
-                                if replacement.is_empty() {
-                                    let mut start = range.start;
-                                    while start > task.content_range.start
-                                        && source.as_bytes()[start - 1] != b':'
-                                    {
-                                        start -= 1;
-                                    }
-                                    if start > task.content_range.start {
-                                        start -= 1;
-                                    }
-                                    edits.push(SourceEdit {
-                                        range: start..range.end,
-                                        replacement: String::new(),
-                                    });
-                                } else {
-                                    edits.push(SourceEdit {
-                                        range: range.clone(),
-                                        replacement,
-                                    });
+                if let Some(actors) = &new_actors
+                    && actors != &task.actors
+                {
+                    match &task.actors_range {
+                        Some(range) => {
+                            let replacement = actors.join(", ");
+                            if replacement.is_empty() {
+                                let mut start = range.start;
+                                while start > task.content_range.start
+                                    && source.as_bytes()[start - 1] != b':'
+                                {
+                                    start -= 1;
                                 }
+                                if start > task.content_range.start {
+                                    start -= 1;
+                                }
+                                edits.push(SourceEdit {
+                                    range: start..range.end,
+                                    replacement: String::new(),
+                                });
+                            } else {
+                                edits.push(SourceEdit {
+                                    range: range.clone(),
+                                    replacement,
+                                });
                             }
-                            None => {
-                                let end = task.content_range.end;
-                                let replacement = if actors.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(": {}", actors.join(", "))
-                                };
-                                if !replacement.is_empty() {
-                                    edits.push(SourceEdit {
-                                        range: end..end,
-                                        replacement,
-                                    });
-                                }
+                        }
+                        None => {
+                            let end = task.content_range.end;
+                            let replacement = if actors.is_empty() {
+                                String::new()
+                            } else {
+                                format!(": {}", actors.join(", "))
+                            };
+                            if !replacement.is_empty() {
+                                edits.push(SourceEdit {
+                                    range: end..end,
+                                    replacement,
+                                });
                             }
                         }
                     }
@@ -1806,16 +1805,15 @@ fn gantt_scan(source: &str) -> GanttScan {
                 .iter()
                 .find(|token| token.kind == GanttTokenKind::After)
                 .and_then(|token| token.after_target.clone());
-            let status = tokens.iter().filter_map(|token| token.status).last();
+            let status = tokens.iter().filter_map(|token| token.status).next_back();
             let generated_id = id.clone().unwrap_or_else(|| format!("gantt_{node_count}"));
             node_count += 1;
-            if let Some(after_id) = &after {
-                if !tasks
+            if let Some(after_id) = &after
+                && !tasks
                     .iter()
                     .any(|t| t.id.as_deref() == Some(after_id.as_str()))
-                {
-                    node_count += 1;
-                }
+            {
+                node_count += 1;
             }
             tasks.push(GanttTaskScan {
                 line_index: line.index,
@@ -2012,10 +2010,10 @@ fn section_insert_pos(
             .ok_or_else(|| {
                 EditorError::not_found(format!("Gantt section '{name}' was not found"))
             })?;
-        if let Some(next) = scanned.sections.get(index + 1) {
-            if let Some(line) = line_at(source, next.line_index) {
-                return Ok(line.start);
-            }
+        if let Some(next) = scanned.sections.get(index + 1)
+            && let Some(line) = line_at(source, next.line_index)
+        {
+            return Ok(line.start);
         }
         Ok(source.len())
     } else {
@@ -2138,12 +2136,12 @@ pub(crate) fn apply_gantt(
         } => {
             let label = validate_gantt_label(label)?;
             let id = id.as_deref().map(validate_gantt_id).transpose()?;
-            if let Some(id) = &id {
-                if gantt_id_exists(&scanned, id) {
-                    return Err(EditorError::invalid(format!(
-                        "Gantt task id '{id}' already exists"
-                    )));
-                }
+            if let Some(id) = &id
+                && gantt_id_exists(&scanned, id)
+            {
+                return Err(EditorError::invalid(format!(
+                    "Gantt task id '{id}' already exists"
+                )));
             }
             let start = start.as_deref().map(validate_gantt_date).transpose()?;
             let duration = duration
@@ -2159,19 +2157,19 @@ pub(crate) fn apply_gantt(
                 return Err(EditorError::invalid("a Gantt task needs a duration"));
             }
             let after = after.as_deref().map(validate_gantt_id).transpose()?;
-            if let Some(after) = &after {
-                if !gantt_id_exists(&scanned, after) {
-                    return Err(EditorError::invalid(format!(
-                        "Gantt dependency after '{after}' refers to an unknown task"
-                    )));
-                }
+            if let Some(after) = &after
+                && !gantt_id_exists(&scanned, after)
+            {
+                return Err(EditorError::invalid(format!(
+                    "Gantt dependency after '{after}' refers to an unknown task"
+                )));
             }
-            if let Some(section) = section {
-                if !scanned.sections.iter().any(|s| s.name == *section) {
-                    return Err(EditorError::not_found(format!(
-                        "Gantt section '{section}' was not found"
-                    )));
-                }
+            if let Some(section) = section
+                && !scanned.sections.iter().any(|s| s.name == *section)
+            {
+                return Err(EditorError::not_found(format!(
+                    "Gantt section '{section}' was not found"
+                )));
             }
             let line = render_gantt_task(
                 &label,
@@ -2289,24 +2287,24 @@ pub(crate) fn apply_gantt(
                 },
                 None => task.id.clone(),
             };
-            if let Some(id) = &new_id {
-                if new_id != old_id && gantt_id_exists(&scanned, id) {
-                    return Err(EditorError::invalid(format!(
-                        "Gantt task id '{id}' already exists"
-                    )));
-                }
+            if let Some(id) = &new_id
+                && new_id != old_id
+                && gantt_id_exists(&scanned, id)
+            {
+                return Err(EditorError::invalid(format!(
+                    "Gantt task id '{id}' already exists"
+                )));
             }
-            if old_id != new_id {
-                if let Some(old) = &old_id {
-                    if new_id.is_none() {
-                        let referencers = gantt_task_referenced(&scanned, task);
-                        if !referencers.is_empty() {
-                            return Err(EditorError::invalid(format!(
-                                "cannot clear id '{old}' while tasks reference it: {}",
-                                referencers.join(", ")
-                            )));
-                        }
-                    }
+            if old_id != new_id
+                && let Some(old) = &old_id
+                && new_id.is_none()
+            {
+                let referencers = gantt_task_referenced(&scanned, task);
+                if !referencers.is_empty() {
+                    return Err(EditorError::invalid(format!(
+                        "cannot clear id '{old}' while tasks reference it: {}",
+                        referencers.join(", ")
+                    )));
                 }
             }
             let new_start = match start {
@@ -2330,18 +2328,18 @@ pub(crate) fn apply_gantt(
                 },
                 None => task.after.clone(),
             };
-            if let Some(after_id) = &new_after {
-                if Some(after_id) != task.after.as_ref() {
-                    let exists = gantt_id_exists(&scanned, after_id)
-                        || new_id.as_deref() == Some(after_id.as_str());
-                    if !exists {
-                        return Err(EditorError::invalid(format!(
-                            "Gantt dependency after '{after_id}' refers to an unknown task"
-                        )));
-                    }
-                    if new_id.as_deref() == Some(after_id.as_str()) {
-                        return Err(EditorError::invalid("a Gantt task cannot depend on itself"));
-                    }
+            if let Some(after_id) = &new_after
+                && Some(after_id) != task.after.as_ref()
+            {
+                let exists = gantt_id_exists(&scanned, after_id)
+                    || new_id.as_deref() == Some(after_id.as_str());
+                if !exists {
+                    return Err(EditorError::invalid(format!(
+                        "Gantt dependency after '{after_id}' refers to an unknown task"
+                    )));
+                }
+                if new_id.as_deref() == Some(after_id.as_str()) {
+                    return Err(EditorError::invalid("a Gantt task cannot depend on itself"));
                 }
             }
             let new_status = match status {
@@ -2536,24 +2534,23 @@ pub(crate) fn apply_gantt(
                 }
             }
             // Update `after <old>` references in other tasks when the id changes.
-            if old_id != new_id {
-                if let (Some(old), Some(new)) = (&old_id, &new_id) {
-                    for other in &scanned.tasks {
-                        if other.line_index == task.line_index {
-                            continue;
-                        }
-                        if other.after.as_deref() == Some(old.as_str()) {
-                            if let Some(token) = other
-                                .tokens
-                                .iter()
-                                .find(|token| token.kind == GanttTokenKind::After)
-                            {
-                                edits.push(SourceEdit {
-                                    range: token.range.clone(),
-                                    replacement: format!("after {new}"),
-                                });
-                            }
-                        }
+            if old_id != new_id
+                && let (Some(old), Some(new)) = (&old_id, &new_id)
+            {
+                for other in &scanned.tasks {
+                    if other.line_index == task.line_index {
+                        continue;
+                    }
+                    if other.after.as_deref() == Some(old.as_str())
+                        && let Some(token) = other
+                            .tokens
+                            .iter()
+                            .find(|token| token.kind == GanttTokenKind::After)
+                    {
+                        edits.push(SourceEdit {
+                            range: token.range.clone(),
+                            replacement: format!("after {new}"),
+                        });
                     }
                 }
             }
@@ -2587,16 +2584,15 @@ pub(crate) fn apply_gantt(
                         "the Gantt task did not change as expected",
                     ));
                 }
-                if let (Some(old), Some(new)) = (&expected_old_id, &expected_new_id) {
-                    if old != new {
-                        for other in &view.tasks {
-                            if other.index != *index && other.after.as_deref() == Some(old.as_str())
-                            {
-                                return Err(EditorError::invalid(format!(
-                                    "task '{}' still depends on the old id '{old}'",
-                                    other.label
-                                )));
-                            }
+                if let (Some(old), Some(new)) = (&expected_old_id, &expected_new_id)
+                    && old != new
+                {
+                    for other in &view.tasks {
+                        if other.index != *index && other.after.as_deref() == Some(old.as_str()) {
+                            return Err(EditorError::invalid(format!(
+                                "task '{}' still depends on the old id '{old}'",
+                                other.label
+                            )));
                         }
                     }
                 }
@@ -2797,11 +2793,13 @@ struct RadarCurveScan {
     values_range: Range<usize>,
 }
 
+type RadarAxisLine = (usize, Range<usize>, Range<usize>, Range<usize>);
+
 #[derive(Debug, Clone)]
 struct RadarScan {
     title: Option<String>,
     axes: Vec<String>,
-    axis_line: Option<(usize, Range<usize>, Range<usize>, Range<usize>)>, // line idx, line range, content range, value range
+    axis_line: Option<RadarAxisLine>, // line idx, line range, content range, value range
     curves: Vec<RadarCurveScan>,
 }
 
@@ -2887,29 +2885,29 @@ fn radar_scan(source: &str) -> RadarScan {
         if lower.starts_with("curve") {
             let rest = trimmed[5..].trim_start();
             let rest_lead = 5 + (trimmed[5..].len() - trimmed[5..].trim_start().len());
-            if let Some(open) = rest.find('{') {
-                if let Some(close_rel) = rest[open + 1..].find('}') {
-                    let close = open + 1 + close_rel;
-                    let name_part = rest[..open].trim();
-                    if !name_part.is_empty() {
-                        let name = scan::unquote(name_part).to_string();
-                        let name_lead = rest[..open].len() - rest[..open].trim_start().len();
-                        let name_start = content_start + rest_lead + name_lead;
-                        let inner = &rest[open + 1..close];
-                        let values_start = content_start + rest_lead + open + 1;
-                        let values = split_args_ranges(inner)
-                            .into_iter()
-                            .map(|(raw, _)| raw)
-                            .collect::<Vec<_>>();
-                        curves.push(RadarCurveScan {
-                            line_index: line.index,
-                            line_range: line.start..line.full_end,
-                            name,
-                            name_range: name_start..name_start + name_part.len(),
-                            values,
-                            values_range: values_start..values_start + inner.len(),
-                        });
-                    }
+            if let Some(open) = rest.find('{')
+                && let Some(close_rel) = rest[open + 1..].find('}')
+            {
+                let close = open + 1 + close_rel;
+                let name_part = rest[..open].trim();
+                if !name_part.is_empty() {
+                    let name = scan::unquote(name_part).to_string();
+                    let name_lead = rest[..open].len() - rest[..open].trim_start().len();
+                    let name_start = content_start + rest_lead + name_lead;
+                    let inner = &rest[open + 1..close];
+                    let values_start = content_start + rest_lead + open + 1;
+                    let values = split_args_ranges(inner)
+                        .into_iter()
+                        .map(|(raw, _)| raw)
+                        .collect::<Vec<_>>();
+                    curves.push(RadarCurveScan {
+                        line_index: line.index,
+                        line_range: line.start..line.full_end,
+                        name,
+                        name_range: name_start..name_start + name_part.len(),
+                        values,
+                        values_range: values_start..values_start + inner.len(),
+                    });
                 }
             }
             continue;
@@ -3117,14 +3115,13 @@ pub(crate) fn apply_radar(
                 Some(name) => Some(validate_radar_name(name, "a radar curve name")?),
                 None => None,
             };
-            if let Some(new_name) = &new_name {
-                if new_name != &curve.name
-                    && scanned.curves.iter().any(|other| other.name == *new_name)
-                {
-                    return Err(EditorError::invalid(format!(
-                        "radar curve '{new_name}' already exists"
-                    )));
-                }
+            if let Some(new_name) = &new_name
+                && new_name != &curve.name
+                && scanned.curves.iter().any(|other| other.name == *new_name)
+            {
+                return Err(EditorError::invalid(format!(
+                    "radar curve '{new_name}' already exists"
+                )));
             }
             let new_values = match values {
                 Some(values) => {
@@ -3138,24 +3135,24 @@ pub(crate) fn apply_radar(
             let mut edits = Vec::new();
             let expected_name = new_name.clone().unwrap_or_else(|| curve.name.clone());
             let expected_values = new_values.clone().unwrap_or_else(|| curve.values.clone());
-            if let Some(name) = &new_name {
-                if name != &curve.name {
-                    edits.push(SourceEdit {
-                        range: curve.name_range.clone(),
-                        replacement: name.clone(),
-                    });
-                }
+            if let Some(name) = &new_name
+                && name != &curve.name
+            {
+                edits.push(SourceEdit {
+                    range: curve.name_range.clone(),
+                    replacement: name.clone(),
+                });
             }
-            if let Some(values) = &new_values {
-                if values != &curve.values {
-                    if values.is_empty() {
-                        return Err(EditorError::invalid("a radar curve needs values"));
-                    }
-                    edits.push(SourceEdit {
-                        range: curve.values_range.clone(),
-                        replacement: format!(" {}", values.join(", ")),
-                    });
+            if let Some(values) = &new_values
+                && values != &curve.values
+            {
+                if values.is_empty() {
+                    return Err(EditorError::invalid("a radar curve needs values"));
                 }
+                edits.push(SourceEdit {
+                    range: curve.values_range.clone(),
+                    replacement: format!(" {}", values.join(", ")),
+                });
             }
             if edits.is_empty() {
                 return Err(EditorError::invalid("the radar curve did not change"));

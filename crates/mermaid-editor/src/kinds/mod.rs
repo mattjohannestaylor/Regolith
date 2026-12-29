@@ -251,15 +251,13 @@ pub(crate) fn add_source_capabilities(
                 );
             }
         }
-        DiagramKind::Sequence => {
-            if crate::kinds::sequence::has_frames_or_boxes(source) {
-                caps.source_only_features.push(
+        DiagramKind::Sequence if crate::kinds::sequence::has_frames_or_boxes(source) => {
+            caps.source_only_features.push(
                     crate::capability::SourceOnlyFeature::new(
                         "detected-frames",
                         "Sequence frames, sections or boxes are present and preserved; structural frame editing is source-only",
                     ),
                 );
-            }
         }
         _ => {}
     }
@@ -766,13 +764,12 @@ pub(crate) fn apply_set_title(
         if rendered_title {
             return Ok(());
         }
-        if source_only {
-            if crate::source::property_line(new_source, "title")
+        if source_only
+            && crate::source::property_line(new_source, "title")
                 .and_then(|(_, range)| new_source.get(range))
                 == Some(expected_title.as_str())
-            {
-                return Ok(());
-            }
+        {
+            return Ok(());
         }
         Err(EditorError::invalid(
             "the title edit did not take effect in the source",

@@ -128,7 +128,7 @@ pub(crate) fn code_lines<'a>(source: &'a str, style: CommentStyle) -> Vec<Line<'
 }
 
 /// Remove a trailing comment marked by the style's marker, ignoring markers inside quotes.
-pub(crate) fn strip_trailing_comment<'a>(text: &'a str, style: CommentStyle) -> &'a str {
+pub(crate) fn strip_trailing_comment(text: &str, style: CommentStyle) -> &str {
     let Some(marker) = style.trailing_marker() else {
         return text;
     };
