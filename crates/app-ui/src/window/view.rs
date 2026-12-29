@@ -20,6 +20,14 @@ impl Render for RootView {
             self.canvas_refocus_root = false;
             self.focus.focus(window, cx);
         }
+        if self.base_refocus_root {
+            self.base_refocus_root = false;
+            self.focus.focus(window, cx);
+        }
+        if self.drawio_refocus_root {
+            self.drawio_refocus_root = false;
+            self.focus.focus(window, cx);
+        }
         if let Some(scroll) = self.place_scroll.take() {
             self.follow_caret = false;
             self.scroll().set_offset(point(px(0.), px(-scroll)));
@@ -759,14 +767,27 @@ impl Render for RootView {
             TabView::Trash => self.trash_pane(cx),
             TabView::Attachment => self.attachment_pane(cx),
             TabView::Tags | TabView::Tasks | TabView::FrontmatterIndex => self.panel_pane(view, cx),
+            TabView::Calendar => self.calendar_pane(cx),
+            TabView::Todo => self.todo_pane(cx),
             TabView::Templates => self.templates_pane(cx),
             TabView::Canvas => self.canvas_pane(window, cx),
             TabView::ImageEditor => self.image_editor_pane(cx),
             TabView::Ocr => self.ocr_pane(cx),
             TabView::CrossVault => self.foreign_note_pane(cx),
             TabView::Loose => center.into_any_element(),
-            TabView::MermaidEditor | TabView::Excalidraw | TabView::Drawio => {
-                self.diagram_pane(window, cx)
+            TabView::Drawio => self.drawio_pane(window, cx),
+            TabView::MermaidEditor | TabView::Excalidraw => self.diagram_pane(window, cx),
+            TabView::Base => {
+                let source_editor = if self
+                    .base
+                    .as_ref()
+                    .is_some_and(|state| state.mode == crate::basetab::BaseMode::Source)
+                {
+                    Some(center.into_any_element())
+                } else {
+                    None
+                };
+                self.base_pane(window, source_editor, cx)
             }
             TabView::Start => self.start_pane(cx),
             TabView::Note => center.into_any_element(),
@@ -1014,6 +1035,104 @@ impl Render for RootView {
                 {
                     this.templates_key(k.key.as_str(), window, cx);
                 }
+                if this.tab().view == TabView::Drawio && this.focus.is_focused(window) {
+                    let plain = !(m.control || m.platform || m.alt);
+                    match k.key.as_str() {
+                        "escape" if plain => {
+                            if this.drawio_cancel_gesture() || this.drawio_cancel_editor(window, cx)
+                            {
+                                cx.notify();
+                                cx.stop_propagation();
+                                return;
+                            }
+                        }
+                        "f2" | "enter" if plain && !m.shift => {
+                            this.drawio_edit_selected_label(window, cx);
+                            cx.notify();
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "left" | "right" | "up" | "down" if plain => {
+                            let step = if m.shift { 10.0 } else { 1.0 };
+                            let (dx, dy) = match k.key.as_str() {
+                                "left" => (-step, 0.0),
+                                "right" => (step, 0.0),
+                                "up" => (0.0, -step),
+                                _ => (0.0, step),
+                            };
+                            this.drawio_nudge(dx, dy, cx);
+                            cx.notify();
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "e" if m.control || m.platform => {
+                            this.drawio_open_style_editor(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if this.tab().view == TabView::Base && this.focus.is_focused(window) {
+                    let base_input_focused = this
+                        .base_search_input
+                        .as_ref()
+                        .is_some_and(|b| b.read(cx).is_focused(window, cx))
+                        || this
+                            .base_cell_input
+                            .as_ref()
+                            .is_some_and(|b| b.read(cx).is_focused(window, cx));
+                    if !base_input_focused && !m.alt {
+                        let ctrl = m.control || m.platform;
+                        let action = this
+                            .base
+                            .as_mut()
+                            .map(|state| state.handle_table_key(k.key.as_str(), ctrl, m.shift));
+                        match action {
+                            Some(crate::basetab::TableKeyAction::Moved) => {
+                                cx.notify();
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::EditCell) => {
+                                this.base_begin_cell_edit(window, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::ToggleCheckbox) => {
+                                this.base_toggle_selected_checkbox(cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::Copy) => {
+                                this.base_edit_action(super::fileops::EditAction::Copy, window, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::Paste) => {
+                                this.base_edit_action(
+                                    super::fileops::EditAction::Paste,
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::OpenRow) => {
+                                if let Some(row) = this
+                                    .base
+                                    .as_ref()
+                                    .and_then(|state| state.selected_cell.map(|(row, _)| row))
+                                {
+                                    this.base_open_cell_row(row, window, cx);
+                                }
+                                cx.stop_propagation();
+                                return;
+                            }
+                            Some(crate::basetab::TableKeyAction::None) | None => {}
+                        }
+                    }
+                }
                 // Esc during a tree drag cancels it (C4): nothing is placed, the status says
                 // where to drop instead, and the release that follows cannot open the file.
                 // The creation prompt owns Esc first while it is open (its box cancels there),
@@ -1085,6 +1204,9 @@ impl Render for RootView {
                 // off a canvas tab. An open edge popover's label commits the same way (C3).
                 this.canvas_close_card_editor(cx);
                 this.canvas_commit_edge_popover(cx);
+                if this.tab().view == TabView::Drawio {
+                    let _ = this.drawio_commit_editor(cx);
+                }
                 // A clean note is not written again: the same bytes would only touch its modification time (REQ-ED-3).
                 if this.is_dirty() {
                     this.save(cx);
@@ -1255,6 +1377,12 @@ impl Render for RootView {
             .on_action(cx.listener(|this, _: &OpenTasks, window, cx| {
                 this.open_panel_tab(TabView::Tasks, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenCalendar, window, cx| {
+                this.open_panel_tab(TabView::Calendar, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTodo, window, cx| {
+                this.open_panel_tab(TabView::Todo, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenTemplates, window, cx| {
                 this.open_templates_tab(window, cx);
             }))
@@ -1284,13 +1412,13 @@ impl Render for RootView {
                 );
             }))
             .on_action(cx.listener(|this, _: &OpenDrawio, window, cx| {
-                this.open_diagram_tab(
-                    DiagramDoc::Drawio,
-                    EXAMPLE_DRAWIO.to_string(),
-                    None,
-                    window,
-                    cx,
-                );
+                this.open_drawio_example(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DrawioEditLabel, window, cx| {
+                this.drawio_edit_selected_label(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DrawioStyle, window, cx| {
+                this.drawio_open_style_editor(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CalloutCollapsed, _window, cx| {
                 this.set_callout_default(true, cx);

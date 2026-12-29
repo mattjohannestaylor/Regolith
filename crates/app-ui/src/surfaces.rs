@@ -5,7 +5,9 @@
 //! keeping them here, over `&dyn Session`, lets the acceptance tests check the exclusion on a real session.
 
 use regolith_markdown_index::{NoteInfo, PropertyRow};
-use regolith_markdown_tasks::{Date, IndexedTask, Task, tasks_from_rows};
+use regolith_markdown_tasks::{
+    Date, IndexedAppointment, IndexedTask, Task, appointments_from_rows, tasks_from_rows,
+};
 use regolith_markdown_vault_core::VaultPath;
 use regolith_markdown_workspace::Session;
 
@@ -21,6 +23,86 @@ pub fn vault_tasks(session: &dyn Session) -> Vec<IndexedTask> {
         .into_iter()
         .filter(|t| !is_template(session, &t.path))
         .collect()
+}
+
+/// Every appointment of the vault from the index, without the template folder's.
+///
+/// Appointments are ordinary Markdown lines the index reports through `Index::appointments()`: a
+/// date, an optional time or time range, a title and optional tags, parsed by the tasks crate. The
+/// window only displays them; calendar editing is not offered here.
+pub fn vault_appointments(session: &dyn Session) -> Vec<IndexedAppointment> {
+    let rows = session.index().appointments();
+    appointments_from_rows(&rows)
+        .into_iter()
+        .filter(|a| !is_template(session, &a.path))
+        .collect()
+}
+
+/// Today by the application's clock, as the tasks crate's calendar date.
+pub fn today_date() -> Date {
+    let civil = crate::folders::today();
+    Date {
+        year: civil.year,
+        month: civil.month,
+        day: civil.day,
+    }
+}
+
+/// Days in a calendar month, with the Gregorian leap-year rule.
+pub fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        // Not a month: no calendar has a day outside 1..=31, and none has one here.
+        _ => 30,
+    }
+}
+
+/// The date moved by whole months, keeping the day where the target month has it and clamping to
+/// its last day otherwise.
+pub fn add_months(date: Date, delta: i32) -> Date {
+    let months = date.year * 12 + i32::from(date.month) - 1 + delta;
+    let year = months.div_euclid(12);
+    let month = (months.rem_euclid(12) + 1) as u8;
+    let day = date.day.min(days_in_month(year, month));
+    Date { year, month, day }
+}
+
+/// The first and last day of the month containing `date`, inclusive.
+pub fn month_bounds(date: Date) -> (Date, Date) {
+    let first = Date {
+        year: date.year,
+        month: date.month,
+        day: 1,
+    };
+    let last = Date {
+        year: date.year,
+        month: date.month,
+        day: days_in_month(date.year, date.month),
+    };
+    (first, last)
+}
+
+/// Byte offset of the start of a zero-based line, as the editor positions its caret.
+///
+/// Line 0 starts at byte 0; a line past the last one clamps to `text.len()`. The scan counts `\n`
+/// bytes only, so a CRLF line ending moves the next line past both bytes.
+pub fn line_offset(text: &str, line: usize) -> usize {
+    if line == 0 {
+        return 0;
+    }
+    let mut current = 0usize;
+    for (i, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            current += 1;
+            if current == line {
+                return i + 1;
+            }
+        }
+    }
+    text.len()
 }
 
 /// Which tasks the Tasks view lists.
@@ -175,6 +257,17 @@ fn value_text(value: &regolith_markdown_syntax::PropertyValue) -> String {
     match value {
         V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
         V::List(items) => items.join(", "),
+        V::TypedList(items) => items
+            .iter()
+            .map(|item| match item {
+                V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
+                V::List(list) => list.join(", "),
+                V::TypedList(inner) => inner.len().to_string(),
+                V::Number(n) => n.to_string(),
+                V::Checkbox(b) => b.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         V::Number(n) => n.to_string(),
         V::Checkbox(b) => b.to_string(),
     }
@@ -365,5 +458,99 @@ mod tests {
         sort_frontmatter_index(&mut t, None, false);
         let order: Vec<&str> = t.rows.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(order, vec!["c.md", "b.md", "a.md"]);
+    }
+
+    #[test]
+    fn calendar_month_arithmetic_crosses_years_and_leap_days() {
+        let dec = Date {
+            year: 2026,
+            month: 12,
+            day: 31,
+        };
+        assert_eq!(
+            add_months(dec, 1),
+            Date {
+                year: 2027,
+                month: 1,
+                day: 31
+            }
+        );
+        assert_eq!(
+            add_months(dec, -12),
+            Date {
+                year: 2025,
+                month: 12,
+                day: 31
+            }
+        );
+        let jan31 = Date {
+            year: 2024,
+            month: 1,
+            day: 31,
+        };
+        assert_eq!(
+            add_months(jan31, 1),
+            Date {
+                year: 2024,
+                month: 2,
+                day: 29
+            },
+            "2024 is a leap year"
+        );
+        assert_eq!(
+            add_months(jan31, 13),
+            Date {
+                year: 2025,
+                month: 2,
+                day: 28
+            }
+        );
+        assert_eq!(
+            month_bounds(Date {
+                year: 2026,
+                month: 2,
+                day: 14
+            }),
+            (
+                Date {
+                    year: 2026,
+                    month: 2,
+                    day: 1
+                },
+                Date {
+                    year: 2026,
+                    month: 2,
+                    day: 28
+                }
+            )
+        );
+        assert_eq!(days_in_month(2000, 2), 29);
+        assert_eq!(days_in_month(1900, 2), 28);
+        assert_eq!(days_in_month(2026, 4), 30);
+    }
+
+    #[test]
+    fn line_offsets_point_at_the_start_of_the_wanted_line() {
+        let text = "one\ntwo\nthree\n";
+        assert_eq!(line_offset(text, 0), 0);
+        assert_eq!(line_offset(text, 1), 4);
+        assert_eq!(line_offset(text, 2), 8);
+        assert_eq!(line_offset(text, 9), text.len());
+    }
+
+    #[test]
+    fn line_offsets_count_crlf_line_breaks_and_clamp_past_the_end() {
+        let text = "one\r\ntwo\r\nthree\r\n";
+        assert_eq!(line_offset(text, 0), 0);
+        assert_eq!(line_offset(text, 1), 5);
+        assert_eq!(line_offset(text, 2), 10);
+        assert_eq!(line_offset(text, 3), text.len());
+        assert_eq!(&text[line_offset(text, 2)..], "three\r\n");
+        assert_eq!(line_offset(text, 99), text.len());
+        assert_eq!(line_offset("", 0), 0);
+        assert_eq!(line_offset("", 5), 0);
+        let unterminated = "a\r\nb";
+        assert_eq!(line_offset(unterminated, 1), 3);
+        assert_eq!(line_offset(unterminated, 2), unterminated.len());
     }
 }

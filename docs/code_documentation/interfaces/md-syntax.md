@@ -28,11 +28,15 @@ Every node has `range`, `content_range`, `open_markers`, `close_markers`, an opt
   substitution is the bullet glyph only (the spec has one substitution per node).
 - **Ids are positions in document order**, so two equal trees have equal ids. That is what lets the
   differential test compare an incrementally updated tree with a fresh parse node by node (R6).
-- Mermaid fences and plugin blocks are `CodeBlock`s; the caller decides from the language.
+- Mermaid fences, `base` fences and plugin blocks are `CodeBlock`s; the caller decides from the language. `BLOCK_KINDS` is the closed registry of recognised block kinds: `mermaid`, `rg-svg`, `rg-html`, `rg-chart`, `rg-query` and `base`. `block_kind` lower-cases the language, `base extra` recognises `base` with `extra_words`, and any unregistered language returns `None`.
 
 Invariants checked on the whole corpus: ranges inside the text and on character boundaries; content
 inside range; open markers before the content, close markers after it; children inside the parent,
 in order, without overlap; the root covers the text; `deepest_node_at` returns the innermost node.
+
+## Frontmatter values
+
+`PropertyValue` keeps all-text lists as `List(Vec<String>)` for API compatibility and uses `TypedList(Vec<PropertyValue>)` when a flow list such as `[1, true, "a"]` or a block list contains a non-text item (numbers, booleans, dates, nested values). Flow list splitting respects quotes, escaped characters inside double quotes, doubled single quotes, and nested brackets/braces. Scalar properties parse booleans, dates and date-times, numbers and quoted or plain text; unsupported shapes stay as `Other` raw text. Scalars used in a `TypedList` keep their typed `PropertyValue` form.
 
 ## The scanner `[A]`
 
@@ -40,7 +44,9 @@ External URLs are not links. Markdown link targets are URL-decoded (`a%20b.md` b
 `<My Note.md>` becomes `My Note.md`). The alias of an embed is its size text (`300`, `300x200`).
 `[[Note#A#B]]` has a heading path `["A","B"]`; `^id` is a block fragment; `page=3` is a page. Callout
 types are lower-cased. Tags may contain Unicode letters. Properties carry the exact line span of
-their key, so a targeted edit replaces one key and nothing else (5.8).
+their key, so a targeted edit replaces one key and nothing else (5.8). A `base` fence is discovered
+by `find_blocks` like the other registered kinds and the editor decorates it as a block widget when
+the caret is outside it.
 
 Nothing inside code, math, comments or HTML is recognized (A.9). The corpus file
 `90-negative-contained.md` is the test for that, for both tiers.

@@ -134,10 +134,36 @@ fn split_path(path: &str) -> (String, String, String) {
     }
 }
 
+fn property_item_text(v: PropertyValue) -> String {
+    match v {
+        PropertyValue::Text(s)
+        | PropertyValue::Other(s)
+        | PropertyValue::Date(s)
+        | PropertyValue::DateTime(s) => s,
+        PropertyValue::List(items) => items.join(", "),
+        PropertyValue::TypedList(items) => items
+            .into_iter()
+            .map(property_item_text)
+            .collect::<Vec<_>>()
+            .join(", "),
+        PropertyValue::Number(n) => {
+            if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                format!("{}", n as i64)
+            } else {
+                n.to_string()
+            }
+        }
+        PropertyValue::Checkbox(b) => b.to_string(),
+    }
+}
+
 fn prop_value(v: PropertyValue) -> Value {
     match v {
         PropertyValue::Text(s) | PropertyValue::Other(s) => Value::Text(s),
         PropertyValue::List(l) => Value::List(l),
+        PropertyValue::TypedList(items) => {
+            Value::List(items.into_iter().map(property_item_text).collect())
+        }
         PropertyValue::Number(n) => Value::Num(n),
         PropertyValue::Checkbox(b) => Value::Bool(b),
         PropertyValue::Date(s) => Date::parse(&s).map_or(Value::Text(s), Value::Date),

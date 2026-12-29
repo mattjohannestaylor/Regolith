@@ -188,6 +188,61 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # --- diagram editor and canvas ----------------------------------------------------------
     "diagram-export-svg": ("excalidraw", "/diagram.svg"),
     "diagram-export-png": ("drawio", "/diagram.png"),
+    # Native draw.io editing toolbar and page tabs (scenario `drawio-edit`).
+    "drawio-save": ("drawio-edit", "save requested"),
+    "drawio-undo": ("drawio-edit", "undo applied"),
+    "drawio-redo": ("drawio-inspector", "redo applied"),
+    "drawio-add-shape": ("drawio-edit", "added shape "),
+    "drawio-add-edge": ("drawio-edit", "added edge "),
+    "drawio-delete": ("drawio-inspector", "deleted "),
+    "drawio-group": ("drawio-inspector", "grouped "),
+    "drawio-ungroup": ("drawio-inspector", "ungrouped "),
+    "drawio-front": ("drawio-inspector", "changed z-order"),
+    "drawio-back": ("drawio-inspector", "changed z-order"),
+    "drawio-style": ("drawio-inspector", "opened the style editor"),
+    "drawio-zoom-out": ("drawio-inspector", "zoom "),
+    "drawio-zoom-in": ("drawio-inspector", "zoom "),
+    "drawio-zoom-fit": ("drawio-inspector", "fit "),
+    "drawio-export-svg": ("drawio-inspector", "exported "),
+    "drawio-export-png": ("drawio-edit", "exported "),
+    "drawio-page-add": ("drawio-edit", "added page "),
+    "drawio-page-rename": ("drawio-inspector", "opened the page name editor"),
+    "drawio-page-delete": ("drawio-inspector", "page delete requested"),
+    "drawio-page-tab": ("drawio-inspector", "page selected "),
+    "drawio-page-duplicate": ("drawio-inspector", "duplicated page as "),
+    "drawio-shape": ("drawio-inspector", "added shape "),
+    "drawio-geom-x": ("drawio-inspector", "opened the geometry editor x"),
+    "drawio-geom-y": ("drawio-inspector", "opened the geometry editor y"),
+    "drawio-geom-width": ("drawio-inspector", "opened the geometry editor width"),
+    "drawio-geom-height": ("drawio-inspector", "opened the geometry editor height"),
+    "drawio-prop-label": ("drawio-inspector", "editing label "),
+    "drawio-prop-rounded": ("drawio-inspector", "set style rounded"),
+    "drawio-prop-dashed": ("drawio-inspector", "set style dashed"),
+    "drawio-prop-fill": ("drawio-inspector", "opened the property editor fillColor"),
+    "drawio-prop-stroke": ("drawio-inspector", "opened the property editor strokeColor"),
+    "drawio-prop-stroke-width": ("drawio-inspector", "opened the property editor strokeWidth"),
+    "drawio-prop-opacity": ("drawio-inspector", "opened the property editor opacity"),
+    "drawio-prop-rotation": ("drawio-inspector", "opened the property editor rotation"),
+    "drawio-prop-font-size": ("drawio-inspector", "opened the property editor fontSize"),
+    "drawio-prop-font-color": ("drawio-inspector", "opened the property editor fontColor"),
+    "drawio-prop-edge-style": ("drawio-inspector", "opened the property editor edgeStyle"),
+    "drawio-prop-start-arrow": ("drawio-inspector", "opened the property editor startArrow"),
+    "drawio-prop-end-arrow": ("drawio-inspector", "opened the property editor endArrow"),
+    "drawio-prop-exit-x": ("drawio-inspector", "opened the property editor exitX"),
+    "drawio-prop-exit-y": ("drawio-inspector", "opened the property editor exitY"),
+    "drawio-prop-entry-x": ("drawio-inspector", "opened the property editor entryX"),
+    "drawio-prop-entry-y": ("drawio-inspector", "opened the property editor entryY"),
+    "drawio-layer-tab-": ("drawio-inspector", "selected layer "),
+    "drawio-layer-add": ("drawio-inspector", "added layer "),
+    "drawio-layer-rename": ("drawio-inspector", "opened the layer name editor"),
+    "drawio-layer-delete": ("drawio-inspector", "deleted layer "),
+    "drawio-layer-toggle": ("drawio-inspector", "hid layer"),
+    "drawio-layer-move": ("drawio-inspector", "moved cells to another layer"),
+    "drawio-waypoint-add": ("drawio-inspector", "added waypoint"),
+    "drawio-waypoint-delete": ("drawio-inspector", "deleted waypoint"),
+    "drawio-waypoint-clear": ("drawio-inspector", "cleared waypoints"),
+    "drawio-edge-disconnect-source": ("drawio-inspector", "disconnected source of edge"),
+    "drawio-edge-disconnect-target": ("drawio-inspector", "disconnected target of edge"),
     "diagram-save-scene": ("excalidraw-draw", "saved "),
     "diagram-add-node": ("mermaid-editor", "add node n2"),
     "diagram-add-edge": ("mermaid-controls", "add edge A -> B"),
@@ -237,6 +292,52 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "tasks-open": ("panel-controls", "tasks    showing Open"),
     "tasks-done": ("panel-controls", "tasks    showing Done"),
     "tasks-all": ("panel-controls", "tasks    showing All"),
+    # --- Calendar and Todo (scenario `calendar-todo`) ---------------------------------------
+    "calendar-prev": ("calendar-todo", "calendar prev month"),
+    "calendar-today": ("calendar-todo", "calendar today"),
+    "calendar-next": ("calendar-todo", "calendar next month"),
+    "calendar-show-appointments": ("calendar-todo", "calendar appointments on"),
+    "calendar-show-tasks": ("calendar-todo", "calendar tasks on"),
+    "calendar-open": ("calendar-todo", "calendar showing Open"),
+    "calendar-done": ("calendar-todo", "calendar showing Done"),
+    "calendar-all": ("calendar-todo", "calendar showing All"),
+    "calendar-task-check": ("calendar-todo", "calendar toggled task in Calendar.md"),
+    "calendar-task-row": ("calendar-todo", "calendar open row Calendar.md"),
+    "calendar-appointment": ("calendar-todo", "calendar opened Calendar.md"),
+    "todo-open": ("calendar-todo", "todo     showing Open"),
+    "todo-done": ("calendar-todo", "todo     showing Done"),
+    "todo-all": ("calendar-todo", "todo     showing All"),
+    "todo-task-check": ("calendar-todo", "todo     toggled task in Calendar.md"),
+    "todo-row": ("calendar-todo", "todo     open row Calendar.md"),
+    # Bases: the embed header and the rendered-surface controls (scenario `base-edit`).
+    "base-embed-header": ("base-edit", "base-embed open base Board.base"),
+    "base-cell-": ("base-edit", "selected cell "),
+    "base-undo": ("base-edit", "property undo applied"),
+    "base-redo": ("base-edit", "property redo applied"),
+    "base-view-tab-": ("base-edit", "clicked view tab "),
+    "base-card-": ("base-edit", "clicked card "),
+    "base-list-item-": ("base-edit", "clicked list item "),
+    "base-kanban-card-": ("base-edit", "clicked kanban card "),
+    "base-embed-row": ("base-edit", "base-embed open Base One.md"),
+    # Base row-2 toolbar controls (scenario `base-toolbar`; `base-edit-cell` is clicked by base-edit).
+    "base-save": ("base-toolbar", "save requested"),
+    "base-mode": ("base-toolbar", "mode source"),
+    "base-search": ("base-toolbar", "search opened"),
+    "base-filter": ("base-toolbar", "config edit: Edited filter"),
+    "base-sort": ("base-toolbar", "config edit: Edited sort"),
+    "base-group": ("base-toolbar", "config edit: Edited group"),
+    "base-summary": ("base-toolbar", "config edit: Edited view summary"),
+    "base-view-type": ("base-toolbar", "config edit: Edited view type"),
+    "base-add-view": ("base-toolbar", "config edit: Edited add view"),
+    "base-row-height": ("base-toolbar", "config edit: Edited view option"),
+    "base-markers": ("base-toolbar", "config edit: Edited view option"),
+    "base-image-fit": ("base-toolbar", "config edit: Edited view option"),
+    "base-copy": ("base-toolbar", "copied table to clipboard"),
+    "base-export": ("base-toolbar", "exported "),
+    "base-new-note": ("base-toolbar", "created note "),
+    "base-edit-cell": ("base-edit", "cell edit started"),
+    "base-toggle-checkbox": ("base-toolbar", "edited note.done on Tool One.md"),
+    "base-kanban-next": ("base-toolbar", "moved Tool One.md to "),
     "graph-local": ("graph-local-controls", "whole-vault scope"),
     "graph-filters": ("graph-controls", "filters toggled"),
     "graph-filter-orphans": ("graph-controls", "orphans filter"),
@@ -335,6 +436,10 @@ CONTROL_NOT_RUN: dict[str, str] = {
     "split divider is held (D278); the divider itself is `split-divider`",
     "pane-row": "not a control: the pane row's mouse-up only ends a drag that a handle or the "
     "split divider started (D277/D278)",
+    "diagram-list-row": "dynamic per-item id (`diagram-list-row-<key>`) built in window/diagram.rs "
+    "for every Mermaid item; the inventory sees the generic prefix. The static wiring is checked "
+    "by req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired, and no real-window XTEST scenario "
+    "clicks a list row yet",
     "canvas-tree-drag-layer": "not a control: a transparent drag layer that exists only while "
     "a tree file is dragged onto the canvas; the drop is exercised by `canvas-create`",
     "graph-canvas-area": "not a control: the graph map surface; its press starts map panning and "
@@ -384,6 +489,7 @@ def _family(name: str) -> str:
         "template-row",
         "property-row",
         "diagram-node",
+        "diagram-list-row",
         "pdf-form-set",
         "pdf-outline-item",
         "pdf-annotation-remove",
@@ -401,6 +507,13 @@ def _family(name: str) -> str:
         "settings-history-throttle",
         "settings-history-repository",
         "panel-open",
+        "drawio-page-tab",
+        "drawio-shape",
+        "base-card-",
+        "base-cell-",
+        "base-kanban-card-",
+        "base-list-item-",
+        "base-view-tab-",
     ):
         if name.startswith(family):
             return family
@@ -500,6 +613,19 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
     # The start page's rows are built by `start_action("start-...", ..)`, same idea (D360).
     for match in re.finditer(r'start_action\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))
+    # The Base row-2 toolbar builds its buttons through a local `item(self, "base-...", ..)`
+    # closure calling `fill_button`; read those call sites too.
+    for match in re.finditer(r'\bitem\(\s*\n?\s*self,\s*\n?\s*"([^"]+)"', text):
+        found.add(match.group(1))
+    # The draw.io style-property controls are built in loops over `(id, key, catalog)` tables.
+    for match in re.finditer(
+        r'\(\s*"(drawio-prop-[a-z0-9-]+)",\s*"[^"]+",\s*"drawio\.[a-z_]+"\s*\)', text
+    ):
+        found.add(match.group(1))
+    # The Base embed row attaches its press handler to `line` after its id chain, so the chain
+    # scanner cannot see it; it is still a real row control.
+    if '("base-embed-row"' in text:
+        found.add("base-embed-row")
     # Header actions are built by `kit_header_button("...-button", ..)`, same idea.
     for match in re.finditer(r'kit_header_button\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))

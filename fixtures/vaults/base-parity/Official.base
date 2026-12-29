@@ -1,0 +1,51 @@
+# Official-style example: and filter, formula, property display names and summaries.
+filters:
+  and:
+    - file.hasTag("project")
+    - 'note.status != "archived"'
+formulas:
+  formatted_price: 'note.priority * 1.5'
+  title_upper: 'note.title.upper()'
+properties:
+  note.status:
+    displayName: Status
+  note.priority:
+    displayName: Priority
+  formula.formatted_price:
+    displayName: Price
+views:
+  - type: table
+    name: Table
+    order:
+      - file.name
+      - note.status
+      - note.priority
+      - formula.formatted_price
+      - formula.title_upper
+    sort:
+      - property: note.priority
+        direction: DESC
+    summaries:
+      note.status: Filled
+      formula.formatted_price: Average
+  - type: cards
+    name: Cards
+    order: [note.title, note.status]
+    image: note.cover
+    imageFit: cover
+    imageAspectRatio: 1
+    cardSize: 240
+  - type: list
+    name: List
+    order: [note.title, note.status]
+    markers: numbers
+    indentProperties: true
+    separator: " - "
+  - type: kanban
+    name: Board
+    groupBy:
+      property: note.status
+      direction: ASC
+    groupOrder: [active, draft, null]
+    order: [note.title]
+    columnWidth: 300

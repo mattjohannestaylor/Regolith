@@ -566,8 +566,14 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            drawio: None,
+            base: None,
+            diagram_source_input: None,
+            diagram_property_input: None,
             canvas: None,
             panel: None,
+            calendar: None,
+            todo: None,
             foreign: None,
             loose: None,
             trail: Default::default(),
@@ -658,8 +664,14 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            drawio: None,
+            base: None,
+            diagram_source_input: None,
+            diagram_property_input: None,
             canvas: None,
             panel: None,
+            calendar: None,
+            todo: None,
             foreign: None,
             loose: None,
             trail: Default::default(),
@@ -728,17 +740,26 @@ impl RootView {
         if !self.surface_ready(TabView::MermaidEditor, "add node") {
             return;
         }
-        let edit = regolith_markdown_mermaid_editor::Edit::AddNode {
-            id: format!(
-                "n{}",
-                self.diagram
-                    .as_ref()
-                    .map_or(0, |s| s.diagram().map_or(0, |d| d.nodes.len()))
-            ),
-            label: "New node".to_string(),
-            shape: regolith_markdown_mermaid_editor::NodeShape::Rectangle,
-        };
-        self.diagram_apply(edit, cx);
+        let selected = self.diagram.as_ref().and_then(|s| s.selected.clone());
+        let edit = self
+            .diagram
+            .as_ref()
+            .and_then(|state| state.parsed())
+            .and_then(|parsed| parsed.default_add_edit(selected.as_deref()));
+        match edit {
+            Some(edit) => self.diagram_apply(edit, cx),
+            None => {
+                if let Some(state) = self.diagram.as_mut() {
+                    state.message =
+                        "this diagram kind has no add action; edit the source".to_string();
+                }
+                self.log.event(
+                    "diagram",
+                    "add refused: no add action for this diagram kind",
+                );
+                cx.notify();
+            }
+        }
     }
 
     /// Link the first node to the last, as the toolbar's Add edge button does (MENU-2 item 3).
@@ -746,25 +767,27 @@ impl RootView {
         if !self.surface_ready(TabView::MermaidEditor, "add edge") {
             return;
         }
-        let (from, to) = self
+        let selected = self.diagram.as_ref().and_then(|s| s.selected.clone());
+        let edit = self
             .diagram
             .as_ref()
-            .and_then(|s| s.diagram().ok())
-            .map(|d| {
-                (
-                    d.nodes.first().map(|n| n.id.clone()).unwrap_or_default(),
-                    d.nodes.last().map(|n| n.id.clone()).unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
-        self.diagram_apply(
-            regolith_markdown_mermaid_editor::Edit::AddEdge {
-                from,
-                to,
-                label: None,
-            },
-            cx,
-        );
+            .and_then(|state| state.parsed())
+            .and_then(|parsed| parsed.default_add_relation_edit(selected.as_deref()));
+        match edit {
+            Some(edit) => self.diagram_apply(edit, cx),
+            None => {
+                if let Some(state) = self.diagram.as_mut() {
+                    state.message =
+                        "this diagram kind has no add-relationship action; edit the source"
+                            .to_string();
+                }
+                self.log.event(
+                    "diagram",
+                    "add relation refused: no relationship action for this diagram kind",
+                );
+                cx.notify();
+            }
+        }
     }
 
     /// Delete the selected node (MENU-2 item 3); nothing happens when no node is selected.
@@ -772,13 +795,32 @@ impl RootView {
         if !self.surface_ready(TabView::MermaidEditor, "delete node") {
             return;
         }
-        let Some(id) = self.diagram.as_ref().and_then(|s| s.selected.clone()) else {
+        let Some(selected) = self.diagram.as_ref().and_then(|s| s.selected.clone()) else {
+            if let Some(state) = self.diagram.as_mut() {
+                state.message = "select an item first".to_string();
+            }
+            cx.notify();
             return;
         };
-        self.diagram_apply(
-            regolith_markdown_mermaid_editor::Edit::DeleteNode { id },
-            cx,
-        );
+        let edit = self
+            .diagram
+            .as_ref()
+            .and_then(|state| state.parsed())
+            .and_then(|parsed| parsed.default_delete_edit(&selected));
+        match edit {
+            Some(edit) => self.diagram_apply(edit, cx),
+            None => {
+                if let Some(state) = self.diagram.as_mut() {
+                    state.message =
+                        "this selection cannot be deleted from the diagram view".to_string();
+                }
+                self.log.event(
+                    "diagram",
+                    "delete refused: the selected item cannot be deleted here",
+                );
+                cx.notify();
+            }
+        }
     }
 
     /// Set the diagram's flow direction (MENU-2 item 3); the toolbar button asks for left-to-right.
@@ -805,33 +847,87 @@ impl RootView {
         else {
             return;
         };
-        if let Some(state) = self.diagram.as_mut()
-            && let Err(error) = state.set_source(source)
-        {
-            self.log
-                .event("diagram", &format!("source refused: {error}"));
-        } else {
-            self.log.event("diagram", "source updated the diagram");
+        if let Some(state) = self.diagram.as_mut() {
+            match state.set_source(source) {
+                Ok(()) => {
+                    self.log.event("diagram", "source updated the diagram");
+                }
+                Err(error) => {
+                    self.log
+                        .event("diagram", &format!("source refused: {error}"));
+                }
+            }
         }
         cx.notify();
     }
 
-    /// Rename the selected node from the property box (D164).
+    /// Apply the property/form box to the selected item (D164).
     pub(super) fn diagram_rename(&mut self, cx: &mut Context<Self>) {
-        let (id, label) = {
-            let Some(input) = self.diagram_property_input.as_ref() else {
-                return;
-            };
-            let Some(state) = self.diagram.as_ref() else {
-                return;
-            };
-            let Some(id) = state.selected.clone() else {
-                return;
-            };
-            (id, input.read(cx).text(cx))
+        let Some(input) = self.diagram_property_input.as_ref() else {
+            return;
+        };
+        let value = input.read(cx).text(cx);
+        let form = self.diagram.as_ref().and_then(|state| state.form.clone());
+        let selected = self
+            .diagram
+            .as_ref()
+            .and_then(|state| state.selected.clone());
+        if let (Some(form), Some(key)) = (form, selected.clone()) {
+            let field_key = form
+                .field_key
+                .clone()
+                .unwrap_or_else(|| "label".to_string());
+            let mut values = form.values.clone();
+            let mut found = false;
+            for (name, current) in values.iter_mut() {
+                if *name == field_key {
+                    *current = value.clone();
+                    found = true;
+                }
+            }
+            if !found {
+                values.push((field_key, value.clone()));
+            }
+            let outcome = self
+                .diagram
+                .as_mut()
+                .map(|state| state.apply_form(&key, &values));
+            match outcome {
+                Some(Ok(description)) => {
+                    self.log.event("diagram", &description);
+                    if let Some(state) = self.diagram.as_mut() {
+                        state.message = description;
+                    }
+                    if let Some(input) = self.diagram_source_input.as_ref() {
+                        let source = self
+                            .diagram
+                            .as_ref()
+                            .map(|s| s.source.clone())
+                            .unwrap_or_default();
+                        if input.read(cx).text(cx) != source {
+                            input.update(cx, |box_, cx| box_.set_text(&source, cx));
+                        }
+                    }
+                }
+                Some(Err(error)) => {
+                    if let Some(state) = self.diagram.as_mut() {
+                        state.message = error.to_string();
+                    }
+                    self.log.event("diagram", &format!("edit refused: {error}"));
+                }
+                None => {}
+            }
+            cx.notify();
+            return;
+        }
+        let Some(key) = selected else {
+            return;
         };
         self.diagram_apply(
-            regolith_markdown_mermaid_editor::Edit::RenameNode { id, label },
+            regolith_markdown_mermaid_editor::Edit::RenameNode {
+                id: key,
+                label: value,
+            },
             cx,
         );
     }
@@ -1077,6 +1173,161 @@ impl RootView {
         cx.notify();
     }
 
+    /// Undo or redo one diagram edit in the active tab's own history: the gpui-excalidraw editor's
+    /// native Ctrl+Z / Ctrl+Shift+Z for Excalidraw, the pure diagram model for Mermaid.
+    pub(super) fn diagram_undo_redo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Excalidraw {
+            if !self.surface_ready(TabView::Excalidraw, if redo { "redo" } else { "undo" }) {
+                return;
+            }
+            let Some(id) = self.tabs.active().map(|tab| tab.id) else {
+                return;
+            };
+            let Some(editor) = self.excalidraw_editors.get(&id).cloned() else {
+                return;
+            };
+            let modifiers = gpui::Modifiers {
+                control: true,
+                shift: redo,
+                ..Default::default()
+            };
+            let handled = editor.update(cx, |editor, _| {
+                editor.handle_key("z", None, modifiers, (0.0, 0.0))
+            });
+            let message = if handled {
+                if redo {
+                    "excalidraw redo"
+                } else {
+                    "excalidraw undo"
+                }
+            } else if redo {
+                "nothing to redo on this excalidraw drawing"
+            } else {
+                "nothing to undo on this excalidraw drawing"
+            };
+            self.log.event("diagram", message);
+            self.sync_excalidraw_source(cx);
+            cx.notify();
+            return;
+        }
+        if !self.surface_ready(TabView::MermaidEditor, if redo { "redo" } else { "undo" }) {
+            return;
+        }
+        let result = if let Some(state) = self.diagram.as_mut() {
+            if redo { state.redo() } else { state.undo() }
+        } else {
+            None
+        };
+        if let Some(description) = result {
+            let source = self
+                .diagram
+                .as_ref()
+                .map(|state| state.source.clone())
+                .unwrap_or_default();
+            if let Some(input) = self.diagram_source_input.as_ref() {
+                if input.read(cx).text(cx) != source {
+                    input.update(cx, |box_, cx| box_.set_text(&source, cx));
+                }
+            }
+            if let Some(state) = self.diagram.as_mut() {
+                state.form = None;
+            }
+            if let Some(input) = self.diagram_property_input.as_ref() {
+                if let Some(state) = self.diagram.as_ref() {
+                    if let Some(selected) = state.selected.as_ref() {
+                        if let Some(form) = state.selection_form(selected) {
+                            let value = form
+                                .fields
+                                .iter()
+                                .find(|field| field.key == "label")
+                                .or_else(|| form.fields.first())
+                                .map(|field| field.value.clone())
+                                .unwrap_or_default();
+                            input.update(cx, |box_, cx| box_.set_text(&value, cx));
+                        }
+                    }
+                }
+            }
+            let message = if redo {
+                format!("redo diagram edit: {description}")
+            } else {
+                format!("undo diagram edit: {description}")
+            };
+            if let Some(state) = self.diagram.as_mut() {
+                state.message = message.clone();
+            }
+            self.log.event("diagram", &message);
+        } else {
+            self.log.event(
+                "diagram",
+                if redo {
+                    "nothing to redo on this diagram"
+                } else {
+                    "nothing to undo on this diagram"
+                },
+            );
+        }
+        cx.notify();
+    }
+
+    /// Save a file-backed (or new) Mermaid tab as `.mmd` with the same D179 on-disk conflict/copy
+    /// handling as the Excalidraw scene save.
+    pub(super) fn diagram_save_mermaid(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.diagram.as_ref() else {
+            return;
+        };
+        if state.doc != DiagramDoc::Mermaid {
+            return;
+        }
+        let source = state.source.clone();
+        let opened = state.path.as_deref().map(|path| {
+            let disk_path = self.vault_root.join(path);
+            (disk_path, state.on_disk.clone())
+        });
+        let bytes = source.clone().into_bytes();
+        let saved = match opened {
+            Some((path, seen)) => {
+                let changed = match (std::fs::read(&path), seen) {
+                    (Ok(now), Some(seen)) => now != seen,
+                    _ => false,
+                };
+                if changed {
+                    let stem = format!("{} (my copy)", self.diagram_stem());
+                    let dir = path.parent().unwrap_or(&self.vault_root).to_path_buf();
+                    self.log
+                        .event("diagram", "the .mmd file changed on disk; saving a copy");
+                    crate::durable::write_beside(&dir, &stem, "mmd", &bytes)
+                } else {
+                    crate::durable::replace(&path, &bytes).map(|()| path)
+                }
+            }
+            None => {
+                let stem = self.diagram_stem();
+                crate::durable::write_beside(&self.vault_root, &stem, "mmd", &bytes)
+            }
+        };
+        match saved {
+            Ok(path) => {
+                if let Some(state) = self.diagram.as_mut() {
+                    state.path = path
+                        .strip_prefix(&self.vault_root)
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned());
+                    state.on_disk = Some(bytes);
+                    state.kept = state.source.clone();
+                }
+                let message = format!("saved {}", path.display());
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+            Err(error) => {
+                let message = format!("save failed: {error}");
+                self.diagram_message(message.clone(), cx);
+                self.log.event("diagram", &message);
+            }
+        }
+    }
+
     /// Build the box used to type a fresh Mermaid source. Submitting applies it to the diagram.
     pub(super) fn diagram_open_source_input(
         &mut self,
@@ -1094,6 +1345,17 @@ impl RootView {
             .as_ref()
             .map(|s| s.source.clone())
             .unwrap_or_default();
+        if let Some(state) = self.diagram.as_mut() {
+            state.source_open = true;
+        }
+        if let Some(input) = self.diagram_source_input.clone() {
+            if input.read(cx).text(cx) != source {
+                input.update(cx, |box_, cx| box_.set_text(&source, cx));
+            }
+            input.update(cx, |box_, cx| box_.focus(window, cx));
+            cx.notify();
+            return;
+        }
         let input = cx.new(|cx| TextBox::many_lines("Mermaid source", window, cx));
         input.update(cx, |box_, cx| box_.set_text(&source, cx));
         cx.subscribe(
@@ -1112,7 +1374,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Build the property box for the selected node's label.
+    /// Build the generic form box for the selected item (Flowchart's label box is the same widget).
     pub(super) fn diagram_open_property_input(
         &mut self,
         window: &mut Window,
@@ -1123,15 +1385,47 @@ impl RootView {
             return;
         }
         self.log.event("diagram", "opened the property editor");
-        let label = self
-            .diagram
-            .as_ref()
-            .and_then(|s| {
-                s.selected
-                    .as_ref()
-                    .and_then(|id| s.diagram().ok()?.node(id).map(|n| n.label.clone()))
-            })
-            .unwrap_or_default();
+        let selected = self.diagram.as_ref().and_then(|s| s.selected.clone());
+        let mut field_key = "label".to_string();
+        let mut label = String::new();
+        let mut form_values = Vec::new();
+        if let Some(key) = selected.as_deref() {
+            if let Some(form) = self
+                .diagram
+                .as_ref()
+                .and_then(|state| state.selection_form(key))
+            {
+                let chosen = form
+                    .fields
+                    .iter()
+                    .find(|field| field.key == "label")
+                    .or_else(|| form.fields.first());
+                if let Some(field) = chosen {
+                    field_key = field.key.clone();
+                    label = field.value.clone();
+                }
+                form_values = form
+                    .fields
+                    .iter()
+                    .map(|field| (field.key.clone(), field.value.clone()))
+                    .collect();
+            } else if let Some(node_label) = self
+                .diagram
+                .as_ref()
+                .and_then(|state| state.parsed())
+                .and_then(|parsed| parsed.node(key).map(|node| node.label.clone()))
+            {
+                label = node_label;
+                form_values.push(("label".to_string(), label.clone()));
+            }
+        }
+        if let Some(state) = self.diagram.as_mut() {
+            state.form = selected.as_ref().map(|key| crate::diagramtab::FormState {
+                target: Some(key.clone()),
+                values: form_values,
+                field_key: Some(field_key.clone()),
+            });
+        }
         let input = cx.new(|cx| TextBox::new("Node label", window, cx));
         input.update(cx, |box_, cx| box_.set_text(&label, cx));
         cx.subscribe(
@@ -1146,6 +1440,192 @@ impl RootView {
         self.diagram_property_input = Some(input.clone());
         input.update(cx, |box_, cx| box_.focus(window, cx));
         cx.notify();
+    }
+
+    /// Row 2 of the shared formatting bar for a diagram tab: the diagram's own export, edit and
+    /// source controls, moved from the old per-pane toolbar (D151, D163, D164). Mermaid's
+    /// kind-specific actions stay conditional on its capabilities exactly as before.
+    pub(super) fn diagram_toolbar_groups(
+        &self,
+        mode: ToolbarMode,
+        cx: &mut Context<Self>,
+    ) -> Vec<ModeToolbarGroup> {
+        let Some(state) = self.diagram.as_ref() else {
+            return Vec::new();
+        };
+        let doc = state.doc;
+        let source_invalid = state.source_invalid();
+        let button = |this: &Self,
+                      id: &'static str,
+                      label: String,
+                      state: ButtonState,
+                      action: OnClick,
+                      cx: &mut Context<Self>| {
+            this.fill_button(
+                id,
+                Content::Label(label),
+                Variant::Secondary,
+                Size::Sm,
+                state,
+                action,
+                cx,
+            )
+        };
+        if mode == ToolbarMode::Excalidraw || doc == DiagramDoc::Excalidraw {
+            let items = vec![
+                button(
+                    self,
+                    "diagram-export-svg",
+                    self.msg("diagram.export_svg"),
+                    ButtonState::disabled(source_invalid),
+                    act(|this, _window, cx| this.diagram_export(false, cx)),
+                    cx,
+                ),
+                button(
+                    self,
+                    "diagram-export-png",
+                    self.msg("diagram.export_png"),
+                    ButtonState::disabled(source_invalid),
+                    act(|this, _window, cx| this.diagram_export(true, cx)),
+                    cx,
+                ),
+                button(
+                    self,
+                    "diagram-save-scene",
+                    self.msg("diagram.save_scene"),
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.diagram_save_scene(cx)),
+                    cx,
+                ),
+            ];
+            return vec![ModeToolbarGroup {
+                label_key: "toolbar.group.excalidraw",
+                items,
+            }];
+        }
+        let capabilities = state.parsed.as_ref().map(|d| d.capabilities().clone());
+        let kind_is_flowchart = state
+            .parsed
+            .as_ref()
+            .is_some_and(|d| d.kind == regolith_markdown_mermaid_editor::DiagramKind::Flowchart);
+        let parsed_present = state.parsed.is_some();
+        let mut items = vec![
+            button(
+                self,
+                "diagram-export-svg",
+                self.msg("diagram.export_svg"),
+                ButtonState::disabled(source_invalid),
+                act(|this, _window, cx| this.diagram_export(false, cx)),
+                cx,
+            ),
+            button(
+                self,
+                "diagram-export-png",
+                self.msg("diagram.export_png"),
+                ButtonState::disabled(source_invalid),
+                act(|this, _window, cx| this.diagram_export(true, cx)),
+                cx,
+            ),
+        ];
+        if doc == DiagramDoc::Mermaid {
+            let show_add = !source_invalid
+                && capabilities
+                    .as_ref()
+                    .is_some_and(|caps| caps.add_item.is_some());
+            let show_relation =
+                !source_invalid && capabilities.as_ref().is_some_and(|caps| caps.add_relation);
+            let show_delete = !source_invalid
+                && capabilities
+                    .as_ref()
+                    .is_some_and(|caps| caps.delete_selection);
+            let show_direction = !source_invalid
+                && capabilities
+                    .as_ref()
+                    .is_some_and(|caps| caps.direction.is_some());
+            let show_properties = !source_invalid && parsed_present;
+            let add_label = capabilities
+                .as_ref()
+                .and_then(|caps| caps.add_item.as_ref())
+                .map(|action| self.msg(&action.label_key))
+                .unwrap_or_else(|| self.msg("diagram.add_node"));
+            let relation_label = if kind_is_flowchart {
+                self.msg("diagram.add_edge")
+            } else {
+                self.msg("diagram.add_relation")
+            };
+            let delete_label = if kind_is_flowchart {
+                self.msg("diagram.delete_node")
+            } else {
+                self.msg("diagram.delete_selection")
+            };
+            if show_add {
+                items.push(button(
+                    self,
+                    "diagram-add-node",
+                    add_label,
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.diagram_add_node(cx)),
+                    cx,
+                ));
+            }
+            if show_relation {
+                items.push(button(
+                    self,
+                    "diagram-add-edge",
+                    relation_label,
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.diagram_add_edge(cx)),
+                    cx,
+                ));
+            }
+            if show_delete {
+                items.push(button(
+                    self,
+                    "diagram-delete-node",
+                    delete_label,
+                    ButtonState::default(),
+                    act(|this, _window, cx| this.diagram_delete_node(cx)),
+                    cx,
+                ));
+            }
+            if show_direction {
+                items.push(button(
+                    self,
+                    "diagram-direction",
+                    self.msg("diagram.direction_lr"),
+                    ButtonState::default(),
+                    act(|this, _window, cx| {
+                        this.diagram_set_direction(
+                            regolith_markdown_mermaid_editor::Direction::LeftRight,
+                            cx,
+                        )
+                    }),
+                    cx,
+                ));
+            }
+            items.push(button(
+                self,
+                "diagram-source",
+                self.msg("diagram.edit_source"),
+                ButtonState::default(),
+                act(|this, window, cx| this.diagram_open_source_input(window, cx)),
+                cx,
+            ));
+            if show_properties {
+                items.push(button(
+                    self,
+                    "diagram-properties",
+                    self.msg("diagram.properties"),
+                    ButtonState::default(),
+                    act(|this, window, cx| this.diagram_open_property_input(window, cx)),
+                    cx,
+                ));
+            }
+        }
+        vec![ModeToolbarGroup {
+            label_key: "toolbar.group.diagram",
+            items,
+        }]
     }
 
     /// The native diagram view: a drawn canvas, a source box and the controls that edit it (D151, D163, D164).
@@ -1164,6 +1644,26 @@ impl RootView {
         };
         let doc = state.doc;
         let status = state.message.clone();
+        let source_invalid = state.source_invalid();
+        let parse_error_text = state
+            .parse_error
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let capabilities = state.parsed.as_ref().map(|d| d.capabilities().clone());
+        let form = state.form.clone();
+        let source_only = capabilities
+            .as_ref()
+            .map(|caps| caps.source_only_features.clone())
+            .unwrap_or_default();
+        let parsed_diagram = state.parsed.clone();
+        let list_items = parsed_diagram
+            .as_ref()
+            .map(|d| d.details().items())
+            .unwrap_or_default();
+        let kind_is_flowchart = parsed_diagram
+            .as_ref()
+            .is_some_and(|d| d.kind == regolith_markdown_mermaid_editor::DiagramKind::Flowchart);
         if doc == DiagramDoc::Excalidraw {
             // D161: the real gpui-excalidraw canvas, not an SVG picture. The Mermaid-only node
             // canvas below is not used for this kind; the editor owns its own tools and undo.
@@ -1180,56 +1680,6 @@ impl RootView {
                     .is_some_and(|focused| focused != self.focus);
                 editor.update(cx, |editor, _| editor.set_keyboard_elsewhere(elsewhere));
             }
-            let mut toolbar = div()
-                .id("diagram-toolbar")
-                .flex()
-                .flex_row()
-                // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
-                .flex_wrap()
-                .items_center()
-                .gap(self.metrics.space(2))
-                .px(px(12.))
-                .py(px(3.))
-                .bg(rgb(p.chrome))
-                .border_b_1()
-                .border_color(rgb(p.border))
-                .child(
-                    div()
-                        .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                        .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
-                        .child(
-                            self.msgf("diagram.title", &[("kind", doc.label())])
-                                .to_uppercase(),
-                        ),
-                );
-            toolbar = toolbar
-                .child(self.button(
-                    "diagram-export-svg",
-                    Content::Label(self.msg("diagram.export_svg").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_export(false, cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-export-png",
-                    Content::Label(self.msg("diagram.export_png").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_export(true, cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-save-scene",
-                    Content::Label(self.msg("diagram.save_scene").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_save_scene(cx)),
-                    cx,
-                ));
             let body = if let Some(editor) = excalidraw_editor {
                 div()
                     .id("excalidraw-editor")
@@ -1249,7 +1699,6 @@ impl RootView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(toolbar)
                 .child(body)
                 .child(
                     div()
@@ -1263,7 +1712,7 @@ impl RootView {
         }
         let selected = state.selected.clone();
         // Take a snapshot of the geometry so the closure below has no borrow of `self`.
-        let parsed = state.diagram().ok();
+        let parsed = parsed_diagram.clone();
         let nodes: Vec<(String, String, f32, f32, f32, f32)> = parsed
             .as_ref()
             .map(|d| {
@@ -1321,109 +1770,6 @@ impl RootView {
         };
         let source_input = self.diagram_source_input.clone();
         let property_input = self.diagram_property_input.clone();
-
-        let mut toolbar = div()
-            .id("diagram-toolbar")
-            .flex()
-            .flex_row()
-            // D254: the pane is narrower beside the 260 px sidebar; wrap rather than clip.
-            .flex_wrap()
-            .items_center()
-            .gap(self.metrics.space(2))
-            .px(px(12.))
-            .py(px(3.))
-            .bg(rgb(p.chrome))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .child(
-                div()
-                    .text_size(TypeRole::SectionTitle.size(&self.metrics))
-                    .font_weight(TypeRole::SectionTitle.weight(&self.metrics))
-                    .child(
-                        self.msgf("diagram.title", &[("kind", doc.label())])
-                            .to_uppercase(),
-                    ),
-            );
-        toolbar = toolbar
-            .child(self.button(
-                "diagram-export-svg",
-                Content::Label(self.msg("diagram.export_svg").to_string()),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
-                act(move |this, _window, cx| this.diagram_export(false, cx)),
-                cx,
-            ))
-            .child(self.button(
-                "diagram-export-png",
-                Content::Label(self.msg("diagram.export_png").to_string()),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
-                act(move |this, _window, cx| this.diagram_export(true, cx)),
-                cx,
-            ));
-        if is_mermaid {
-            // MENU-2 item 3: the toolbar and the View → Mermaid rows run the same methods.
-            use regolith_markdown_mermaid_editor::Direction;
-            toolbar = toolbar
-                .child(self.button(
-                    "diagram-add-node",
-                    Content::Label(self.msg("diagram.add_node").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_add_node(cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-add-edge",
-                    Content::Label(self.msg("diagram.add_edge").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_add_edge(cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-delete-node",
-                    Content::Label(self.msg("diagram.delete_node").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| this.diagram_delete_node(cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-direction",
-                    Content::Label(self.msg("diagram.direction_lr").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, _window, cx| {
-                        this.diagram_set_direction(Direction::LeftRight, cx)
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-source",
-                    Content::Label(self.msg("diagram.edit_source").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, window, cx| this.diagram_open_source_input(window, cx)),
-                    cx,
-                ))
-                .child(self.button(
-                    "diagram-properties",
-                    Content::Label(self.msg("diagram.properties").to_string()),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
-                    act(move |this, window, cx| this.diagram_open_property_input(window, cx)),
-                    cx,
-                ));
-        }
 
         // SURF-8 (D260): the board fills the pane, never smaller than the diagram needs.
         let mut board = div()
@@ -1523,13 +1869,24 @@ impl RootView {
             );
         }
 
-        let mut column = div()
-            .flex_1()
-            .h_full()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .child(toolbar);
+        if source_invalid {
+            board = board.child(
+                div()
+                    .absolute()
+                    .left(px(12.))
+                    .top(px(12.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(self.metrics.radius())
+                    .border_1()
+                    .border_color(rgb(p.warning))
+                    .bg(rgb(p.surface))
+                    .child(format!(
+                        "Source invalid — showing the last valid preview. Fix the source to edit: {parse_error_text}"
+                    )),
+            );
+        }
+        let mut column = div().flex_1().h_full().min_h(px(0.)).flex().flex_col();
         column = column.child(
             div()
                 .id("diagram-canvas-scroll")
@@ -1544,6 +1901,88 @@ impl RootView {
                 .flex_col()
                 .child(board),
         );
+        if !list_items.is_empty() {
+            let mut list = div()
+                .id("diagram-list")
+                .flex_none()
+                .max_h(px(150.))
+                .overflow_y_scroll()
+                .px(px(12.))
+                .py(px(4.))
+                .border_t_1()
+                .border_color(rgb(p.border))
+                .flex()
+                .flex_col()
+                .gap(px(1.));
+            for item in list_items.iter().take(300) {
+                let key = item.key.clone();
+                let click_key = key.clone();
+                let chosen = selected.as_deref() == Some(key.as_str());
+                let row_label = if item.label.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{}: {}", item.item_kind, item.label.replace('\n', " "))
+                };
+                list = list.child(
+                    self.clickable(
+                        SharedString::from(format!("diagram-list-row-{key}")),
+                        act(move |this, _window, cx| {
+                            if let Some(state) = this.diagram.as_mut() {
+                                state.set_selection(Some(click_key.clone()));
+                                state.message = format!("selected item {}", click_key);
+                            }
+                            this.log
+                                .event("diagram", &format!("selected item {}", click_key));
+                            cx.notify();
+                        }),
+                        cx,
+                    )
+                    .role(Role::ListItem)
+                    .aria_label(row_label.clone())
+                    .aria_selected(chosen)
+                    .px(px(6.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .when(chosen, |row| row.bg(rgb(p.selection)))
+                    .child(row_label),
+                );
+            }
+            column = column.child(list);
+        }
+        if source_invalid {
+            column = column.child(
+                div()
+                    .id("diagram-invalid-banner")
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .border_t_1()
+                    .border_color(rgb(p.border))
+                    .child(format!(
+                        "Source invalid: {parse_error_text}. Editing and export are disabled until the source parses."
+                    )),
+            );
+        }
+        let show_source_only = !source_only.is_empty()
+            && ((is_mermaid && !kind_is_flowchart)
+                || source_only
+                    .iter()
+                    .any(|feature| feature.key.starts_with("detected-")));
+        if show_source_only && !source_invalid {
+            let mut banner = div()
+                .id("diagram-source-only-banner")
+                .flex_none()
+                .px(px(12.))
+                .py(px(4.))
+                .border_t_1()
+                .border_color(rgb(p.border))
+                .flex()
+                .flex_col();
+            for feature in &source_only {
+                banner = banner.child(format!("Source only: {}", feature.description));
+            }
+            column = column.child(banner);
+        }
         if let Some(input) = source_input {
             column = column.child(
                 div()
@@ -1593,11 +2032,22 @@ impl RootView {
                     .py(px(3.))
                     .border_t_1()
                     .border_color(rgb(p.border))
-                    .child(self.msg("diagram.label"))
+                    .child(if kind_is_flowchart {
+                        self.msg("diagram.label").to_string()
+                    } else {
+                        form.as_ref()
+                            .and_then(|form| form.field_key.clone())
+                            .map(|key| format!("{key}:"))
+                            .unwrap_or_else(|| self.msg("diagram.label").to_string())
+                    })
                     .child(input)
                     .child(self.button(
                         "diagram-rename",
-                        Content::Label(self.msg("diagram.rename").to_string()),
+                        Content::Label(if kind_is_flowchart {
+                            self.msg("diagram.rename").to_string()
+                        } else {
+                            self.msg("diagram.form_apply").to_string()
+                        }),
                         Variant::Secondary,
                         Size::Md,
                         ButtonState::default(),
@@ -2209,6 +2659,10 @@ impl RootView {
     /// `canvas_space_pan_allowed` family — so Delete in any text box still deletes text.
     /// Backspace is deliberately not bound: it is the editor's text key everywhere.
     pub(super) fn canvas_delete_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Drawio {
+            self.drawio_delete_key(window, cx);
+            return;
+        }
         if self.tab().view != TabView::Canvas {
             return;
         }
@@ -2276,6 +2730,18 @@ impl RootView {
     /// tab's own, so this never reaches a note's undo, and a board that is not the active tab cannot
     /// be changed from here.
     pub(super) fn canvas_undo_redo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Base {
+            self.base_undo_redo(redo, cx);
+            return;
+        }
+        if self.tab().view == TabView::Drawio {
+            self.drawio_undo_redo(redo, cx);
+            return;
+        }
+        if self.tab().view == TabView::MermaidEditor {
+            self.diagram_undo_redo(redo, cx);
+            return;
+        }
         if !self.surface_ready(TabView::Canvas, if redo { "redo" } else { "undo" }) {
             return;
         }
@@ -2318,6 +2784,10 @@ impl RootView {
     /// edge popover suppresses them the same way (C3): its text boxes are editors too, and
     /// this guard is the one place that must learn about the second popover field.
     fn canvas_zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Drawio {
+            self.drawio_zoom(factor, cx);
+            return;
+        }
         if !self.surface_ready(TabView::Canvas, "zoom canvas") {
             return;
         }
@@ -2350,6 +2820,10 @@ impl RootView {
     /// `ctrl+0`: fit the board to the window (D10), suppressed while a card editor is
     /// open exactly like the steps (see `canvas_zoom_by`).
     pub(super) fn canvas_zoom_fit(&mut self, cx: &mut Context<Self>) {
+        if self.tab().view == TabView::Drawio {
+            self.drawio_zoom_fit(cx);
+            return;
+        }
         if !self.surface_ready(TabView::Canvas, "fit canvas") {
             return;
         }

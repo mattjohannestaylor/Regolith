@@ -10,7 +10,8 @@
 //! folder in the repository root; see `crates/app/src/main.rs`). Only when none applies, [`default_log_dir`]
 //! gives [`logs_dir`], `<Data>/Logs` inside the application's one data folder (owner, 2026-12-24):
 //! a shipped binary keeps `<exe folder>/Data/{Logs,Models,Cache,State,settings.toml}`, so an unpacked install
-//! is portable and self-contained; the fixed payload (`libpdfium.so` and icons) lives beside it in `Bin/`,
+//! is portable and self-contained; the fixed payload (the platform PDFium library — `libpdfium.so` on Linux,
+//! `pdfium.dll` on Windows — and the icons) lives beside it in `Bin/`,
 //! so deleting `Data/` leaves a valid install that starts with fresh user data (owner, 2026-12-28); a debug
 //! build uses the platform state folder as that same data root (`$XDG_STATE_HOME/regolith` or
 //! `~/.local/state/regolith` on Linux, `%LOCALAPPDATA%\Regolith` on Windows,

@@ -156,6 +156,12 @@ const SCENARIOS: &[&str] = &[
     "fixture-vault",
     "daily",
     "drawio",
+    "drawio-edit",
+    "drawio-inspector",
+    "base-edit",
+    "base-toolbar",
+    "base-create",
+    "calendar-todo",
     "excalidraw",
     "excalidraw-draw",
     "mermaid-editor",
@@ -2215,6 +2221,218 @@ fn native_drawio_view_opens_and_exports() {
     );
 }
 
+/// Native draw.io editing in the real window: add a shape and edge, select, undo, export,
+/// save the drawing back to Flow.drawio, close, reopen and add a page.
+#[test]
+fn drawio_editor_edits_saves_reopens_and_exports() {
+    let _turn = take_turn();
+    run_diagram_capture(
+        "drawio-edit",
+        &[
+            "opened the draw.io editor",
+            "added shape ",
+            "selected ",
+            "added edge ",
+            "undo applied",
+            "exported ",
+            "save requested",
+            "saved Flow.drawio",
+            "added page ",
+        ],
+        "drawio-edit-final.png",
+    );
+}
+
+/// The draw.io inspector controls in the real window: geometry editors, label, style toggles,
+/// grouping, z-order, waypoints, disconnect, layers, pages, export and zoom all reach their handlers.
+#[test]
+fn drawio_inspector_controls_are_clickable() {
+    let _turn = take_turn();
+    run_scenario(
+        "drawio-inspector",
+        &[
+            "opened the draw.io editor",
+            "selected 2",
+            "opened the geometry editor x",
+            "opened the geometry editor y",
+            "opened the geometry editor width",
+            "opened the geometry editor height",
+            "opened the property editor fillColor",
+            "opened the property editor strokeColor",
+            "opened the property editor strokeWidth",
+            "opened the property editor opacity",
+            "opened the property editor rotation",
+            "opened the property editor fontSize",
+            "opened the property editor fontColor",
+            "editing label ",
+            "set style rounded",
+            "grouped ",
+            "undo applied",
+            "redo applied",
+            "selected 8",
+            "ungrouped 8",
+            "changed z-order",
+            "opened the style editor",
+            "selected 4",
+            "opened the property editor edgeStyle",
+            "opened the property editor startArrow",
+            "opened the property editor endArrow",
+            "opened the property editor exitX",
+            "opened the property editor exitY",
+            "opened the property editor entryX",
+            "opened the property editor entryY",
+            "added waypoint",
+            "deleted waypoint",
+            "cleared waypoints",
+            "disconnected source of edge",
+            "disconnected target of edge",
+            "set style dashed",
+            "added shape ",
+            "deleted 1 cell",
+            "selected layer 1",
+            "opened the layer name editor",
+            "hid layer",
+            "showed layer",
+            "added layer ",
+            "moved cells to another layer",
+            "deleted layer ",
+            "exported ",
+            "opened the page name editor",
+            "renamed page",
+            "page selected 0",
+            "page delete requested",
+            "zoom ",
+            "fit ",
+            "duplicated page as ",
+        ],
+        &[
+            "drawio-inspect-selected.png",
+            "drawio-inspect-page-renamed.png",
+            "drawio-inspect-page-duplicated.png",
+        ],
+    );
+}
+
+#[test]
+fn base_view_embed_surface_and_routed_undo_are_clickable() {
+    let _turn = take_turn();
+    run_diagram_capture(
+        "base-edit",
+        &[
+            "base-embed open Base One.md",
+            "base-embed open base Board.base",
+            "selected cell ",
+            "cell edit started",
+            "edited note.status on Base One.md",
+            "property undo applied",
+            "property redo applied",
+            "switched view 1",
+            "clicked view tab ",
+            "clicked card Base One.md",
+            "switched view 2",
+            "clicked list item Base One.md",
+            "switched view 3",
+            "clicked kanban card Base Two.md",
+        ],
+        "base-kanban-card-clicked.png",
+    );
+}
+
+/// Every Base row-2 toolbar control reaches its action on the seeded Tools.base workspace.
+#[test]
+fn base_toolbar_controls_reach_their_actions() {
+    let _turn = take_turn();
+    // The marker strings below are also the inventory assertions for the Base toolbar.
+    let markers = [
+        "save requested",
+        "mode source",
+        "mode rendered",
+        "search opened",
+        "search closed",
+        "config edit: Edited filter",
+        "config edit: Edited sort",
+        "config edit: Edited group",
+        "config edit: Edited view summary",
+        "config edit: Edited view type",
+        "config edit: Edited add view",
+        "config edit: Edited view option",
+        "copied table to clipboard",
+        "exported ",
+        "created note ",
+        "edited note.done on Tool One.md",
+        "moved Tool One.md to ",
+    ];
+    assert_eq!(markers.len(), 17);
+    run_scenario(
+        "base-toolbar",
+        &markers,
+        &["tools-initial-shot.png", "tools-final-shot.png"],
+    );
+}
+
+/// File -> New base and File -> Insert new base create the files and embed the new base in the note.
+#[test]
+fn base_create_and_insert_commands_create_base_files() {
+    let _turn = take_turn();
+    run_scenario(
+        "base-create",
+        &[
+            "menu item base.create",
+            "created Untitled.base",
+            "create command opened Untitled.base",
+            "opened Untitled.base",
+            "menu item base.insert",
+            "created Untitled 2.base",
+            "inserted Untitled 2.base at the caret",
+            "saved Welcome.md",
+        ],
+        &["base-create-shot.png", "base-insert-shot.png"],
+    );
+}
+
+/// The Calendar and Todo views in the real window: menu and shortcut opening, month navigation,
+/// appointments/tasks toggles, scope buttons, filters, row opening and task checkbox toggling.
+#[test]
+fn calendar_and_todo_views_open_and_drive_controls() {
+    let _turn = take_turn();
+    run_scenario(
+        "calendar-todo",
+        &[
+            "menu item menu.calendar",
+            "menu item menu.todo",
+            "opened a Calendar tab",
+            "calendar next month",
+            "calendar prev month",
+            "calendar today",
+            "calendar appointments off",
+            "calendar appointments on",
+            "calendar tasks off",
+            "calendar tasks on",
+            "calendar showing Done",
+            "calendar showing All",
+            "calendar showing Open",
+            "calendar opened Calendar.md",
+            "calendar open row Calendar.md",
+            "calendar toggled task in Calendar.md",
+            "opened a Todo tab",
+            "todo     showing Done",
+            "todo     showing All",
+            "todo     showing Open",
+            "todo     toggled task in Calendar.md",
+            "todo     open row Calendar.md",
+            "open     Calendar.md",
+            "panel    filter changed",
+        ],
+        &[
+            "calendar-shot.png",
+            "calendar-filtered.png",
+            "calendar-past-done.png",
+            "todo-open-shot.png",
+            "todo-finished-filtered.png",
+        ],
+    );
+}
+
 /// Drive one of the newer GUI features with real keys/clicks and check both the screenshot and the
 /// app log. Used for the monthly note and the read-only editor mode.
 fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
@@ -2461,6 +2679,94 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         (
             "tree-outline-clicks",
             &["click    chevron ", "click    folder "],
+        ),
+        (
+            "drawio-edit",
+            &[
+                "added shape ",
+                "added edge ",
+                "undo applied",
+                "save requested",
+                "saved Flow.drawio",
+                "added page ",
+            ],
+        ),
+        (
+            "drawio-inspector",
+            &[
+                "opened the property editor fillColor",
+                "opened the property editor strokeColor",
+                "opened the property editor strokeWidth",
+                "opened the property editor opacity",
+                "opened the property editor rotation",
+                "opened the property editor fontSize",
+                "opened the property editor fontColor",
+                "opened the property editor edgeStyle",
+                "opened the property editor startArrow",
+                "opened the property editor endArrow",
+                "opened the property editor exitX",
+                "opened the property editor exitY",
+                "opened the property editor entryX",
+                "opened the property editor entryY",
+                "added waypoint",
+                "duplicated page as ",
+            ],
+        ),
+        (
+            "base-edit",
+            &[
+                "base-embed open Base One.md",
+                "base-embed open base Board.base",
+                "cell edit started",
+                "edited note.status on Base One.md",
+                "property undo applied",
+                "property redo applied",
+                "clicked view tab ",
+                "clicked card Base One.md",
+                "clicked list item Base One.md",
+                "clicked kanban card Base Two.md",
+            ],
+        ),
+        (
+            "base-toolbar",
+            &[
+                "save requested",
+                "mode source",
+                "search opened",
+                "config edit: Edited filter",
+                "config edit: Edited sort",
+                "config edit: Edited group",
+                "config edit: Edited view summary",
+                "config edit: Edited view type",
+                "config edit: Edited add view",
+                "config edit: Edited view option",
+                "copied table to clipboard",
+                "created note ",
+                "edited note.done on Tool One.md",
+                "moved Tool One.md to ",
+            ],
+        ),
+        (
+            "base-create",
+            &[
+                "created Untitled.base",
+                "create command opened Untitled.base",
+                "inserted Untitled 2.base at the caret",
+                "saved Welcome.md",
+            ],
+        ),
+        (
+            "calendar-todo",
+            &[
+                "calendar next month",
+                "calendar prev month",
+                "calendar today",
+                "calendar toggled task in Calendar.md",
+                "calendar open row Calendar.md",
+                "todo     showing Done",
+                "todo     toggled task in Calendar.md",
+                "todo     open row Calendar.md",
+            ],
         ),
     ];
     for (scenario, markers) in groups {

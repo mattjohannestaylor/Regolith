@@ -11,10 +11,12 @@ exact icon sizes are read from scripts/gen_icons.py itself.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -180,6 +182,12 @@ def main() -> int:
         and "Third-party notices" in license_md,
         "the repository LICENSE.md combines the AGPL, PDFium and CommitMono licences with the third-party notices",
     )
+    lock_path = ROOT / "Cargo.lock"
+    lock_stamp = hashlib.sha256(lock_path.read_bytes()).hexdigest() if lock_path.is_file() else ""
+    check(
+        bool(lock_stamp) and f"Cargo.lock sha256: {lock_stamp}" in license_md,
+        "the repository LICENSE.md carries the current Cargo.lock sha256 stamp",
+    )
     appimage = read(LINUX / "appimage.sh")
     check(
         '"$APPDIR/regolith.desktop"' in appimage,
@@ -264,6 +272,24 @@ def main() -> int:
           "the loader uses REGOLITH_PDFIUM and libpdfium.so as documented")
     check("REGOLITH_PDFIUM" in read(LINUX / "appimage.sh"), "AppRun exports REGOLITH_PDFIUM")
     check("REGOLITH_PDFIUM" in read(LINUX / "flake.nix"), "the flake documents REGOLITH_PDFIUM")
+
+    windows_check = ROOT / "packaging" / "windows" / "check_packages.py"
+    if windows_check.is_file():
+        windows_run = subprocess.run(
+            [sys.executable, str(windows_check)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        check(
+            windows_run.returncode == 0,
+            "packaging/windows/check_packages.py passes (Windows packaging and release workflow)",
+        )
+        if windows_run.returncode != 0:
+            print(windows_run.stdout)
+            print(windows_run.stderr, file=sys.stderr)
+    else:
+        check(False, "packaging/windows/check_packages.py exists")
 
     return finish()
 

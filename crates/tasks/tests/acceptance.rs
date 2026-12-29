@@ -9,13 +9,14 @@
 //! The recurrence and date tables were produced by an independent Python reference implementation of
 //! the documented rules.
 
-use regolith_markdown_index::TaskRow;
+use regolith_markdown_index::{AppointmentRow, TaskRow};
 use regolith_markdown_tasks::{
-    Date, DateField, DueRange, Every, GroupBy, IndexedTask, MetadataChange, Priority,
-    QuickAddOptions, Recurrence, SortKey, StatusFilter, Task, TaskError, TaskFilter, ToggleOptions,
-    Unit, View, Weekday, WriterFormat, apply_view, line_hash, next_occurrence, parse_recurrence,
-    parse_task_line, quick_add, set_metadata, tasks_from_rows, toggle, verified_toggle,
-    view_from_toml, view_to_toml,
+    CalendarFilter, CalendarKind, Date, DateField, DueRange, Every, GroupBy, IndexedAppointment,
+    IndexedTask, MetadataChange, Priority, QuickAddOptions, Recurrence, SortKey, StatusFilter,
+    Task, TaskError, TaskFilter, TaskScope, Time, ToggleOptions, Unit, View, Weekday, WriterFormat,
+    apply_view, appointments_from_rows, calendar_days, line_hash, next_occurrence,
+    parse_appointment_line, parse_recurrence, parse_task_line, quick_add, set_metadata,
+    tasks_from_rows, todo_lists, toggle, verified_toggle, view_from_toml, view_to_toml,
 };
 use regolith_markdown_testkit::rng::DEFAULT_SEED;
 use regolith_markdown_testkit::vaultgen::VaultSpec;
@@ -2045,6 +2046,866 @@ fn req_task_7_quick_add_only_inserts_at_the_end() {
         inbox.len()..inbox.len(),
         "an insertion at the end touches no existing byte"
     );
+}
+
+// ---- Calendar and todo lists ----------------------------------------------------------------------------
+
+fn t(hour: u8, minute: u8) -> Time {
+    Time { hour, minute }
+}
+
+fn appt(path: &str, line: usize, text: &str) -> IndexedAppointment {
+    IndexedAppointment {
+        path: path.to_string(),
+        line,
+        line_start: line * 100,
+        text: text.to_string(),
+        appointment: parse_appointment_line(text)
+            .unwrap_or_else(|| panic!("{text:?} should parse as an appointment")),
+    }
+}
+
+#[test]
+fn req_cal_1_time_parse_and_format() {
+    assert_eq!(Time::parse("00:00"), Some(t(0, 0)));
+    assert_eq!(Time::parse("09:05"), Some(t(9, 5)));
+    assert_eq!(Time::parse("14:30"), Some(t(14, 30)));
+    assert_eq!(Time::parse("23:59"), Some(t(23, 59)));
+    for (text, expected) in [("00:00", "00:00"), ("09:05", "09:05"), ("23:59", "23:59")] {
+        let time = Time::parse(text).expect("valid time");
+        assert_eq!(time.format(), expected);
+    }
+    for bad in [
+        "",
+        "9:30",
+        "09:5",
+        "09:60",
+        "24:00",
+        "23:60",
+        "14-30",
+        "14:30:00",
+        " 14:30",
+        "14:30 ",
+        "ab:cd",
+        "+1:00",
+        "-1:00",
+        "\u{0661}\u{0662}:\u{0663}\u{0664}",
+    ] {
+        assert_eq!(Time::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn req_cal_2_task_time_parsing_emoji_and_inline() {
+    let line = format!(
+        "- [ ] Sync {START} 2026-10-10 08:00 {SCHEDULED} 2026-10-11 09:15 {DUE} 2026-10-12 14:30 #work"
+    );
+    let parsed = task(&line);
+    assert_eq!(parsed.description, "Sync #work");
+    assert_eq!(parsed.tags, ["work"]);
+    assert_eq!(
+        (parsed.start, parsed.start_time),
+        (Some(d(2026, 10, 10)), Some(t(8, 0)))
+    );
+    assert_eq!(
+        (parsed.scheduled, parsed.scheduled_time),
+        (Some(d(2026, 10, 11)), Some(t(9, 15)))
+    );
+    assert_eq!(
+        (parsed.due, parsed.due_time),
+        (Some(d(2026, 10, 12)), Some(t(14, 30)))
+    );
+    assert!(
+        !parsed.description.contains("14:30"),
+        "time is removed from the description"
+    );
+
+    let inline = task(
+        "- [ ] Sync [due:: 2026-10-12 14:30] [start:: 2026-10-10 08:00] [scheduled:: 2026-10-11 09:15]",
+    );
+    assert_eq!(inline.description, "Sync");
+    assert_eq!(
+        (inline.due, inline.due_time),
+        (Some(d(2026, 10, 12)), Some(t(14, 30)))
+    );
+    assert_eq!(
+        (inline.start, inline.start_time),
+        (Some(d(2026, 10, 10)), Some(t(8, 0)))
+    );
+    assert_eq!(
+        (inline.scheduled, inline.scheduled_time),
+        (Some(d(2026, 10, 11)), Some(t(9, 15)))
+    );
+
+    let date_only = task(&format!("- [ ] x {DUE} 2026-10-12"));
+    assert_eq!(
+        (
+            date_only.due,
+            date_only.due_time,
+            date_only.description.as_str()
+        ),
+        (Some(d(2026, 10, 12)), None, "x")
+    );
+
+    let bad_emoji = task(&format!("- [ ] x {DUE} 2026-10-12 25:00"));
+    assert_eq!(bad_emoji.due, Some(d(2026, 10, 12)));
+    assert_eq!(bad_emoji.due_time, None);
+    assert!(
+        bad_emoji.due_time.is_none() && bad_emoji.description.contains("25:00"),
+        "an invalid time does not corrupt the valid date token: {:?}",
+        bad_emoji.description
+    );
+
+    let bad_inline = task("- [ ] x [due:: 2026-10-12 25:00]");
+    assert_eq!(bad_inline.due, Some(d(2026, 10, 12)));
+    assert_eq!(bad_inline.due_time, None);
+
+    // Other date fields stay date-only.
+    let done = task(&format!("- [x] x {DONE} 2026-10-12 14:30"));
+    assert_eq!(done.done, Some(d(2026, 10, 12)));
+    assert!(done.description.contains("14:30"));
+}
+
+#[test]
+fn req_cal_3_set_metadata_preserves_and_removes_time() {
+    let emoji = format!("- [ ] a {DUE} 2026-10-12 14:30 tail");
+    assert_eq!(
+        set_metadata(
+            &emoji,
+            &MetadataChange::Date(DateField::Due, Some(d(2026, 11, 1))),
+            WriterFormat::Emoji,
+        )
+        .expect("set"),
+        format!("- [ ] a {DUE} 2026-11-01 14:30 tail")
+    );
+    assert_eq!(
+        set_metadata(
+            &emoji,
+            &MetadataChange::Date(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove"),
+        "- [ ] a tail"
+    );
+    let inline = "- [ ] a [due:: 2026-10-12 14:30] tail";
+    assert_eq!(
+        set_metadata(
+            inline,
+            &MetadataChange::Date(DateField::Due, Some(d(2026, 11, 1))),
+            WriterFormat::Emoji,
+        )
+        .expect("set"),
+        "- [ ] a [due:: 2026-11-01 14:30] tail"
+    );
+    assert_eq!(
+        set_metadata(
+            inline,
+            &MetadataChange::Date(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove"),
+        "- [ ] a tail"
+    );
+    assert_eq!(
+        set_metadata(
+            &emoji,
+            &MetadataChange::Time(DateField::Due, Some(t(9, 5))),
+            WriterFormat::Emoji,
+        )
+        .expect("set time"),
+        format!("- [ ] a {DUE} 2026-10-12 09:05 tail")
+    );
+    assert_eq!(
+        set_metadata(
+            &emoji,
+            &MetadataChange::Time(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove time"),
+        format!("- [ ] a {DUE} 2026-10-12 tail")
+    );
+    // Inline fields accept a time update and removal in place.
+    let inline_date_only = "- [ ] a [due:: 2026-10-12] tail";
+    assert_eq!(
+        set_metadata(
+            inline_date_only,
+            &MetadataChange::Time(DateField::Due, Some(t(9, 5))),
+            WriterFormat::Emoji,
+        )
+        .expect("set inline time"),
+        "- [ ] a [due:: 2026-10-12 09:05] tail"
+    );
+    assert_eq!(
+        set_metadata(
+            inline,
+            &MetadataChange::Time(DateField::Due, Some(t(9, 5))),
+            WriterFormat::Emoji,
+        )
+        .expect("replace inline time"),
+        "- [ ] a [due:: 2026-10-12 09:05] tail"
+    );
+    assert_eq!(
+        set_metadata(
+            inline,
+            &MetadataChange::Time(DateField::Due, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove inline time"),
+        "- [ ] a [due:: 2026-10-12] tail"
+    );
+    // Start and scheduled time updates use the same suffix rules.
+    let start = format!("- [ ] a {START} 2026-10-10 08:15 tail");
+    assert_eq!(
+        set_metadata(
+            &start,
+            &MetadataChange::Time(DateField::Start, Some(t(9, 5))),
+            WriterFormat::Emoji,
+        )
+        .expect("set start time"),
+        format!("- [ ] a {START} 2026-10-10 09:05 tail")
+    );
+    assert_eq!(
+        set_metadata(
+            &start,
+            &MetadataChange::Time(DateField::Start, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove start time"),
+        format!("- [ ] a {START} 2026-10-10 tail")
+    );
+    let scheduled = format!("- [ ] a {SCHEDULED} 2026-10-11 tail");
+    assert_eq!(
+        set_metadata(
+            &scheduled,
+            &MetadataChange::Time(DateField::Scheduled, Some(t(10, 45))),
+            WriterFormat::Emoji,
+        )
+        .expect("set scheduled time"),
+        format!("- [ ] a {SCHEDULED} 2026-10-11 10:45 tail")
+    );
+    assert_eq!(
+        set_metadata(
+            &format!("- [ ] a {SCHEDULED} 2026-10-11 10:45 tail"),
+            &MetadataChange::Time(DateField::Scheduled, None),
+            WriterFormat::Emoji,
+        )
+        .expect("remove scheduled time"),
+        format!("- [ ] a {SCHEDULED} 2026-10-11 tail")
+    );
+    // A time without an existing date token leaves the line unchanged.
+    let no_date = "- [ ] a tail";
+    for field in [DateField::Due, DateField::Start, DateField::Scheduled] {
+        assert_eq!(
+            set_metadata(
+                no_date,
+                &MetadataChange::Time(field, Some(t(9, 0))),
+                WriterFormat::Emoji,
+            )
+            .expect("no date is a no-op"),
+            no_date,
+            "setting {field:?} time without a date changes nothing"
+        );
+        assert_eq!(
+            set_metadata(
+                no_date,
+                &MetadataChange::Time(field, None),
+                WriterFormat::Emoji,
+            )
+            .expect("no date is a no-op"),
+            no_date,
+            "removing {field:?} time without a date changes nothing"
+        );
+    }
+
+    let recurring = format!("- [ ] Pay {DUE} 2026-10-12 09:00 {REPEAT} every week");
+    let out = lines(&recurring, today());
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        out[0],
+        format!("- [x] Pay {DUE} 2026-10-12 09:00 {REPEAT} every week {DONE} 2026-10-12")
+    );
+    assert_eq!(
+        out[1],
+        format!("- [ ] Pay {DUE} 2026-10-19 09:00 {REPEAT} every week")
+    );
+    let spawn = task(&out[1]);
+    assert_eq!(spawn.due, Some(d(2026, 10, 19)));
+    assert_eq!(spawn.due_time, Some(t(9, 0)));
+}
+
+#[test]
+fn req_cal_4_appointment_parsing() {
+    let all_day = parse_appointment_line("@appointment 2026-10-12 Dentist").expect("all day");
+    assert_eq!(all_day.date, d(2026, 10, 12));
+    assert_eq!((all_day.start, all_day.end), (None, None));
+    assert_eq!(all_day.title, "Dentist");
+    assert!(all_day.tags.is_empty());
+
+    let started =
+        parse_appointment_line("- @appointment 2026-10-12 09:30 Standup #work").expect("start");
+    assert_eq!((started.start, started.end), (Some(t(9, 30)), None));
+    assert_eq!(started.title, "Standup #work");
+    assert_eq!(started.tags, ["work"]);
+
+    let ranged = parse_appointment_line(
+        "> 1) @appointment 2026-10-12 09:30-10:45 Review #team/sync, #home.",
+    )
+    .expect("range");
+    assert_eq!(
+        (ranged.start, ranged.end),
+        (Some(t(9, 30)), Some(t(10, 45)))
+    );
+    assert_eq!(ranged.title, "Review #team/sync, #home.");
+    assert_eq!(ranged.tags, ["team/sync", "home"]);
+
+    let en_dash = parse_appointment_line("@appointment 2026-10-12 09:30\u{2013}10:45 En dash")
+        .expect("en dash");
+    assert_eq!(
+        (en_dash.start, en_dash.end),
+        (Some(t(9, 30)), Some(t(10, 45)))
+    );
+    assert!(parse_appointment_line("@appointment 2026-10-12 09:00-09:00 Same time").is_some());
+    assert!(parse_appointment_line("   \t*   @appointment\t2026-10-12   Trim   ").is_some());
+
+    for bad in [
+        "@appointment 2026-10-12",
+        "@appointment 2026-10-12   ",
+        "@appointment 2026-10-12 09:00",
+        "@appointment 2026-02-30 Bad date",
+        "@appointment 2026-10-12 25:00 Bad start",
+        "@appointment 2026-10-12 09:00-10:61 Bad end",
+        "@appointment 2026-10-12 10:00-09:00 End before start",
+        "@appointment 2026-10-12 09:00- Missing end",
+        "@appointment 2026-10-12 9:00 Short hour",
+        "-@appointment 2026-10-12 Bad marker",
+        "1.@appointment 2026-10-12 Bad ordered marker",
+        "plain @appointment 2026-10-12 Not a list item",
+        "@appointmentx 2026-10-12 Wrong keyword",
+        "appointment 2026-10-12 Missing at",
+    ] {
+        assert!(parse_appointment_line(bad).is_none(), "{bad:?}");
+    }
+
+    let rows = [
+        AppointmentRow {
+            path: "a.md".to_string(),
+            line: 2,
+            line_start: 20,
+            text: "@appointment 2026-10-12 Good".to_string(),
+        },
+        AppointmentRow {
+            path: "a.md".to_string(),
+            line: 3,
+            line_start: 60,
+            text: "not an appointment".to_string(),
+        },
+    ];
+    let indexed = appointments_from_rows(&rows);
+    assert_eq!(indexed.len(), 1);
+    assert_eq!(
+        (
+            indexed[0].path.as_str(),
+            indexed[0].line,
+            indexed[0].line_start
+        ),
+        ("a.md", 2, 20)
+    );
+    assert_eq!(indexed[0].appointment.title, "Good");
+    assert_eq!(
+        parse_appointment_line("@appointment 2026-10-12  Plan #home, #work/phone.")
+            .expect("punct")
+            .tags,
+        ["home", "work/phone"]
+    );
+}
+
+#[test]
+fn req_cal_5_calendar_days_combine_and_sort_entries() {
+    let appointments = vec![
+        appt("cal.md", 1, "@appointment 2026-10-12 Zed"),
+        appt("cal.md", 2, "@appointment 2026-10-12 09:00 Beta"),
+        appt("cal.md", 3, "@appointment 2026-10-12 10:00-11:00 Range"),
+        appt("cal.md", 4, "@appointment 2026-10-12 11:00 alpha"),
+        appt("cal.md", 5, "@appointment 2026-10-12 11:00 Beta"),
+        appt("cal.md", 6, "@appointment 2026-10-13 Standup"),
+    ];
+    let tasks = vec![
+        it("tasks.md", 1, &format!("- [ ] Alpha {DUE} 2026-10-12")),
+        it(
+            "tasks.md",
+            2,
+            &format!("- [ ] Gamma {DUE} 2026-10-12 09:00"),
+        ),
+        it(
+            "tasks.md",
+            3,
+            &format!("- [ ] Point {DUE} 2026-10-12 10:00"),
+        ),
+        it(
+            "tasks.md",
+            4,
+            &format!("- [ ] another day {DUE} 2026-10-13"),
+        ),
+        it("tasks.md", 5, "- [ ] no date"),
+    ];
+    let days = calendar_days(
+        &appointments,
+        &tasks,
+        d(2026, 10, 11),
+        d(2026, 10, 14),
+        &CalendarFilter::default(),
+    );
+    assert_eq!(days.len(), 4, "every date in the range, inclusive");
+    assert_eq!(
+        days.iter().map(|day| day.date).collect::<Vec<_>>(),
+        [
+            d(2026, 10, 11),
+            d(2026, 10, 12),
+            d(2026, 10, 13),
+            d(2026, 10, 14)
+        ]
+    );
+    assert!(days[0].entries.is_empty());
+    assert!(days[3].entries.is_empty());
+
+    let titles =
+        |day: usize| -> Vec<String> { days[day].entries.iter().map(|e| e.title.clone()).collect() };
+    assert_eq!(
+        titles(1),
+        [
+            "Zed", "Alpha", "Beta", "Gamma", "Point", "Range", "alpha", "Beta"
+        ],
+        "all-day first, timed by start/end, kind before title within equal start/end"
+    );
+    let second = &days[1].entries;
+    assert_eq!(second[0].kind, CalendarKind::Appointment);
+    assert_eq!(second[1].kind, CalendarKind::Task);
+    assert_eq!(second[2].kind, CalendarKind::Appointment);
+    assert_eq!(second[3].kind, CalendarKind::Task);
+    assert_eq!(second[4].end, None);
+    assert_eq!(second[5].end, Some(t(11, 0)));
+    assert_eq!(second[6].title, "alpha", "title counted case-insensitively");
+    assert_eq!(second[7].path, "cal.md");
+    assert_eq!(
+        second[1].task.as_ref().map(|x| x.description.as_str()),
+        Some("Alpha")
+    );
+    assert!(second[0].task.is_none());
+    assert!(!second[0].done);
+
+    assert_eq!(titles(2), ["Standup", "another day"]);
+    assert_eq!(
+        calendar_days(
+            &appointments,
+            &tasks,
+            d(2026, 10, 14),
+            d(2026, 10, 11),
+            &CalendarFilter::default()
+        ),
+        Vec::new(),
+        "an inverted range has no days"
+    );
+}
+
+#[test]
+fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
+    let appointments = vec![
+        appt("cal.md", 1, "@appointment 2026-10-12 Team Sync #work"),
+        appt(
+            "health/notes.md",
+            1,
+            "@appointment 2026-10-12 Dentist #health",
+        ),
+    ];
+    let tasks = vec![
+        it(
+            "tasks/work.md",
+            1,
+            &format!("- [ ] Submit report #work/urgent {DUE} 2026-10-12"),
+        ),
+        it(
+            "tasks/done.md",
+            1,
+            &format!("- [x] Finished thing #work {DUE} 2026-10-12 {DONE} 2026-10-11"),
+        ),
+        it(
+            "tasks/done.md",
+            2,
+            &format!("- [-] Cancelled thing {DUE} 2026-10-12"),
+        ),
+        it(
+            "tasks/home.md",
+            1,
+            &format!("- [ ] Personal task #home {DUE} 2026-10-12"),
+        ),
+    ];
+    let day = |filter: &CalendarFilter| -> Vec<String> {
+        calendar_days(
+            &appointments,
+            &tasks,
+            d(2026, 10, 12),
+            d(2026, 10, 12),
+            filter,
+        )
+        .remove(0)
+        .entries
+        .into_iter()
+        .map(|e| e.title)
+        .collect()
+    };
+    let default = day(&CalendarFilter::default());
+    assert_eq!(
+        default,
+        [
+            "Dentist",
+            "Team Sync",
+            "Personal task #home",
+            "Submit report #work/urgent"
+        ],
+        "default: appointments and open tasks only, sorted"
+    );
+
+    let no_apps = day(&CalendarFilter {
+        show_appointments: false,
+        ..CalendarFilter::default()
+    });
+    assert_eq!(
+        no_apps,
+        ["Personal task #home", "Submit report #work/urgent"]
+    );
+    assert!(
+        no_apps.iter().all(|t| t != "Team Sync" && t != "Dentist"),
+        "appointments hidden"
+    );
+
+    let no_tasks = day(&CalendarFilter {
+        show_tasks: false,
+        ..CalendarFilter::default()
+    });
+    assert_eq!(no_tasks, ["Dentist", "Team Sync"]);
+
+    let done = day(&CalendarFilter {
+        task_scope: TaskScope::Done,
+        show_appointments: false,
+        ..CalendarFilter::default()
+    });
+    assert_eq!(
+        done,
+        ["Cancelled thing", "Finished thing #work"],
+        "done includes x and cancelled ('-')"
+    );
+    let all = day(&CalendarFilter {
+        task_scope: TaskScope::All,
+        show_appointments: false,
+        ..CalendarFilter::default()
+    });
+    assert_eq!(
+        all,
+        [
+            "Cancelled thing",
+            "Finished thing #work",
+            "Personal task #home",
+            "Submit report #work/urgent"
+        ]
+    );
+
+    assert_eq!(
+        day(&CalendarFilter {
+            query: "DENTIST".to_string(),
+            ..CalendarFilter::default()
+        }),
+        ["Dentist"],
+        "query is case-insensitive over the title"
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            query: "urgent".to_string(),
+            ..CalendarFilter::default()
+        }),
+        ["Submit report #work/urgent"],
+        "query also matches raw line text"
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            query: "cal.md".to_string(),
+            ..CalendarFilter::default()
+        }),
+        ["Team Sync"],
+        "query matches the path"
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            query: "report".to_string(),
+            task_scope: TaskScope::Open,
+            ..CalendarFilter::default()
+        }),
+        ["Submit report #work/urgent"]
+    );
+
+    assert_eq!(
+        day(&CalendarFilter {
+            tag: Some("#work".to_string()),
+            task_scope: TaskScope::All,
+            ..CalendarFilter::default()
+        }),
+        [
+            "Team Sync",
+            "Finished thing #work",
+            "Submit report #work/urgent"
+        ],
+        "a leading # is ignored and work matches nested work/urgent"
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            tag: Some("work/urgent".to_string()),
+            ..CalendarFilter::default()
+        }),
+        ["Submit report #work/urgent"]
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            tag: Some("#home".to_string()),
+            ..CalendarFilter::default()
+        }),
+        ["Personal task #home"]
+    );
+    assert_eq!(
+        day(&CalendarFilter {
+            tag: Some("work".to_string()),
+            query: "team".to_string(),
+            ..CalendarFilter::default()
+        }),
+        ["Team Sync"],
+        "query and tag combine with and"
+    );
+}
+
+#[test]
+fn req_cal_7_calendar_has_no_temporal_gate_relative_to_today() {
+    let appointments = vec![
+        appt("old.md", 1, "@appointment 1999-01-01 Old appointment"),
+        appt("new.md", 1, "@appointment 2099-01-01 Future appointment"),
+    ];
+    let tasks = vec![
+        it("old.md", 1, &format!("- [ ] Old task {DUE} 1999-01-01")),
+        it("new.md", 1, &format!("- [ ] Future task {DUE} 2099-01-01")),
+        it("middle.md", 1, &format!("- [ ] Past task {DUE} 2026-10-11")),
+    ];
+    let titles_on = |date: Date| -> Vec<String> {
+        calendar_days(
+            &appointments,
+            &tasks,
+            date,
+            date,
+            &CalendarFilter::default(),
+        )
+        .remove(0)
+        .entries
+        .into_iter()
+        .map(|e| e.title)
+        .collect()
+    };
+    assert_eq!(
+        titles_on(d(1999, 1, 1)),
+        ["Old appointment", "Old task"],
+        "a task far before today is still listed"
+    );
+    assert_eq!(
+        titles_on(d(2099, 1, 1)),
+        ["Future appointment", "Future task"],
+        "a task far after today is still listed"
+    );
+    assert_eq!(titles_on(d(2026, 10, 11)), ["Past task"]);
+    assert_eq!(
+        titles_on(d(2026, 10, 11)),
+        ["Past task"],
+        "results do not depend on a 'today' passed anywhere"
+    );
+}
+
+#[test]
+fn req_cal_8_scheduled_date_is_preferred_and_chooses_its_time() {
+    let tasks = vec![
+        it(
+            "a.md",
+            1,
+            "- [ ] Dual [due:: 2026-10-12 08:00] [scheduled:: 2026-10-13 15:00]",
+        ),
+        it("a.md", 2, "- [ ] Only due [due:: 2026-10-12 08:00]"),
+        it("a.md", 3, &format!("- [ ] Due all day {DUE} 2026-10-12")),
+    ];
+    let days = calendar_days(
+        &[],
+        &tasks,
+        d(2026, 10, 12),
+        d(2026, 10, 13),
+        &CalendarFilter::default(),
+    );
+    let day12: Vec<(&str, Option<Time>)> = days[0]
+        .entries
+        .iter()
+        .map(|e| (e.title.as_str(), e.start))
+        .collect();
+    let day13: Vec<(&str, Option<Time>)> = days[1]
+        .entries
+        .iter()
+        .map(|e| (e.title.as_str(), e.start))
+        .collect();
+    assert_eq!(
+        day12,
+        [("Due all day", None), ("Only due", Some(t(8, 0)))],
+        "a task with both dates appears on its scheduled date only"
+    );
+    assert_eq!(day13, [("Dual", Some(t(15, 0)))]);
+}
+
+#[test]
+fn req_cal_9_task_time_survives_recurrence_for_start_scheduled_and_due() {
+    let line = format!(
+        "- [ ] Routine {START} 2026-10-10 08:15 {SCHEDULED} 2026-10-11 09:30 {DUE} 2026-10-12 14:45 {REPEAT} every week"
+    );
+    let out = lines(&line, today());
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(
+        out[0],
+        format!(
+            "- [x] Routine {START} 2026-10-10 08:15 {SCHEDULED} 2026-10-11 09:30 {DUE} 2026-10-12 14:45 {REPEAT} every week {DONE} 2026-10-12"
+        )
+    );
+    assert_eq!(
+        out[1],
+        format!(
+            "- [ ] Routine {START} 2026-10-17 08:15 {SCHEDULED} 2026-10-18 09:30 {DUE} 2026-10-19 14:45 {REPEAT} every week"
+        ),
+        "the next occurrence moves each date and keeps each time"
+    );
+    let spawn = task(&out[1]);
+    assert_eq!(spawn.start, Some(d(2026, 10, 17)));
+    assert_eq!(spawn.start_time, Some(t(8, 15)));
+    assert_eq!(spawn.scheduled, Some(d(2026, 10, 18)));
+    assert_eq!(spawn.scheduled_time, Some(t(9, 30)));
+    assert_eq!(spawn.due, Some(d(2026, 10, 19)));
+    assert_eq!(spawn.due_time, Some(t(14, 45)));
+}
+
+#[test]
+fn req_todo_1_groups_by_note_title_and_order() {
+    let tasks = vec![
+        it("Notes/Zeta.md", 2, "- [ ] second"),
+        it("Notes/Zeta.md", 0, "- [ ] first"),
+        it("Projects/Alpha.MD", 3, "- [ ] alpha task"),
+        it("inbox.md", 1, "- [ ] inbox task"),
+        it("Notes/Zeta.md", 4, "- [x] done in zeta"),
+    ];
+    let lists = todo_lists(&tasks, TaskScope::Open, "");
+    let summary: Vec<(&str, &str, Vec<&str>)> = lists
+        .iter()
+        .map(|l| {
+            (
+                l.path.as_str(),
+                l.title.as_str(),
+                l.tasks
+                    .iter()
+                    .map(|t| t.task.description.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Notes/Zeta.md", "Zeta", vec!["first", "second"],),
+            ("Projects/Alpha.MD", "Alpha", vec!["alpha task"],),
+            ("inbox.md", "inbox", vec!["inbox task"]),
+        ],
+        "lists in path order, tasks in line order, empty lists omitted"
+    );
+
+    let dotted = vec![it("a/b/v1.2.md", 1, "- [ ] dotted")];
+    let lists = todo_lists(&dotted, TaskScope::Open, "");
+    assert_eq!(lists[0].title, "v1.2", "only the .md extension is removed");
+}
+
+#[test]
+fn req_todo_2_scope_and_query_filter_lists() {
+    let tasks = vec![
+        it("Notes/Shopping.md", 1, "- [ ] Buy milk"),
+        it("Notes/Shopping.md", 2, "- [x] Buy bread"),
+        it("Notes/Shopping.md", 3, "- [-] Cancelled eggs"),
+        it("Work/Plan.md", 1, "- [ ] Write report"),
+        it("Old/Old.md", 1, &format!("- [ ] Ancient {DUE} 1999-01-01")),
+        it(
+            "Future/Future.md",
+            1,
+            &format!("- [ ] Far away {DUE} 2099-01-01"),
+        ),
+    ];
+    let names = |lists: &[regolith_markdown_tasks::TodoList]| -> Vec<(String, Vec<String>)> {
+        lists
+            .iter()
+            .map(|l| {
+                (
+                    l.title.clone(),
+                    l.tasks.iter().map(|t| t.task.description.clone()).collect(),
+                )
+            })
+            .collect()
+    };
+
+    let open = todo_lists(&tasks, TaskScope::Open, "");
+    assert_eq!(
+        names(&open),
+        [
+            ("Future".to_string(), vec!["Far away".to_string()]),
+            ("Shopping".to_string(), vec!["Buy milk".to_string()]),
+            ("Old".to_string(), vec!["Ancient".to_string()]),
+            ("Plan".to_string(), vec!["Write report".to_string()]),
+        ],
+        "Old and Future both appear: there is no temporal gate, and lists are in path order"
+    );
+    let done = todo_lists(&tasks, TaskScope::Done, "");
+    assert_eq!(
+        names(&done),
+        [(
+            "Shopping".to_string(),
+            vec!["Buy bread".to_string(), "Cancelled eggs".to_string()]
+        )]
+    );
+    let all = todo_lists(&tasks, TaskScope::All, "");
+    assert_eq!(
+        all.iter().map(|l| l.tasks.len()).sum::<usize>(),
+        6,
+        "All includes open, done and cancelled"
+    );
+
+    assert_eq!(
+        names(&todo_lists(&tasks, TaskScope::All, "MILK")),
+        [("Shopping".to_string(), vec!["Buy milk".to_string()])],
+        "case-insensitive description query"
+    );
+    assert_eq!(
+        names(&todo_lists(&tasks, TaskScope::Open, "Write work/plan")),
+        Vec::new(),
+        "query is a substring, not all words across fields"
+    );
+    assert_eq!(
+        names(&todo_lists(&tasks, TaskScope::All, "work")),
+        [("Plan".to_string(), vec!["Write report".to_string()])],
+        "query matches the note path"
+    );
+    assert_eq!(
+        names(&todo_lists(&tasks, TaskScope::All, "shopping")),
+        [(
+            "Shopping".to_string(),
+            vec![
+                "Buy milk".to_string(),
+                "Buy bread".to_string(),
+                "Cancelled eggs".to_string()
+            ]
+        )],
+        "query matches the list title"
+    );
+    assert!(todo_lists(&tasks, TaskScope::All, "nonexistent").is_empty());
 }
 
 // ---- REQ-TASK-8: no query language inside note bodies (P4, D27) ----------------------------------------

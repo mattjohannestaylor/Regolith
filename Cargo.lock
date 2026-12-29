@@ -6057,8 +6057,10 @@ dependencies = [
  "notify",
  "ratex-gpui",
  "regolith-markdown-app-model",
+ "regolith-markdown-base",
  "regolith-markdown-blocks",
  "regolith-markdown-diagram-view",
+ "regolith-markdown-drawio",
  "regolith-markdown-editor-core",
  "regolith-markdown-editor-engine",
  "regolith-markdown-editor-ui",
@@ -6078,6 +6080,16 @@ dependencies = [
  "regolith-markdown-vcs",
  "regolith-markdown-workspace",
  "spellbook",
+]
+
+[[package]]
+name = "regolith-markdown-base"
+version = "0.5.12"
+dependencies = [
+ "jiff",
+ "regex",
+ "regolith-markdown-index",
+ "regolith-markdown-syntax",
 ]
 
 [[package]]
@@ -6111,9 +6123,19 @@ dependencies = [
  "flate2",
  "quick-xml",
  "regolith-markdown-blocks",
+ "regolith-markdown-drawio",
  "regolith-markdown-testkit",
  "resvg 0.49.0",
  "serde_json",
+]
+
+[[package]]
+name = "regolith-markdown-drawio"
+version = "0.5.12"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "quick-xml",
 ]
 
 [[package]]

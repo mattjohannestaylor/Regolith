@@ -203,6 +203,21 @@ Caused by:
         self.assertEqual(result["pending_ids"], ["REQ-BLK-3"])
 
 
+class Arguments(unittest.TestCase):
+    def test_allowed_pending_accepts_both_spellings_and_commas(self):
+        self.assertEqual(
+            ts.parse_args(["test_summary.py", "--allowed-pending", "REQ-OCR-2, REQ-VLT-8"]),
+            (None, {"REQ-OCR-2", "REQ-VLT-8"}, None),
+        )
+        path, allowed, error = ts.parse_args(
+            ["test_summary.py", "--allowed-pending=REQ-WIN-11", "log.txt"]
+        )
+        self.assertEqual((path.name, allowed, error), ("log.txt", {"REQ-WIN-11"}, None))
+
+    def test_allowed_pending_without_a_value_is_an_error(self):
+        self.assertIsNotNone(ts.parse_args(["test_summary.py", "--allowed-pending"])[2])
+
+
 def without_running_line(text):
     """Drop the `Running` line of a section, as if cargo printed it elsewhere."""
     return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("Running "))
@@ -253,11 +268,11 @@ class SourceAttribution(unittest.TestCase):
 
 
 class ExitStatus(unittest.TestCase):
-    def run_main(self, text):
+    def run_main(self, text, *args):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d) / "test.log"
             path.write_text(text, encoding="utf-8")
-            return ts.main(["test_summary.py", str(path)])
+            return ts.main(["test_summary.py", str(path), *args])
 
     def test_only_stubs_gives_zero(self):
         self.assertEqual(self.run_main(section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])), 0)
@@ -268,6 +283,39 @@ class ExitStatus(unittest.TestCase):
     def test_a_build_error_gives_one(self):
         text = "error: could not compile `x` due to 1 previous error\ntest result: ok. 1 passed; 0 failed\n"
         self.assertEqual(self.run_main(text), 1)
+
+    def test_a_pending_id_inside_the_allowlist_gives_zero(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])
+        self.assertEqual(
+            self.run_main(text, "--allowed-pending", "REQ-BLK-3,REQ-OCR-2"), 0
+        )
+        self.assertEqual(self.run_main(text, "--allowed-pending=REQ-BLK-3"), 0)
+
+    def test_a_pending_id_outside_the_allowlist_gives_one(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])
+        self.assertEqual(
+            self.run_main(text, "--allowed-pending", "REQ-OCR-2,REQ-VLT-8,REQ-WIN-11"), 1
+        )
+
+    def test_an_empty_allowlist_rejects_any_pending_id(self):
+        text = section(STUB, "req_blk_3_pending", [pending_msg("REQ-BLK-3")])
+        self.assertEqual(self.run_main(text, "--allowed-pending", ""), 1)
+
+    def test_an_unapproved_pending_id_cannot_hide_alongside_an_approved_one(self):
+        text = (
+            f"     Running {STUB} (target/debug/deps/t-1)\n\nrunning 2 tests\n"
+            "test req_blk_3_pending ... FAILED\n"
+            "test req_blk_4_pending ... FAILED\n\nfailures:\n\n"
+            "---- req_blk_3_pending stdout ----\n"
+            "thread 'req_blk_3_pending' panicked at tests/acceptance_pending.rs:3:5:\n"
+            f"{pending_msg('REQ-BLK-3')}\n\n"
+            "---- req_blk_4_pending stdout ----\n"
+            "thread 'req_blk_4_pending' panicked at tests/acceptance_pending.rs:9:5:\n"
+            f"{pending_msg('REQ-BLK-4')}\n\n"
+            "failures:\n    req_blk_3_pending\n    req_blk_4_pending\n\n"
+            "test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+        )
+        self.assertEqual(self.run_main(text, "--allowed-pending", "REQ-BLK-3"), 1)
 
 
 class NewestLog(unittest.TestCase):

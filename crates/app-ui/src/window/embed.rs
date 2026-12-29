@@ -149,10 +149,16 @@ pub(super) fn embed_is_canvas(parsed: &ParsedEmbed) -> bool {
     is_canvas_path(&parsed.target)
 }
 
+/// Whether a parsed embed's target is a base file: the `.base` extension, case-insensitively
+/// (the one `basetab::is_base_path` test every base route uses).
+pub(super) fn embed_is_base(parsed: &ParsedEmbed) -> bool {
+    crate::basetab::is_base_path(&parsed.target)
+}
+
 /// Whether a host at `depth` may draw a miniature: the cap is exclusive — depth 3 shows the
 /// placeholder (see the module doc on how depth is counted).
 pub(super) fn depth_allows(depth: u32) -> bool {
-    depth < MAX_EMBED_DEPTH
+    depth < MAX_EMBED_DEPTH && crate::blockviews::base_embed_depth_allows(depth)
 }
 
 /// The reason a missing board's placeholder shows, naming the path as written.
@@ -466,6 +472,15 @@ pub(super) enum EmbedContent {
         /// The requested size.
         size: EmbedSize,
     },
+    /// A base file evaluated for an embed: its path, the pure readable model, and the size.
+    Base {
+        /// The `.base` file's vault path.
+        path: String,
+        /// Evaluated view model: readable rows with clickable vault targets.
+        model: Box<crate::blockviews::BaseEmbedModel>,
+        /// The requested size.
+        size: EmbedSize,
+    },
     /// No board to draw: the written/resolved path and the reason.
     Placeholder {
         /// The path as written (or resolved, when the file exists but refused).
@@ -481,16 +496,18 @@ impl EmbedContent {
     /// The requested size, whichever arm holds it.
     pub(super) fn size(&self) -> EmbedSize {
         match self {
-            EmbedContent::Miniature { size, .. } | EmbedContent::Placeholder { size, .. } => *size,
+            EmbedContent::Miniature { size, .. }
+            | EmbedContent::Base { size, .. }
+            | EmbedContent::Placeholder { size, .. } => *size,
         }
     }
 }
 
-/// The height the editor reserves for one embed content: a miniature takes its box height,
+/// The height the editor reserves for one embed content: a miniature or base takes its box height,
 /// a placeholder its capped two-line height. The view's root is exactly this tall.
 pub(super) fn embed_content_height(content: &EmbedContent) -> f32 {
     match content {
-        EmbedContent::Miniature { size, .. } => size.box_height(),
+        EmbedContent::Miniature { size, .. } | EmbedContent::Base { size, .. } => size.box_height(),
         EmbedContent::Placeholder { size, .. } => size.placeholder_height(),
     }
 }
@@ -642,6 +659,126 @@ impl Render for CanvasEmbedView {
                         ),
                 );
             }
+            EmbedContent::Base { path, model, .. } => {
+                root = root.role(Role::Table).aria_label(format!(
+                    "Base {} view {} with {} rows",
+                    path, model.view_name, model.visible_count
+                ));
+                let mut serial = 0usize;
+                // The header opens the `.base` file in its own tab, like the tree's row.
+                let open_requests = Rc::clone(&self.open_requests);
+                let root_weak = self.root.clone();
+                let log = self.log.clone();
+                let base_path = path.clone();
+                let header_label = if let Some(notice) = &model.notice {
+                    format!("{} · {} · {}", path, model.view_name, notice)
+                } else {
+                    format!("{} · {}", path, model.view_name)
+                };
+                let header = div()
+                    .id(("base-embed-header", cx.entity_id().as_u64() as usize))
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .px(px(6.))
+                    .py(px(2.))
+                    .text_size(self.caption_px)
+                    .text_color(rgb(p.muted))
+                    .overflow_hidden()
+                    .child(header_label)
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        log.event("base-embed", &format!("open base {base_path}"));
+                        open_requests.borrow_mut().push(base_path.clone());
+                        if let Some(root) = root_weak.upgrade() {
+                            root.update(cx, |_, cx| cx.notify());
+                        }
+                    });
+                root = root.child(header);
+                if !model.columns.is_empty() {
+                    serial += 1;
+                    let mut columns = div()
+                        .id(("base-embed-columns", cx.entity_id().as_u64() as usize))
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .px(px(6.))
+                        .text_size(self.caption_px)
+                        .text_color(rgb(p.text))
+                        .overflow_hidden();
+                    for name in &model.columns {
+                        columns = columns.child(div().flex_none().child(name.clone()));
+                    }
+                    root = root.child(columns);
+                }
+                let box_h = height;
+                let row_capacity = (((box_h - 30.0) / 22.0).floor().max(1.0) as usize)
+                    .saturating_sub(usize::from(!model.columns.is_empty()))
+                    .max(1);
+                let mut shown = 0usize;
+                if model.rows.is_empty() {
+                    root = root.child(
+                        div()
+                            .px(px(6.))
+                            .text_size(self.caption_px)
+                            .text_color(rgb(p.muted))
+                            .child(model.empty_text.clone()),
+                    );
+                }
+                for row in model.rows.iter().take(row_capacity) {
+                    serial += 1;
+                    shown += 1;
+                    let mut line = div()
+                        .id(("base-embed-row", serial))
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .px(px(6.))
+                        .text_size(self.caption_px)
+                        .text_color(rgb(if row.header { p.muted } else { p.text }))
+                        .overflow_hidden();
+                    if row.cells.len() > 1 {
+                        for cell in &row.cells {
+                            line =
+                                line.child(div().flex_none().overflow_hidden().child(cell.clone()));
+                        }
+                    } else {
+                        line = line.child(row.cells.first().cloned().unwrap_or_default());
+                    }
+                    if let Some(target) = row.target.clone() {
+                        let open_requests = Rc::clone(&self.open_requests);
+                        let root_weak = self.root.clone();
+                        let log = self.log.clone();
+                        line = line.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            log.event("base-embed", &format!("open {target}"));
+                            open_requests.borrow_mut().push(target.clone());
+                            if let Some(root) = root_weak.upgrade() {
+                                root.update(cx, |_, cx| cx.notify());
+                            }
+                        });
+                    }
+                    root = root.child(line);
+                }
+                let left = model.rows.len().saturating_sub(shown);
+                if left > 0 {
+                    root = root.child(
+                        div()
+                            .px(px(6.))
+                            .text_size(self.caption_px)
+                            .text_color(rgb(p.muted))
+                            .child(format!("… and {left} more")),
+                    );
+                }
+                if let Some(status) = &model.status {
+                    root = root.child(
+                        div()
+                            .px(px(6.))
+                            .text_size(self.caption_px)
+                            .text_color(rgb(p.muted))
+                            .overflow_hidden()
+                            .child(status.clone()),
+                    );
+                }
+            }
             EmbedContent::Miniature { path, doc, .. } => {
                 root = root.role(Role::Image).aria_label(format!(
                     "Canvas board {path} with {} cards",
@@ -683,7 +820,9 @@ impl Render for CanvasEmbedView {
                                 EmbedContent::Miniature { doc, .. } => {
                                     embed_view(this.user_view, doc, box_w, box_h)
                                 }
-                                EmbedContent::Placeholder { .. } => return,
+                                EmbedContent::Base { .. } | EmbedContent::Placeholder { .. } => {
+                                    return;
+                                }
                             };
                             let delta = ev.delta.pixel_delta(px(16.));
                             let action = canvas_wheel_action(
@@ -727,7 +866,8 @@ impl Render for CanvasEmbedView {
                                                 local_y,
                                             )
                                         }),
-                                    EmbedContent::Placeholder { .. } => None,
+                                    EmbedContent::Base { .. }
+                                    | EmbedContent::Placeholder { .. } => None,
                                 };
                                 if let Some(hit) = hit.as_ref()
                                     && let Some(path) = embed_hit_openable_file(hit)
@@ -774,7 +914,7 @@ impl Render for CanvasEmbedView {
                             EmbedContent::Miniature { doc, .. } => {
                                 embed_view(this.user_view, doc, box_w, box_h)
                             }
-                            EmbedContent::Placeholder { .. } => return,
+                            EmbedContent::Base { .. } | EmbedContent::Placeholder { .. } => return,
                         };
                         let moved = {
                             let Some(drag) = this.drag.as_mut() else {
@@ -1180,7 +1320,7 @@ impl RootView {
         editor.update(cx, |ed, _| {
             ed.set_embed_provider(move |inner: &str| {
                 let parsed = parse_embed_target(inner);
-                if !embed_is_canvas(&parsed) {
+                if !embed_is_canvas(&parsed) && !embed_is_base(&parsed) {
                     return None;
                 }
                 let key: EmbedProviderKey = (install_id, inner.to_string(), depth);
@@ -1291,9 +1431,9 @@ impl RootView {
 
     /// Resolve one recorded request to its content (C5a): the depth cap first, then the
     /// vault resolution — the asking note's own resolver when the host has a base file
-    /// (the `follow_wiki_link` ruling), else the unique vault-wide canvas match. `None`
-    /// means the chip: the written target resolved to a non-canvas file, so no miniature
-    /// and no placeholder (non-canvas embeds keep today's behaviour).
+    /// (the `follow_wiki_link` ruling), else the unique vault-wide canvas/base match. `None`
+    /// means the chip: the written target resolved to neither a board nor a base file, so no
+    /// miniature, base view or placeholder (other embeds keep today's behaviour).
     fn resolve_embed_content(
         &mut self,
         request: &CanvasEmbedRequest,
@@ -1313,8 +1453,17 @@ impl RootView {
                 self.canvas.as_ref().and_then(|state| state.path.clone())
             }
         };
+        if embed_is_base(parsed) {
+            let parsed_base = crate::basetab::parse_base_embed(&request.inner);
+            let size = EmbedSize {
+                width: parsed_base.width,
+                height: parsed_base.height,
+            };
+            return Some(self.resolve_base_embed_content(&base, &parsed_base, size));
+        }
         let resolved = base
-            .and_then(|from| self.with_session(|s| s.resolve_link(&from, &parsed.target)))
+            .as_ref()
+            .and_then(|from| self.with_session(|s| s.resolve_link(from, &parsed.target)))
             .and_then(|resolution| match resolution {
                 Resolution::Resolved(path) if is_canvas_path(path.as_str()) => Some(path),
                 _ => None,
@@ -1345,6 +1494,175 @@ impl RootView {
                 reason,
                 size: parsed.size,
             }),
+        }
+    }
+
+    /// The live source of an open `.base` tab for `path`, if any, so an embed shows unsaved
+    /// rendered-tab source like the canvas miniature shows a board's live cards.
+    fn open_base_source(&self, path: &VaultPath) -> Option<String> {
+        if let Some(state) = self.base.as_ref()
+            && state.path.as_ref() == Some(path)
+        {
+            return Some(state.source.clone());
+        }
+        self.all_tabs().find_map(|tab| {
+            tab.base
+                .as_ref()
+                .filter(|state| state.path.as_ref() == Some(path))
+                .map(|state| state.source.clone())
+        })
+    }
+
+    /// Read a `.base` file through the session, cached by `(path, index version)`: a redrawn
+    /// frame re-reads nothing, while a save or watcher change bumps the version and re-reads.
+    fn load_embed_base_source(&mut self, path: &VaultPath) -> Result<String, String> {
+        let version = self.with_session(|s| s.index().version()).unwrap_or(0);
+        let key = (path.as_str().to_string(), version);
+        if let Some(cached) = self.embed_base_cache.get(&key) {
+            return cached.clone();
+        }
+        let loaded = match self.with_session(|s| s.read_file(path)) {
+            Some(Ok(file)) => match std::str::from_utf8(&file.bytes) {
+                Ok(text) => Ok(text.to_string()),
+                Err(error) => Err(format!("it is not UTF-8 text ({error})")),
+            },
+            Some(Err(error)) => Err(format!("could not be read ({error:?})")),
+            None => Err("no vault is open".to_string()),
+        };
+        self.embed_base_cache.insert(key, loaded.clone());
+        loaded
+    }
+
+    /// Resolve and evaluate one `.base` embed: missing/ambiguous/base-error placeholders and a
+    /// readable table/list model with clickable rows. `this` is the embedding file (the note for
+    /// a tab editor, the board for a card or face editor).
+    fn resolve_base_embed_content(
+        &mut self,
+        embedding: &Option<VaultPath>,
+        parsed: &crate::basetab::ParsedBaseEmbed,
+        size: EmbedSize,
+    ) -> EmbedContent {
+        use crate::blockviews::BaseEmbedResolution;
+        let target = parsed.target.clone();
+        let mut resolution = BaseEmbedResolution::Missing;
+        if let Some(from) = embedding {
+            if let Some(found) = self.with_session(|s| s.resolve_link(from, &target)) {
+                match found {
+                    Resolution::Resolved(path) if crate::basetab::is_base_path(path.as_str()) => {
+                        resolution = BaseEmbedResolution::Found(path);
+                    }
+                    Resolution::Ambiguous(paths) => {
+                        let bases: Vec<VaultPath> = paths
+                            .into_iter()
+                            .filter(|path| crate::basetab::is_base_path(path.as_str()))
+                            .collect();
+                        match bases.len() {
+                            1 => {
+                                if let Some(path) = bases.into_iter().next() {
+                                    resolution = BaseEmbedResolution::Found(path);
+                                }
+                            }
+                            n if n > 1 => {
+                                resolution = BaseEmbedResolution::Ambiguous {
+                                    target: target.clone(),
+                                    matches: bases
+                                        .iter()
+                                        .map(|path| path.as_str().to_string())
+                                        .collect(),
+                                };
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches!(resolution, BaseEmbedResolution::Missing) {
+            resolution = crate::blockviews::resolve_base_embed(&self.files, &target);
+        }
+        let path = match resolution {
+            BaseEmbedResolution::Found(path) => path,
+            BaseEmbedResolution::Ambiguous { matches, .. } => {
+                let reason = crate::blockviews::base_embed_ambiguous_reason(&target, &matches);
+                self.log
+                    .event("base", &format!("embed {target} ambiguous: {reason}"));
+                return EmbedContent::Placeholder {
+                    title: target,
+                    reason,
+                    size,
+                };
+            }
+            BaseEmbedResolution::Missing => {
+                let reason = crate::blockviews::base_embed_missing_reason(&target);
+                self.log
+                    .event("base", &format!("embed {target} missing: {reason}"));
+                return EmbedContent::Placeholder {
+                    title: target,
+                    reason,
+                    size,
+                };
+            }
+        };
+        let source = match self.open_base_source(&path) {
+            Some(source) => Ok(source),
+            None => self.load_embed_base_source(&path),
+        };
+        let source = match source {
+            Ok(source) => source,
+            Err(reason) => {
+                self.log
+                    .event("base", &format!("embed {} error: {reason}", path.as_str()));
+                return EmbedContent::Placeholder {
+                    title: path.as_str().to_string(),
+                    reason,
+                    size,
+                };
+            }
+        };
+        let Some(data) = self.base_memory_snapshot() else {
+            return EmbedContent::Placeholder {
+                title: path.as_str().to_string(),
+                reason: "no vault index is open, so the base cannot be evaluated".to_string(),
+                size,
+            };
+        };
+        let this_path = embedding.as_ref().map(|path| path.as_str());
+        let now = (epoch_ms() as i64).max(0);
+        match crate::blockviews::base_embed_model(
+            path.as_str(),
+            this_path,
+            parsed.fragment.as_deref(),
+            &source,
+            &data,
+            now,
+        ) {
+            Ok(model) => {
+                self.log.event(
+                    "base",
+                    &format!(
+                        "embed {} view {} ({} rows)",
+                        path.as_str(),
+                        model.view_name,
+                        model.visible_count
+                    ),
+                );
+                EmbedContent::Base {
+                    path: path.as_str().to_string(),
+                    model: Box::new(model),
+                    size,
+                }
+            }
+            Err(failure) => {
+                let reason = failure.reason();
+                self.log
+                    .event("base", &format!("embed {} error: {reason}", path.as_str()));
+                EmbedContent::Placeholder {
+                    title: path.as_str().to_string(),
+                    reason,
+                    size,
+                }
+            }
         }
     }
 
@@ -1399,6 +1717,7 @@ impl RootView {
                 self.embed_cache.borrow_mut().clear();
                 self.embed_requested.borrow_mut().clear();
                 self.embed_board_cache.clear();
+                self.embed_base_cache.clear();
                 cx.notify();
             }
             self.embed_stamp = Some(stamp);
@@ -1415,7 +1734,7 @@ impl RootView {
                     let view = entity.read(cx);
                     let sources = match &view.content {
                         EmbedContent::Miniature { doc, .. } => group_background_sources(doc),
-                        EmbedContent::Placeholder { .. } => Vec::new(),
+                        EmbedContent::Base { .. } | EmbedContent::Placeholder { .. } => Vec::new(),
                     };
                     (sources, view.group_pictures.clone())
                 };
@@ -1455,7 +1774,7 @@ impl RootView {
                 continue;
             }
             let parsed = parse_embed_target(&request.inner);
-            if !embed_is_canvas(&parsed) {
+            if !embed_is_canvas(&parsed) && !embed_is_base(&parsed) {
                 continue;
             }
             let content = if depth_allows(request.depth) {
@@ -1487,7 +1806,7 @@ impl RootView {
                     }
                     pictures
                 }
-                EmbedContent::Placeholder { .. } => HashMap::new(),
+                EmbedContent::Base { .. } | EmbedContent::Placeholder { .. } => HashMap::new(),
             };
             let open_requests = Rc::clone(&self.embed_open_requests);
             let url_requests = Rc::clone(&self.embed_url_requests);

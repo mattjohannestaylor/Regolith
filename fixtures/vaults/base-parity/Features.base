@@ -1,0 +1,13 @@
+# Anchors, aliases, block scalars and flow values are accepted and preserved.
+anchoredValue: &shared [1, 2]
+aliasValue: *shared
+description: |
+  line one
+  line two
+flowNested: {a: [1, 2], b: {c: true}}
+views:
+  - type: table
+    name: Features
+    order: [file.name, note.title]
+    sort:
+      - {property: note.title, direction: DESC}

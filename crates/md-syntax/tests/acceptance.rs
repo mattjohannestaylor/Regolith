@@ -1297,3 +1297,15 @@ fn req_md_12_comments_and_tables_start_right_under_text() {
     parse(&many, &ParseOptions::default());
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
+
+#[test]
+fn req_base_67_base_block_kind_is_registered() {
+    use regolith_markdown_syntax::{BLOCK_KINDS, block_info, block_kind, fence_info};
+    assert!(BLOCK_KINDS.contains(&"base"));
+    assert_eq!(block_kind("base"), Some("base"));
+    assert_eq!(block_kind("BASE"), Some("base"));
+    let info = block_info("base extra").expect("base block info");
+    assert_eq!(info.kind, "base");
+    assert!(info.extra_words);
+    assert_eq!(fence_info("```base"), Some("base"));
+}

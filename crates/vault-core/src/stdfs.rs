@@ -59,6 +59,13 @@ impl FileSystem for StdFileSystem {
         std::fs::read(path)
     }
 
+    fn created_ns(&self, path: &Path) -> io::Result<Option<i128>> {
+        // `Metadata::created` is available on Linux, Windows and macOS; some file systems and
+        // older kernels return an error for birth time, which is reported as `None`.
+        let m = std::fs::metadata(path)?;
+        Ok(m.created().ok().map(|t| nanos(Ok(t))))
+    }
+
     fn metadata(&self, path: &Path) -> io::Result<FileMeta> {
         let m = std::fs::symlink_metadata(path)?;
         #[cfg(unix)]
@@ -175,6 +182,22 @@ impl FileSystem for StdFileSystem {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
             Err(_) if std::fs::symlink_metadata(to).is_ok() => {
                 Err(io::ErrorKind::AlreadyExists.into())
+            }
+            // Windows' `rename` replaces an existing destination, so the fallback for a file system
+            // without hard links (exFAT/FAT) must claim the name exclusively first. The placeholder
+            // is our own file; a rename failure removes it again instead of leaving an empty note.
+            #[cfg(windows)]
+            Err(_) => {
+                let placeholder = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(to)?;
+                drop(placeholder);
+                if let Err(error) = self.rename(from, to) {
+                    let _ = std::fs::remove_file(to);
+                    return Err(error);
+                }
+                Ok(())
             }
             Err(_) => self.rename(from, to),
         }
@@ -293,6 +316,27 @@ mod tests {
             .rename(&from, &to)
             .expect("rename over an existing file");
         assert_eq!(std::fs::read(&to).expect("read"), b"new");
+        assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_new_refuses_an_existing_target_and_moves_to_a_free_name() {
+        let dir = scratch_root().join(format!("regolith-stdfs-rename-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let (from, taken, free) = (dir.join("new"), dir.join("taken"), dir.join("free"));
+        std::fs::write(&from, b"new").expect("write");
+        std::fs::write(&taken, b"old").expect("write");
+        let refused = StdFileSystem
+            .rename_new(&from, &taken)
+            .expect_err("a taken name must be refused");
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&taken).expect("read"), b"old");
+        assert!(from.is_file(), "the refused source stays where it was");
+        StdFileSystem
+            .rename_new(&from, &free)
+            .expect("a free name accepts the file");
+        assert_eq!(std::fs::read(&free).expect("read"), b"new");
         assert!(!from.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

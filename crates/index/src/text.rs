@@ -5,7 +5,7 @@ use std::ops::Range;
 use regolith_markdown_syntax::{LinkKind, LinkRef, PropertyValue, scan};
 use regolith_markdown_vault_core::fold_name;
 
-use crate::contract::{BlockIdRow, HeadingRow, PropertyRow, TaskRow};
+use crate::contract::{AppointmentRow, BlockIdRow, HeadingRow, PropertyRow, TaskRow};
 
 /// Number of searchable fields (the ten of `Field` plus the internal task-line field).
 pub(crate) const FIELD_COUNT: usize = 11;
@@ -28,6 +28,7 @@ pub(crate) enum Kind {
     Note,
     Pdf,
     Image,
+    Base,
     Other,
 }
 
@@ -42,6 +43,7 @@ impl Kind {
             "md" => Kind::Note,
             "pdf" => Kind::Pdf,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "svg" => Kind::Image,
+            "base" => Kind::Base,
             _ => Kind::Other,
         }
     }
@@ -51,6 +53,7 @@ impl Kind {
             Kind::Note => "note",
             Kind::Pdf => "pdf",
             Kind::Image => "image",
+            Kind::Base => "base",
             Kind::Other => "other",
         }
     }
@@ -167,6 +170,7 @@ pub(crate) struct Doc {
     pub path: String,
     pub size: u64,
     pub mtime_ns: i128,
+    pub created_ns: Option<i128>,
     pub kind: Kind,
     /// A note's text, or the text extracted from another file.
     pub text: String,
@@ -180,6 +184,7 @@ pub(crate) struct Doc {
     pub tags: Vec<String>,
     pub raw_links: Vec<LinkRef>,
     pub tasks: Vec<TaskRow>,
+    pub appointments: Vec<AppointmentRow>,
     /// Byte ranges where a plain-text mention does not count: frontmatter, code, links.
     pub masks: Vec<Range<usize>>,
     /// Distinct tokens of the file, so its postings can be removed.
@@ -205,6 +210,11 @@ fn aliases_from(props: &[PropertyRow]) -> Vec<String> {
         if p.key.eq_ignore_ascii_case("aliases") || p.key.eq_ignore_ascii_case("alias") {
             match &p.value {
                 PropertyValue::List(list) => out.extend(list.iter().cloned()),
+                PropertyValue::TypedList(items) => {
+                    for item in items {
+                        out.extend(value_texts(item));
+                    }
+                }
                 PropertyValue::Text(t) => out.push(t.clone()),
                 _ => {}
             }
@@ -220,6 +230,7 @@ fn value_texts(value: &PropertyValue) -> Vec<String> {
             vec![t.clone()]
         }
         PropertyValue::List(l) => l.clone(),
+        PropertyValue::TypedList(items) => items.iter().flat_map(value_texts).collect(),
         PropertyValue::Number(n) => vec![n.to_string()],
         PropertyValue::Checkbox(b) => vec![b.to_string()],
         PropertyValue::Other(t) => vec![t.clone()],
@@ -292,6 +303,40 @@ fn fence_close(line: &str, open: (char, usize)) -> bool {
     n >= open.1 && t[n * open.0.len_utf8()..].trim().is_empty()
 }
 
+/// Whether a line (after optional indentation, blockquote markers and a list marker) starts with
+/// `@appointment` followed by white space. The full appointment syntax is validated in the tasks
+/// crate; the index extracts the row by the same prefix.
+pub(crate) fn is_appointment_line(line: &str) -> bool {
+    let mut t = line.trim_start();
+    while let Some(rest) = t.strip_prefix('>') {
+        t = rest.trim_start();
+    }
+    let rest = if matches!(t.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
+        let after = &t[1..];
+        if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
+            return false;
+        }
+        after.trim_start_matches([' ', '\t'])
+    } else {
+        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            t
+        } else if digits <= 9 && matches!(t.as_bytes().get(digits), Some(b'.' | b')')) {
+            let after = &t[digits + 1..];
+            if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
+                return false;
+            }
+            after.trim_start_matches([' ', '\t'])
+        } else {
+            return false;
+        }
+    };
+    let Some(after) = rest.strip_prefix("@appointment") else {
+        return false;
+    };
+    after.chars().next().is_some_and(char::is_whitespace)
+}
+
 /// Whether a line (after any blockquote markers) is a task list item.
 pub(crate) fn is_task_line(line: &str) -> bool {
     let mut t = line.trim_start();
@@ -360,6 +405,7 @@ pub(crate) fn analyze(
     path: &str,
     size: u64,
     mtime_ns: i128,
+    created_ns: Option<i128>,
     note_text: Option<String>,
     extracted: Option<String>,
 ) -> (Doc, Vec<RawPosting>) {
@@ -386,6 +432,7 @@ pub(crate) fn analyze(
         path: path.to_string(),
         size,
         mtime_ns,
+        created_ns,
         kind,
         text: String::new(),
         extracted: None,
@@ -397,6 +444,7 @@ pub(crate) fn analyze(
         tags: Vec::new(),
         raw_links: Vec::new(),
         tasks: Vec::new(),
+        appointments: Vec::new(),
         masks: Vec::new(),
         tokens: Vec::new(),
         field_len,
@@ -506,6 +554,14 @@ pub(crate) fn analyze(
                 });
                 task_text.push_str(line);
                 task_text.push('\n');
+            }
+            if is_appointment_line(line) {
+                doc.appointments.push(AppointmentRow {
+                    path: path.to_string(),
+                    line: this_line,
+                    line_start,
+                    text: line.to_string(),
+                });
             }
             // Segments of this line that are not plain body text.
             let mut segs: Vec<(Range<usize>, Mask)> = Vec::new();
@@ -821,6 +877,30 @@ mod tests {
     }
 
     #[test]
+    fn appointment_lines_are_recognized() {
+        for line in [
+            "@appointment 2026-10-12 Dentist",
+            "  - @appointment 2026-10-12 09:00-10:00 Checkup",
+            "> * @appointment 2026-10-12 Call",
+            "> 2) @appointment 2026-10-12 Lunch",
+            "@appointment\t2026-10-12 Tabs",
+        ] {
+            assert!(is_appointment_line(line), "{line:?} is an appointment");
+        }
+        for line in [
+            "@appointment",
+            "@appointment 2026-10-12",
+            "@appointment_extra 2026-10-12 x",
+            "-@appointment 2026-10-12 x",
+            "1.@appointment 2026-10-12 x",
+            "plain @appointment 2026-10-12 x",
+            "- plain",
+        ] {
+            assert!(!is_appointment_line(line), "{line:?} is not an appointment");
+        }
+    }
+
+    #[test]
     fn inline_code_spans_are_found() {
         assert_eq!(inline_code_spans("a `b` c"), vec![2..5]);
         assert_eq!(inline_code_spans("a ``b ` c`` d"), vec![2..11]);
@@ -830,7 +910,14 @@ mod tests {
     #[test]
     fn a_note_is_split_into_body_code_and_links() {
         let text = "# T\n\nbody `inline` text [[Target]] and [[X|shown]]\n\n```\nfenced\n```\n- [ ] do it\n";
-        let (doc, postings) = analyze("n.md", text.len() as u64, 0, Some(text.to_string()), None);
+        let (doc, postings) = analyze(
+            "n.md",
+            text.len() as u64,
+            0,
+            None,
+            Some(text.to_string()),
+            None,
+        );
         let has = |field: u8, tok: &str| postings.iter().any(|(f, t, _)| *f == field && t == tok);
         assert!(has(F_BODY, "body") && has(F_BODY, "shown"));
         assert!(!has(F_BODY, "target") && has(F_LINKS, "target"));

@@ -99,7 +99,18 @@ fn windows_path_is_local(path: &Path) -> bool {
         return false;
     }
 
-    let mut prefix = PathBuf::from(root);
+    // Keep the verbatim disk prefix when walking a long canonical Windows path: the plain spelling
+    // of a path over MAX_PATH fails in GetFileAttributesW and would hide a reparse point.
+    let mut prefix = match path.components().next() {
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_)) =>
+        {
+            let mut text = prefix.as_os_str().to_os_string();
+            text.push("\\");
+            PathBuf::from(text)
+        }
+        _ => PathBuf::from(root),
+    };
     for part in path.components() {
         match part {
             Component::Prefix(_) => {}

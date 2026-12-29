@@ -126,14 +126,12 @@ static VIEW_DRAWIO: &[MenuRow] = &[
     ("menu.drawio_open", |t, w, c| {
         t.open_overlay(OverlayKind::Files("drawio"), w, c)
     }),
-    ("diagram.menu_drawio", |t, w, c| {
-        t.open_diagram_tab(DiagramDoc::Drawio, EXAMPLE_DRAWIO.to_string(), None, w, c)
-    }),
+    ("diagram.menu_drawio", |t, w, c| t.open_drawio_example(w, c)),
     ("menu.drawio_export_svg", |t, _, c| {
-        t.diagram_export_for(TabView::Drawio, false, c)
+        t.drawio_export_for(TabView::Drawio, false, c)
     }),
     ("menu.drawio_export_png", |t, _, c| {
-        t.diagram_export_for(TabView::Drawio, true, c)
+        t.drawio_export_for(TabView::Drawio, true, c)
     }),
     ("menu.drawio_close", |t, w, c| {
         t.diagram_close_tab(TabView::Drawio, w, c)
@@ -271,6 +269,8 @@ impl RootView {
                 "menu.file",
                 &[
                     ("menu.new_note", |t, w, c| t.new_note(w, c)),
+                    ("base.create", |t, w, c| t.base_create(w, c)),
+                    ("base.insert", |t, _, c| t.base_insert(c)),
                     ("menu.new_folder", |t, w, c| t.new_folder(w, c)),
                     ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
                     ("menu.quick_open", |t, w, c| {
@@ -404,6 +404,10 @@ impl RootView {
                     ("menu.tasks", |t, w, c| {
                         t.open_panel_tab(TabView::Tasks, w, c)
                     }),
+                    ("menu.calendar", |t, w, c| {
+                        t.open_panel_tab(TabView::Calendar, w, c)
+                    }),
+                    ("menu.todo", |t, w, c| t.open_panel_tab(TabView::Todo, w, c)),
                     ("menu.frontmatter_index", |t, w, c| {
                         t.open_panel_tab(TabView::FrontmatterIndex, w, c)
                     }),
@@ -931,8 +935,27 @@ impl RootView {
             "menu.back" => (!self.can_travel(Way::Back)).then_some("status.no_back"),
             "menu.forward" => (!self.can_travel(Way::Forward)).then_some("status.no_forward"),
             _ => Self::menu_leaf_reason_for(self.tab().view, id)
+                .or_else(|| self.mermaid_row_reason(id))
                 .or_else(|| Self::canvas_row_reason(id, self.canvas.as_ref()?)),
         }
+    }
+
+    /// Capability, selection and parse-state reasons for the View → Mermaid rows. The stable row ids
+    /// stay in `VIEW_MERMAID`; only the enabled state follows the active diagram.
+    fn mermaid_row_reason(&self, id: &str) -> Option<&'static str> {
+        if self.tab().view != TabView::MermaidEditor || !id.starts_with("menu.mermaid_") {
+            return None;
+        }
+        let Some(state) = self.diagram.as_ref() else {
+            return Some("menu.reason.no_mermaid");
+        };
+        let caps = state.parsed.as_ref().map(|diagram| diagram.capabilities());
+        crate::diagramtab::mermaid_menu_reason(
+            id,
+            caps,
+            state.selected.is_some(),
+            state.source_invalid(),
+        )
     }
 
     /// What a Canvas row still needs on an open board: a chosen card, or a chosen group.

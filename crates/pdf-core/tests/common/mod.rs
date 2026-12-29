@@ -5,16 +5,27 @@
 
 use std::path::{Path, PathBuf};
 
+/// The platform's PDFium library file name: `libpdfium.so` on Linux, `pdfium.dll` on Windows.
+fn library_name() -> &'static str {
+    if cfg!(windows) {
+        "pdfium.dll"
+    } else {
+        "libpdfium.so"
+    }
+}
+
 /// The first library the tests can see, or `None`.
 pub fn library() -> Option<PathBuf> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = manifest.parent()?.parent()?;
+    let name = library_name();
     let candidates = [
         std::env::var_os("REGOLITH_PDFIUM").map(PathBuf::from),
-        Some(repo.join("libpdfium.so")),
-        Some(repo.join("target/debug/libpdfium.so")),
-        Some(repo.join("../tmp/lib/libpdfium.so")),
-        Some(PathBuf::from("./libpdfium.so")),
+        Some(repo.join("Bin").join(name)),
+        Some(repo.join(name)),
+        Some(repo.join("target/debug").join(name)),
+        Some(repo.join("../tmp/lib").join(name)),
+        Some(PathBuf::from(name)),
     ];
     candidates.into_iter().flatten().find(|path| path.is_file())
 }
@@ -26,8 +37,9 @@ pub fn require() {
     }
     let Some(path) = library() else {
         panic!(
-            "PDFium is required for this test but libpdfium.so was not found. Set \
-             REGOLITH_PDFIUM, put it in the repository root or target/debug/, or in ../tmp/lib/."
+            "PDFium is required for this test but {} was not found. Set REGOLITH_PDFIUM, put it \
+             in the repository root, Bin/, target/debug/, or ../tmp/lib/.",
+            library_name()
         );
     };
     static SET: std::sync::Once = std::sync::Once::new();

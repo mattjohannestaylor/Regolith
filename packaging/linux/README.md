@@ -17,17 +17,17 @@ This directory holds:
 | `tarball.sh` | writes the portable binary `.tar.gz` (`Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/`, `Data/`) |
 | `flake.nix` | `nix develop` shell and a `nix build .#regolith` package |
 | `ci_release.sh` | builds, verifies and smoke-tests both release archives inside the pinned Ubuntu 22.04 container (called by `.github/workflows/release.yml`) |
-| `check_packages.py` | stdlib-only self-check of these files (no Rust or package tools needed) |
+| `check_packages.py` | stdlib-only self-check of these files (no Rust or package tools needed); it also runs `packaging/windows/check_packages.py` |
 
-**The shipped formats are the binary tarball and the AppImage release** (owner, 2026-12-28; D201 originally made the tarball the only one). Both bundle PDFium and keep everything inside one portable directory with a writable `Data/` folder (`Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`); deleting `Data/` leaves a valid install whose next launch recreates the fresh skeleton. The binary tarball's top level is `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/` (`libpdfium.so` and the icons under `share/icons/hicolor`) and `Data/`. The AppImage release has `Regolith-<version>-<arch>.AppImage` (self-contained: binary, PDFium, desktop entry, icons, licences), its `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`. The deb, rpm and Nix files stay as extra recipes and are still checked, but they are not built for a release. Flatpak is optional in spec 11.2 and is not started.
+**The shipped formats are the binary tarball and the AppImage release** (owner, 2026-12-28; D201 originally made the tarball the only one), plus the Windows 11 portable zip built by the Windows release job from `packaging/windows/` (`Regolith-<version>-x86_64-Windows.zip`, with `Regolith.exe` and `Bin/pdfium.dll` in place of the Linux binary and library; see `packaging/windows/README.md`). All bundle PDFium and keep everything inside one portable directory with a writable `Data/` folder (`Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`); deleting `Data/` leaves a valid install whose next launch recreates the fresh skeleton. The binary tarball's top level is `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/` (`libpdfium.so` and the icons under `share/icons/hicolor`) and `Data/`. The AppImage release has `Regolith-<version>-<arch>.AppImage` (self-contained: binary, PDFium, desktop entry, icons, licences), its `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`. The deb, rpm and Nix files stay as extra recipes and are still checked, but they are not built for a release. Flatpak is optional in spec 11.2 and is not started.
 
-Local release builds stage their output under the repository's gitignored `releases/` folder, one subfolder per format and version: `releases/Tarball/<version>/Regolith-<version>-<arch>.tar.gz` (with `.sha256`) and `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` (with `.sha256`). This folder is optional staging only, is not committed, and is recreated automatically by `tarball.sh` or `appimage_release.sh` when you run a local build. CI release builds run on GitHub Actions and upload their archives and checksums as workflow artifacts; enabling `publish_release` also creates a GitHub Release tagged `v<version>` from those artifacts. Local `releases/` output is not uploaded automatically.
+Local release builds stage their output under the repository's gitignored `releases/` folder, one subfolder per format and version: `releases/Tarball/<version>/Regolith-<version>-<arch>.tar.gz` (with `.sha256`), `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` (with `.sha256`) and, on Windows, `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` (with `.sha256`). This folder is optional staging only, is not committed, and is recreated automatically by `tarball.sh`, `appimage_release.sh` or `packaging/windows/package_release.py` when you run a local build. CI release builds run on GitHub Actions and upload their archives and checksums as workflow artifacts; enabling `publish_release` also creates a GitHub Release tagged `v<version>` from those artifacts. Local `releases/` output is not uploaded automatically.
 
 ## Release builds
 
-**Tests and the release build are two separate manual levers.** **Actions → Tests → Run workflow** (`.github/workflows/ci.yml`) runs chunked jobs for formatting/clippy/check, static gates and Python tests, workspace and window unit tests, PDFium/hayro backends, diagram backends, headless goldens, the XTEST real-window suite with runtime control inventory, and the Wayland capture, without building or packaging a release. **Actions → Release → Run workflow** builds the release archives. Nothing runs on push or pull request.
+**Tests and the release build are two separate manual levers.** **Actions → Tests → Run workflow** (`.github/workflows/ci.yml`) runs chunked jobs for formatting/clippy/check, static gates and Python tests, workspace and window unit tests, PDFium/hayro backends, diagram backends, headless goldens, the XTEST real-window suite with runtime control inventory, and the Wayland capture, without building or packaging a release. Every Tests job runs on Linux (`ubuntu-24.04`); the workflow has no Windows job, so Windows-only code and acceptance tests are not compiled or run there, and the manual Release workflow's Windows job builds the executable and smoke-tests `--version` without running cargo tests. **Actions → Release → Run workflow** builds the release archives. Nothing runs on push or pull request.
 
-**Manual CI is the primary release build.** Run **Actions → Release → Run workflow** on `main` (`.github/workflows/release.yml`). The workflow takes the version from `Cargo.toml`, checks `Cargo.lock`, the licence stamp and the packaging files, then runs `ci_release.sh` on an `ubuntu-24.04` runner inside a pinned `ubuntu:22.04` container (glibc 2.35). Inside the container it downloads the pinned checksum-verified rustup installer, installs Rust 1.100.1, verifies the binary requires no `GLIBC_` symbol newer than `2.35`, downloads the pinned checksum-verified PDFium archive and `appimagetool`, generates the icons, builds both release archives, checks their `.sha256` files, and runs the portable tarball and AppImage smokes. It uploads the archives and checksums as workflow artifacts. Leave `publish_release` off for downloadable artifacts only; enable it to also create a GitHub Release tagged `v<version>` with those four files.
+**Manual CI is the primary release build.** Run **Actions → Release → Run workflow** on `main` (`.github/workflows/release.yml`). Choose `platforms`: `both` (default) runs the Linux and Windows jobs; `linux` runs only the Linux job; `windows` runs only the Windows job. The workflow takes the version from `Cargo.toml`, checks `Cargo.lock`, the licence stamp and the Python packaging checkers (`both` and `linux` run `packaging/linux/check_packages.py`, which also runs `packaging/windows/check_packages.py`; a `windows`-only run skips the Linux job and runs `packaging/windows/check_packages.py --print-version` in the Windows job), then runs `ci_release.sh` on an `ubuntu-24.04` runner inside a pinned `ubuntu:22.04` container (glibc 2.35) and the `Windows portable zip` job on `windows-latest`. Inside the container it downloads the pinned checksum-verified rustup installer, installs Rust 1.100.1, verifies the binary requires no `GLIBC_` symbol newer than `2.35`, downloads the pinned checksum-verified PDFium archive and `appimagetool`, generates the icons, builds both release archives, checks their `.sha256` files, and runs the portable tarball and AppImage smokes. The Windows job downloads the pinned checksum-verified `chromium/8193` Windows x64 PDFium archive, verifies `pdfium.dll` against `packaging/windows/pdfium.sha256`, builds `Regolith.exe`, packages `Regolith-<version>-x86_64-Windows.zip`, verifies its layout and checksum, and smoke-tests `--version` from the extracted archive. Both jobs upload their archives and checksums as workflow artifacts. Leave `publish_release` off for downloadable artifacts only; enable it to also create a GitHub Release tagged `v<version>` with the Linux and Windows archives and checksums.
 
 **Local compilation is the backup route for Matt's system** (and for offline work) when the manual CI release is unavailable. The commands in the sections below build the same archives locally (into the gitignored `releases/` staging folder or an explicit output path); they do not require GitHub Actions.
 
@@ -199,30 +199,38 @@ libraries.
 **PDFium is not fetched or bundled by the flake.** Set `REGOLITH_PDFIUM` at run time, as above. Without it the app
 is broken for PDFs and shows the reason (D159); it does **not** fall back to hayro. A private derivative can pass
 `pdfiumLib = /path/to/store-dir;` to `mkRegolith` to wrap the binary with that variable (the wrapper assumes
-`lib/libpdfium.so` inside that path). The
-exact set of GPUI linkage libraries in `buildInputs` is a best effort and has not been verified by a Nix build here.
+`lib/libpdfium.so` inside that path). `buildInputs` lists the Wayland, X11, fontconfig, FreeType and Vulkan
+libraries the GPUI window build links against; adjust that list for your nixpkgs or platform if linking needs
+another library.
 
 ## Licences and PDFium in each format
 
 - **Combined licence document** (`LICENSE.md`): the single root licence file carries AGPL-3.0-or-later, PDFium and
-  CommitMono together with the generated third-party notices and the `Cargo.lock` stamp. The tarball and the AppImage
-  release ship it at top level beside `Data/`; the AppImage also carries it as `/usr/share/doc/regolith/copyright`;
-  deb installs it as `/usr/share/doc/regolith/copyright`; rpm and Nix install it as `LICENSE.md` in their doc
-  directory.
+  CommitMono together with the generated third-party notices and the `Cargo.lock` stamp. The tarball, Windows zip and
+  AppImage release ship it at top level beside `Data/`; the AppImage also carries it as
+  `/usr/share/doc/regolith/copyright`; deb installs it as `/usr/share/doc/regolith/copyright`; rpm and Nix install it
+  as `LICENSE.md` in their doc directory.
 - **CommitMono, OFL-1.1** (`crates/app-ui/assets/fonts/LICENSE-CommitMono.txt`): the one font the binary embeds
   (`crates/app-ui/src/bundled.rs`); installed as `LICENSE-CommitMono.txt` in
   `/usr/share/doc/regolith` by deb, rpm and AppImage, and in `$out/share/doc/regolith` by Nix.
 - **PDFium, BSD-3-Clause and Apache-2.0**: the library is installed into `/usr/lib/regolith/libpdfium.so` (deb, rpm,
-  AppImage) together with `PDFIUM-LICENSE.txt` from `fixtures/pdf-corpus`. Nix does not bundle either file.
+  AppImage) together with `PDFIUM-LICENSE.txt` from `fixtures/pdf-corpus`; the Windows zip ships `Bin/pdfium.dll`
+  under the same combined licence document. Nix does not bundle either file.
 - **Third-party notices**: the generated section at the end of `LICENSE.md`, written by `scripts/gen_notices.py` and
   stamped with the `Cargo.lock` sha256; every package that installs `LICENSE.md` carries it inside the licence
   document.
 
 The loader's search order is `REGOLITH_PDFIUM`, `/usr/lib/regolith`, `/usr/lib64/regolith`, `<executable folder>/Bin`,
 the directory of the executable, its `../lib` directory, then the system's libraries (the current folder is never a
-candidate). deb and rpm use a symlink next to `/usr/bin/regolith`, the tarball keeps `libpdfium.so` in `Bin/`, the
+candidate); on Windows the platform library name is `pdfium.dll`. deb and rpm use a symlink next to
+`/usr/bin/regolith`, the tarball keeps `libpdfium.so` in `Bin/`, the Windows zip keeps `pdfium.dll` in `Bin/`, the
 AppImage uses `AppRun`, and Nix uses the environment variable, so each reaches the bundled or user-supplied library
 without changing system library paths. The `../lib` entry supports a package that keeps the library one level above the
 binary.
 
-The shipped distribution formats are **the binary tarball and the AppImage release**, with PDFium bundled in both (owner, 2026-12-28). The deb, rpm and Nix files stay as extra recipes that are not built for a release. `tarball.sh` puts the binary at `Regolith`, `libpdfium.so` in `Bin/`, and the combined licence document in top-level `LICENSE.md`; `appimage_release.sh` puts the self-contained `.AppImage` plus the docs and `Data/` in `Regolith-<version>-<arch>-AppImage/`. Both refuse to run without the library.
+The shipped distribution formats are **the binary tarball, the AppImage release and the Windows portable zip**, with
+PDFium bundled in all three (owner, 2026-12-28). The deb, rpm and Nix files stay as extra recipes that are not built for
+a release. `tarball.sh` puts the binary at `Regolith`, `libpdfium.so` in `Bin/`, and the combined licence document in
+top-level `LICENSE.md`; `appimage_release.sh` puts the self-contained `.AppImage` plus the docs and `Data/` in
+`Regolith-<version>-<arch>-AppImage/`; `packaging/windows/package_release.py` puts `Regolith.exe`, `pdfium.dll` in
+`Bin/` and the same docs and `Data/` in `Regolith-<version>-x86_64-Windows.zip`. All refuse to run without the library.

@@ -530,27 +530,47 @@ fn parse_number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok()
 }
 
-/// Split a flow list body on commas outside quotes. Ranges are absolute.
+/// Split a flow list body on commas outside quotes and nested flow collections. Ranges are
+/// absolute.
 fn split_flow(text: &str, start: usize, end: usize) -> Vec<(String, ByteRange)> {
     let inner = &text[start..end];
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
     let mut piece_start = 0usize;
-    for (idx, ch) in inner.char_indices() {
+    let mut chars = inner.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
         match quote {
-            Some(q) => {
-                if ch == q {
+            Some('"') => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
                     quote = None;
                 }
             }
-            None => {
-                if ch == '"' || ch == '\'' {
-                    quote = Some(ch);
-                } else if ch == ',' {
+            Some('\'') => {
+                if ch == '\'' {
+                    if matches!(chars.peek().copied(), Some((_, '\''))) {
+                        chars.next();
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            Some(_) => quote = None,
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
                     cuts.push((piece_start, idx));
                     piece_start = idx + 1;
                 }
-            }
+                _ => {}
+            },
         }
     }
     cuts.push((piece_start, inner.len()));
@@ -587,6 +607,43 @@ fn split_plain(text: &str, start: usize, end: usize) -> Vec<(String, ByteRange)>
     out
 }
 
+fn parse_scalar_property(raw: &str) -> PropertyValue {
+    let t = raw.trim();
+    if t.is_empty() {
+        return PropertyValue::Text(String::new());
+    }
+    if (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+        || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+    {
+        return PropertyValue::Text(unquote(t));
+    }
+    if matches!(
+        t.as_bytes()[0],
+        b'{' | b'[' | b'|' | b'>' | b'&' | b'*' | b'!'
+    ) {
+        return PropertyValue::Other(t.to_string());
+    }
+    match t {
+        "true" | "True" | "TRUE" => PropertyValue::Checkbox(true),
+        "false" | "False" | "FALSE" => PropertyValue::Checkbox(false),
+        v if is_date(v) => PropertyValue::Date(v.to_string()),
+        v if is_datetime(v) => PropertyValue::DateTime(v.to_string()),
+        v => match parse_number(v) {
+            Some(n) => PropertyValue::Number(n),
+            None => PropertyValue::Text(t.to_string()),
+        },
+    }
+}
+
+fn list_property(items: &[String], raws: &[PropertyValue]) -> PropertyValue {
+    let all_text = raws.iter().all(|v| matches!(v, PropertyValue::Text(_)));
+    if all_text {
+        PropertyValue::List(items.to_vec())
+    } else {
+        PropertyValue::TypedList(raws.to_vec())
+    }
+}
+
 fn finish_property(text: &str, p: Pending) -> RawProp {
     let key = text[p.line_start..p.key_end].to_string();
     let key_range = p.line_start..p.key_end;
@@ -604,7 +661,12 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
     let last_end = p.cont.last().map(|c| c.1).unwrap_or(ve).max(ve);
     let lines = p.line_start..last_end;
     let value_text = &text[vs..ve];
-    let raw_after_colon = || text[p.value_start..last_end].trim().to_string();
+    let raw_after_colon = || {
+        text[p.value_start..last_end]
+            .trim_start_matches(|c| c == '\r' || c == '\n')
+            .trim_end()
+            .to_string()
+    };
     let mut items: Vec<(String, ByteRange)> = Vec::new();
     let value = if value_text.is_empty() {
         if p.cont.is_empty() {
@@ -616,6 +678,7 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
             });
             if all_items {
                 let mut names = Vec::new();
+                let mut raw_values = Vec::new();
                 for &(s, e) in &p.cont {
                     let lead = text[s..e].len() - text[s..e].trim_start().len();
                     let mut is = s + lead + 1;
@@ -628,9 +691,10 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
                     }
                     let name = unquote(&text[is..ie]);
                     names.push(name.clone());
+                    raw_values.push(parse_scalar_property(&text[is..ie]));
                     items.push((name, is..ie));
                 }
-                PropertyValue::List(names)
+                list_property(&names, &raw_values)
             } else {
                 PropertyValue::Other(raw_after_colon())
             }
@@ -642,7 +706,12 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
         && !value_text.starts_with("[[")
     {
         items = split_flow(text, vs + 1, ve - 1);
-        PropertyValue::List(items.iter().map(|(n, _)| n.clone()).collect())
+        let names: Vec<String> = items.iter().map(|(n, _)| n.clone()).collect();
+        let raws: Vec<PropertyValue> = items
+            .iter()
+            .map(|(_, r)| parse_scalar_property(&text[r.clone()]))
+            .collect();
+        list_property(&names, &raws)
     } else if matches!(
         value_text.as_bytes()[0],
         b'{' | b'|' | b'>' | b'&' | b'*' | b'!'

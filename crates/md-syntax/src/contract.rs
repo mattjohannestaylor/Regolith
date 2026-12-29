@@ -342,6 +342,9 @@ pub enum PropertyValue {
     Text(String),
     /// A list of strings.
     List(Vec<String>),
+    /// A list whose elements are not all plain text (numbers, booleans, dates, nested values).
+    /// All-text lists use [`PropertyValue::List`] for API compatibility.
+    TypedList(Vec<PropertyValue>),
     /// A number.
     Number(f64),
     /// `true` or `false`.

@@ -94,6 +94,17 @@ const SANS_CANDIDATES: [&str; 7] = [
     "FreeSans",
 ];
 
+/// Windows' installed serif and sans faces, used after the defaults when the user chooses a
+/// generic family (`serif`, `sans-serif`) on Windows.
+#[cfg(windows)]
+const PLATFORM_SERIF_CANDIDATES: &[&str] = &["Cambria", "Georgia", "Times New Roman"];
+#[cfg(not(windows))]
+const PLATFORM_SERIF_CANDIDATES: &[&str] = &[];
+#[cfg(windows)]
+const PLATFORM_SANS_CANDIDATES: &[&str] = &["Segoe UI", "Calibri", "Arial"];
+#[cfg(not(windows))]
+const PLATFORM_SANS_CANDIDATES: &[&str] = &[];
+
 /// The family the note text is drawn in for the `fonts.prose` setting (D253): `""` is CommitMono,
 /// `serif` and `sans-serif` become the first installed family of their kind, anything else is that
 /// family if it is installed. The second value is `true` when the choice was not installed and
@@ -105,10 +116,12 @@ pub fn resolve_prose_family(setting: &str, installed: &[String]) -> (String, boo
         "" => return (BUNDLED_FONT_FAMILY.to_string(), false),
         "serif" => SERIF_CANDIDATES
             .iter()
+            .chain(PLATFORM_SERIF_CANDIDATES.iter())
             .find(|f| has(f))
             .map(|f| f.to_string()),
         "sans-serif" => SANS_CANDIDATES
             .iter()
+            .chain(PLATFORM_SANS_CANDIDATES.iter())
             .find(|f| has(f))
             .map(|f| f.to_string()),
         name if has(name) => Some(name.to_string()),

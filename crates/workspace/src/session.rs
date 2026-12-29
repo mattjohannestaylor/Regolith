@@ -171,6 +171,17 @@ fn spawn_extract_worker(
     })
 }
 
+/// Birth time of a file in nanoseconds since the Unix epoch where the platform reports it.
+/// File systems without birth time and older kernels yield `None`, and readers fall back to the
+/// modification time for `file.ctime` (documented decision, base ticket §10.16).
+fn file_created_ns(meta: &std::fs::Metadata) -> Option<i128> {
+    meta.created().ok().and_then(|t| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_nanos() as i128)
+    })
+}
+
 impl FsSource {
     /// Config globs plus the current `.regolithignore`, read on every call so an edit applies to
     /// the next walk or stat without reopening the vault (D252, D358).
@@ -235,6 +246,7 @@ impl IndexSource for FsSource {
                         path: rel,
                         size: meta.len(),
                         mtime_ns,
+                        created_ns: file_created_ns(&meta),
                     });
                 }
             }
@@ -263,6 +275,7 @@ impl IndexSource for FsSource {
             path: path.to_string(),
             size: meta.len(),
             mtime_ns,
+            created_ns: file_created_ns(&meta),
         }))
     }
 

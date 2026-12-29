@@ -23,8 +23,8 @@ use regolith_markdown_transforms::{
 
 // ---- toolbar, bubble and slash menu (REQ-CMD-2) ----------------------------------------------------------
 
-/// One direct button in the single-row formatting toolbar (D192). There are no submenus: every
-/// button is one click away and names a real markdown operation.
+/// One direct button in the fixed two-row, mode-aware formatting toolbar (D192, owner 2026-12-29).
+/// There are no submenus: every button is one click away and names a real markdown operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormatButton {
     /// The command id, also what the window logs when the button is clicked.
@@ -37,8 +37,9 @@ pub struct FormatButton {
     pub group: &'static str,
 }
 
-/// One labelled run of buttons in the formatting toolbar (D223). The label is a small, muted line
-/// above the run, so the row reads as categories without a nested menu or a second toolbar.
+/// One labelled run of buttons in a row of the fixed two-row, mode-aware formatting toolbar (D223).
+/// The label is a small, muted line above the run, so the row reads as categories without a nested
+/// menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormatGroup {
     /// The `group` value on its buttons.
@@ -47,7 +48,9 @@ pub struct FormatGroup {
     pub label_key: &'static str,
 }
 
-/// The toolbar's groups, in drawing order. Every `FormatButton::group` must name one of these.
+/// The Markdown formatting groups, in drawing order. Row 1 of the fixed two-row, mode-aware bar
+/// uses `history` and `text` in every mode; Markdown mode's row 2 uses the
+/// [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] subset, and every `FormatButton::group` must name one of these.
 pub const FORMAT_GROUPS: &[FormatGroup] = &[
     FormatGroup {
         id: "history",
@@ -79,13 +82,297 @@ pub const FORMAT_GROUPS: &[FormatGroup] = &[
     },
 ];
 
-/// The button box in the two top rows: a quarter over the 26 px it was (owner, 2026-12-25; D256 before).
-/// On the formatting row a button is at least this wide and grows with the window.
+/// Row 1 of the fixed two-row, mode-aware formatting toolbar: shared/basic commands, the same
+/// controls in every mode. In Markdown they run on the note; in the other modes an equivalent is
+/// routed where one exists (undo/redo) and the rest are disabled with a catalog reason.
+pub const FORMAT_ROW_ONE_GROUPS: &[&str] = &["history", "text"];
+/// The Markdown-mode groups of row 2: headings, lists, blocks, insert and table. Non-Markdown
+/// modes replace row 2 with their own controls from [`mode_toolbar_groups`].
+pub const FORMAT_ROW_TWO_MARKDOWN_GROUPS: &[&str] =
+    &["headings", "lists", "blocks", "insert", "table"];
+
+/// Which mode's toolbar row 2 is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarMode {
+    /// Note or loose Markdown editing: row 2 is the Markdown groups.
+    Markdown,
+    /// The PDF viewer and editor.
+    Pdf,
+    /// The native Mermaid editor.
+    Mermaid,
+    /// The native Excalidraw editor.
+    Excalidraw,
+    /// The rendered or source Base view.
+    Base,
+    /// The native draw.io editor.
+    Drawio,
+}
+
+impl ToolbarMode {
+    /// Every mode with a shared two-row toolbar, in menu order.
+    pub const ALL: [ToolbarMode; 6] = [
+        Self::Markdown,
+        Self::Pdf,
+        Self::Mermaid,
+        Self::Excalidraw,
+        Self::Base,
+        Self::Drawio,
+    ];
+
+    /// Whether row 2 is the Markdown group set.
+    pub fn is_markdown(self) -> bool {
+        matches!(self, Self::Markdown)
+    }
+
+    /// Whether undo and redo route to this mode's own history (instead of being disabled).
+    pub fn routes_undo_redo(self) -> bool {
+        matches!(
+            self,
+            Self::Mermaid | Self::Excalidraw | Self::Base | Self::Drawio
+        )
+    }
+
+    /// The catalog key explaining why a fixed row-1 button is disabled in this mode, or `None`
+    /// when the button runs (in Markdown or through the mode's equivalent).
+    pub fn row_one_unavailable_reason(self, id: &str) -> Option<&'static str> {
+        if self.is_markdown() {
+            return None;
+        }
+        if matches!(id, "format.undo" | "format.redo") {
+            return if self.routes_undo_redo() {
+                None
+            } else {
+                Some("format.unavailable.no_history")
+            };
+        }
+        Some("format.unavailable.mode")
+    }
+}
+
+/// One group of a non-Markdown mode's row 2 in the fixed two-row, mode-aware formatting bar: its
+/// catalog label and the controls (id, catalog label key) it carries. Static controls only; dynamic
+/// page/tab entries are added by the pane builder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeToolbarGroupSpec {
+    /// Stable group id for tests and row membership.
+    pub id: &'static str,
+    /// Catalog key of the label above the group.
+    pub label_key: &'static str,
+    /// Direct controls, each `(control id, catalog label key)` in drawing order.
+    pub controls: &'static [(&'static str, &'static str)],
+}
+
+const PDF_VIEW_PAGE: &[(&str, &str)] = &[
+    ("pdf-page-previous", "pdf.page_previous"),
+    ("pdf-page-next", "pdf.page_next"),
+];
+const PDF_ZOOM: &[(&str, &str)] = &[
+    ("pdf-zoom-out", "pdf.zoom_out"),
+    ("pdf-zoom-in", "pdf.zoom_in"),
+    ("pdf-fit-width", "pdf.fit_width"),
+    ("pdf-fit-page", "pdf.fit_page"),
+];
+const PDF_DOCUMENT: &[(&str, &str)] = &[
+    ("pdf-find", "pdf.find"),
+    ("pdf-highlight", "pdf.highlight"),
+    ("pdf-outline", "pdf.outline"),
+    ("pdf-rotate-page", "pdf.rotate_page"),
+    ("pdf-save-copy", "pdf.save_copy"),
+    ("pdf-close", "pdf.close"),
+];
+const PDF_EDIT_PAGE: &[(&str, &str)] = &[
+    ("pdf-edit-DeletePage", "pdf.delete_page"),
+    ("pdf-tool-Page-more", "pdf.more_tools"),
+];
+const PDF_MARKUP: &[(&str, &str)] = &[
+    ("pdf-edit-AddHighlight", "pdf.add_highlight"),
+    ("pdf-tool-Markup-more", "pdf.more_tools"),
+];
+const PDF_OBJECTS: &[(&str, &str)] = &[
+    ("pdf-edit-Flatten", "pdf.flatten"),
+    ("pdf-tool-Objects-more", "pdf.more_tools"),
+];
+const PDF_FORM: &[(&str, &str)] = &[("pdf-edit-FormFields", "pdf.form_fields")];
+
+const PDF_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[
+    ModeToolbarGroupSpec {
+        id: "pdf.page_view",
+        label_key: "pdf.group_page",
+        controls: PDF_VIEW_PAGE,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.zoom",
+        label_key: "pdf.group_zoom",
+        controls: PDF_ZOOM,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.document",
+        label_key: "pdf.group_document",
+        controls: PDF_DOCUMENT,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.edit_page",
+        label_key: "pdf.page_group",
+        controls: PDF_EDIT_PAGE,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.markup",
+        label_key: "pdf.markup_group",
+        controls: PDF_MARKUP,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.objects",
+        label_key: "pdf.objects_group",
+        controls: PDF_OBJECTS,
+    },
+    ModeToolbarGroupSpec {
+        id: "pdf.form",
+        label_key: "pdf.form_group",
+        controls: PDF_FORM,
+    },
+];
+
+const MERMAID_CONTROLS: &[(&str, &str)] = &[
+    ("diagram-export-svg", "diagram.export_svg"),
+    ("diagram-export-png", "diagram.export_png"),
+    ("diagram-add-node", "diagram.add_node"),
+    ("diagram-add-edge", "diagram.add_edge"),
+    ("diagram-delete-node", "diagram.delete_node"),
+    ("diagram-direction", "diagram.direction_lr"),
+    ("diagram-source", "diagram.edit_source"),
+    ("diagram-properties", "diagram.properties"),
+];
+const MERMAID_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[ModeToolbarGroupSpec {
+    id: "diagram.mermaid",
+    label_key: "toolbar.group.diagram",
+    controls: MERMAID_CONTROLS,
+}];
+
+const EXCALIDRAW_CONTROLS: &[(&str, &str)] = &[
+    ("diagram-export-svg", "diagram.export_svg"),
+    ("diagram-export-png", "diagram.export_png"),
+    ("diagram-save-scene", "diagram.save_scene"),
+];
+const EXCALIDRAW_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[ModeToolbarGroupSpec {
+    id: "diagram.excalidraw",
+    label_key: "toolbar.group.excalidraw",
+    controls: EXCALIDRAW_CONTROLS,
+}];
+
+const BASE_CONTROLS: &[(&str, &str)] = &[
+    ("base-save", "base.save"),
+    ("base-mode", "base.toggle_source"),
+    ("base-search", "base.search"),
+    ("base-filter", "base.filter"),
+    ("base-sort", "base.sort"),
+    ("base-group", "base.group"),
+    ("base-summary", "base.summary"),
+    ("base-view-type", "base.view_type"),
+    ("base-add-view", "base.add_view"),
+    ("base-row-height", "base.row_height"),
+    ("base-markers", "base.markers"),
+    ("base-image-fit", "base.image_fit"),
+    ("base-copy", "base.copy"),
+    ("base-export", "base.export_csv"),
+    ("base-new-note", "base.new_note"),
+    ("base-edit-cell", "base.edit_cell"),
+    ("base-toggle-checkbox", "base.toggle_checkbox"),
+    ("base-kanban-next", "base.move_card"),
+];
+const BASE_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[ModeToolbarGroupSpec {
+    id: "base.controls",
+    label_key: "toolbar.group.base",
+    controls: BASE_CONTROLS,
+}];
+
+const DRAWIO_FILE: &[(&str, &str)] = &[
+    ("drawio-export-svg", "drawio.export_svg"),
+    ("drawio-export-png", "drawio.export_png"),
+    ("drawio-save", "drawio.save"),
+];
+const DRAWIO_EDIT: &[(&str, &str)] = &[
+    ("drawio-add-shape", "drawio.add_shape"),
+    ("drawio-add-edge", "drawio.add_edge"),
+    ("drawio-delete", "drawio.delete"),
+    ("drawio-group", "drawio.group"),
+    ("drawio-ungroup", "drawio.ungroup"),
+    ("drawio-front", "drawio.front"),
+    ("drawio-back", "drawio.back"),
+    ("drawio-style", "drawio.style"),
+];
+const DRAWIO_VIEW: &[(&str, &str)] = &[
+    ("drawio-zoom-out", "drawio.zoom_out"),
+    ("drawio-zoom-in", "drawio.zoom_in"),
+    ("drawio-zoom-fit", "drawio.zoom_fit"),
+];
+const DRAWIO_PAGES: &[(&str, &str)] = &[
+    ("drawio-page-add", "drawio.page_add"),
+    ("drawio-page-rename", "drawio.page_rename"),
+    ("drawio-page-delete", "drawio.page_delete"),
+    ("drawio-page-duplicate", "drawio.page_duplicate"),
+];
+const DRAWIO_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[
+    ModeToolbarGroupSpec {
+        id: "drawio.file",
+        label_key: "toolbar.group.file",
+        controls: DRAWIO_FILE,
+    },
+    ModeToolbarGroupSpec {
+        id: "drawio.edit",
+        label_key: "toolbar.group.edit",
+        controls: DRAWIO_EDIT,
+    },
+    ModeToolbarGroupSpec {
+        id: "drawio.view",
+        label_key: "toolbar.group.view",
+        controls: DRAWIO_VIEW,
+    },
+    ModeToolbarGroupSpec {
+        id: "drawio.pages",
+        label_key: "toolbar.group.pages",
+        controls: DRAWIO_PAGES,
+    },
+];
+
+/// The groups of a mode's mode-specific row 2, in drawing order. Markdown has none here (its
+/// row-2 groups are the Markdown `FORMAT_GROUPS` subset).
+pub fn mode_toolbar_groups(mode: ToolbarMode) -> &'static [ModeToolbarGroupSpec] {
+    match mode {
+        ToolbarMode::Markdown => &[],
+        ToolbarMode::Pdf => PDF_MODEL_GROUPS,
+        ToolbarMode::Mermaid => MERMAID_MODEL_GROUPS,
+        ToolbarMode::Excalidraw => EXCALIDRAW_MODEL_GROUPS,
+        ToolbarMode::Base => BASE_MODEL_GROUPS,
+        ToolbarMode::Drawio => DRAWIO_MODEL_GROUPS,
+    }
+}
+
+/// Row 1 group ids, in drawing order.
+pub fn format_row_one_groups() -> &'static [&'static str] {
+    FORMAT_ROW_ONE_GROUPS
+}
+
+/// Row 2 group ids for `mode`, in drawing order.
+pub fn format_row_two_groups(mode: ToolbarMode) -> Vec<&'static str> {
+    if mode.is_markdown() {
+        FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec()
+    } else {
+        mode_toolbar_groups(mode)
+            .iter()
+            .map(|group| group.id)
+            .collect()
+    }
+}
+
+/// The button box in the fixed two-row, mode-aware formatting bar: a quarter over the 26 px it was
+/// (owner, 2026-12-25; D256 before). On the formatting rows a button is at least this wide and
+/// grows with the window.
 pub const FORMAT_BUTTON_SIZE: f32 = 32.5;
 /// The vector icon inside [`FORMAT_BUTTON_SIZE`]: a quarter over 16 px.
 pub const FORMAT_ICON_SIZE: f32 = 20.0;
-/// How narrow a button of the formatting row may get before a group leaves the row.
-pub const FORMAT_BUTTON_MIN: f32 = 28.0;
+/// How narrow a button of the formatting rows may get before a row-2 group leaves the row. Below
+/// this a button would no longer be a comfortable click target; row 1 never overflows.
+pub const FORMAT_BUTTON_MIN: f32 = 20.0;
 /// The buttons of the canvas card editor's formatting row, whose panel is only 400 px wide.
 pub const CARD_FORMAT_BUTTON_SIZE: f32 = 26.0;
 /// The card editor's row: 4 px padding, a label line, 2 px, a 26 px button, 4 px padding (D256).
@@ -94,10 +381,53 @@ pub const CARD_FORMAT_BAR_HEIGHT: f32 = 48.0;
 pub const FORMAT_GAP: f32 = 2.0;
 pub const FORMAT_SEPARATOR: f32 = 17.0;
 
-/// Which toolbar groups move into the overflow menu (D256, TB-4). `widths` are the groups in
-/// drawing order with their drawn width (separators included); `bar` is the room for them. Whole
-/// groups move in the order blocks, lists, text, until the rest fits. History, headings and an active
-/// table group never move. The result is in the order moved.
+/// Owner, 2026-12-29: the fixed two-row, mode-aware formatting toolbar is exactly 25 % shorter
+/// than the previous two-row bar (0.5.4 / D366). Every vertical measure is scaled by this ratio.
+pub const FORMAT_BAR_SCALE: f32 = 0.75;
+/// The fixed row-2 / row-1 button height of the shared formatting bar (24.375 px at 100 %).
+pub const FORMAT_BAR_BUTTON_SIZE: f32 = FORMAT_BUTTON_SIZE * FORMAT_BAR_SCALE;
+/// The vector icon inside a shared formatting-bar button (15 px at 100 %).
+pub const FORMAT_BAR_ICON_SIZE: f32 = FORMAT_ICON_SIZE * FORMAT_BAR_SCALE;
+/// The pre-reduction group-label line baseline: type_scale[0] (12.1) × the D366 ratio
+/// 1.25 / 1.1 = 13.75 px at 100 % and text scale 1. The current fixed two-row bar uses
+/// [`FORMAT_BAR_LABEL_LINE`], scaled down by [`FORMAT_BAR_SCALE`].
+pub const FORMAT_LABEL_LINE: f32 = 13.75;
+/// The gap between a group's label line and its buttons before the 25 % reduction.
+pub const FORMAT_GROUP_GAP: f32 = 2.0;
+/// The vertical gap between the two rows, and the bar's top/bottom padding, before the reduction
+/// (the baseline `metrics.space(1)` and 4 px padding at scale 1). The current fixed two-row bar
+/// uses [`FORMAT_BAR_GAP`] and [`FORMAT_BAR_PADDING_Y`].
+pub const FORMAT_BAR_GAP_BEFORE: f32 = 4.0;
+pub const FORMAT_BAR_PADDING_BEFORE: f32 = 4.0;
+/// The pre-reduction row height baseline: label line + group gap + button (48.25 px at scale 1).
+pub const FORMAT_BAR_BEFORE_ROW_HEIGHT: f32 =
+    FORMAT_LABEL_LINE + FORMAT_GROUP_GAP + FORMAT_BUTTON_SIZE;
+/// The pre-reduction two-row bar height baseline: 48.25 × 2 + 4 gap + 4 + 4 padding = 108.5 px at
+/// scale 1. The current fixed two-row bar height is [`FORMAT_BAR_HEIGHT`].
+pub const FORMAT_BAR_BEFORE_HEIGHT: f32 =
+    2.0 * FORMAT_BAR_BEFORE_ROW_HEIGHT + FORMAT_BAR_GAP_BEFORE + 2.0 * FORMAT_BAR_PADDING_BEFORE;
+/// The reduced group-label line (10.3125 px at 100 %).
+pub const FORMAT_BAR_LABEL_LINE: f32 = FORMAT_LABEL_LINE * FORMAT_BAR_SCALE;
+/// The reduced gap between label and buttons (1.5 px at 100 %).
+pub const FORMAT_BAR_GROUP_GAP: f32 = FORMAT_GROUP_GAP * FORMAT_BAR_SCALE;
+/// The reduced gap between the two rows (3 px at 100 %).
+pub const FORMAT_BAR_GAP: f32 = FORMAT_BAR_GAP_BEFORE * FORMAT_BAR_SCALE;
+/// The reduced top/bottom bar padding (3 px at 100 %).
+pub const FORMAT_BAR_PADDING_Y: f32 = FORMAT_BAR_PADDING_BEFORE * FORMAT_BAR_SCALE;
+/// One row's reduced height: 10.3125 + 1.5 + 24.375 = 36.1875 px at 100 %.
+pub const FORMAT_BAR_ROW_HEIGHT: f32 =
+    FORMAT_BAR_LABEL_LINE + FORMAT_BAR_GROUP_GAP + FORMAT_BAR_BUTTON_SIZE;
+/// The fixed two-row, mode-aware bar height: 36.1875 × 2 + 3 + 3 + 3 = 81.375 px at 100 %, exactly
+/// 25 % below the 108.5 px pre-reduction two-row bar.
+pub const FORMAT_BAR_HEIGHT: f32 =
+    2.0 * FORMAT_BAR_ROW_HEIGHT + FORMAT_BAR_GAP + 2.0 * FORMAT_BAR_PADDING_Y;
+
+/// Which toolbar groups move into the overflow menu on the canvas card editor's single compact row
+/// (D256, TB-4), whose panel is only 400 px wide. `widths` are the groups in drawing order with
+/// their drawn width (separators included); `bar` is the room for them. Whole groups move in the
+/// order blocks, lists, text, until the rest fits. History, headings and an active table group never
+/// move. The result is in the order moved. The main formatting bar stays fixed at two rows and
+/// scales its buttons instead.
 pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> {
     let mut total: f32 = widths.iter().map(|(_, w)| w).sum();
     let mut moved = Vec::new();
@@ -113,80 +443,88 @@ pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> 
     moved
 }
 
-/// How the formatting row is laid out (0.5.4).
+/// One row of the fixed two-row, mode-aware formatting bar.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ToolbarLines<'a> {
-    /// The groups of each line, in drawing order.
-    pub lines: Vec<Vec<&'a str>>,
-    /// The width of every button on that line, so the line fills the bar.
-    pub button: Vec<f32>,
-    /// The groups that fit on neither line, in the order they were moved to the overflow menu.
+pub struct ToolbarRow<'a> {
+    /// The groups on the row, in drawing order.
+    pub groups: Vec<&'a str>,
+    /// The width every button on the row receives, so the row fills the bar.
+    pub button: f32,
+    /// Whole groups moved to the overflow menu, in the order moved.
     pub moved: Vec<&'a str>,
 }
 
-/// Lays the formatting groups out so that they fill `bar` (owner, 2026-12-25: a quarter of the bar was
-/// empty, and buttons were missing). `groups` are the ids in drawing order with their number of
-/// buttons; `unit` is the UI scale. One line when every button gets its full size there, else two lines
-/// split where the longer one is shortest. Only when the buttons would be narrower than
-/// [`FORMAT_BUTTON_MIN`] on two lines do whole groups move to the overflow menu.
-pub fn toolbar_lines<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarLines<'a> {
-    // What is not a button on a line: the gaps inside the groups and the separators between them.
-    let fixed = |line: &[(&str, usize)]| {
+/// Lays one row out so its buttons fill `bar`: available width is divided among all buttons after
+/// fixed gaps/separators. Only when a button would fall below [`FORMAT_BUTTON_MIN`] are whole
+/// groups moved (blocks, insert, lists, table) to the overflow menu; the row never wraps and there
+/// is no single-row collapse. Used for row 1 in every mode and for the Markdown two-row layout.
+pub fn toolbar_row<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarRow<'a> {
+    let fixed = |line: &[(&str, usize)], overflow: bool| {
         let gaps: usize = line.iter().map(|(_, n)| n.saturating_sub(1)).sum();
-        (gaps as f32 * FORMAT_GAP + line.len().saturating_sub(1) as f32 * FORMAT_SEPARATOR) * unit
+        let separators = line.len().saturating_sub(1) as f32 * FORMAT_SEPARATOR;
+        let more = if overflow {
+            FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR
+        } else {
+            0.0
+        };
+        (gaps as f32 * FORMAT_GAP + separators + more) * unit
     };
     let count = |line: &[(&str, usize)]| line.iter().map(|(_, n)| n).sum::<usize>().max(1) as f32;
-    // Whole pixels: the layout rounds every button on its own, and a rounded-up row runs off the window.
-    let button = |line: &[(&str, usize)], room: f32| ((room - fixed(line)) / count(line)).floor();
-    let names = |line: &[(&'a str, usize)]| line.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     let mut left = groups.to_vec();
     let mut moved = Vec::new();
-    let mut candidates = ["blocks", "insert", "lists", "table", "text"].into_iter();
+    let mut candidates = ["blocks", "insert", "lists", "table"].into_iter();
     loop {
-        // The overflow button takes its place on the last line.
-        let more = if moved.is_empty() {
-            0.0
-        } else {
-            (FORMAT_BUTTON_SIZE + FORMAT_SEPARATOR) * unit
-        };
-        let one = button(&left, bar - more);
-        if one >= (FORMAT_BUTTON_SIZE * unit).floor() {
-            return ToolbarLines {
-                lines: vec![names(&left)],
-                button: vec![one],
-                moved,
-            };
-        }
-        let split = (1..left.len())
-            .map(|at| {
-                let (a, b) = left.split_at(at);
-                (at, button(a, bar), button(b, bar - more))
-            })
-            .max_by(|(_, a, b), (_, c, d)| a.min(*b).total_cmp(&c.min(*d)));
+        let overflow = !moved.is_empty();
+        let room = bar - fixed(&left, overflow);
+        // Whole pixels: rounding every button up would run the row off the window.
+        let button = (room / count(&left)).floor();
         let next = candidates.find(|id| left.iter().any(|(have, _)| have == id));
-        if let Some((at, a, b)) = split
-            && (a.min(b) >= FORMAT_BUTTON_MIN * unit || next.is_none())
-        {
-            let (first, second) = left.split_at(at);
-            return ToolbarLines {
-                lines: vec![names(first), names(second)],
-                button: vec![a.max(1.0), b.max(1.0)],
+        if button >= (FORMAT_BUTTON_MIN * unit).floor() || next.is_none() {
+            return ToolbarRow {
+                groups: left.iter().map(|(id, _)| *id).collect(),
+                button: button.max(1.0),
                 moved,
             };
         }
-        match next {
-            Some(id) => {
-                left.retain(|(have, _)| *have != id);
-                moved.push(id);
-            }
-            None => {
-                return ToolbarLines {
-                    lines: vec![names(&left)],
-                    button: vec![one.max(1.0)],
-                    moved,
-                };
-            }
-        }
+        let id = next.expect("checked above");
+        left.retain(|(have, _)| *have != id);
+        moved.push(id);
+    }
+}
+
+/// How the fixed two-row, mode-aware formatting bar is laid out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolbarLines<'a> {
+    /// The two rows: row 1 is always the shared/basic groups in every mode; row 2 is
+    /// [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] in Markdown mode (with any overflow groups moved out in
+    /// very narrow windows), while a non-Markdown mode appends its own row 2 built from
+    /// [`mode_toolbar_groups`].
+    pub lines: Vec<Vec<&'a str>>,
+    /// The width of every button on each row, so both rows fill the bar.
+    pub button: Vec<f32>,
+    /// Row-2 groups moved to the overflow menu, in the order moved.
+    pub moved: Vec<&'a str>,
+}
+
+/// Lays the fixed two Markdown-mode rows out so both fill `bar`. For a non-Markdown mode the window
+/// lays row 1 out with [`toolbar_row`] and appends its own row 2 from [`mode_toolbar_groups`].
+/// Row membership is never recomputed from width: row 1 is always [`FORMAT_ROW_ONE_GROUPS`], row 2
+/// is always [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] except for whole groups moved to overflow when a
+/// button would fall below [`FORMAT_BUTTON_MIN`]. No one-line collapse exists.
+pub fn toolbar_lines<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarLines<'a> {
+    let pick = |ids: &[&str]| -> Vec<(&'a str, usize)> {
+        groups
+            .iter()
+            .copied()
+            .filter(|(id, _)| ids.contains(id))
+            .collect()
+    };
+    let first = toolbar_row(&pick(FORMAT_ROW_ONE_GROUPS), bar, unit);
+    let second = toolbar_row(&pick(FORMAT_ROW_TWO_MARKDOWN_GROUPS), bar, unit);
+    ToolbarLines {
+        lines: vec![first.groups, second.groups],
+        button: vec![first.button, second.button],
+        moved: second.moved,
     }
 }
 
@@ -195,7 +533,10 @@ pub fn format_groups() -> &'static [FormatGroup] {
     FORMAT_GROUPS
 }
 
-/// The compact formatting row: dozens of icon buttons in a fixed order, never a nested menu.
+/// The Markdown formatting buttons in a fixed order: row 1 uses history/text in every mode,
+/// Markdown mode's row 2 uses the remaining [`FORMAT_GROUPS`], and a non-Markdown mode replaces row
+/// 2 with its own controls from [`mode_toolbar_groups`]; every button is one click away, never in a
+/// nested menu.
 pub const FORMAT_BUTTONS: &[FormatButton] = &[
     FormatButton {
         id: "format.undo",
@@ -954,7 +1295,7 @@ mod tests {
             .collect()
     }
 
-    /// Owner, 2026-12-25: "the formatting bar should scale to the width of the page".
+    /// Owner, 2026-12-29: a fixed two-row bar whose rows scale horizontally with the window.
     #[test]
     fn the_toolbar_fills_the_window_at_every_width() {
         let groups = toolbar();
@@ -962,7 +1303,12 @@ mod tests {
             for width in (700..=5120).step_by(37) {
                 let bar = width as f32;
                 let layout = toolbar_lines(&groups, bar, unit);
-                assert!(layout.lines.len() <= 2, "{width}: at most two lines");
+                assert_eq!(layout.lines.len(), 2, "{width}: always two rows");
+                assert_eq!(
+                    layout.lines[0].as_slice(),
+                    FORMAT_ROW_ONE_GROUPS,
+                    "{width}: row 1 is fixed in every mode"
+                );
                 let shown: Vec<&str> = layout.lines.iter().flatten().copied().collect();
                 let wanted: Vec<&str> = groups
                     .iter()
@@ -978,7 +1324,7 @@ mod tests {
                             + (line.len() - 1) as f32 * FORMAT_SEPARATOR)
                             * unit;
                     if k + 1 == layout.lines.len() && !layout.moved.is_empty() {
-                        used += (FORMAT_BUTTON_SIZE + FORMAT_SEPARATOR) * unit;
+                        used += (FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR) * unit;
                     }
                     assert!(
                         used <= bar + 0.01,
@@ -992,12 +1338,149 @@ mod tests {
                 }
             }
         }
-        // Everything is on the bar of an ordinary window, on one line when there is room.
+        // The bar stays two rows at every width: there is no one-line collapse.
         assert!(toolbar_lines(&groups, 1263.0, 1.0).moved.is_empty());
         assert_eq!(toolbar_lines(&groups, 1263.0, 1.0).lines.len(), 2);
-        assert_eq!(toolbar_lines(&groups, 2543.0, 1.0).lines.len(), 1);
-        // The control: too narrow for two lines of buttons, whole groups leave it.
+        assert_eq!(toolbar_lines(&groups, 2543.0, 1.0).lines.len(), 2);
+        // At 1280 px and 125 % the row-2 blocks group leaves to keep every button clickable.
         assert_eq!(toolbar_lines(&groups, 960.0, 1.0).moved, ["blocks"]);
+        assert_eq!(toolbar_lines(&groups, 1263.0, 1.25).moved, ["blocks"]);
+    }
+
+    #[test]
+    fn horizontal_scaling_grows_every_row_with_the_window() {
+        let groups = toolbar();
+        let narrow = toolbar_lines(&groups, 1600.0, 1.0);
+        let wide = toolbar_lines(&groups, 2400.0, 1.0);
+        assert!(narrow.moved.is_empty() && wide.moved.is_empty());
+        assert!(wide.button[0] > narrow.button[0]);
+        assert!(wide.button[1] > narrow.button[1]);
+        assert!(wide.button[0] >= FORMAT_BAR_BUTTON_SIZE);
+        assert!(wide.button[1] >= FORMAT_BAR_BUTTON_SIZE);
+        // Both rows share the same width formula: all buttons on a row get one width.
+        for row in [&narrow, &wide] {
+            assert_eq!(row.lines.len(), 2);
+            assert_eq!(row.button.len(), 2);
+        }
+    }
+
+    #[test]
+    fn row_membership_is_fixed_and_changes_with_the_mode() {
+        assert_eq!(format_row_one_groups(), &["history", "text"][..]);
+        assert_eq!(
+            format_row_two_groups(ToolbarMode::Markdown),
+            FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec()
+        );
+        for mode in ToolbarMode::ALL {
+            let row_one = format_row_one_groups();
+            assert!(row_one.contains(&"history") && row_one.contains(&"text"));
+            let row_two = format_row_two_groups(mode);
+            assert!(!row_two.is_empty(), "{mode:?} has its own row 2");
+            if mode != ToolbarMode::Markdown {
+                assert!(
+                    row_two.iter().all(|id| !row_one.contains(id)),
+                    "{mode:?} row 2 is separate from row 1"
+                );
+                assert_ne!(row_two, FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec());
+                assert!(!mode_toolbar_groups(mode).is_empty());
+            }
+        }
+        let markdown = FORMAT_ROW_TWO_MARKDOWN_GROUPS;
+        for mode in [
+            ToolbarMode::Pdf,
+            ToolbarMode::Mermaid,
+            ToolbarMode::Excalidraw,
+            ToolbarMode::Base,
+            ToolbarMode::Drawio,
+        ] {
+            let ids = format_row_two_groups(mode);
+            assert!(ids.iter().all(|id| !markdown.contains(id)), "{mode:?}");
+        }
+        // Row-1 controls are the same fixed set in every mode.
+        let row_one: Vec<&str> = format_buttons()
+            .iter()
+            .filter(|b| FORMAT_ROW_ONE_GROUPS.contains(&b.group))
+            .map(|b| b.id)
+            .collect();
+        assert_eq!(row_one.len(), 14);
+        for id in [
+            "format.undo",
+            "format.redo",
+            "format.bold",
+            "format.underline",
+        ] {
+            assert!(row_one.contains(&id), "missing fixed row-1 control {id}");
+        }
+    }
+
+    #[test]
+    fn basic_commands_route_or_disable_with_a_reason_per_mode() {
+        assert!(
+            ToolbarMode::Markdown
+                .row_one_unavailable_reason("format.bold")
+                .is_none()
+        );
+        for mode in [
+            ToolbarMode::Mermaid,
+            ToolbarMode::Excalidraw,
+            ToolbarMode::Base,
+            ToolbarMode::Drawio,
+        ] {
+            assert!(mode.routes_undo_redo());
+            assert!(mode.row_one_unavailable_reason("format.undo").is_none());
+            assert!(mode.row_one_unavailable_reason("format.redo").is_none());
+            assert_eq!(
+                mode.row_one_unavailable_reason("format.bold"),
+                Some("format.unavailable.mode")
+            );
+        }
+        assert!(!ToolbarMode::Pdf.routes_undo_redo());
+        assert_eq!(
+            ToolbarMode::Pdf.row_one_unavailable_reason("format.undo"),
+            Some("format.unavailable.no_history")
+        );
+        assert_eq!(
+            ToolbarMode::Pdf.row_one_unavailable_reason("format.redo"),
+            Some("format.unavailable.no_history")
+        );
+        assert_eq!(
+            ToolbarMode::Pdf.row_one_unavailable_reason("format.italic"),
+            Some("format.unavailable.mode")
+        );
+        // No duplicate undo/redo controls remain in Base or draw.io row 2.
+        for mode in [ToolbarMode::Base, ToolbarMode::Drawio] {
+            assert!(mode_toolbar_groups(mode).iter().all(|group| {
+                group.controls.iter().all(|&(id, _)| {
+                    id != "base-undo"
+                        && id != "base-redo"
+                        && id != "drawio-undo"
+                        && id != "drawio-redo"
+                })
+            }));
+        }
+    }
+
+    #[test]
+    fn the_toolbar_height_is_exactly_a_quarter_shorter() {
+        assert!((FORMAT_BAR_BEFORE_ROW_HEIGHT - 48.25).abs() < 0.001);
+        assert!((FORMAT_BAR_BEFORE_HEIGHT - 108.5).abs() < 0.001);
+        assert!((FORMAT_BAR_ROW_HEIGHT - 36.1875).abs() < 0.001);
+        assert!((FORMAT_BAR_HEIGHT - 81.375).abs() < 0.001);
+        assert!((FORMAT_BAR_HEIGHT - FORMAT_BAR_BEFORE_HEIGHT * 0.75).abs() < 0.001);
+        assert!((FORMAT_BAR_ROW_HEIGHT - FORMAT_BAR_BEFORE_ROW_HEIGHT * 0.75).abs() < 0.001);
+        assert!((FORMAT_BAR_BUTTON_SIZE - 24.375).abs() < 0.001);
+        assert!((FORMAT_BAR_ICON_SIZE - 15.0).abs() < 0.001);
+        assert!((FORMAT_BAR_LABEL_LINE - 10.3125).abs() < 0.001);
+        assert!((FORMAT_BAR_GROUP_GAP - 1.5).abs() < 0.001);
+        assert!((FORMAT_BAR_GAP - 3.0).abs() < 0.001);
+        assert!((FORMAT_BAR_PADDING_Y - 3.0).abs() < 0.001);
+        for unit in [0.9f32, 1.0, 1.25, 1.5, 2.0] {
+            let before = FORMAT_BAR_BEFORE_HEIGHT * unit;
+            let after = FORMAT_BAR_HEIGHT * unit;
+            assert!((after - before * 0.75).abs() < 0.001, "unit {unit}");
+        }
+        assert!(FORMAT_BAR_BUTTON_SIZE >= 24.0, "still a clickable height");
+        assert!(FORMAT_BAR_ICON_SIZE >= 15.0, "still a readable icon");
     }
 
     /// Every Insert button either lists files or puts in a diagram that draws.

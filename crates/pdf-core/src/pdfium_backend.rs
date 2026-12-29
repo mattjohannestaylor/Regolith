@@ -1,15 +1,16 @@
 //! The PDFium backend (D120, REQ-PDF-2): the PDF engine inside Chrome, through the `pdfium-render` crate.
 //!
 //! PDFium draws pages and also gives what hayro cannot: the text of a page with its position, the outline, the links
-//! and password-protected files. The library itself (`libpdfium.so` on Linux) is not part of the crate and is loaded
-//! when the backend is created, from the first of these that works:
+//! and password-protected files. The library itself (`libpdfium.so` on Linux, `pdfium.dll` on Windows) is not
+//! part of the crate and is loaded when the backend is created, from the first of these that works:
 //!
 //! 1. the file named by the environment variable `REGOLITH_PDFIUM`;
-//! 2. the system package folders (`/usr/lib/regolith`, `/usr/lib64/regolith`);
-//! 3. the program's portable `Bin` folder (`<exe folder>/Bin/libpdfium.so`), then the folder the
-//!    program is in;
+//! 2. the Unix package folders (`/usr/lib/regolith`, `/usr/lib64/regolith`);
+//! 3. the program's portable `Bin` folder (`<exe folder>/Bin/libpdfium.so` on Linux,
+//!    `<exe folder>/Bin/pdfium.dll` on Windows), then the folder the program is in;
 //! 4. the `../lib` folder beside the program (a package that keeps libraries there);
-//! 5. the system's library folders.
+//! 5. the system's library folders on Unix. Windows has no system PDFium package, and loading a bare
+//!    `pdfium.dll` there would let the current folder's DLL win, so Windows uses only explicit paths.
 //!
 //! When none of them works, [`PdfiumBackend::new`] says why. PDFium is required (D159): the program tells the
 //! person that it is broken for PDFs and does not silently use a backend with fewer features.
@@ -70,11 +71,12 @@ fn library_candidates() -> Vec<PathBuf> {
     )
 }
 
-/// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, the folders the rpm and deb packages
-/// install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the portable tarball's `<exe folder>/Bin`
-/// folder, the executable's folder and `../lib` beside it (the AppImage). The current folder is deliberately
-/// not a candidate: loading a library the launch directory happens to hold would run whatever that folder
-/// contains. The system's own search comes after all of them.
+/// Where PDFium is looked for, in order (REL-4): the `REGOLITH_PDFIUM` path, on Unix the folders the rpm
+/// and deb packages install it in (`/usr/lib/regolith`, `/usr/lib64/regolith`), the portable tarball's
+/// `<exe folder>/Bin` folder (`pdfium.dll` on Windows), the executable's folder and `../lib` beside it
+/// (the AppImage). The current folder is deliberately not a candidate: loading a library the launch
+/// directory happens to hold would run whatever that folder contains. On Unix the system's own search
+/// comes after all of them; Windows uses only these explicit paths.
 fn library_candidates_from(
     env: Option<PathBuf>,
     exe_dir: Option<&std::path::Path>,
@@ -83,8 +85,11 @@ fn library_candidates_from(
     if let Some(path) = env {
         out.push(path);
     }
-    for dir in ["/usr/lib/regolith/", "/usr/lib64/regolith/"] {
-        out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
+    #[cfg(not(windows))]
+    {
+        for dir in ["/usr/lib/regolith/", "/usr/lib64/regolith/"] {
+            out.push(Pdfium::pdfium_platform_library_name_at_path(dir));
+        }
     }
     if let Some(dir) = exe_dir {
         // The portable tarball keeps the library in `<exe folder>/Bin` (owner, 2026-12-28).
@@ -109,15 +114,25 @@ fn load_library() -> Result<Pdfium, String> {
             Err(error) => tried.push(format!("{}: {error}", candidate.display())),
         }
     }
-    match Pdfium::bind_to_system_library() {
-        Ok(bindings) => Ok(Pdfium::new(bindings)),
-        Err(error) => {
-            tried.push(format!("the system's libraries: {error}"));
-            Err(format!(
-                "the PDFium library was not found ({})",
-                tried.join("; ")
-            ))
+    #[cfg(not(windows))]
+    {
+        match Pdfium::bind_to_system_library() {
+            Ok(bindings) => Ok(Pdfium::new(bindings)),
+            Err(error) => {
+                tried.push(format!("the system's libraries: {error}"));
+                Err(format!(
+                    "the PDFium library was not found ({})",
+                    tried.join("; ")
+                ))
+            }
         }
+    }
+    #[cfg(windows)]
+    {
+        Err(format!(
+            "the PDFium library was not found ({})",
+            tried.join("; ")
+        ))
     }
 }
 
@@ -837,13 +852,31 @@ mod tests {
         );
         let names: Vec<String> = got.iter().map(|p| p.display().to_string()).collect();
         assert_eq!(names[0], "/opt/x/libpdfium.so");
-        assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
-        assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
-        assert!(names[3].starts_with("/app/bin/Bin"), "{names:?}");
-        assert!(names[4].starts_with("/app/bin"), "{names:?}");
+        let first_binary_candidate = if cfg!(windows) {
+            1
+        } else {
+            assert!(names[1].starts_with("/usr/lib/regolith/"), "{names:?}");
+            assert!(names[2].starts_with("/usr/lib64/regolith/"), "{names:?}");
+            3
+        };
+        let bin_dir = format!("/app/bin{}Bin", std::path::MAIN_SEPARATOR);
+        assert!(
+            names[first_binary_candidate].starts_with(&bin_dir),
+            "{names:?}"
+        );
+        let platform_name = Pdfium::pdfium_platform_library_name();
+        assert_eq!(
+            got[first_binary_candidate].file_name(),
+            Some(platform_name.as_os_str()),
+            "the portable payload uses the platform library name"
+        );
+        assert!(
+            names[first_binary_candidate + 1].starts_with("/app/bin"),
+            "{names:?}"
+        );
         // The current folder is not a candidate (a library dropped in the launch directory must not
         // be loaded); the last candidate is the executable's `../lib` folder.
-        assert_eq!(names.len(), 6, "{names:?}");
+        assert_eq!(names.len(), first_binary_candidate + 3, "{names:?}");
         assert!(names.iter().all(|n| !n.starts_with("./")), "{names:?}");
         assert!(
             names
@@ -851,9 +884,27 @@ mod tests {
                 .is_some_and(|n| n.starts_with("/app/bin") && n.contains("..")),
             "{names:?}"
         );
-        // Without the variable the package folders come first.
+        // Without the variable the package folders come first on Unix; Windows has no package
+        // folders and starts with no candidates when there is no executable folder.
         let bare = super::library_candidates_from(None, None);
-        assert!(bare[0].starts_with("/usr/lib/regolith/"), "{bare:?}");
+        if cfg!(windows) {
+            assert!(bare.is_empty(), "{bare:?}");
+        } else {
+            assert!(bare[0].starts_with("/usr/lib/regolith/"), "{bare:?}");
+        }
+    }
+
+    #[test]
+    fn the_platform_library_name_matches_the_loader() {
+        let expected: &str = if cfg!(windows) {
+            "pdfium.dll"
+        } else {
+            "libpdfium.so"
+        };
+        assert_eq!(
+            Pdfium::pdfium_platform_library_name(),
+            std::ffi::OsString::from(expected)
+        );
     }
     use super::*;
 

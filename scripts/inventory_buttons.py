@@ -145,6 +145,10 @@ MENU_CLICKS = {
     "menu.backlinks": ("menu-views-rest", "view-backlinks"),
     "menu.tags": ("menu-views-rest", "view-tags"),
     "menu.tasks": ("menu-views-rest", "view-tasks"),
+    "menu.calendar": ("calendar-todo", "view-calendar"),
+    "menu.todo": ("calendar-todo", "view-todo"),
+    "base.create": ("base-create", "file-new-base"),
+    "base.insert": ("base-create", "file-insert-base"),
     "menu.frontmatter_index": ("menu-rows-more", "view-frontmatter-index"),
     "menu.canvas": ("menu-views-rest", "view-canvas"),
     "diagram.menu_mermaid": ("menu-views-rest", "view-mermaid"),
@@ -287,7 +291,7 @@ def menu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
     text = window_source(root)
     start = text.index("fn menu_definitions()")
     end = text.index("/// The visible menu bar", start)
-    ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', text[start:end])
+    ids = re.findall(r'\("((?:menu\.|diagram\.menu_|base\.)[a-z0-9_.]+)",\s*\|', text[start:end])
     # MENU-3: the submenu leaves carry the toolbar's own command ids; the gate must read them too,
     # or the Insert rows would silently escape it.
     ids += submenu_row_ids(root)

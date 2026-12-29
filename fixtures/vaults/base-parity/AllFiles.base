@@ -1,0 +1,8 @@
+# No filters: every vault file (notes, attachments and base files) is a row.
+views:
+  - type: table
+    name: All Files
+    order: [file.path, file.name, file.ext, file.size, file.ctime, file.links, file.backlinks]
+    sort:
+      - property: file.path
+        direction: ASC

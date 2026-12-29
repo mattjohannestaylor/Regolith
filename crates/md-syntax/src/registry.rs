@@ -7,7 +7,9 @@
 use crate::contract::{Attrs, ByteRange, NodeId, NodeKind, SyntaxSnapshot};
 
 /// Every registered block kind, in the order of the table in 6.18.2.
-pub const BLOCK_KINDS: [&str; 5] = ["mermaid", "rg-svg", "rg-html", "rg-chart", "rg-query"];
+pub const BLOCK_KINDS: [&str; 6] = [
+    "mermaid", "rg-svg", "rg-html", "rg-chart", "rg-query", "base",
+];
 
 /// The prefix of the kinds that belong to Regolith (D64).
 pub const BLOCK_PREFIX: &str = "rg-";

@@ -20,6 +20,9 @@ env:
   # Pinned PDFium used by the tests (same inputs as the release workflow).
   REGOLITH_PDFIUM_URL: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-linux-x64.tgz
   REGOLITH_PDFIUM_TGZ_SHA256: 36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3
+  # Pinned Windows x86_64 PDFium for the Windows job (same inputs as the release workflow).
+  REGOLITH_PDFIUM_WIN_URL: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-win-x64.tgz
+  REGOLITH_PDFIUM_WIN_TGZ_SHA256: 7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f
   # Shared by the worktree's XTEST and Wayland capture runs.
   REGOLITH_RUN: ci
 
@@ -93,6 +96,9 @@ jobs:
       - name: Packaging files
         run: python3 packaging/linux/check_packages.py
 
+      - name: Windows packaging files
+        run: python3 packaging/windows/check_packages.py
+
       - name: Install cargo-deny
         run: cargo install --locked cargo-deny --version 0.22.3
 
@@ -158,8 +164,122 @@ jobs:
 
       - name: Classify test results
         # Separates the deliberately failing acceptance stubs from real failures and build errors.
-        # Exits non-zero only on a real failure or a build error.
-        run: python3 scripts/test_summary.py test.log
+        # Exits non-zero on a real failure, a build error or any pending requirement outside the allowlist.
+        run: >-
+          python3 scripts/test_summary.py test.log
+          --allowed-pending REQ-OCR-2,REQ-VLT-8,REQ-WIN-11
+
+  windows:
+    name: Windows compile and targeted tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      REGOLITH_REQUIRE_PDFIUM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-windows
+
+      - name: Verify SVG renderer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tool = (& python -c "import sys; sys.path.insert(0, 'scripts'); import gen_icons; print(gen_icons.find_tool() or '')" | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $tool) {
+            Write-Error "no SVG renderer found: install ImageMagick (magick), librsvg (rsvg-convert), Inkscape or cairosvg"
+            exit 1
+          }
+          if ($tool -ne "cairosvg") {
+            if ($tool -in @("magick", "convert")) {
+              & $tool -version
+            } else {
+              & $tool --version
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Using SVG renderer: $tool"
+
+      - name: Fetch pinned PDFium for Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "regolith-pdfium-win"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $archive = Join-Path $dir "pdfium-win-x64.tgz"
+          & curl.exe --fail --location --retry 3 --retry-delay 2 --output $archive $env:REGOLITH_PDFIUM_WIN_URL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          $expected = $env:REGOLITH_PDFIUM_WIN_TGZ_SHA256.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            Write-Error "PDFium archive SHA-256 $actual does not match pinned $expected"
+            exit 1
+          }
+          & tar.exe -xzf $archive -C $dir bin/pdfium.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Join-Path $dir "bin/pdfium.dll"
+          $dllHash = (Get-FileHash -Algorithm SHA256 -Path $dll).Hash.ToLowerInvariant()
+          $pinLine = Select-String -Path packaging/windows/pdfium.sha256 -Pattern '^([0-9a-f]{64})\s+pdfium\.dll\s*$' | Select-Object -First 1
+          if (-not $pinLine -or $pinLine.Matches[0].Groups[1].Value -ne $dllHash) {
+            Write-Error "Extracted pdfium.dll SHA-256 $dllHash does not match packaging/windows/pdfium.sha256"
+            exit 1
+          }
+          "REGOLITH_PDFIUM=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+          "REGOLITH_PDFIUM_LIB=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+
+      - name: Generate icons
+        shell: pwsh
+        run: |
+          python scripts/gen_icons.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check workspace (all targets and features)
+        shell: pwsh
+        run: |
+          cargo check --workspace --all-targets --all-features --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Platform acceptance tests
+        shell: pwsh
+        run: |
+          cargo test -p regolith-markdown-platform --test acceptance --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Offline path acceptance tests
+        shell: pwsh
+        run: |
+          cargo test -p regolith-markdown-vault-core --test offline_path --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: PDFium core unit tests
+        shell: pwsh
+        run: |
+          cargo test -p regolith-markdown-pdf-core --features pdfium --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Window library tests
+        shell: pwsh
+        run: |
+          cargo test -p regolith-markdown-app-ui --features window --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows binary
+        shell: pwsh
+        run: |
+          cargo build --bin regolith --features window --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate Windows packaging
+        shell: pwsh
+        run: |
+          python packaging/windows/check_packages.py --print-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   pdf-backends:
     name: PDFium and hayro backend tests

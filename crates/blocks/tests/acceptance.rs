@@ -335,7 +335,8 @@ fn req_blk_5_the_registry_is_closed_and_a_block_has_no_includes_imports_or_templ
     ] {
         assert_eq!(block_kind(kind), None, "{kind}");
     }
-    assert_eq!(BLOCK_KINDS.len(), 5);
+    assert_eq!(BLOCK_KINDS.len(), 6);
+    assert!(BLOCK_KINDS.contains(&"base"));
     for src in [
         "include: other.md\n",
         "!include other.md\n",
@@ -1754,6 +1755,7 @@ impl IndexSource for MemorySource {
                 path: p.clone(),
                 size: b.len() as u64,
                 mtime_ns: *m,
+                created_ns: None,
             })
             .collect())
     }

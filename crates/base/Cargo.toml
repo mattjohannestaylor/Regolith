@@ -1,0 +1,19 @@
+[package]
+name = "regolith-markdown-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-or-later"
+description = "Pure Obsidian Bases support: span-preserving YAML, expressions, evaluation, summaries and view models"
+publish = false
+
+[dependencies]
+# In-house, AGPL-3.0-or-later. Base rows read index file/note/link metadata without I/O.
+regolith-markdown-index = { path = "../index" }
+# In-house, AGPL-3.0-or-later. Frontmatter PropertyValue and block-kind integration.
+regolith-markdown-syntax = { path = "../md-syntax" }
+# MIT OR Apache-2.0, already locked (1.13.1). Regex literals and functions in expressions.
+regex = "1"
+# MIT OR Unlicense, already locked (0.2.39) and approved for app-ui. Injected local TimeZone
+# resolves civil dates, calendar arithmetic and DST transitions without clock reads in this crate.
+jiff = "0.2"

@@ -312,11 +312,16 @@ def sway_config() -> str:
     whole app by 3 px, breaking every measured click and reference image. Borderless tiling with
     fixed outer gaps keeps the client at the historical (2, 22) origin and 1920x1080-output size
     (1916x1056) on every sway version. Other windows, such as the portal dialog, keep normal
-    decoration."""
+    decoration. The title rule alone was unreliable on sway 1.9's Xwayland map, so the app's
+    stable desktop identity matches as well: `app_id` for Wayland and `class`/`instance` (WM_CLASS)
+    for Xwayland, both set by GPUI from the WindowOptions app id."""
     return (
         f"xwayland enable\noutput {OUTPUT} mode {SIZE.replace(' ', 'x')}\n"
         "default_border normal\n"
         'for_window [title=".*Regolith.*"] border none\n'
+        'for_window [app_id="regolith"] border none\n'
+        'for_window [class="regolith"] border none\n'
+        'for_window [instance="regolith"] border none\n'
         "gaps left 2\n"
         "gaps right 2\n"
         "gaps top 22\n"
@@ -643,6 +648,109 @@ SAFETY_FILES = {
 }
 
 
+BASE_BOARD = """filters:
+  or:
+    - 'file.name == "Base One.md"'
+    - 'file.name == "Base Two.md"'
+views:
+  - type: table
+    name: Table
+    order: [file.name, note.status, note.rank]
+  - type: cards
+    name: Cards
+    order: [file.name, note.status]
+  - type: list
+    name: List
+    order: [file.name, note.status]
+  - type: kanban
+    name: Board
+    groupBy:
+      property: note.status
+      direction: ASC
+    order: [file.name]
+"""
+BASE_NOTE_ONE = """---
+status: open
+rank: 1
+---
+# Base One
+
+First base fixture note.
+"""
+BASE_NOTE_TWO = """---
+status: closed
+rank: 2
+---
+# Base Two
+
+Second base fixture note.
+"""
+BASE_TOOLS_BOARD = """filters:
+  or:
+    - 'file.name == "Tool One.md"'
+    - 'file.name == "Tool Two.md"'
+views:
+  - type: table
+    name: Table
+    order: [file.name, note.status, note.done]
+  - type: kanban
+    name: Board
+    groupBy:
+      property: note.status
+      direction: ASC
+    order: [file.name]
+"""
+BASE_TOOL_ONE = """---
+status: open
+done: false
+---
+# Tool One
+
+First base toolbar note.
+"""
+BASE_TOOL_TWO = """---
+status: closed
+done: true
+---
+# Tool Two
+
+Second base toolbar note.
+"""
+BASE_EMBED = """# Base embed
+
+![[Board.base#Table|480x300]]
+
+Text below the embed.
+"""
+DRAWIO_INSPECT = (
+    '<mxfile><diagram name="Page-1"><mxGraphModel><root>'
+    '<mxCell id="0"/><mxCell id="1" value="Layer 1" parent="0"/>'
+    '<mxCell id="2" value="Box" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" '
+    'height="60" as="geometry"/></mxCell>'
+    '<mxCell id="3" value="Target" vertex="1" parent="1"><mxGeometry x="300" y="200" width="120" '
+    'height="60" as="geometry"/></mxCell>'
+    '<mxCell id="4" value="Link" edge="1" parent="1" source="2" target="3"><mxGeometry '
+    'relative="1" as="geometry"><Array as="points"><mxPoint x="200" y="70"/></Array>'
+    '</mxGeometry></mxCell>'
+    '<mxCell id="8" value="" vertex="1" parent="1" style="group;"><mxGeometry x="40" y="180" '
+    'width="160" height="80" as="geometry"/></mxCell>'
+    '<mxCell id="9" value="Grouped" vertex="1" parent="8"><mxGeometry x="10" y="10" width="100" '
+    'height="40" as="geometry"/></mxCell>'
+    '</root></mxGraphModel></diagram></mxfile>'
+)
+
+CALENDAR_NOTE = """# Calendar
+
+- @appointment 2026-12-04 All-day review
+- @appointment 2026-12-04 09:30-10:15 Standup #work
+- @appointment 2026-12-18 14:00 Dentist #health
+- [ ] Past task 📅 2026-12-02
+- [ ] Future task 📅 2026-12-20 08:00
+- [x] Finished task 📅 2026-12-03 ✅ 2026-12-02
+- [ ] No date task
+"""
+
+
 def recent_lines(scenario: str, scratch: pathlib.Path, work_vault: pathlib.Path) -> list[str] | None:
     """The `recent.txt` a scenario starts with (D251), or None for none. Paths point into the
     scenario's scratch folder; a missing folder is never created."""
@@ -690,15 +798,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.find.regex": (223, 295),  # 28 px rows
     "menurow.find.wrap": (223, 323),  # 28 px rows
     # D357: the find bar's buttons, measured from find-matches.png (bar centre y 160).
-    "findbox.previous": (742, 228),
-    "findbox.next": (813, 228),
-    "findbox.case": (868, 228),
-    "findbox.whole_word": (948, 228),
-    "findbox.regex": (1031, 228),
-    "findbox.wrap": (1094, 228),
-    "findbox.close": (1178, 228),
-    "findbox.replace": (678, 252),
-    "findbox.replace_all": (775, 252),
+    "findbox.previous": (742, 201),
+    "findbox.next": (813, 201),
+    "findbox.case": (868, 201),
+    "findbox.whole_word": (948, 201),
+    "findbox.regex": (1031, 201),
+    "findbox.wrap": (1094, 201),
+    "findbox.close": (1178, 201),
+    "findbox.replace": (678, 225),
+    "findbox.replace_all": (775, 225),
     "menu.insert": (248, 41),  # MENU-3: the Insert title, between Find and View
     "menurow.insert.block": (286, 81),  # Insert's own row, above the group parents
     "menurow.insert.history": (286, 118),  # first group parent, after the separator
@@ -714,71 +822,71 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.insert.blocks.fence": (538, 235),  # a submenu hangs beside its parent row
     "menurow.insert.table.row_above": (529, 291),  # a submenu hangs beside its parent row
     "menurow.edit.formatting": (162, 332),  # menu row under its title (offset 24), 26 px rows; D273 left three rows
-    "tb.undo": (36, 98),  # D256 toolbar under the 32 px top row
-    "tb.redo": (102, 98),  # D256 toolbar under the 32 px top row
-    "tb.clear": (168, 98),  # D256 toolbar under the 32 px top row
-    "tb.bold": (252, 98),  # D256 toolbar under the 32 px top row
-    "tb.italic": (318, 98),  # D256 toolbar under the 32 px top row
-    "tb.strike": (384, 98),  # D256 toolbar under the 32 px top row
-    "tb.underline": (450, 98),  # D256 toolbar under the 32 px top row
-    "tb.highlight": (516, 98),  # D256 toolbar under the 32 px top row
-    "tb.code": (582, 98),  # D256 toolbar under the 32 px top row
-    "tb.math": (648, 98),  # D256 toolbar under the 32 px top row
-    "tb.link": (714, 98),  # D256 toolbar under the 32 px top row
-    "tb.wikilink": (780, 98),  # D256 toolbar under the 32 px top row
-    "tb.image": (846, 98),  # D256 toolbar under the 32 px top row
-    "tb.footnote": (912, 98),  # D256 toolbar under the 32 px top row
-    "tb.paragraph": (996, 98),  # D267: the headings are direct buttons again
-    "tb.h1": (1062, 98),  # D267 toolbar under the 32 px top row
-    "tb.h2": (1128, 98),  # D267 toolbar under the 32 px top row
-    "tb.h3": (1194, 98),  # D267 toolbar under the 32 px top row
-    "tb.h4": (1260, 98),  # D267 toolbar under the 32 px top row
-    "tb.h5": (1326, 98),  # D267 toolbar under the 32 px top row
-    "tb.h6": (1392, 98),  # D267 toolbar under the 32 px top row
-    "tb.bullet": (1476, 98),  # D256 toolbar under the 32 px top row
-    "tb.numbered": (1542, 98),  # D256 toolbar under the 32 px top row
-    "tb.task": (1608, 98),  # D256 toolbar under the 32 px top row
-    "tb.quote": (1674, 98),  # D256 toolbar under the 32 px top row
-    "tb.callout": (1740, 98),  # D256 toolbar under the 32 px top row
-    "tb.indent": (1806, 98),  # D256 toolbar under the 32 px top row
-    "tb.outdent": (1872, 98),  # D256 toolbar under the 32 px top row
-    "tb.fence": (32, 150),  # D256 toolbar under the 32 px top row
-    "tb.math_block": (87, 150),  # D256 toolbar under the 32 px top row
-    "tb.divider": (142, 150),  # D256 toolbar under the 32 px top row
-    "tb.table": (197, 150),  # D256 toolbar under the 32 px top row
-    "tb.convert_table": (252, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.chart": (307, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.query": (362, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.svg": (417, 150),  # D256 toolbar under the 32 px top row
-    "tb.block.html": (472, 150),  # D256 toolbar under the 32 px top row
-    "tb.date": (527, 150),  # D256 toolbar under the 32 px top row
-    "tb.formula": (582, 150),
+    "tb.undo": (75, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.redo": (209, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.clear": (343, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.bold": (503, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.italic": (637, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.strike": (771, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.underline": (905, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.highlight": (1039, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.code": (1173, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.math": (1307, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.link": (1441, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.wikilink": (1575, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.image": (1709, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.footnote": (1843, 89),  # fixed two-row formatting bar, row 1 (clickable at 1920x1080)
+    "tb.paragraph": (27, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h1": (65, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h2": (103, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h3": (141, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h4": (179, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h5": (217, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.h6": (255, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.bullet": (312, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.numbered": (350, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.task": (388, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.quote": (426, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.callout": (464, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.indent": (502, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.outdent": (540, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.fence": (598, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.math_block": (636, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.divider": (674, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.table": (712, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.convert_table": (750, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.block.chart": (788, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.block.query": (826, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.block.svg": (864, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.block.html": (902, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.date": (940, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.formula": (978, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
     # D360: the formula editor, a card in the middle of the window.
     "formula.inline": (1062, 304),
     "formula.block": (1186, 304),
     "formula.latex": (927, 702),
     "formula.cancel": (1141, 798),
     "formula.write": (1222, 798),
-    "note.formula": (683, 234),
-    "tb.in_table.row_above": (999, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.row_below": (1054, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_left": (1109, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.col_right": (1164, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_row": (1219, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.delete_col": (1274, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_up": (1329, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_row_down": (1384, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_left": (1439, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.move_col_right": (1494, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_none": (1549, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_left": (1604, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_center": (1659, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.align_right": (1714, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_asc": (1769, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.sort_desc": (1824, 150),  # D256 toolbar under the 32 px top row
-    "tb.in_table.format": (1879, 150),  # D256 toolbar under the 32 px top row
-    "tb.overflow": (1250, 180),  # D256 toolbar under the 32 px top row
-    "tb.overflow.date": (1046, 558),  # Insert today's date, last row of BLOCKS in the overflow menu
+    "note.formula": (683, 207),
+    "tb.in_table.row_above": (1283, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.row_below": (1321, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.col_left": (1359, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.col_right": (1397, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.delete_row": (1435, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.delete_col": (1473, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.move_row_up": (1511, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.move_row_down": (1549, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.move_col_left": (1587, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.move_col_right": (1625, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.align_none": (1663, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.align_left": (1701, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.align_center": (1739, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.align_right": (1777, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.sort_asc": (1815, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.sort_desc": (1853, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.in_table.format": (1891, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.overflow": (1253, 155),  # fixed two-row bar overflow button, 1280x720 at ui_scale 1.25
+    "tb.overflow.date": (1046, 537),  # Insert today's date row of BLOCKS in the overflow menu, 1280x720 at ui_scale 1.25
     "row.save": (1840, 41),  # Save in the top row (D257)
     # 2026-12-10: the two save toggles sit left of Save in the same right-hand group, which is
     # anchored on the window's right edge, so Save and the vault name keep their points above.
@@ -792,26 +900,28 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.file.new_tab": (102, 146),  # menu row under its title
     "menu.view": (317, 40),  # menu title in the 32 px top row (D257)
     "menurow.view.frontmatter_index": (358, 258),  # menu row under its title
+    "menurow.view.calendar": (358, 202),  # menu row under its title
+    "menurow.view.todo": (358, 230),  # menu row under its title
     "menurow.note.properties": (495, 137),  # menu row under its title
     "menurow.note.monthly": (495, 258),  # menu row under its title
     "menurow.file.save": (102, 211),  # menu row under its title
     "menurow.file.close_tab": (102, 276),  # menu row under its title
     "menurow.file.test_vault": (102, 341),  # File's last row (Open/Close test vault toggle), same 26 px step
-    "side.outline.row": (1736, 279),  # under the sidebar tab row (D260)
-    "menurow.context.copy_link": (1609, 381),  # under the sidebar tab row (D260)
-    "menurow.context.reveal": (1609, 558),  # under the sidebar tab row (D260)
-    "menurow.context.insert_link": (1609, 409),  # under the sidebar tab row (D260)
-    "menurow.context.copy_heading": (1609, 353),  # under the sidebar tab row (D260)
-    "menurow.context.print": (1609, 614),  # row 10 of 14 under the 28 px sidebar tab row (D260)
-    "menurow.context.open_tab": (1609, 446),  # under the sidebar tab row (D260)
-    "menurow.context.fold": (1609, 325),  # under the sidebar tab row (D260)
-    "menurow.context.history": (1609, 642),  # under the sidebar tab row (D260)
-    "side.outline.row.2": (1736, 259),  # under the sidebar tab row (D260)
-    "menurow.context.jump": (1609, 277),  # under the sidebar tab row (D260)
-    "menurow.context.split_right": (1609, 454),  # under the sidebar tab row (D260)
-    "menurow.context.split_below": (1609, 482),  # under the sidebar tab row (D260)
-    "menurow.context.rename": (1609, 566),  # under the sidebar tab row (D260)
-    "menurow.context.trash": (1609, 659),  # under the sidebar tab row (D260)
+    "side.outline.row": (1736, 252),  # under the sidebar tab row (D260)
+    "menurow.context.copy_link": (1609, 354),  # under the sidebar tab row (D260)
+    "menurow.context.reveal": (1609, 531),  # under the sidebar tab row (D260)
+    "menurow.context.insert_link": (1609, 382),  # under the sidebar tab row (D260)
+    "menurow.context.copy_heading": (1609, 326),  # under the sidebar tab row (D260)
+    "menurow.context.print": (1609, 587),  # row 10 of 14 under the 28 px sidebar tab row (D260)
+    "menurow.context.open_tab": (1609, 419),  # under the sidebar tab row (D260)
+    "menurow.context.fold": (1609, 298),  # under the sidebar tab row (D260)
+    "menurow.context.history": (1609, 615),  # under the sidebar tab row (D260)
+    "side.outline.row.2": (1736, 232),  # under the sidebar tab row (D260)
+    "menurow.context.jump": (1609, 250),  # under the sidebar tab row (D260)
+    "menurow.context.split_right": (1609, 427),  # under the sidebar tab row (D260)
+    "menurow.context.split_below": (1609, 455),  # under the sidebar tab row (D260)
+    "menurow.context.rename": (1609, 539),  # under the sidebar tab row (D260)
+    "menurow.context.trash": (1609, 632),  # under the sidebar tab row (D260)
     "menurow.find.search": (215, 109),  # menu row under its title
     "ovl.refocus": (914, 306),  # plain paragraph text in Rich blocks.md (the chart card starts at y 300)
     "menurow.view.split_down": (364, 388),  # menu row under its title
@@ -849,10 +959,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.note.trash_move": (495, 379),  # menu row under its title
     "menurow.note.trash": (495, 351),  # menu row under its title
     "menurow.note.weekly": (495, 230),  # menu row under its title
-    "tab.title": (339, 198),  # tab strip under the toolbar on a note (D257)
-    "tab.other": (327, 187),  # the unfocused pane's tab in a split (two-panes.png)
-    "tab.new": (433, 187),  # the + icon button after the first tab (D255)
-    "tab.close": (505, 187),  # the new Untitled tab's close icon on a note (D257)
+    "tab.title": (339, 171),  # tab strip under the toolbar on a note (D257)
+    "tab.other": (327, 160),  # the unfocused pane's tab in a split (two-panes.png)
+    "tab.new": (433, 160),  # the + icon button after the first tab (D255)
+    "tab.close": (505, 160),  # the new Untitled tab's close icon on a note (D257)
     "menurow.view.pdf": (364, 81),  # the PDF parent row opens its submenu beside itself
     # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
     # moved down by one 26 px row.
@@ -889,35 +999,37 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.canvas_zoom_out": (629, 673),  # 26 px rows
     "menurow.view.canvas_zoom_fit": (629, 701),  # 26 px rows
     "menurow.view.split_right": (358, 360),  # menu row under its title
-    "tab.other_pane": (327, 181),  # tab strip under the toolbar on a note (D257)
-    "tab.tear_off.from": (328, 187),  # tab strip under the toolbar on a note (D257)
+    "tab.other_pane": (327, 154),  # tab strip under the toolbar on a note (D257)
+    "tab.tear_off.from": (328, 160),  # tab strip under the toolbar on a note (D257)
     "tab.tear_off.to": (1025, 603),  # tear-off-tab drag end (drag 300,169,700,500)
     "start.open_note": (848, 597),
     "start.today": (848, 636),
     "start.search": (844, 676),
     "start.new_note": (848, 557),  # the start surface's New note button, centred in the centre column
-    "tree.spaces": (90, 489),  # "Spaces in a name.md" in the tree, note view
-    "tree.readme.note": (60, 459),  # README.md in the tree, note view
-    "tree.folder.notes": (60, 339),  # the notes folder, note view
-    "treemenu.file.open_tab": (130, 506),  # rows of a right-click menu, from the click on README
-    "treemenu.file.rename": (130, 636),
-    "treemenu.file.copy_link": (130, 720),
-    "treemenu.folder.collapse": (130, 400),
-    "treemenu.folder.trash": (130, 516),  # from the click on the notes folder
-    "files.sort": (161, 187),
-    "sortmenu.down": (227, 234),  # rows of the order menu, from the click on files.sort
-    "sortmenu.newest": (227, 262),
-    "files.new_note": (187, 187),
-    "files.new_folder": (213, 187),
-    "files.empty": (143, 652),
-    "tab.first": (306, 188),
-    "folderbar.go": (1545, 221),
-    "folderbar.cancel": (1616, 221),
-    "renamebar.go": (1545, 221),
-    "renamebar.cancel": (1616, 221),
+    "tree.spaces": (90, 462),  # "Spaces in a name.md" in the tree, note view
+    "tree.readme.note": (60, 432),  # README.md in the tree, note view
+    "tree.folder.notes": (60, 312),  # the notes folder, note view
+    "treemenu.file.open_tab": (130, 479),  # rows of a right-click menu, from the click on README
+    "treemenu.file.rename": (130, 637),
+    "treemenu.file.copy_link": (130, 721),
+    "treemenu.folder.collapse": (130, 401),
+    "treemenu.folder.trash": (130, 517),  # from the click on the notes folder
+    "files.sort": (161, 160),
+    "sortmenu.down": (227, 207),  # rows of the order menu, from the click on files.sort
+    "sortmenu.newest": (227, 235),
+    "files.new_note": (187, 160),
+    "files.new_folder": (213, 160),
+    "files.empty": (143, 625),
+    "tab.first": (306, 161),
+    "folderbar.go": (1545, 194),
+    "folderbar.cancel": (1616, 194),
+    "renamebar.go": (1545, 194),
+    "renamebar.cancel": (1616, 194),
     "completion.last": (630, 989),  # the row over the caret line at the end of Welcome
     "prompt.second": (1103, 662),
     "menurow.file.new_note": (130, 81),
+    "menurow.file.base_create": (130, 81),
+    "menurow.file.base_insert": (130, 81),
     "menurow.file.new_folder": (130, 109),
     "menurow.file.quick_open": (130, 174),
     "menurow.file.reopen_tab": (130, 304),
@@ -934,7 +1046,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.view.fold_all": (358, 518),
     "menurow.view.unfold_all": (358, 546),
     "menurow.find.replace": (245, 211),
-    "tree.welcome": (70, 519),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
+    "tree.welcome": (70, 492),  # Welcome.md in the tree, note view (row 10 from y 144, 30 px pitch)
     # The Tasks view lists by urgency: four overdue tasks, then "Open the test vault" (Daily/2026-10-23.md),
     # the first task without a date.
     "side.tasks.row": (663, 411),
@@ -946,10 +1058,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.zoom.out": (287, 1028),
     "graph.zoom.in": (321, 1028),
     "graph.zoom.fit": (364, 1028),
-    "tree.chevron": (14, 253),  # tree row, note view (tree starts 52 px higher, D257)
-    "tree.folder": (60, 250),  # tree row, note view (tree starts 52 px higher, D257)
-    "side.outline.chevron": (1670, 252),  # under the sidebar tab row (D260)
-    "side.outline.text": (1716, 252),  # under the sidebar tab row (D260)
+    "tree.chevron": (14, 226),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.folder": (60, 223),  # tree row, note view (tree starts 52 px higher, D257)
+    "side.outline.chevron": (1670, 225),  # under the sidebar tab row (D260)
+    "side.outline.text": (1716, 225),  # under the sidebar tab row (D260)
     "settings.spelling.off": (814, 493),  # the first choice under Spelling (E23)
     "settings.autosave.2000": (814, 298),
     "settings.autosave.15000": (814, 375),
@@ -985,15 +1097,15 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # D277: the side panes' collapse buttons and the two 6 px resize handles. The Files header has
     # no tab row above it; the Outline tab row sits above its header. The handles are at y 400,
     # inside the tree and outline bodies; the drag points move 80 px towards the centre.
-    "panes.files.collapse": (240, 189),
-    "panes.files.expand": (16, 188),
+    "panes.files.collapse": (240, 162),
+    "panes.files.expand": (16, 161),
     "panes.files.handle": (257, 433),
     "panes.files.handle.right": (337, 493),
-    "panes.sidebar.collapse": (1900, 223),
-    "panes.sidebar.expand": (1904, 188),
+    "panes.sidebar.collapse": (1900, 196),
+    "panes.sidebar.expand": (1904, 161),
     "panes.sidebar.handle": (1663, 433),
     "panes.sidebar.handle.left": (1583, 493),
-    "tab.note": (350, 198),  # tab strip under the toolbar on a note (D257)
+    "tab.note": (350, 171),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (345, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (324, 318),  # first list row (Welcome)
     "diagram.mermaid.select_start": (337, 180),  # the Start node
@@ -1045,11 +1157,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.vault.new": (556, 109),  # menu row under its title
     "img.open": (959, 497),  # Edit image on hello.png, under the Open with / Reveal row (D260)
     "settings.load_theme": (792, 291),  # the Appearance page (SET-6)
-    "editor.conflict": (882, 337),  # editor, note view (content starts 42 px higher, D257)
-    "editor.conflict.keep_mine": (330, 250),  # conflict bar under the note tab strip (D257)
-    "editor.conflict.changes": (845, 250),  # Show differences (D360)
-    "editor.conflict.take_theirs": (488, 250),  # conflict bar under the note tab strip (D257)
-    "editor.conflict.save_copy": (671, 250),  # conflict bar under the note tab strip (D257)
+    "editor.conflict": (882, 310),  # editor, note view (content starts 42 px higher, D257)
+    "editor.conflict.keep_mine": (330, 223),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.changes": (845, 223),  # Show differences (D360)
+    "editor.conflict.take_theirs": (488, 223),  # conflict bar under the note tab strip (D257)
+    "editor.conflict.save_copy": (671, 223),  # conflict bar under the note tab strip (D257)
     "menurow.file.print": (102, 239),  # menu row under its title
     "side.history.oldest": (420, 318),  # the third version
     "side.history.changes": (904, 177),
@@ -1063,11 +1175,11 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "history.card.enable": (1600, 1008),
     "history.card.decline": (1687, 1008),
     # `note-clicks`: Start.md takes the row Welcome.md had.
-    "tree.start": (70, 519),
-    "note.link.line3": (606, 306),
-    "note.word.suggestion1": (650, 328),  # in the menu that opens at that click
-    "note.word.learn": (650, 363),  # under one suggestion, or under "No suggestions"
-    "note.below.text": (804, 669),
+    "tree.start": (70, 492),
+    "note.link.line3": (606, 279),
+    "note.word.suggestion1": (650, 301),  # in the menu that opens at that click
+    "note.word.learn": (650, 336),  # under one suggestion, or under "No suggestions"
+    "note.below.text": (804, 642),
     # The History pane's own turn-on button, under the empty-state line.
     "history.pane.enable": (455, 219),
     "pdf.page.rotate": (731, 128),  # icon toolbar (D360)
@@ -1091,8 +1203,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "pdf.page.copy": (448, 240),  # icon toolbar (D360)
     "pdf.form.input": (601, 255),  # the form field's value box
     "pdf.form.set": (732, 251),  # its Set button
-    "editor.crossvault.link": (606, 245),  # editor, note view (content starts 42 px higher, D257)
-    "attachment.extract_text": (958, 541),  # Extract text (OCR) on hello.png (D260)
+    "editor.crossvault.link": (606, 218),  # editor, note view (content starts 42 px higher, D257)
+    "attachment.extract_text": (958, 514),  # Extract text (OCR) on hello.png (D260)
     "img.open.2": (959, 317),  # Edit image on swatch.png, under the Open with / Reveal row (D260)
     "img.rotate.right": (314, 128),  # icon toolbar (D360)
     "img.flip.h": (344, 128),  # icon toolbar (D360)
@@ -1171,21 +1283,140 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "diagram.excalidraw.save_scene": (737, 112),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.open_scene": (80, 380),  # scene.excalidraw in the tree (row 9, non-note tab)
     "diagram.excalidraw.export.png": (602, 112),  # Excalidraw toolbar (D255/D257)
-    "diagram.drawio.export.png": (574, 112),  # draw.io Export PNG
-    "editor.query.row": (611, 599),  # editor, note view (content starts 42 px higher, D257)
-    "editor.query.task": (579, 378),  # editor, note view (content starts 42 px higher, D257)
+    "diagram.drawio.export.png": (155, 128),  # draw.io Export PNG, row 2 of the fixed two-row bar
+    # Native draw.io editing toolbar (scenario drawio-edit). Measured from drawio-edit-board.png:
+    # row 1 sits at y 77..100 (undo/redo at the left), row 2 at y 117..140. The four stretched
+    # groups share the 1900 px bar in proportion to their item counts (3, 8, 3, 5 at one page).
+    "drawio.toolbar.export_svg": (58, 128),
+    "drawio.toolbar.export_png": (155, 128),
+    "drawio.toolbar.save": (254, 128),
+    "drawio.toolbar.add_shape": (366, 128),
+    "drawio.toolbar.add_edge": (464, 128),
+    "drawio.toolbar.delete": (561, 128),
+    "drawio.toolbar.group": (659, 128),
+    "drawio.toolbar.ungroup": (755, 128),
+    "drawio.toolbar.front": (853, 128),
+    "drawio.toolbar.back": (951, 128),
+    "drawio.toolbar.style": (1049, 128),
+    "drawio.toolbar.zoom_out": (1161, 128),
+    "drawio.toolbar.zoom_in": (1259, 128),
+    "drawio.toolbar.zoom_fit": (1357, 128),
+    "drawio.page.add": (1471, 128),
+    "drawio.page.rename": (1569, 128),
+    "drawio.page.delete": (1668, 128),
+    "drawio.page.duplicate": (1766, 128),
+    "drawio.page.tab0": (1863, 128),
+    "drawio.toolbar.undo": (75, 89),
+    "drawio.toolbar.redo": (209, 89),
+    "drawio.canvas.shape": (1086, 685),  # centre of the Flow.drawio Start rectangle
+    "drawio.inspect.box": (718, 462),  # centre of the Box vertex in Inspect.drawio
+    "drawio.inspect.edge.selected": (950, 504),  # horizontal part of the edge while a shape inspector is open
+    "drawio.inspect.group.empty": (717, 1010),  # empty lower margin of the seeded group (id 8)
+    "drawio.inspect.geom_x": (698, 326),
+    "drawio.inspect.geom_y": (765, 326),
+    "drawio.inspect.geom_width": (836, 326),
+    "drawio.inspect.geom_height": (907, 326),
+    "drawio.inspect.label": (994, 326),
+    "drawio.inspect.rounded": (329, 358),
+    # Vertex property buttons (row under the geometry/label buttons; measured from the
+    # drawio-inspect-selected capture of Inspect.drawio).
+    "drawio.inspect.prop_fill": (1089, 326),
+    "drawio.inspect.prop_stroke": (1180, 326),
+    "drawio.inspect.prop_stroke_width": (1303, 326),
+    "drawio.inspect.prop_opacity": (1430, 326),
+    "drawio.inspect.prop_rotation": (1541, 326),
+    "drawio.inspect.prop_font_size": (1660, 326),
+    "drawio.inspect.prop_font_color": (1791, 326),
+    # Edge property buttons (measured from the drawio-inspect-edge-selected capture).
+    "drawio.inspect.prop_edge_style": (1055, 326),
+    "drawio.inspect.prop_start_arrow": (1190, 326),
+    "drawio.inspect.prop_end_arrow": (1321, 326),
+    "drawio.inspect.prop_exit_x": (1432, 326),
+    "drawio.inspect.prop_exit_y": (1531, 326),
+    "drawio.inspect.prop_entry_x": (1634, 326),
+    "drawio.inspect.prop_entry_y": (1741, 326),
+    "drawio.inspect.dashed": (1848, 326),
+    "drawio.inspect.waypoint_add": (333, 358),
+    "drawio.inspect.waypoint_delete": (468, 358),
+    "drawio.inspect.waypoint_clear": (615, 358),
+    "drawio.inspect.disconnect_source": (770, 358),
+    "drawio.inspect.disconnect_target": (933, 358),
+    "drawio.palette.rectangle": (366, 198),
+    "drawio.layer.tab0": (352, 270),
+    "drawio.layer.rename": (547, 270),
+    "drawio.layer.toggle": (805, 270),
+    "drawio.layer.add": (436, 270),
+    "drawio.layer.delete_added": (740, 270),  # after Layer 2 shifts the row right
+    "drawio.layer.move_added": (1054, 270),  # Move selection to layer, shifted by Layer 2
+    # Bases scenario anchors (measured from the base-edit captures).
+    "base.embed.header": (650, 282),  # header row of ![[Board.base#Table|480x300]] in Base Embed.md
+    "base.embed.row": (620, 318),  # first data row (Base One.md) of the same embed
+    "tree.base_embed": (70, 412),  # Base Embed.md in the tree while a base fixture vault is open
+    # Base row-2 toolbar button centres (measured from the Tools.base capture; the toolbar
+    # geometry is the same in every Base scenario).
+    "base.toolbar.save": (61, 127),
+    "base.toolbar.mode": (167, 127),
+    "base.toolbar.search": (272, 127),
+    "base.toolbar.filter": (378, 127),
+    "base.toolbar.sort": (484, 127),
+    "base.toolbar.group": (589, 127),
+    "base.toolbar.summary": (695, 127),
+    "base.toolbar.view_type": (801, 127),
+    "base.toolbar.add_view": (906, 127),
+    "base.toolbar.row_height": (1012, 127),
+    "base.toolbar.markers": (1118, 127),
+    "base.toolbar.image_fit": (1223, 127),
+    "base.toolbar.copy": (1329, 127),
+    "base.toolbar.export": (1435, 127),
+    "base.toolbar.new_note": (1540, 127),
+    "base.toolbar.checkbox": (1752, 127),
+    "base.toolbar.kanban_next": (1857, 127),
+    # Tools.base workspace controls (scenario `base-toolbar`).
+    "base.tools.board_tab": (480, 195),
+    "base.tools.done_cell": (540, 278),
+    "base.tools.kanban_card": (700, 295),
+    "base.view.cards": (485, 195),  # Cards view tab in the Base view strip
+    "base.view.list": (595, 195),  # List view tab in the Base view strip
+    "base.view.kanban": (712, 195),  # Board (kanban) view tab in the Base view strip
+    "base.status.cell": (430, 278),  # status cell (row 0, column 1), editable property
+    "base.edit_cell": (1647, 128),  # row 2 Edit cell button in Base mode
+    "base.card": (375, 270),  # first card (Base One.md) in the Cards view
+    "base.list.item": (340, 250),  # first list row (Base One.md) in the List view
+    "base.kanban.card": (410, 295),  # first kanban card (Base Two.md) in the Board view
+    # Calendar/Todo anchors (measured from the calendar-todo captures).
+    "calendar.prev": (1137, 118),
+    "calendar.today": (1232, 118),
+    "calendar.next": (1311, 118),
+    "calendar.filter": (1472, 118),
+    "calendar.show_appointments": (1642, 118),
+    "calendar.show_tasks": (1729, 118),
+    "calendar.open": (1784, 118),
+    "calendar.done": (1835, 118),
+    "calendar.all": (1882, 118),
+    "calendar.entry.row": (400, 244),
+    "calendar.entry.check": (285, 244),
+    "todo.filter": (1646, 118),
+    "todo.open": (1784, 118),
+    "todo.done": (1835, 118),
+    "todo.all": (1882, 118),
+    "todo.entry.row": (400, 198),
+    "todo.entry.check": (285, 198),
+    "base.undo": (75, 89),  # row 1 routed undo in Base mode
+    "base.redo": (209, 89),  # row 1 routed redo in Base mode
+    "editor.query.row": (611, 572),  # editor, note view (content starts 42 px higher, D257)
+    "editor.query.task": (579, 351),  # editor, note view (content starts 42 px higher, D257)
     "menurow.view.close_split": (358, 416),  # menu row under its title
     "graph.filter.name": (410, 175),  # Filter by name box under the header
     "tab.split_divider.from": (963, 433),  # the 1 px divider in its 6 px hit area, centre of the panes
     "tab.split_divider.to": (1073, 493),  # 100 px to the right
-    "editor.other_pane": (1135, 337),  # editor, note view (content starts 42 px higher, D257)
-    "editor.own_pane": (414, 337),  # editor, note view (content starts 42 px higher, D257)
-    "tab.close_split": (938, 187),  # tab strip under the toolbar on a note (D257)
+    "editor.other_pane": (1135, 310),  # editor, note view (content starts 42 px higher, D257)
+    "editor.own_pane": (414, 310),  # editor, note view (content starts 42 px higher, D257)
+    "tab.close_split": (938, 160),  # tab strip under the toolbar on a note (D257)
     "tpl.row": (511, 162),  # first template row (D260)
     "tpl.insert": (1359, 117),  # Insert at the caret, Templates title row (D260)
     "tpl.new_note": (1546, 117),  # New note from template, Templates title row (D260)
-    "tree.attachments.chevron": (23, 220),  # tree row, note view (tree starts 52 px higher, D257)
-    "tree.attachments.file": (80, 253),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.attachments.chevron": (23, 193),  # tree row, note view (tree starts 52 px higher, D257)
+    "tree.attachments.file": (80, 226),  # tree row, note view (tree starts 52 px higher, D257)
     # Canvas C1 (D288): the seeded Board.canvas row, measured from the canvas-file capture. The
     # board is open already, so this click must focus it through the tree's own open route.
     "tree.canvas": (70, 321),
@@ -1193,13 +1424,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "trash.restore": (1738, 163),  # the first row's Restore button (D260)
     "tree.readme": (60, 350),  # README.md in the tree on a non-note tab
     "trash.empty": (1849, 117),  # Empty trash in the Trash title row (D260)
-    "tree.welcome.after_purge": (60, 380),  # Welcome.md in the tree once README is gone, non-note tab
+    "tree.welcome.after_purge": (60, 353),  # Welcome.md in the tree once README is gone, non-note tab
     "trash.delete": (1817, 163),  # the first row's Delete forever button (D260)
-    "menurow.context.copy_path": (1609, 530),  # under the sidebar tab row (D260)
-    "editor.callout.header": (826, 235),  # the callout title line, first line of the note under the toolbar (D257)
+    "menurow.context.copy_path": (1609, 503),  # under the sidebar tab row (D260)
+    "editor.callout.header": (826, 208),  # the callout title line, first line of the note under the toolbar (D257)
     "frontmatter_index.sort.note": (300, 154),  # the frontmatter index's Note header, non-note tab (D260)
-    "attachment.open": (856, 217),  # Open with default app, under the attachment's caption (D260)
-    "attachment.reveal": (1059, 217),  # Reveal in file manager (D260)
+    "attachment.open": (856, 190),  # Open with default app, under the attachment's caption (D260)
+    "attachment.reveal": (1059, 190),  # Reveal in file manager (D260)
     "canvas.board.empty": (1220, 823),  # empty canvas space, bottom right of the board (D260)
     # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
     # editor's Done button, both measured/confirmed from card-editor-open.png in the
@@ -1343,28 +1574,28 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.drop_create": (600, 403),  # D247 anchor: board drop, picker-card overlap allowed
     "canvas.file_card_centre": (675, 438),  # D247 anchor: dragged card's centre (double-click)
     "menurow.vault.switch.after_two": (594, 260),  # Switch vault… below two recent rows (D262); x re-measured (D357): Find's title moved Vault's dropdown to x 411-789, so the old 413 landed in its padding and never clicked
-    "sidebar.tab.outline": (1677, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.backlinks": (1705, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.tags": (1733, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.properties": (1761, 188),  # sidebar tab row, note view (D260)
-    "sidebar.tab.history": (1789, 188),  # sidebar tab row, note view (D260)
-    "sidebar.row0": (1780, 258),  # first sidebar list row, note view (D260)
-    "sidebar.property.add": (1735, 350),  # under the three properties of Welcome (D360)
-    "sidebar.property.value0": (1840, 253),  # the first property's value (title), note view (D260)
-    "editor.properties.chevron": (584, 244),  # the properties card's chevron, first line of Welcome (D259)
-    "editor.properties.card": (1014, 244),  # the card's header right of "PROPERTIES" (not the chevron)
-    "editor.broken.link": (682, 688),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
-    "editor.body": (914, 337),  # editor, note view (content starts 42 px higher, D257)
+    "sidebar.tab.outline": (1677, 161),  # sidebar tab row, note view (D260)
+    "sidebar.tab.backlinks": (1705, 161),  # sidebar tab row, note view (D260)
+    "sidebar.tab.tags": (1733, 161),  # sidebar tab row, note view (D260)
+    "sidebar.tab.properties": (1761, 161),  # sidebar tab row, note view (D260)
+    "sidebar.tab.history": (1789, 161),  # sidebar tab row, note view (D260)
+    "sidebar.row0": (1780, 231),  # first sidebar list row, note view (D260)
+    "sidebar.property.add": (1735, 323),  # under the three properties of Welcome (D360)
+    "sidebar.property.value0": (1840, 226),  # the first property's value (title), note view (D260)
+    "editor.properties.chevron": (584, 217),  # the properties card's chevron, first line of Welcome (D259)
+    "editor.properties.card": (1014, 217),  # the card's header right of "PROPERTIES" (not the chevron)
+    "editor.broken.link": (682, 661),  # [[Does not exist yet]] after three wheel steps (dashed, muted)
+    "editor.body": (914, 310),  # editor, note view (content starts 42 px higher, D257)
     # D279: a three-line loose file's text ends well above `editor.body`, and a press below the
     # last line lands on the scroll area, which takes focus from the editor. This anchor is on the
     # second text line of the loose-file scenario's note.
-    "editor.loose.text": (804, 278),
-    "tb.insert.pdf": (658, 150),  # the Insert group
-    "tb.insert.mermaid": (712, 150),  # the Insert group
-    "tb.insert.excalidraw": (768, 150),  # the Insert group
-    "tb.insert.drawio": (822, 150),  # the Insert group
-    "tb.insert.canvas": (878, 150),  # the Insert group
-    "tb.insert.file": (932, 150),  # the Insert group
+    "editor.loose.text": (804, 251),
+    "tb.insert.pdf": (1035, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.insert.mermaid": (1073, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.insert.excalidraw": (1111, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.insert.drawio": (1149, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.insert.canvas": (1187, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
+    "tb.insert.file": (1225, 127),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
     "ovl.insert.row": (961, 181),  # first row of an Insert picker
     "settings.text_weight.400": (758, 563),  # Appearance page
     "settings.text_weight.500": (850, 563),  # Appearance page
@@ -1373,13 +1604,13 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "files.vault_outside": (980, 560),  # the note beside the switcher's list
     "files.vault_manage": (178, 993),  # Manage vaults, in the switcher's list
     "files.vault_row1": (178, 900),  # second vault of the switcher's list
-    "tree.row.0": (70, 220),  # first row of the tree, note view
-    "tree.row.3": (70, 310),  # fourth row of the tree, note view
-    "tree.row.7": (70, 430),  # eighth row of the tree, note view
-    "tree.row.10": (70, 520),  # eleventh row of the tree, note view
-    "tree.row.11": (70, 550),  # twelfth row of the tree, note view
-    "tree.row.12": (70, 580),  # thirteenth row of the tree, note view
-    "tree.row.13": (70, 610),  # fourteenth row of the tree, note view
+    "tree.row.0": (70, 193),  # first row of the tree, note view
+    "tree.row.3": (70, 283),  # fourth row of the tree, note view
+    "tree.row.7": (70, 403),  # eighth row of the tree, note view
+    "tree.row.10": (70, 493),  # eleventh row of the tree, note view
+    "tree.row.11": (70, 523),  # twelfth row of the tree, note view
+    "tree.row.12": (70, 553),  # thirteenth row of the tree, note view
+    "tree.row.13": (70, 583),  # fourteenth row of the tree, note view
     "safety.caret": (700, 300),  # the end of the note's first text line
     "settings.autosave.300000": (1048, 415),  # Editor page
     "settings.retention.always": (1048, 547),  # Vault page
@@ -1405,6 +1636,8 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.find.wrap": "menu.find_wrap",
     "menurow.find.replace": "menu.replace_note",
     "menurow.file.new_note": "menu.new_note",
+    "menurow.file.base_create": "base.create",
+    "menurow.file.base_insert": "base.insert",
     "menurow.file.new_folder": "menu.new_folder",
     "menurow.file.quick_open": "menu.quick_open",
     "menurow.file.reopen_tab": "menu.reopen_tab",
@@ -1441,6 +1674,8 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.insert.media": "menu.insert_media",
     "menurow.insert.media.mermaid": "insert.mermaid",
     "menurow.file.new_tab": "menu.new_tab",
+    "menurow.view.calendar": "menu.calendar",
+    "menurow.view.todo": "menu.todo",
     "menurow.view.frontmatter_index": "menu.frontmatter_index",
     "menurow.note.properties": "menu.properties",
     "menurow.note.monthly": "menu.monthly_note",
@@ -3806,6 +4041,317 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@diagram.drawio.export.png=drawio-export-png",
         "wait:1=drawio-exported",
     ],
+    # Native draw.io editing: open the vault's Flow.drawio fixture, select, add a shape and an
+    # edge, undo, export, save back to the same file, close and reopen it, then add a page.
+    "drawio-edit": [
+        "click:@menu.view=drawio-edit-menu",
+        "click:@menurow.view.drawio=drawio-edit-submenu",
+        "click:@menurow.view.drawio_pick=drawio-edit-picker",
+        "wait:1=drawio-edit-picker-open",
+        "click:@ovl.insert.row=drawio-edit-pick",
+        "wait:2=drawio-edit-board",
+        "click:@drawio.canvas.shape=drawio-edit-select",
+        "wait:1=drawio-edit-selected",
+        "click:@drawio.toolbar.add_shape=drawio-edit-add-shape",
+        "wait:1=drawio-edit-added",
+        "click:@drawio.toolbar.add_edge=drawio-edit-add-edge",
+        "wait:1=drawio-edit-edge",
+        "click:@drawio.toolbar.undo=drawio-edit-undo",
+        "wait:1=drawio-edit-undone",
+        "click:@drawio.toolbar.export_png=drawio-edit-export",
+        "wait:1=drawio-edit-exported",
+        "click:@drawio.toolbar.save=drawio-edit-save",
+        "wait:1=drawio-edit-saved",
+        "holds:Flow.drawio|<mxfile=drawio-edit-file",
+        "key:ctrl+w=drawio-edit-close",
+        "wait:1=drawio-edit-closed",
+        "click:@menu.view=drawio-edit-menu-2",
+        "click:@menurow.view.drawio=drawio-edit-submenu-2",
+        "click:@menurow.view.drawio_pick=drawio-edit-picker-2",
+        "wait:1=drawio-edit-picker-open-2",
+        "click:@ovl.insert.row=drawio-edit-pick-2",
+        "wait:2=drawio-edit-reopened",
+        "click:@drawio.page.add=drawio-edit-page-add",
+        "wait:1=drawio-edit-final",
+    ],
+    # Bases: open the embed note, click the Base embed header to open the Board.base tab, then the
+    # Base controls (view tabs, table cell, cards/list/kanban rows, routed undo/redo) are clicked.
+    "base-edit": [
+        "wait:2=base-embed",
+        "click:@base.embed.header=base-open",
+        "wait:2=base-board",
+        "click:@base.status.cell=base-cell",
+        "wait:1=base-cell-selected",
+        "click:@base.edit_cell=base-edit-cell-click",
+        "waitlog:cell edit started|5=base-edit-started",
+        "key:ctrl+a=base-edit-all",
+        "type:draft=base-edit-typed",
+        "key:Return=base-edit-submit",
+        "waitlog:edited note.status on Base One.md|10=base-edited",
+        "click:@base.undo=base-undo",
+        "waitlog:property undo applied|10=base-undone",
+        "click:@base.redo=base-redo",
+        "waitlog:property redo applied|10=base-redone",
+        "click:@base.view.cards=base-cards-tab",
+        "waitlog:switched view 1|5=base-cards",
+        "click:@base.card=base-card",
+        "waitlog:clicked card Base One.md|5=base-card-clicked",
+        "waitlog:open     Base One.md|5=base-card-note",
+        "key:ctrl+p=base-switcher",
+        "type:Board.base=base-switcher-typed",
+        "key:Return=base-switcher-open",
+        "waitlog:opened Board.base|5=base-reopened",
+        "click:@base.view.list=base-list-tab",
+        "waitlog:switched view 2|5=base-list",
+        "click:@base.list.item=base-list-item",
+        "waitlog:clicked list item Base One.md|5=base-list-item-clicked",
+        "key:ctrl+p=base-switcher-2",
+        "type:Board.base=base-switcher-typed-2",
+        "key:Return=base-switcher-open-2",
+        "waitlog:opened Board.base|5=base-reopened-2",
+        "click:@base.view.kanban=base-kanban-tab",
+        "waitlog:switched view 3|5=base-kanban",
+        "click:@base.kanban.card=base-kanban-card",
+        "waitlog:clicked kanban card Base Two.md|5=base-kanban-card-clicked",
+        "click:@tree.base_embed=base-edit-embed-note",
+        "waitlog:click    file Base Embed.md|5=base-edit-embed-note-open",
+        "wait:1=base-edit-embed-note-shot",
+        "click:@base.embed.row=base-embed-row",
+        "waitlog:base-embed open Base One.md|5=base-embed-row-clicked",
+        "waitlog:open     Base One.md|5=base-embed-row-opened",
+        "wait:1=base-embed-row-open-shot",
+    ],
+    # Base row-2 toolbar controls on the seeded Tools.base workspace (table + kanban).
+    "base-toolbar": [
+        "wait:2=tools-board",
+        "wait:1=tools-initial-shot",
+        "click:@base.toolbar.save=tools-save",
+        "waitlog:save requested|5=tools-save-requested",
+        "click:@base.toolbar.mode=tools-mode-source",
+        "waitlog:mode source|5=tools-mode-source-logged",
+        "wait:1=tools-mode-source-shot",
+        "click:@base.toolbar.mode=tools-mode-rendered",
+        "waitlog:mode rendered|5=tools-mode-rendered-logged",
+        "wait:1=tools-mode-rendered-shot",
+        "click:@base.toolbar.search=tools-search-open",
+        "waitlog:search opened|5=tools-search-opened",
+        "wait:1=tools-search-open-shot",
+        "click:@base.toolbar.search=tools-search-close",
+        "waitlog:search closed|5=tools-search-closed",
+        "wait:1=tools-search-closed-shot",
+        "click:@base.tools.done_cell=tools-done-cell",
+        "waitlog:selected cell 0,2|5=tools-done-cell-selected",
+        "click:@base.toolbar.checkbox=tools-checkbox",
+        "waitlog:edited note.done on Tool One.md|10=tools-checkbox-edited",
+        "holds:Tool One.md|done: true=tools-checkbox-held",
+        "click:@base.toolbar.copy=tools-copy",
+        "waitlog:copied table to clipboard|5=tools-copied",
+        "click:@base.toolbar.export=tools-export",
+        "waitlog:exported |5=tools-exported",
+        "wait:1=tools-export-shot",
+        "click:@base.toolbar.view_type=tools-view-type",
+        "waitlog:config edit: Edited view type|5=tools-view-type-set",
+        "wait:1=tools-view-type-shot",
+        "click:@base.toolbar.add_view=tools-add-view",
+        "waitlog:config edit: Edited add view|5=tools-add-view-set",
+        "wait:1=tools-add-view-shot",
+        "click:@base.toolbar.row_height=tools-row-height",
+        "wait:1=tools-row-height-shot",
+        "holds:Tools.base|rowHeight=tools-row-height-held",
+        "click:@base.toolbar.markers=tools-markers",
+        "wait:1=tools-markers-shot",
+        "holds:Tools.base|markers=tools-markers-held",
+        "click:@base.toolbar.image_fit=tools-image-fit",
+        "wait:1=tools-image-fit-shot",
+        "holds:Tools.base|imageFit=tools-image-fit-held",
+        "click:@base.toolbar.new_note=tools-new-note",
+        "waitlog:created note |10=tools-new-note-created",
+        "wait:1=tools-new-note-shot",
+        "key:ctrl+p=tools-reopen-switcher",
+        "type:Tools.base=tools-reopen-typed",
+        "key:Return=tools-reopen-enter",
+        "waitlog:surface cards|10=tools-reopened",
+        "wait:1=tools-reopened-shot",
+        "click:@base.toolbar.sort=tools-sort",
+        "waitlog:config edit: Edited sort|5=tools-sort-set",
+        "click:@base.toolbar.group=tools-group",
+        "waitlog:config edit: Edited group|5=tools-group-set",
+        "click:@base.toolbar.summary=tools-summary",
+        "waitlog:config edit: Edited view summary|5=tools-summary-set",
+        "wait:1=tools-summary-shot",
+        "click:@base.tools.board_tab=tools-board-tab",
+        "waitlog:switched view 1|5=tools-board-selected",
+        "wait:1=tools-board-shot",
+        "click:@base.tools.kanban_card=tools-kanban-card",
+        "waitlog:clicked kanban card Tool One.md|5=tools-kanban-card-clicked",
+        "click:@base.toolbar.kanban_next=tools-kanban-next",
+        "waitlog:moved Tool One.md to |10=tools-kanban-moved",
+        "wait:1=tools-kanban-moved-shot",
+        "click:@base.toolbar.filter=tools-filter",
+        "waitlog:config edit: Edited filter|5=tools-filter-set",
+        "wait:1=tools-final-shot",
+    ],
+    # File -> New base and File -> Insert new base from a Welcome.md note.
+    "base-create": [
+        "wait:2=base-create-ready",
+        "click:@menu.file=base-create-menu",
+        "click:@menurow.file.base_create=file-new-base",
+        "waitlog:created Untitled.base|10=base-created",
+        "waitlog:opened Untitled.base|5=base-created-open",
+        "wait:1=base-create-shot",
+        "holds:Untitled.base|views:=base-create-held",
+        "key:ctrl+w=base-create-close",
+        "wait:1=base-create-welcome-shot",
+        "click:@menu.file=base-create-menu-2",
+        "click:@menurow.file.base_insert=file-insert-base",
+        "waitlog:inserted Untitled 2.base at the caret|10=base-inserted",
+        "wait:1=base-insert-shot",
+        "key:ctrl+s=base-insert-save",
+        "waitlog:saved Welcome.md|10=base-insert-saved",
+        "holds:Welcome.md|\\![[Untitled 2.base]]=base-insert-held",
+    ],
+    # draw.io inspector/layers/waypoint controls on a seeded drawing with two vertices and an edge.
+    "drawio-inspector": [
+        "wait:2=drawio-inspector",
+        "click:@drawio.inspect.box=drawio-inspect-select",
+        "waitlog:selected 2|5=drawio-inspect-selected",
+        "click:@drawio.inspect.geom_x=drawio-inspect-geom-x",
+        "waitlog:opened the geometry editor x|5=drawio-inspect-geom-x-open",
+        "key:Escape=drawio-inspect-geom-x-cancel",
+        "click:@drawio.inspect.geom_y=drawio-inspect-geom-y",
+        "waitlog:opened the geometry editor y|5=drawio-inspect-geom-y-open",
+        "key:Escape=drawio-inspect-geom-y-cancel",
+        "click:@drawio.inspect.geom_width=drawio-inspect-geom-width",
+        "waitlog:opened the geometry editor width|5=drawio-inspect-geom-width-open",
+        "key:Escape=drawio-inspect-geom-width-cancel",
+        "click:@drawio.inspect.geom_height=drawio-inspect-geom-height",
+        "waitlog:opened the geometry editor height|5=drawio-inspect-geom-height-open",
+        "key:Escape=drawio-inspect-geom-height-cancel",
+        "click:@drawio.inspect.prop_fill=drawio-inspect-prop-fill",
+        "waitlog:opened the property editor fillColor|5=drawio-inspect-prop-fill-open",
+        "key:Escape=drawio-inspect-prop-fill-cancel",
+        "click:@drawio.inspect.prop_stroke=drawio-inspect-prop-stroke",
+        "waitlog:opened the property editor strokeColor|5=drawio-inspect-prop-stroke-open",
+        "key:Escape=drawio-inspect-prop-stroke-cancel",
+        "click:@drawio.inspect.prop_stroke_width=drawio-inspect-prop-stroke-width",
+        "waitlog:opened the property editor strokeWidth|5=drawio-inspect-prop-stroke-width-open",
+        "key:Escape=drawio-inspect-prop-stroke-width-cancel",
+        "click:@drawio.inspect.prop_opacity=drawio-inspect-prop-opacity",
+        "waitlog:opened the property editor opacity|5=drawio-inspect-prop-opacity-open",
+        "key:Escape=drawio-inspect-prop-opacity-cancel",
+        "click:@drawio.inspect.prop_rotation=drawio-inspect-prop-rotation",
+        "waitlog:opened the property editor rotation|5=drawio-inspect-prop-rotation-open",
+        "key:Escape=drawio-inspect-prop-rotation-cancel",
+        "click:@drawio.inspect.prop_font_size=drawio-inspect-prop-font-size",
+        "waitlog:opened the property editor fontSize|5=drawio-inspect-prop-font-size-open",
+        "key:Escape=drawio-inspect-prop-font-size-cancel",
+        "click:@drawio.inspect.prop_font_color=drawio-inspect-prop-font-color",
+        "waitlog:opened the property editor fontColor|5=drawio-inspect-prop-font-color-open",
+        "key:Escape=drawio-inspect-prop-font-color-cancel",
+        "click:@drawio.inspect.label=drawio-inspect-label",
+        "waitlog:editing label 2|5=drawio-inspect-label-open",
+        "key:Escape=drawio-inspect-label-cancel",
+        "click:@drawio.inspect.rounded=drawio-inspect-rounded",
+        "waitlog:set style rounded|5=drawio-inspect-rounded-set",
+        "click:@drawio.toolbar.group=drawio-inspect-group",
+        "waitlog:grouped |5=drawio-inspect-grouped",
+        "click:@drawio.toolbar.undo=drawio-inspect-undo-group",
+        "waitlog:undo applied|5=drawio-inspect-undo-group-applied",
+        "click:@drawio.toolbar.redo=drawio-inspect-redo-group",
+        "waitlog:redo applied|5=drawio-inspect-redo-group-applied",
+        "click:@drawio.toolbar.undo=drawio-inspect-undo-group-2",
+        "waitlog:undo applied|5=drawio-inspect-undo-group-applied-2",
+        "click:@drawio.inspect.group.empty=drawio-inspect-select-group",
+        "waitlog:selected 8|5=drawio-inspect-group-selected",
+        "click:@drawio.toolbar.ungroup=drawio-inspect-ungroup",
+        "waitlog:ungrouped 8|5=drawio-inspect-ungrouped",
+        "click:@drawio.inspect.box=drawio-inspect-select-again",
+        "waitlog:selected 2|5=drawio-inspect-selected-again",
+        "click:@drawio.toolbar.front=drawio-inspect-front",
+        "waitlog:changed z-order|5=drawio-inspect-fronted",
+        "click:@drawio.toolbar.back=drawio-inspect-back",
+        "waitlog:changed z-order|5=drawio-inspect-backed",
+        "click:@drawio.toolbar.style=drawio-inspect-style",
+        "waitlog:opened the style editor|5=drawio-inspect-style-open",
+        "key:Escape=drawio-inspect-style-cancel",
+        "click:@drawio.inspect.edge.selected=drawio-inspect-edge",
+        "waitlog:selected 4|5=drawio-inspect-edge-selected",
+        "click:@drawio.inspect.prop_edge_style=drawio-inspect-prop-edge-style",
+        "waitlog:opened the property editor edgeStyle|5=drawio-inspect-prop-edge-style-open",
+        "key:Escape=drawio-inspect-prop-edge-style-cancel",
+        "click:@drawio.inspect.prop_start_arrow=drawio-inspect-prop-start-arrow",
+        "waitlog:opened the property editor startArrow|5=drawio-inspect-prop-start-arrow-open",
+        "key:Escape=drawio-inspect-prop-start-arrow-cancel",
+        "click:@drawio.inspect.prop_end_arrow=drawio-inspect-prop-end-arrow",
+        "waitlog:opened the property editor endArrow|5=drawio-inspect-prop-end-arrow-open",
+        "key:Escape=drawio-inspect-prop-end-arrow-cancel",
+        "click:@drawio.inspect.prop_exit_x=drawio-inspect-prop-exit-x",
+        "waitlog:opened the property editor exitX|5=drawio-inspect-prop-exit-x-open",
+        "key:Escape=drawio-inspect-prop-exit-x-cancel",
+        "click:@drawio.inspect.prop_exit_y=drawio-inspect-prop-exit-y",
+        "waitlog:opened the property editor exitY|5=drawio-inspect-prop-exit-y-open",
+        "key:Escape=drawio-inspect-prop-exit-y-cancel",
+        "click:@drawio.inspect.prop_entry_x=drawio-inspect-prop-entry-x",
+        "waitlog:opened the property editor entryX|5=drawio-inspect-prop-entry-x-open",
+        "key:Escape=drawio-inspect-prop-entry-x-cancel",
+        "click:@drawio.inspect.prop_entry_y=drawio-inspect-prop-entry-y",
+        "waitlog:opened the property editor entryY|5=drawio-inspect-prop-entry-y-open",
+        "key:Escape=drawio-inspect-prop-entry-y-cancel",
+        "click:@drawio.inspect.waypoint_add=drawio-inspect-waypoint-add",
+        "waitlog:added waypoint|5=drawio-inspect-waypoint-added",
+        "click:@drawio.inspect.waypoint_delete=drawio-inspect-waypoint-delete",
+        "waitlog:deleted waypoint|5=drawio-inspect-waypoint-deleted",
+        "click:@drawio.inspect.waypoint_clear=drawio-inspect-waypoint-clear",
+        "waitlog:cleared waypoints|5=drawio-inspect-waypoints-cleared",
+        "click:@drawio.inspect.disconnect_source=drawio-inspect-disconnect-source",
+        "waitlog:disconnected source of edge|5=drawio-inspect-source-disconnected",
+        "click:@drawio.inspect.disconnect_target=drawio-inspect-disconnect-target",
+        "waitlog:disconnected target of edge|5=drawio-inspect-target-disconnected",
+        "click:@drawio.inspect.dashed=drawio-inspect-dashed",
+        "waitlog:set style dashed|5=drawio-inspect-dashed-set",
+        "click:@drawio.palette.rectangle=drawio-inspect-palette-rectangle",
+        "waitlog:added shape |5=drawio-inspect-palette-added",
+        "click:@drawio.toolbar.delete=drawio-inspect-delete",
+        "waitlog:deleted 1 cell|5=drawio-inspect-deleted",
+        "click:@drawio.layer.tab0=drawio-inspect-layer-tab",
+        "waitlog:selected layer 1|5=drawio-inspect-layer-tab-selected",
+        "click:@drawio.layer.rename=drawio-inspect-layer-rename",
+        "waitlog:opened the layer name editor|5=drawio-inspect-layer-rename-open",
+        "key:Escape=drawio-inspect-layer-rename-cancel",
+        "click:@drawio.layer.toggle=drawio-inspect-layer-hide",
+        "waitlog:hid layer|5=drawio-inspect-layer-hidden",
+        "click:@drawio.layer.toggle=drawio-inspect-layer-show",
+        "waitlog:showed layer|5=drawio-inspect-layer-shown",
+        "click:@drawio.layer.add=drawio-inspect-layer-add",
+        "waitlog:added layer |5=drawio-inspect-layer-added",
+        "click:@drawio.inspect.box=drawio-inspect-select-layer-box",
+        "waitlog:selected 2|5=drawio-inspect-layer-box-selected",
+        "click:@drawio.layer.move_added=drawio-inspect-layer-move",
+        "waitlog:moved cells to another layer|5=drawio-inspect-layer-moved",
+        "click:@drawio.layer.delete_added=drawio-inspect-layer-delete",
+        "waitlog:deleted layer |5=drawio-inspect-layer-deleted",
+        "click:@drawio.toolbar.export_svg=drawio-inspect-export-svg",
+        "waitlog:diagram  exported |5=drawio-inspect-exported-svg",
+        "click:@drawio.page.rename=drawio-inspect-page-rename",
+        "waitlog:opened the page name editor|5=drawio-inspect-page-rename-open",
+        "key:ctrl+a=drawio-inspect-page-rename-all",
+        "type:Overview=drawio-inspect-page-rename-typed",
+        "key:Return=drawio-inspect-page-rename-submit",
+        "waitlog:renamed page|5=drawio-inspect-page-renamed",
+        "click:@drawio.page.tab0=drawio-inspect-page-tab",
+        "waitlog:page selected 0|5=drawio-inspect-page-tab-selected",
+        "click:@drawio.page.delete=drawio-inspect-page-delete",
+        "waitlog:page delete requested|5=drawio-inspect-page-delete-requested",
+        "key:Escape=drawio-inspect-page-delete-cancel",
+        "click:@drawio.toolbar.zoom_out=drawio-inspect-zoom-out",
+        "waitlog:zoom |5=drawio-inspect-zoomed-out",
+        "click:@drawio.toolbar.zoom_in=drawio-inspect-zoom-in",
+        "waitlog:zoom |5=drawio-inspect-zoomed-in",
+        "click:@drawio.toolbar.zoom_fit=drawio-inspect-zoom-fit",
+        "waitlog:fit |5=drawio-inspect-zoomed-fit",
+        "click:@drawio.page.duplicate=drawio-inspect-page-duplicate",
+        "waitlog:duplicated page as |5=drawio-inspect-page-duplicated",
+    ],
     # Query rows and task checkboxes (item 26): open a note with rg-query blocks, capture the rows, then click.
     "query-open": [
         "wait:1=rows-rendered",
@@ -3958,6 +4504,96 @@ SCENARIOS: dict[str, list[str]] = {
         "wait:1=tags-settled",
         "key:ctrl+alt+j=tasks",
         "wait:1=tasks-settled",
+    ],
+    # Calendar and Todo views: open from the View menu and shortcut, navigate months, filter, toggle
+    # appointments/tasks, switch scopes, toggle task checkboxes and open rows.
+    "calendar-todo": [
+        "click:@menu.view=calendar-menu",
+        "click:@menurow.view.calendar=view-calendar",
+        "waitlog:opened a Calendar tab|10=calendar-open",
+        "wait:1=calendar-shot",
+        "click:@calendar.next=calendar-next",
+        "waitlog:next month|5=calendar-next-month",
+        "click:@calendar.prev=calendar-prev",
+        "waitlog:prev month|5=calendar-prev-month",
+        "click:@calendar.today=calendar-today",
+        "waitlog:calendar today|5=calendar-today-clicked",
+        "click:@calendar.show_appointments=calendar-appointments-off",
+        "waitlog:appointments off|5=calendar-hide-appointments",
+        "click:@calendar.show_appointments=calendar-appointments-on",
+        "waitlog:appointments on|5=calendar-show-appointments",
+        "click:@calendar.show_tasks=calendar-tasks-off",
+        "waitlog:tasks off|5=calendar-hide-tasks",
+        "click:@calendar.show_tasks=calendar-tasks-on",
+        "waitlog:tasks on|5=calendar-show-tasks",
+        "click:@calendar.done=calendar-done",
+        "waitlog:calendar showing Done|5=calendar-showing-done",
+        "click:@calendar.all=calendar-all",
+        "waitlog:calendar showing All|5=calendar-showing-all",
+        "click:@calendar.open=calendar-open-scope",
+        "waitlog:calendar showing Open|5=calendar-showing-open",
+        "click:@calendar.filter=calendar-filter-focus",
+        "type:Dentist=calendar-filter-typed",
+        "waitlog:panel    filter changed|5=calendar-filter-changed",
+        "wait:1=calendar-filtered",
+        "click:@calendar.entry.row=calendar-appointment-row",
+        "waitlog:calendar opened Calendar.md|5=calendar-opened-note",
+        "waitlog:open     Calendar.md|5=calendar-note-open",
+        "key:ctrl+alt+shift+j=calendar-back",
+        "wait:1=calendar-focused",
+        "click:@calendar.filter=calendar-filter-focus-2",
+        "key:ctrl+a=calendar-filter-all",
+        "type:Future task=calendar-filter-future",
+        "waitlog:panel    filter changed|5=calendar-filter-changed-2",
+        "wait:1=calendar-future-filtered",
+        "click:@calendar.entry.row=calendar-task-row",
+        "waitlog:calendar open row Calendar.md|5=calendar-task-row-opened",
+        "key:ctrl+alt+shift+j=calendar-back-2",
+        "wait:1=calendar-focused-2",
+        "click:@calendar.filter=calendar-filter-focus-3",
+        "type:Past task=calendar-filter-past",
+        "waitlog:panel    filter changed|5=calendar-filter-changed-3",
+        "wait:1=calendar-past-filtered",
+        "click:@calendar.entry.check=calendar-past-toggle",
+        "waitlog:calendar toggled task in Calendar.md|10=calendar-past-toggled",
+        "holds:Calendar.md|[x] Past task=calendar-past-done",
+        "click:@calendar.filter=calendar-filter-focus-4",
+        "key:ctrl+a=calendar-filter-all-2",
+        "type:Future task=calendar-filter-future",
+        "waitlog:panel    filter changed|5=calendar-filter-changed-4",
+        "wait:1=calendar-future-filtered",
+        "click:@calendar.entry.check=calendar-future-toggle",
+        "waitlog:calendar toggled task in Calendar.md|10=calendar-future-toggled",
+        "holds:Calendar.md|[x] Future task=calendar-future-done",
+        "click:@menu.view=todo-menu",
+        "click:@menurow.view.todo=view-todo",
+        "waitlog:opened a Todo tab|10=todo-opened",
+        "wait:1=todo-open-shot",
+        "click:@todo.done=todo-done",
+        "waitlog:todo     showing Done|5=todo-showing-done",
+        "click:@todo.all=todo-all",
+        "waitlog:todo     showing All|5=todo-showing-all",
+        "click:@todo.open=todo-open-scope",
+        "waitlog:todo     showing Open|5=todo-showing-open",
+        "click:@todo.filter=todo-filter-focus",
+        "type:No date task=todo-filter-typed",
+        "waitlog:panel    filter changed|5=todo-filter-changed",
+        "wait:1=todo-filtered",
+        "click:@todo.entry.check=todo-task-toggle",
+        "waitlog:todo     toggled task in Calendar.md|10=todo-task-toggled",
+        "holds:Calendar.md|[x] No date task=todo-task-done",
+        "click:@todo.all=todo-all-before-row",
+        "waitlog:todo     showing All|5=todo-showing-all-2",
+        "click:@todo.filter=todo-filter-focus-2",
+        "key:ctrl+a=todo-filter-all",
+        "type:Finished task=todo-filter-finished",
+        "waitlog:panel    filter changed|5=todo-filter-changed-2",
+        "wait:1=todo-finished-filtered",
+        "click:@todo.entry.row=todo-task-row",
+        "waitlog:todo     open row Calendar.md|10=todo-task-row-opened",
+        "waitlog:open     Calendar.md|5=todo-note-open",
+        "key:ctrl+alt+shift+k=todo-back",
+        "wait:1=todo-back-settled",
     ],
     # Attachments open in their own tab, not as notes (item 4). Expand the attachments folder and click the SVG.
     "attachment": [
@@ -4316,6 +4952,30 @@ def run_capture_locked(args) -> dict:
                 (words / "en_US.dic").write_text("4\nnotebook\nis\nopen\nStart\n", encoding="utf-8")
             if args.scenario == "insert-files":
                 (work_vault / "Board.canvas").write_text(SAFETY_FILES["Board.canvas"].decode(), encoding="utf-8")
+            if args.scenario == "drawio-edit":
+                (work_vault / "Flow.drawio").write_bytes(SAFETY_FILES["Flow.drawio"])
+            if args.scenario == "base-edit":
+                (work_vault / "Board.base").write_text(BASE_BOARD, encoding="utf-8")
+                (work_vault / "Base One.md").write_text(BASE_NOTE_ONE, encoding="utf-8")
+                (work_vault / "Base Two.md").write_text(BASE_NOTE_TWO, encoding="utf-8")
+                (work_vault / "Base Embed.md").write_text(BASE_EMBED, encoding="utf-8")
+            if args.scenario == "base-toolbar":
+                (work_vault / "Tools.base").write_text(BASE_TOOLS_BOARD, encoding="utf-8")
+                (work_vault / "Tool One.md").write_text(BASE_TOOL_ONE, encoding="utf-8")
+                (work_vault / "Tool Two.md").write_text(BASE_TOOL_TWO, encoding="utf-8")
+            if args.scenario == "base-create":
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\n'
+                    'active = 0\n\n[[tab]]\npath = "Welcome.md"\nmode = "live"\n'
+                    'selections = "0:0"\nscroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
+            if args.scenario == "drawio-inspector":
+                (work_vault / "Inspect.drawio").write_text(DRAWIO_INSPECT, encoding="utf-8")
+            if args.scenario == "calendar-todo":
+                (work_vault / "Calendar.md").write_text(CALENDAR_NOTE, encoding="utf-8")
             if args.scenario == "vault-safety":
                 for name, data in SAFETY_FILES.items():
                     (work_vault / name).parent.mkdir(parents=True, exist_ok=True)
@@ -4330,6 +4990,18 @@ def run_capture_locked(args) -> dict:
             if args.scenario == "picker-portal":
                 (dest / "open-vault").mkdir(parents=True, exist_ok=True)
                 (dest / "new-vault").mkdir(parents=True, exist_ok=True)
+            if args.scenario in ("base-edit", "base-toolbar", "drawio-inspector"):
+                layout = work_vault / ".regolith" / "state.toml"
+                layout.parent.mkdir(parents=True, exist_ok=True)
+                path = {"base-edit": "Base Embed.md", "base-toolbar": "Tools.base"}.get(
+                    args.scenario, "Inspect.drawio"
+                )
+                layout.write_text(
+                    '[[window]]\ngeometry = "0,0,1920,1080,false"\n\n[[node]]\nkind = "leaf"\nactive = 0\n\n'
+                    f'[[tab]]\npath = "{path}"\nmode = "live"\nselections = "0:0"\n'
+                    'scroll = 0.0\nfolds = ""\n',
+                    encoding="utf-8",
+                )
             if args.scenario in ("reference-main", "reference-sidebar", "reference-search", "insert-files", "text-weight"):
                 layout = work_vault / ".regolith" / "state.toml"
                 layout.parent.mkdir(parents=True, exist_ok=True)

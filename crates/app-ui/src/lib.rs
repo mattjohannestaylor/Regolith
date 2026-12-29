@@ -12,6 +12,7 @@
 #![cfg_attr(not(feature = "window"), allow(dead_code))]
 
 mod applog;
+pub mod basetab;
 pub mod blockviews;
 mod catalog;
 pub mod clock;
@@ -21,6 +22,7 @@ mod completion;
 pub mod contract;
 pub mod crossvault;
 pub mod diagramtab;
+pub mod drawiotab;
 pub mod durable;
 mod filetree;
 pub mod fixture;

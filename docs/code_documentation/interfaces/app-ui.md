@@ -1,37 +1,44 @@
 # app-ui contract
 
-Requirements: REQ-CMD-2, REQ-GRPH-5, 6 and 8, REQ-PERF-1, REQ-VIS-2, 4, 5 and 6 (scripted checks).
-Code: `crates/app-ui/src/contract.rs`. Tests: `crates/app-ui/tests/acceptance.rs`.
+Requirements: REQ-CMD-2, REQ-GRPH-5, 6 and 8, REQ-PERF-1, REQ-VIS-2, 4, 5 and 6 (scripted checks). Code: `crates/app-ui/src/contract.rs`, window modules under `crates/app-ui/src/window/`, and the pure tab models `basetab.rs`, `drawiotab.rs` and `diagramtab.rs`. Tests: `crates/app-ui/tests/acceptance.rs`, `toolbar_mode_acceptance.rs`, `base_pane_acceptance.rs`, `base_embed_acceptance.rs`, `drawio_acceptance.rs`, and the crate unit tests.
 
 ## What it is
 
-The shell: windows, panes, viewers, toolbar, graph and PDF views, built on a toolkit that Gate 1 has not
-chosen (D1). Almost none of it can be tested at Gate 0, so the contract is **pure functions over the
-models the other crates provide**: what the toolbar and slash menu list, what the graph scene draws and
-which list view is equivalent to it, which GPU adapter to pick, whether a theme has the terminal-style
-palette, and an audit of the repository against the visual constraints.
+The shell: windows, panes, viewers, the formatting toolbar, the graph, PDF, Base, diagram, Tasks, Calendar and Todo views. The pure contract in `contract.rs` is functions and tables over the models the other crates provide: what the toolbar and slash menu list, the mode-aware toolbar rows and their layout, what the graph scene draws and which list view is equivalent to it, which GPU adapter to pick, whether a theme has the terminal-style palette, and an audit of the repository against the visual constraints. The GPUI window modules implement the panes and keep the pure models in `basetab.rs` (Bases), `drawiotab.rs` (draw.io) and `diagramtab.rs` (Mermaid and Excalidraw) testable without a window. `surfaces.rs` holds the vault-wide task and appointment lists, calendar month arithmetic, line offsets and row filtering the window uses.
 
-## Decisions `[A]`
+## Formatting toolbar
 
-- **Toolbar**: configured command ids; unknown ids are left out; separators collapse. **Bubble**: shown
-  for a finished selection outside Reading mode. **Slash menu**: enabled commands whose id starts with
-  `block.`, sorted by label.
-- **Graph scene**: circles, lines and labels only, in colors that are tokens of the theme: notes `text`,
-  attachments `text-muted`, tags `link`, ghosts and lines `border`, the active note `accent`. Hovering
-  a node colors its edges `accent`, keeps its neighbors, and dims everything else. Radius is
-  `4 + 1.5 * sqrt(degree)`. A node without a position is not drawn.
+The page-level formatting toolbar is a fixed two-row bar, 25 % shorter than the previous two-row bar (`FORMAT_BAR_SCALE = 0.75`; the default `FORMAT_BAR_ROW_HEIGHT = 36.1875` and `FORMAT_BAR_HEIGHT = 81.375` at UI scale 1; every vertical measure scales with `ui_scale`). Its shape does not change with viewport width: row 1 is always the shared basics and row 2 is always the mode's row; there is no one-line collapse.
+
+- **Row 1** is `FORMAT_ROW_ONE_GROUPS = ["history", "text"]`: Undo (`format.undo`), Redo (`format.redo`), Clear formatting (`format.clear`), Bold, Italic, Strikethrough, Underline, Highlight, Code, Inline math, Link, Wiki link, Image and Footnote. In Markdown it runs on the note. In the other `ToolbarMode`s it stays visible; `ToolbarMode::row_one_unavailable_reason(id)` returns `None` for Undo/Redo in modes whose own history they route to (`Mermaid`, `Excalidraw`, `Base`, `Drawio`), `format.unavailable.no_history` for PDF's Undo/Redo and `format.unavailable.mode` for the text-formatting controls, and the window shows that catalog reason in the disabled tooltip.
+- **Row 2** is `FORMAT_ROW_TWO_MARKDOWN_GROUPS = ["headings", "lists", "blocks", "insert", "table"]` on Markdown tabs, or `mode_toolbar_groups(mode)` on a mode tab. `mode_toolbar_groups` returns static group specs for `ToolbarMode::Pdf` (page, zoom, document, edit page, markup, objects, form), `Mermaid` and `Excalidraw` (diagram / Excalidraw controls), `Base` (`base.controls`) and `Drawio` (file, edit, view, pages). `format_row_one_groups()` and `format_row_two_groups(mode)` expose the ids; `mode_toolbar_groups` carries catalog label keys and control ids for the acceptance tests.
+- **Layout**: `toolbar_row` divides the available bar width among all buttons on a row after fixed gaps and separators, so controls scale horizontally to fill a wider window. When a button would fall below `FORMAT_BUTTON_MIN` (20 px at 100 %), whole row-2 groups leave in order (`blocks`, `insert`, `lists`, `table`; only groups present on the row can leave) and go into the `»` overflow menu (`format-overflow`, captions and menu rows) until the rest fits. Row 1 never overflows because its groups are not overflow candidates. `toolbar_lines` lays out the Markdown rows with the same rule and reports the moved row-2 groups. The floating card editor in `window/diagram.rs` keeps its own compact single-line card bar (`CARD_FORMAT_BUTTON_SIZE`, `CARD_FORMAT_BAR_HEIGHT`) with the same overflow menu.
+- **Mode tabs**: a note or loose Markdown tab uses `ToolbarMode::Markdown`; PDF uses `Pdf`; Mermaid editor uses `Mermaid`; Excalidraw uses `Excalidraw`; Base uses `Base`; draw.io uses `Drawio`. The bar is shown on all these tabs; on Markdown notes `formatting_bar_visible` hides it in Reading mode and `Ctrl+Alt+B` / View → Formatting bar toggles it, while the mode tabs always show it.
+- **Old per-pane bars**: the PDF header and edit bars (`pdf-edit-bar`), the diagram pane toolbar (`diagram-toolbar`), the Base pane toolbar (`base-toolbar`) and the draw.io pane toolbar (`drawio-toolbar`) are no longer drawn; their controls are built into `pdf_toolbar_groups`, `diagram_toolbar_groups`, `base_toolbar_groups` and `drawio_toolbar_groups`, which render as row 2 through `mode_toolbar_row`. Pane-local strips remain where they belong: the Base view-tab strip, the draw.io shape palette/layers/inspector strips and page-editor row, and the PDF find bar and form panel below the toolbar. Undo and redo on Base and draw.io keep their `base-undo`/`base-redo` and `drawio-undo`/`drawio-redo` control ids from row 1 while running the mode-routed action; Base and draw.io row 2 contain no duplicate undo/redo buttons. The canvas card editor's own compact row is unchanged.
+
+## Toolbar commands, bubble and slash menu
+
+Configured command ids are listed in toolbar configuration order; unknown ids are left out and separators collapse. The selection bubble is shown for a finished selection outside Reading mode. The slash menu lists enabled commands whose id starts with `block.`, sorted by label. Every Insert menu row carries the formatting button's own id and dispatches through `run_format_button`, so the menu row, palette command and toolbar button cannot drift.
+
+## Tabs and panes integrated in the window
+
+- **Base** (`basetab.rs`, `window/base.rs`): `.base` tabs use `TabView::Base`, the shared `ToolbarMode::Base` row 2, a view-tab strip, rendered Table/Cards/List/Kanban surfaces and Source mode in the note editor. The pure `BaseTab` model and the window hooks are described in `base.md`; inline `base` fences and `.base` embeds are handled through `blockviews.rs` and `window/embed.rs`.
+- **draw.io** (`drawiotab.rs`, `window/drawio.rs`): `.drawio`, `.drawio.svg` and draw.io SVG/XML tabs use `TabView::Drawio`, the shared `ToolbarMode::Drawio` row 2, an editable board with gesture overlays and the pane-local shape palette, layers and inspector strips; `drawio.md` is the engine and tab contract.
+- **Mermaid and Excalidraw** (`diagramtab.rs`, `window/diagram.rs`): Mermaid opens `.mmd` and new Mermaid tabs with `DiagramDoc::Mermaid`; Excalidraw opens `.excalidraw` and new scenes with the real `gpui-excalidraw` editor. Their row-2 controls route through the per-tab diagram state; `mermaid-editor.md` covers the Mermaid model, capabilities, views and edits.
+- **PDF** (`window/pdf.rs`): the row-2 groups hold page, zoom, document and the grouped edit controls; find is a strip under the toolbar, form fields a panel under it, and outline an optional right-hand panel with annotations.
+- **Tasks, Calendar and Todo** (`window/panels.rs`, `window/calendar.rs`, `window/state.rs`): `TabView::Tasks`, `TabView::Calendar` and `TabView::Todo` are transient main tabs with no right-hand note panel; `View → Tasks view` (`Ctrl+Alt+J`), `Calendar view` (`Ctrl+Alt+Shift+J`) and `Todo view` (`Ctrl+Alt+Shift+K`) open or focus them through `open_panel_tab`, and each tab keeps its own panel state (`NoteTab` payload `calendar`/`todo`). Tasks lists `surfaces::listed_tasks` grouped Overdue/Today/Later/No date/Done with `TaskShow::{Open,Done,All}` and `tasks-open`/`tasks-done`/`tasks-all`. Calendar keeps `CalendarState` (month date, filter box, Appointments/Tasks toggles, task scope); it opens on `surfaces::today_date()`, moves months with `add_months` (`calendar-prev`, `calendar-next`), returns to today with `calendar-today`, and builds the month range from `month_bounds` and `calendar_days` over `vault_appointments` and `vault_tasks`. It lists only non-empty days, shows appointment/task times and `note · line N`, and opens a row's note at its line through `line_offset`; appointment rows are display-only and editing appointments in the Calendar is not offered. Task rows in Calendar and Todo have a checkbox that toggles through the shared verified one-line edit and save (`toggle_block_task`) and a row click that opens the source note at its line. Todo keeps `TodoState` (filter box, task scope), renders `todo_lists` grouped per note path in line order with `todo-open`/`todo-done`/`todo-all`, and uses the same toggling and row opening. Task controls in both views include `calendar-show-appointments`, `calendar-show-tasks`, `calendar-open`/`calendar-done`/`calendar-all` and `todo-open`/`todo-done`/`todo-all`; the filter box matches the fields the tasks crate filters, and the Calendar tab passes `tag: None` (its optional tag filter is not exposed in the header). No date or time gates a row or a toggle in Tasks, Calendar or Todo, and `vault_tasks`/`vault_appointments` skip the session's template folder.
+
+## Graph and visual audit
+
+- **Graph scene**: circles, lines and labels only, in colors that are tokens of the theme: notes `text`, attachments `text-muted`, tags `link`, ghosts and lines `border`, the active note `accent`. Hovering a node colors its edges `accent`, keeps its neighbors, and dims everything else. Radius is `4 + 1.5 * sqrt(degree)`. A node without a position is not drawn.
 - **List view** (GRPH-8): one row per node with degree and neighbors, most connected first.
 - **Adapter** (PERF-1): integrated, then discrete, virtual, other, software; the first of the best kind.
-- **Visual audit**: in `crates/app-ui`, `crates/editor-ui`, `crates/app` and `assets/` (never `tests/`,
-  `docs/` or `target/`): a dependency named like `material` or code that mentions ripple, elevation or
-  ink effects (VIS-2); a raster file (VIS-4); code that mentions blur, backdrop, shadow or gradient
-  (VIS-6). Comment lines are not scanned. The repository must pass its own audit.
+- **Visual audit**: in `crates/app-ui`, `crates/editor-ui`, `crates/app` and `assets/` (never `tests/`, `docs/` or `target/`): a dependency named like `material` or code that mentions ripple, elevation or ink effects (VIS-2); a raster file (VIS-4); code that mentions blur, backdrop, shadow or gradient (VIS-6). Comment lines are not scanned. The repository must pass its own audit.
 
 ## What the tests exercise
 
-All of the above, plus the audit on a synthetic tree and on this repository.
+The toolbar group/row tables, fixed two-row layout at several widths and UI scales, mode-specific row 2 groups and disabled reasons, reduced bar measures, and the overflow/scale layout; toolbar and slash-menu command lists; the visual audit on a synthetic tree and this repository; the graph scene and list equivalence; the pure Base tab and embed models; the draw.io tab model; the Mermaid/Excalidraw tab state and capability-driven menu reasons; and the Calendar/Todo checks (month arithmetic, line offsets, calendar filtering and past/future tasks, toggling past and future scheduled tasks, template appointment exclusion, and todo grouping and query/scope filtering).
 
 ## Not covered (pending)
 
-The look (REQ-VIS-1, 3), raster limits in rendering (VIS-7), per-window focus, IME, accessibility and
-scale (REQ-WIN-11), the folder page click (REQ-FOLD-2), drawing, pan and zoom.
+The look (REQ-VIS-1, 3), raster limits in rendering (VIS-7), per-window focus, IME, accessibility and scale (REQ-WIN-11), the folder page click (REQ-FOLD-2), and the full real-window position measurements for every pane control.

@@ -13,6 +13,7 @@ A block is a fenced code block whose first word is one of these. In the editor i
 | ```` ```rg-svg ```` | a vector drawing; scripts, links out and animation are removed |
 | ```` ```rg-html ```` | simple formatted text; only a safe subset is kept |
 | ```` ```mermaid ```` | a diagram, drawn as a vector card with a text alternative |
+| ```` ```base ```` | a Bases view evaluated from YAML, with clickable rows |
 | `[TOC]` on its own line | the headings of the note, each a link to its heading |
 
 Use the slash menu (`Ctrl+Alt+I`, or **Insert → Insert block**) to insert a working starter for Chart, Query, SVG drawing or HTML block.
@@ -20,6 +21,10 @@ Use the slash menu (`Ctrl+Alt+I`, or **Insert → Insert block**) to insert a wo
 ## Mermaid diagrams
 
 A `mermaid` fence draws its source as a vector card; the source stays plain text in the note and is never rewritten by the drawing. For visual editing open the native Mermaid editor from the View menu or with `Ctrl+Alt+Shift+V` (see [Views beyond notes](views.md#native-diagram-tabs)).
+
+## Bases blocks
+
+A `base` fence draws the first view of its Bases YAML in place as a live card. A Table view is drawn as a table and Cards, List and Kanban views as a list of their rows; grouped results show their group headings, and clicking a row opens its target note. The YAML stays plain text in the note and is never rewritten by the drawing, and the containing note is the `this` file inside the Base, so filters such as `file.hasLink(this)` see that note. A malformed Base shows an error card with the line and column; an empty view says no rows. Like other blocks, it draws off the main thread, keeps the last drawing marked as refreshing while a new one is made, and refreshes when the vault snapshot changes. `.base` files and `![[Board.base]]` embeds are described in [Bases](bases.md).
 
 Blocks are drawn in the colours of the one dark theme: a chart's ink, an HTML block's page, an SVG's default fill and `currentColor` come from the theme. Chart series use the theme's red-led palette, never green.
 

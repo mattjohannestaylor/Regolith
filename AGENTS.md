@@ -20,23 +20,21 @@ Follow the current handoff or design document to the letter. Do not deviate with
 7. A new dependency needs a license check and a reason recorded in the current version changelog.
 8. If reality contradicts the spec, record the evidence in the current version changelog and ask the owner before deviating. Don't stop while work remains unfinished.
 9. Documentation (`README.md`, `packaging/linux/README.md`, `docs/user/`, `docs/code_documentation/`) describes current behaviour and usage only. Checks run or not run, verified/not-verified claims, commands, and session/release evidence go only in `docs/changelogs/<version>_changelog.md`.
-10. Run the Rust commands and checks locally and report their real output (D54 revoked 2026-11-22).
+10. Test Suites and Validation should run on GitHub Actions unless directed otherwise.
 11. Acceptance tests are named `req_<area>_<n>_<what>` in `crates/<crate>/tests/`. The harness, screenshot, bench and corpus suites are exempt and keep descriptive names: `crates/app-ui/tests/x11_capture.rs` and `wayland_capture.rs` (they drive the real window and assert on its log), `crates/app-ui/tests/screenshots.rs` (golden captures), `crates/app-ui/tests/gui_bench.rs` and any `*_bench` file, and the corpus runners (`crates/pdf-core/tests/hayro_corpus.rs` and `pdfium_corpus.rs`, `crates/render-diagrams/tests/mermaid_corpus.rs`, and the OCR corpus test in `crates/media/tests/acceptance.rs`); unit tests inside `src/` are likewise outside this rule, which covers the `tests/` acceptance suites. Never `#[ignore]` or weaken one; if one looks wrong, use your brain, THEN ask the owner if necessary.
-12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect them. Export `TMPDIR=/workspace/tmp` for commands whose children use the system temp folder. Clean up scratch files afterwards. Nothing there counts as evidence.
+12. Temporary files go in `/workspace/tmp`, never `/tmp`. This is a Podman VM: `/workspace` is the only folder shared with the owner's machine, so scratch scripts, downloaded tools and throwaway outputs must be placed in `/workspace/tmp` (create it if needed) where the owner can inspect it. Export `TMPDIR=/workspace/tmp` for commands whose children use the system temp folder. Clean up scratch files afterwards. Nothing there counts as evidence.
 
 ## Work Loop
 
 Write all of a tasks/handoffs/instruction's code first, then:
 
 1. Format the touched packages.
-2. Run one scoped clippy.
-3. Run the handoff's own tests once.
-4. Bump the version and lock entries.
-5. Write the `docs/changelogs/<version>_changelog.md` entry.
-6. Commit as `<version> - <name>`.
-7. Push.
-8. Update `PROGRESS.md` and move ALL finished work to the changelog entry. That's the durable record!
-9. PROGRESS.md should be empty after all your work is complete unless otherwise directed.
+2. Bump the version and lock entries.
+3. Write the `docs/changelogs/<version>_changelog.md` entry.
+4. Commit as `<version> - <name>`.
+5. Push and run the manual Tests workflow on GitHub Actions; fix any failure and rerun (rule 10).
+6. Update `PROGRESS.md` and move ALL finished work to the changelog entry. That's the durable record!
+7. PROGRESS.md should be empty after all your work is complete unless otherwise directed.
 
 ## Code and builds
 
@@ -128,8 +126,8 @@ Inspect a checkout before changing it. Copy or overwrite files one by one, or ex
 - **Delegate when it is context-efficient.** Subagents keep long or wide reading out of the orchestrator's context: locating the source behind a behaviour, reading a large file or a `Logs/<run>/` log or app log, auditing docs against code, reviewing a diff or a proposed design, sweeping the workspace for every use of an API. Launch independent slices in parallel. Read short files and make the single blocking edit in the main session; a slice that needs a cargo result belongs to the orchestrator because it is the one that runs it.
 - **Every brief is scoped with a deliverable.** Before spawning, state the exact question or change, the paths and crates it may touch, what it must return (findings with `path:line` anchors, a proposed diff, a list of call sites, or a named file it writes), and what it must not do. Give it the decision id(s), any relevant `Logs/<run>/` folder, and the rules that bind it (P2, rule 12 `/workspace/tmp`, `req_<area>_<n>_<what>`, never weaken a test). No open-ended "look into this": an unbounded brief produces an unbounded report.
 - **Subagents do not decide product behaviour.** They may report a defect or a contradiction; the orchestrator records the decision in the current version changelog and applies the change. A subagent may edit only files its brief names explicitly, and never `AGENTS.md`, `PROGRESS.md`, `docs/changelogs/`, `README.md`, `Cargo.toml`, `Cargo.lock`, `fixtures/visual-reference/` or a migration. It cannot commit, push, bump versions or move handoff documents. The one extra file it may write is its own report.
-- **Treat a subagent report as unverified until read.** Its claims are USER-PROVIDED-grade evidence: before acting on them, read the cited lines or run the command yourself, and label the result CONFIRMED/INFERRED/UNKNOWN like any other finding. A report that cites no `path:line` is not evidence.
-- **Keep commits single-author.** When a subagent returns a patch, the orchestrator applies it, reads the diff, runs fmt/clippy/tests itself, and commits. The model ID and technique stay out of the changelog and the commit message.
+- **Treat a subagent report as unverified until read.** Its claims are USER-PROVIDED-grade evidence: before acting on them, read the cited lines or check the run/log yourself, and label the result CONFIRMED/INFERRED/UNKNOWN like any other finding. A report that cites no `path:line` is not evidence.
+- **Keep commits single-author.** When a subagent returns a patch, the orchestrator applies it, reads the diff, commits, and validates through GitHub Actions (rule 10). The model ID and technique stay out of the changelog and the commit message.
 - **Worktrees and reports.** Subagents work in separate worktrees unless there is a good reason not to. Anything beyond "done" goes in a written report file.
 - **One cargo command at a time.** Every cargo invocation is serial: the next starts only after the previous exits, because they share one build directory. A backgrounded cargo still owns it, so use that wait for research, docs or design work, and launch subagents only on slices that need no cargo. Run a suite with `--no-fail-fast` once, fix every failure as a batch, then re-run once.
 - **Long runs are backgrounded, with three independent guards (owner, 2026-12-10, "belt and suspenders").** Long builds, full test suites, generators and `cargo run` are launched in the background with an explicit tool `timeout` — generous, never unlimited. Around anything that can hang — a test binary, a generator, a ladder of retries — put a hard shell deadline (`timeout -k 10 <seconds> <command>`). And set a one-shot watchdog automation that prompts this session at a deadline past the expected finish: it reports whether the log has an exit line and whether the process is still alive, then deletes itself, and it is deleted as soon as the run reports normally so it never fires twice. If any one guard fails, the other two still end the run and wake the session. A command in that state is never described as running or finished without a log line saying so.
@@ -137,7 +135,7 @@ Inspect a checkout before changing it. Copy or overwrite files one by one, or ex
 - **A timeout kill is not a failed check.** Rerun the command with the correct timeout; never report its partial output as evidence, and never re-derive by hand what the finished command would have logged.
 - **A windowed launch is backgrounded and watched.** A game or windowed acceptance launch is started in the background and monitored with the self-cancelling wait above. Give it a timeout much longer than the run is expected to take, with a kill command only as a backstop (`timeout -k 10 <seconds> <command>`).
 - **Never stop while work remains**, including while a background command is still running. If there is nothing else to do, run the self-cancelling wait above. Waiting for a build is work, not an idle state.
-- **If it is not logged it is not good enough.** No fact is answered from a live-only observation when a log line could record it. Every check goes through `cargo xtask logged`, and the evidence is the `Logs/<run>/` folder or the app's `regolith-*.log`, not a memory of the run. A subagent's "it works" is a prompt to read the log, not the fact.
+- **If it is not logged it is not good enough.** No fact is answered from a live-only observation when a log line could record it. Local checks the owner directs go through `cargo xtask logged`, with evidence in `Logs/<run>/` or the app's `regolith-*.log`; validation runs on GitHub Actions, with the workflow run as evidence. A subagent's "it works" is a prompt to read the log or workflow run, not the fact.
 - **Write flowing Markdown.** Do not hard-wrap paragraphs or list items into short lines with hard breaks; text editors wrap on display. Code blocks and tables keep the line structure they need.
 
 ## Facts to keep in mind
@@ -148,7 +146,7 @@ Inspect a checkout before changing it. Copy or overwrite files one by one, or ex
 
 ## Commands
 
-Per handoff, check only affected packages: `cargo xtask logged cargo clippy -p <crate> --lib --locked`, adding `--tests` or features only when the change needs them. Run `cargo xtask verify` for a release or when the owner asks. It remains the only release gate:
+Test suites and validation run on GitHub Actions through the manual Tests workflow (`.github/workflows/ci.yml`) unless the owner directs otherwise (rule 10). Local cargo commands are only for development work the owner directs, logged with `cargo xtask logged`. `cargo xtask verify` remains the release gate when run:
 
 ```
 cargo xtask verify
@@ -197,7 +195,7 @@ Never launch on `WAYLAND_DISPLAY=wayland-1`, the owner's desktop: `unset WAYLAND
 - The GitHub Actions PAT and the SSH push key are in `.git/` and are gitignored; they are never committed or pushed.
 - In this container `/etc/alternatives/ld` is missing, so prepend `/workspace/tmp/ldbin` (`ld -> /usr/bin/ld.bfd`) to `PATH` for cargo; set `REGOLITH_PDFIUM` to a local `libpdfium.so` (for example `Bin/libpdfium.so` from an extracted portable release, or `lib/libpdfium.so` from the pinned PDFium archive).
 - Headless sway is installed under `~/.local/share/regolith-sway/usr/bin/sway` for real-window tests.
-- The Linux release ships both the self-contained AppImage and the binary tarball; the Windows release is deferred.
+- The Linux release ships both the self-contained AppImage and the binary tarball; the Windows release ships a portable zip.
 - **Older-glibc release builds** (glibc 2.36 for Debian 12/13) run in a Debian 12 bookworm amd64 rootfs unpacked from the Docker Hub `debian:bookworm` layers under `/workspace/tmp/debian-bookworm/rootfs`, because this container's seccomp blocks `chroot` (rootless Podman fails applying layers with `chroot ... operation not permitted`, and has no subuid ranges). Run the rootfs with `unshare -r /usr/sbin/bwrap`, binding the rootfs at `/`, `/proc`, `/dev`, a tmpfs `/dev/shm`, `/etc/resolv.conf`, `/home/agent/.cargo` at `/root/.cargo`, `/home/agent/.rustup` at `/root/.rustup`, the repo at the same path, and `/workspace/tmp/debian12-target` at `/build/target`; clear the environment and set `HOME=/root`, `PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `CARGO_HOME=/root/.cargo`, `RUSTUP_HOME=/root/.rustup`, `CARGO_TARGET_DIR=/build/target`, `TMPDIR=/tmp`. The host `rustc 1.100.1` needs only glibc 2.17, so it runs in the rootfs. Install `gcc g++ make cmake pkg-config libc6-dev ca-certificates curl xz-utils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libvulkan-dev` with `apt-get -o APT::Sandbox::User=root install` (the `_apt` user's `setgroups`/`seteuid` fail in the user namespace), run `cargo build --release --bin regolith --features window --locked` inside, verify `readelf --version-info` shows no `GLIBC_` version above 2.36, then package with the normal host `tarball.sh`/`appimage_release.sh` pointing at `/workspace/tmp/debian12-target/release` and rerun the release smokes. The rootfs and helper script are scratch under `/workspace/tmp` and can be recreated; clean them up after use.
 
 ## Logging (every cargo, rustc, rustfmt, clippy and script run)
@@ -206,7 +204,7 @@ All cargo and rust commands and all script runs that check the code are recorded
 
 ### The working tree after a run
 
-For a handoff, format only the touched packages; `cargo fmt --all` is for release runs. Formatting reformats code and the first cargo build writes `Cargo.lock` in cargo's own form, so run formatting first and commit the formatted tree before the checks. Then each log's `git:` line names the tree that was tested and `dirty:` reads 0. Logs are not committed.
+For a handoff, format only the touched packages; `cargo fmt --all` is for release runs. Formatting reformats code and the first cargo build writes `Cargo.lock` in cargo's own form, so run formatting first and commit the formatted tree before validation. Then each staged change matches the pushed tree that GitHub Actions validates. Local logs are not committed.
 
 ### Version bumps
 

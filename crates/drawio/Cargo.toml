@@ -1,0 +1,16 @@
+[package]
+name = "regolith-markdown-drawio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-or-later"
+description = "Native draw.io document engine: XML preservation, codecs, shapes, routing, rendering and edit operations"
+publish = false
+
+[dependencies]
+# MIT, already in the workspace. Ordered XML parsing with spans.
+quick-xml = "0.41"
+# MIT OR Apache-2.0, already in the workspace/lock. Raw DEFLATE for compressed pages (D360).
+flate2 = "1"
+# MIT OR Apache-2.0, already in the workspace/lock. Standard Base64 for pages/content.
+base64 = "0.22"

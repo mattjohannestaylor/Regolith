@@ -47,6 +47,12 @@ pub enum BlockOutput {
 
 `BlockOutput::alt()` is the text alternative; `BlockOutput::removed()` is the count to show with the block.
 `mermaid` is not drawn here; it is an `Error` from this call and goes to the diagram service.
+The closed block registry (`BLOCK_KINDS`) has six kinds: `mermaid`, `rg-svg`, `rg-html`, `rg-chart`,
+`rg-query` and `base`. A `base` fence is recognised by `md-syntax` as a block kind, and `app-ui`
+evaluates it with `regolith-markdown-base` into a query card (`blockviews::base_block_output`);
+`blocks` itself only renders the converted query output and does not render the Base YAML directly.
+Query data maps frontmatter `PropertyValue::TypedList` items to display text so typed lists
+from notes appear as list cells.
 
 ## Caching (REQ-BLK-3)
 

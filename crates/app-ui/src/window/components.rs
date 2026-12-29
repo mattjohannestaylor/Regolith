@@ -28,14 +28,17 @@ pub(super) enum Variant {
     Icon,
 }
 
-/// A button's height class: 24, 28 or 35 px at UI scale 1, and 32.5 px in the two top rows, a quarter
-/// over the 26 px they had (the height follows `ui_scale`).
+/// A button's height class: 24, 28 or 35 px at UI scale 1, 32.5 px in the top rows (a quarter over
+/// the 26 px they had), and the 25 % reduced formatting-bar button height (the height follows
+/// `ui_scale`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Size {
     Sm,
     Md,
     Lg,
     Bar,
+    /// A button in the fixed two-row formatting bar (owner, 2026-12-29: 25 % shorter bar).
+    Format,
 }
 
 impl Size {
@@ -45,6 +48,7 @@ impl Size {
             Size::Md => 28.0,
             Size::Lg => 35.0,
             Size::Bar => crate::FORMAT_BUTTON_SIZE,
+            Size::Format => crate::FORMAT_BAR_BUTTON_SIZE,
         }
     }
 
@@ -54,6 +58,7 @@ impl Size {
             Size::Md => 10.0,
             Size::Lg => 14.0,
             Size::Bar => 9.0,
+            Size::Format => 7.0,
         }
     }
 
@@ -61,13 +66,14 @@ impl Size {
         match self {
             Size::Sm => 15.0,
             Size::Bar => crate::FORMAT_ICON_SIZE,
+            Size::Format => crate::FORMAT_BAR_ICON_SIZE,
             _ => 17.0,
         }
     }
 
     fn role(self) -> TypeRole {
         match self {
-            Size::Bar => TypeRole::Bar,
+            Size::Bar | Size::Format => TypeRole::Bar,
             _ => TypeRole::Row,
         }
     }
@@ -322,6 +328,27 @@ impl RootView {
                 ))
                 .child(text),
         }
+    }
+
+    /// A button that fills its flex slot: used by the mode-specific row 2 so every control shares
+    /// the available width equally and the row fills the bar. The rest of [`Self::button`] is
+    /// unchanged.
+    #[allow(clippy::too_many_arguments)] // the same component API as `button`
+    pub(super) fn fill_button(
+        &self,
+        id: impl Into<ElementId>,
+        content: Content,
+        variant: Variant,
+        size: Size,
+        state: ButtonState,
+        on_click: OnClick,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.button(id, content, variant, size, state, on_click, cx)
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .into_any_element()
     }
 
     /// A panel header (D255, plan §4.3): [`HEADER_PX`] high on the solid `chrome` ground, the title in
@@ -608,6 +635,79 @@ impl RootView {
         } else {
             group
         }
+    }
+
+    fn compact_group_inner(&self, label: &str, buttons: Vec<AnyElement>, stretch: bool) -> Div {
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        // The group-label line is scaled by the same 25 % reduction as the bar height (owner,
+        // 2026-12-29), so the label still fits in the reduced row.
+        let label_size = TypeRole::BarLabel.size(&self.metrics) * crate::FORMAT_BAR_SCALE;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(crate::FORMAT_BAR_GROUP_GAP * unit))
+            .child(
+                div()
+                    .h(label_size)
+                    .line_height(label_size)
+                    .text_size(label_size)
+                    .font_weight(TypeRole::BarLabel.weight(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(label.to_uppercase()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(crate::FORMAT_GAP * unit))
+                    .when(stretch, |row| row.w_full())
+                    .children(buttons),
+            )
+    }
+
+    /// A group of the fixed formatting bar: the reduced label line, then its buttons with a fixed
+    /// width from the contract layout. `separator` draws the subtle line before the group.
+    pub(super) fn format_group(
+        &self,
+        label: &str,
+        buttons: Vec<AnyElement>,
+        separator: bool,
+        button: f32,
+    ) -> Div {
+        let group = self.compact_group_inner(label, buttons, false);
+        if separator {
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .child(
+                    div()
+                        .mx(self.metrics.space(2))
+                        .w(px(1.))
+                        .h(px(button * self.metrics.ui_scale))
+                        .bg(rgb(self.palette.border_subtle)),
+                )
+                .child(group)
+        } else {
+            group
+        }
+    }
+
+    /// A mode-specific group of row 2. Its controls are stretched to fill their flex slots and the
+    /// group itself grows in proportion to `grow`, so the whole row fills the bar.
+    pub(super) fn format_group_stretched(
+        &self,
+        label: &str,
+        buttons: Vec<AnyElement>,
+        grow: f32,
+    ) -> Div {
+        self.compact_group_inner(label, buttons, true)
+            .flex_1()
+            .flex_grow(grow)
+            .min_w(px(0.))
     }
 
     /// A menu separator (plan §4.6): a 1 px subtle line with 4 px above and below.

@@ -54,6 +54,12 @@ Pure helpers for daily notes, templates and folder pages are here too (`daily_no
 - **Creating a file creates its missing parent folders** (REQ-DAILY-1: a slash in the date format makes
   subfolders on demand); nothing else is created if the save fails. Added while writing `workspace`, with a test.
 
+## Base files and creation time
+
+A vault path whose final component ends in `.base` (case-insensitive, at least one character before the extension) is classified `FileKind::Base` by `is_base` and the directory listing; it is neither a Markdown note nor an attachment. Base files are ordinary link candidates: `[[Board.base]]`, `![[Board.base#View]]` and `[b](Board.base)` resolve to them, `plan_rename` rewrites markdown links to a moved Base and leaves basename-resolved wikilinks that still resolve, and the vault reads and saves them through the normal atomic save protocol. Base files are stored through the workspace session as text documents, but the vault never parses them as Markdown.
+
+Every `FileEntry` carries `created_ns: Option<i128>` filled from `FileSystem::created_ns` when the file system reports a birth time; that trait method has a default returning `None`, and file systems or files that do not report birth time leave the field `None`. The index's `SourceFile` carries the same optional creation time, and Base evaluation uses it with a fallback to modification time.
+
 ## New links (0.1.3, REQ-LNK-4, D52)
 
 `format_new_link(format, from, target, fragment, alias, embed, candidates)` writes a link in the configured

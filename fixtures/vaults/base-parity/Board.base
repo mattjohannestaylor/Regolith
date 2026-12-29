@@ -1,0 +1,46 @@
+# Clean Bases parity fixture: comments and unknown keys must survive.
+filters:
+  and:
+    - 'note.status != "archived"'
+    - 'file.ext == "md"'
+formulas:
+  label: 'note.status + " / " + file.basename'
+  words: 'note.title.split(" ").length'
+properties:
+  note.status:
+    displayName: Status
+  note.title:
+    displayName: Title
+  formula.label:
+    displayName: Label
+  x-custom:
+    displayName: Preserved
+unknownTopLevel:
+  keep: true
+views:
+  - type: table
+    name: All
+    order:
+      - file.name
+      - note.status
+      - formula.label
+    sort:
+      - property: note.title
+        direction: ASC
+    summaries:
+      note.status: Filled
+  - type: cards
+    name: Cards
+    order: [note.title, formula.label]
+    cardSize: 240
+    image: note.cover
+  - type: list
+    name: List
+    order: [note.title]
+    markers: bullets
+  - type: kanban
+    name: Board
+    groupBy:
+      property: note.status
+      direction: ASC
+    order: [note.title]

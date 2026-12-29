@@ -1,7 +1,8 @@
-//! Calendar arithmetic and recurrence (REQ-TASK-4). A date has no time and no zone, so daylight-saving
+//! Calendar arithmetic, weekday names, `HH:MM` time-of-day parsing and recurrence (REQ-TASK-4).
+//! A date has no time or zone, and a time is wall-clock `HH:MM` without a zone, so daylight-saving
 //! changes cannot touch any of it.
 
-use crate::contract::{Date, Every, Recurrence, Unit, Weekday};
+use crate::contract::{Date, Every, Recurrence, Time, Unit, Weekday};
 
 const WEEKDAYS: [Weekday; 7] = [
     Weekday::Monday,
@@ -78,6 +79,27 @@ pub(crate) fn parse_date(text: &str) -> Option<Date> {
 
 pub(crate) fn format_date(d: Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
+}
+
+/// Parse exactly `HH:MM` (24-hour clock, two ASCII digits each).
+pub(crate) fn parse_time(text: &str) -> Option<Time> {
+    let b = text.as_bytes();
+    if b.len() != 5 || b[2] != b':' {
+        return None;
+    }
+    if ![b[0], b[1], b[3], b[4]].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let hour = (b[0] - b'0') * 10 + (b[1] - b'0');
+    let minute = (b[3] - b'0') * 10 + (b[4] - b'0');
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(Time { hour, minute })
+}
+
+pub(crate) fn format_time(t: Time) -> String {
+    format!("{:02}:{:02}", t.hour, t.minute)
 }
 
 /// `d` plus `n` months, clamped to the end of the month.

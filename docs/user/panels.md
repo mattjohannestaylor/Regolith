@@ -1,6 +1,6 @@
 # Navigation panels
 
-The navigation surfaces live in three places, not one tab list. **Backlinks**, **Tags**, **Properties**, **Outline** and **History** are tabs on the right sidebar. **Graph** is its own top-level menu and tab. **Tasks**, **Frontmatter Index**, **Templates** and the filtered **Tags** panel open as main tabs, while the dated-note commands open notes.
+The navigation surfaces live in three places, not one tab list. **Backlinks**, **Tags**, **Properties**, **Outline** and **History** are tabs on the right sidebar. **Graph** is its own top-level menu and tab. **Tasks**, **Calendar**, **Todo**, **Frontmatter Index**, **Templates** and the filtered **Tags** panel open as main tabs, while the dated-note commands open notes. Notes in the vault's template folder are left out of Tasks, Calendar, Todo and the Frontmatter Index.
 
 ## Sidebar tabs (right side of the window)
 
@@ -18,7 +18,31 @@ The Graph menu opens the graph tab, or closes it while the graph is showing, and
 
 ## Tasks (`Ctrl+Alt+J` or View → Tasks view)
 
-A main tab listing tasks across the vault as checkbox rows with `note · line N`. Clicking a checkbox toggles the task in its source note through a verified one-line edit and saves it; clicking the row opens the note at that line. The header has a filter box and **Open**, **Done** and **All** buttons; rows are grouped **Overdue**, **Today**, **Later**, **No date** and **Done**. Open is the default view.
+A main tab listing tasks across the vault as checkbox rows with the description, any `#tags`, and a detail with the note, line number and due, scheduled or done date when set. Clicking a checkbox toggles the task in its source note through a verified one-line edit and saves it; clicking the row opens the note at that line. The header has a filter box and **Open**, **Done** and **All** buttons; rows are grouped **Overdue**, **Today**, **Later**, **No date** and **Done**. Open is the default view. Tasks groups by urgency; Calendar and Todo below show the same task lines by day and by note. No date or time prevents a task from being listed or toggled.
+
+### Task lines
+
+Task metadata is plain text on the same line as the checkbox. A task line has optional indentation and blockquote `>` prefixes, then a `-`, `*` or `+` marker (or a number of up to nine digits with `.` or `)`), at least one space or tab after the marker, a `[c]` checkbox with a single status character, and then the end of the line or whitespace followed by the description and metadata. A space is open, `x` or `X` is done, and `-` is cancelled and appears in the Done scope; other status characters are custom. The two metadata syntaxes can be mixed: due `📅 2026-10-12`, start `🛫 2026-10-12`, scheduled `⏳ 2026-10-12`, created ➕, done ✅ and cancelled ❌ dates, or inline fields such as `[due:: 2026-10-12]`, `[start:: ...]`, `[scheduled:: ...]`, `[created:: ...]`, `[done:: ...]` and `[cancelled:: ...]`. Other metadata uses the same emoji or inline forms (`🔁` recurrence, priority, `🆔` id, `⛔` depends-on); `[repeat:: ...]` is an alias of `[recurrence:: ...]`.
+
+Due, start and scheduled accept an optional 24-hour time after the date, separated by whitespace, in both syntaxes: `📅 2026-10-12 14:30` or `[due:: 2026-10-12 14:30]`. A time has two digits for hour and minute, from `00:00` to `23:59`. Created, done and cancelled dates stay date-only; a time after them stays in the description. A malformed time-like suffix such as `25:00` does not discard the valid date: the date stays and no time is recorded. `#tags` stay in the description and are read as tags; metadata tokens are not part of the description.
+
+## Calendar (`Ctrl+Alt+Shift+J` or View → Calendar view)
+
+A main tab showing one month at a time as an agenda. It opens on the current month; **Previous month**, **Today** and **Next month** in the header move the month, and the heading reads the month and year such as `December 2026`. The filter box narrows the agenda to appointments and tasks whose title or description, note path or whole source line contains the text, ignoring case. **Appointments** and **Tasks** toggle those entry types on and off (both start on), and **Open**, **Done** and **All** choose which task statuses appear (Open is the default; Done includes done and cancelled tasks). The scope buttons affect tasks only; appointments follow the Appointments toggle.
+
+Only days with entries are listed. An appointment row shows its title, its time (`09:30`, `09:30–10:45` or `All day`) and `note · line N`; clicking it opens the source note at that line. A task appears on its scheduled date when it has one, otherwise on its due date, and shows that field's time when it has one; a task with only a start date or no date does not appear. A task row has a checkbox that toggles the task in its source note through a verified one-line edit and saves it; clicking the row opens the note at its line. Past and future dates and times do not hide rows or block a toggle. Within a day, all-day entries come first, then timed entries by start time.
+
+Appointments are display-only in the Calendar: creating, editing, moving or deleting an appointment in the Calendar is not offered; change the appointment line in its note. The source syntax is described under [Appointment lines](#appointment-lines).
+
+## Todo (`Ctrl+Alt+Shift+K` or View → Todo view)
+
+A main tab that groups every task in the vault by source note, one list per note in path order and tasks in line order. Each list heading shows the note's title, its task count and the note path; each row shows the task description with `note · line N`. The header has a filter box and **Open**, **Done** and **All** buttons (Open is the default; Done includes done and cancelled tasks). The filter matches the task description, note path or note title, ignoring case. A row's checkbox toggles the task in its source note through a verified one-line edit and saves it; clicking the row opens the note at that line. Like the other task views, Todo has no date or time gate: past and future scheduled tasks are listed when their scope matches, and checkboxes toggle before or after the scheduled date and time.
+
+## Appointment lines
+
+Write an appointment on its own Markdown line in a note body, outside frontmatter and fenced code, for example `- @appointment 2026-10-12 09:30-10:45 Review #work`. The line may have leading indentation, blockquote `>` prefixes and an optional list marker (`-`, `*`, `+`, or a number of up to nine digits followed by `.` or `)` with whitespace after it); then comes `@appointment` and whitespace. The date is a valid `YYYY-MM-DD`. After the date and whitespace, the start time is optional: `HH:MM` for one time or `HH:MM-HH:MM` for a range (an en dash `–` also works, the end must not be before the start, and there are no spaces around the dash); without a time the appointment is all day. A non-empty title follows after whitespace. Times use the 24-hour clock with two digits for hour and minute. If the first word after the date starts with a digit and contains a colon, it must be a valid time or range; a malformed time rejects the line instead of making it part of the title. Lines that do not parse are ignored by the Calendar.
+
+`#tags` in the title are read as appointment tags and stay in the visible title. A tag starts at `#` at a word boundary and continues with letters, digits, `_`, `-` or `/` (nested tags such as `#work/sync` work); a trailing `/` is dropped and repeated tags are listed once. The Calendar's filter box matches the title and line text, so typing `#tag` narrows the agenda to entries containing it; the Calendar has no separate tag-filter control.
 
 ## Tags (`View → Tags` selects the sidebar tab; a sidebar tag click opens this tab)
 

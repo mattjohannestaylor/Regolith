@@ -6,14 +6,18 @@ use std::path::Path;
 
 use crate::contract::IndexError;
 
-const MAGIC: &[u8; 10] = b"RGLTHIDX1\n";
-const FILE_NAME: &str = "index-v1.bin";
+const MAGIC: &[u8; 10] = b"RGLTHIDX2\n";
+const FILE_NAME: &str = "index-v2.bin";
 
 /// One stored file.
 pub(crate) struct StoredDoc {
     pub path: String,
     pub size: u64,
     pub mtime_ns: i128,
+    /// Creation time where the platform reported it. The cache version was bumped from v1 to
+    /// v2 when this field and the all-file `created_ns` metadata landed; a v1 cache is rejected
+    /// and rebuilt.
+    pub created_ns: Option<i128>,
     /// A note's text, or the text extracted from another file.
     pub text: Option<String>,
 }
@@ -88,6 +92,13 @@ pub(crate) fn save(dir: &Path, stored: &Stored) -> Result<(), IndexError> {
         put_bytes(&mut body, d.path.as_bytes());
         put_u64(&mut body, d.size);
         body.extend_from_slice(&d.mtime_ns.to_le_bytes());
+        match d.created_ns {
+            Some(ns) => {
+                body.push(1);
+                body.extend_from_slice(&ns.to_le_bytes());
+            }
+            None => body.push(0),
+        }
         match &d.text {
             Some(t) => {
                 body.push(1);
@@ -141,6 +152,11 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Stored>, IndexError> {
         let path = r.string()?;
         let size = r.u64()?;
         let mtime_ns = r.i128()?;
+        let created_ns = match r.take(1)?[0] {
+            0 => None,
+            1 => Some(r.i128()?),
+            _ => return Err(IndexError::Corrupt("created flag".to_string())),
+        };
         let text = match r.take(1)?[0] {
             0 => None,
             1 => Some(r.string()?),
@@ -150,6 +166,7 @@ pub(crate) fn load(dir: &Path) -> Result<Option<Stored>, IndexError> {
             path,
             size,
             mtime_ns,
+            created_ns,
             text,
         });
     }
@@ -178,6 +195,7 @@ mod tests {
                 path: "a.md".to_string(),
                 size: 3,
                 mtime_ns: -5,
+                created_ns: Some(-9),
                 text: Some("abc".to_string()),
             }],
             opens: vec![("a.md".to_string(), 2, 7)],
@@ -187,6 +205,7 @@ mod tests {
         let back = load(&dir).expect("load").expect("present");
         assert_eq!(back.docs.len(), 1);
         assert_eq!(back.docs[0].mtime_ns, -5);
+        assert_eq!(back.docs[0].created_ns, Some(-9));
         assert_eq!(back.docs[0].text.as_deref(), Some("abc"));
         assert_eq!(back.opens, vec![("a.md".to_string(), 2, 7)]);
         assert_eq!(back.tick, 9);

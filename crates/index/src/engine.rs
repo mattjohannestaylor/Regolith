@@ -10,9 +10,10 @@ use regolith_markdown_vault_core::{
 };
 
 use crate::contract::{
-    Backlink, BlockIdRow, Change, Field, Filter, HeadingRow, Index, IndexError, IndexOptions,
-    IndexSource, LinkRow, MATCH_STEPS, Mention, NoteInfo, PropertyRow, Query, SearchHit,
-    SearchOptions, Snippet, SwitchField, SwitchHit, TagCount, TaskRow, UpdateReport,
+    AppointmentRow, Backlink, BlockIdRow, Change, Field, FileInfo, Filter, HeadingRow, Index,
+    IndexError, IndexOptions, IndexSource, LinkRow, MATCH_STEPS, Mention, NoteInfo, PropertyRow,
+    Query, SearchHit, SearchOptions, Snippet, SwitchField, SwitchHit, TagCount, TaskRow,
+    UpdateReport,
 };
 use crate::fuzzy::{bounded_distance, max_edits, subsequence_score};
 use crate::persist::{self, Stored, StoredDoc};
@@ -220,6 +221,7 @@ fn value_matches(value: &PropertyValue, wanted: &str) -> bool {
         | PropertyValue::DateTime(t)
         | PropertyValue::Other(t) => one(t),
         PropertyValue::List(l) => l.iter().any(|s| one(s)),
+        PropertyValue::TypedList(items) => items.iter().any(|v| value_matches(v, wanted)),
         PropertyValue::Number(n) => one(&n.to_string()),
         PropertyValue::Checkbox(b) => one(&b.to_string()),
     }
@@ -242,7 +244,14 @@ impl IndexImpl {
             } else {
                 (None, d.text)
             };
-            let (doc, postings) = analyze(&d.path, d.size, d.mtime_ns, note_text, extracted);
+            let (doc, postings) = analyze(
+                &d.path,
+                d.size,
+                d.mtime_ns,
+                d.created_ns,
+                note_text,
+                extracted,
+            );
             self.add_doc(doc, postings);
         }
         for (path, count, tick) in stored.opens {
@@ -470,6 +479,7 @@ impl IndexImpl {
         path: &str,
         size: u64,
         mtime_ns: i128,
+        created_ns: Option<i128>,
     ) -> Result<(usize, bool), IndexError> {
         let kind = Kind::of(path);
         let (doc, postings, reads) = if kind == Kind::Note {
@@ -487,23 +497,40 @@ impl IndexImpl {
                         .filter(|doc| doc.mtime_ns != UNREAD_MTIME && doc.text == text)
                     {
                         let size = bytes.len() as u64;
-                        if (doc.mtime_ns, doc.size) != (mtime_ns, size) {
-                            (doc.mtime_ns, doc.size) = (mtime_ns, size);
+                        if (doc.mtime_ns, doc.size, doc.created_ns) != (mtime_ns, size, created_ns)
+                        {
+                            doc.mtime_ns = mtime_ns;
+                            doc.size = size;
+                            doc.created_ns = created_ns;
                             self.unsaved += 1;
                         }
                         return Ok((1, false));
                     }
-                    let (d, p) = analyze(path, bytes.len() as u64, mtime_ns, Some(text), None);
+                    let (d, p) = analyze(
+                        path,
+                        bytes.len() as u64,
+                        mtime_ns,
+                        created_ns,
+                        Some(text),
+                        None,
+                    );
                     (d, p, 1)
                 }
                 Err(_) => {
-                    let (d, p) = analyze(path, size, UNREAD_MTIME, Some(String::new()), None);
+                    let (d, p) = analyze(
+                        path,
+                        size,
+                        UNREAD_MTIME,
+                        created_ns,
+                        Some(String::new()),
+                        None,
+                    );
                     (d, p, 0)
                 }
             }
         } else {
             let extracted = self.source.extracted_text(path).unwrap_or(None);
-            let (d, p) = analyze(path, size, mtime_ns, None, extracted);
+            let (d, p) = analyze(path, size, mtime_ns, created_ns, None, extracted);
             (d, p, 0)
         };
         self.add_doc(doc, postings);
@@ -519,6 +546,7 @@ impl IndexImpl {
                 path: d.path.clone(),
                 size: d.size,
                 mtime_ns: d.mtime_ns,
+                created_ns: d.created_ns,
                 text: if d.kind == Kind::Note {
                     Some(d.text.clone())
                 } else {
@@ -797,6 +825,26 @@ impl Index for IndexImpl {
             .collect()
     }
 
+    fn files(&self) -> Vec<FileInfo> {
+        self.by_path
+            .values()
+            .filter_map(|&id| self.doc(id))
+            .map(|d| FileInfo {
+                path: d.path.clone(),
+                size: d.size,
+                mtime_ns: d.mtime_ns,
+                created_ns: d.created_ns,
+                kind: match d.kind {
+                    Kind::Note => crate::contract::FileKind::Note,
+                    Kind::Pdf => crate::contract::FileKind::Pdf,
+                    Kind::Image => crate::contract::FileKind::Image,
+                    Kind::Base => crate::contract::FileKind::Base,
+                    Kind::Other => crate::contract::FileKind::Other,
+                },
+            })
+            .collect()
+    }
+
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError> {
         self.version += 1;
         let mut report = UpdateReport::default();
@@ -817,7 +865,8 @@ impl Index for IndexImpl {
                             .get(path)
                             .and_then(|&id| self.doc(id))
                             .map(|d| d.aliases.clone());
-                        let (read, changed) = self.index_file(path, file.size, file.mtime_ns)?;
+                        let (read, changed) =
+                            self.index_file(path, file.size, file.mtime_ns, file.created_ns)?;
                         report.files_read += read;
                         if !changed {
                             report.files_unchanged += 1;
@@ -890,7 +939,8 @@ impl Index for IndexImpl {
             let stale = match self.doc_by_path(&f.path) {
                 None => true,
                 Some(d) => {
-                    if d.size != f.size || d.mtime_ns != f.mtime_ns {
+                    if d.size != f.size || d.mtime_ns != f.mtime_ns || d.created_ns != f.created_ns
+                    {
                         true
                     } else if d.kind != Kind::Note {
                         d.extracted != self.source.extracted_text(&f.path).unwrap_or(None)
@@ -900,7 +950,7 @@ impl Index for IndexImpl {
                 }
             };
             if stale {
-                let (read, changed) = self.index_file(&f.path, f.size, f.mtime_ns)?;
+                let (read, changed) = self.index_file(&f.path, f.size, f.mtime_ns, f.created_ns)?;
                 report.files_read += read;
                 if changed {
                     report.files_indexed += 1;
@@ -1374,6 +1424,14 @@ impl Index for IndexImpl {
             .values()
             .filter_map(|&id| self.doc(id))
             .flat_map(|d| d.tasks.iter().cloned())
+            .collect()
+    }
+
+    fn appointments(&self) -> Vec<AppointmentRow> {
+        self.by_path
+            .values()
+            .filter_map(|&id| self.doc(id))
+            .flat_map(|d| d.appointments.iter().cloned())
             .collect()
     }
 }

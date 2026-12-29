@@ -1,10 +1,19 @@
 name: Release
 
 # Manual only and separate from the Tests workflow: this lever builds and smoke-tests the Linux
-# tarball and AppImage when the owner dispatches it.
+# tarball and AppImage and/or the Windows portable zip, selected by inputs.platforms.
 on:
   workflow_dispatch:
     inputs:
+      platforms:
+        description: Release targets to build
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - linux
+          - windows
       publish_release:
         description: Publish the built artifacts to a GitHub Release
         required: false
@@ -29,10 +38,15 @@ env:
   REGOLITH_PDFIUM_TGZ_SHA256: 36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3
   REGOLITH_APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   REGOLITH_APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  # Windows x86_64 PDFium from the same chromium/8193 release. The archive is checked against
+  # this SHA-256 and the extracted bin/pdfium.dll against packaging/windows/pdfium.sha256.
+  REGOLITH_PDFIUM_WIN_URL: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-win-x64.tgz
+  REGOLITH_PDFIUM_WIN_TGZ_SHA256: 7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f
 
 jobs:
   build:
     name: Linux tarball and AppImage
+    if: ${{ inputs.platforms != 'windows' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -84,6 +98,7 @@ jobs:
           PY
           )"
           python3 packaging/linux/check_packages.py
+          python3 packaging/windows/check_packages.py
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release version: $version"
 
@@ -146,43 +161,248 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  windows:
+    name: Windows portable zip
+    if: ${{ inputs.platforms != 'linux' }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-windows
+
+      - name: Validate release version and packaging files
+        id: version
+        shell: pwsh
+        run: |
+          $version = & python packaging/windows/check_packages.py --print-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8NoBOM
+          Write-Host "Release version: $version"
+
+      - name: Restrict publishing to main
+        if: ${{ inputs.publish_release }}
+        shell: pwsh
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if ($env:REF -ne "refs/heads/main") {
+            Write-Error "publish_release is only allowed from refs/heads/main, got $env:REF"
+            exit 1
+          }
+
+      - name: Fetch pinned PDFium for Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "regolith-pdfium-win"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $archive = Join-Path $dir "pdfium-win-x64.tgz"
+          & curl.exe --fail --location --retry 3 --retry-delay 2 --output $archive $env:REGOLITH_PDFIUM_WIN_URL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          $expected = $env:REGOLITH_PDFIUM_WIN_TGZ_SHA256.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            Write-Error "PDFium archive SHA-256 $actual does not match pinned $expected"
+            exit 1
+          }
+          & tar.exe -xzf $archive -C $dir bin/pdfium.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Join-Path $dir "bin/pdfium.dll"
+          $dllHash = (Get-FileHash -Algorithm SHA256 -Path $dll).Hash.ToLowerInvariant()
+          $pinLine = Select-String -Path packaging/windows/pdfium.sha256 -Pattern '^([0-9a-f]{64})\s+pdfium\.dll\s*$' | Select-Object -First 1
+          if (-not $pinLine -or $pinLine.Matches[0].Groups[1].Value -ne $dllHash) {
+            Write-Error "Extracted pdfium.dll SHA-256 $dllHash does not match packaging/windows/pdfium.sha256"
+            exit 1
+          }
+          "REGOLITH_PDFIUM=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+          "REGOLITH_PDFIUM_LIB=$dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+
+      - name: Verify SVG renderer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tool = (& python -c "import sys; sys.path.insert(0, 'scripts'); import gen_icons; print(gen_icons.find_tool() or '')" | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $tool) {
+            Write-Error "no SVG renderer found: install ImageMagick (magick), librsvg (rsvg-convert), Inkscape or cairosvg"
+            exit 1
+          }
+          if ($tool -ne "cairosvg") {
+            if ($tool -in @("magick", "convert")) {
+              & $tool -version
+            } else {
+              & $tool --version
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Using SVG renderer: $tool"
+
+      - name: Generate icons
+        shell: pwsh
+        run: |
+          python scripts/gen_icons.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check workspace and run targeted Windows tests
+        shell: pwsh
+        env:
+          REGOLITH_REQUIRE_PDFIUM: "1"
+        run: |
+          cargo check --workspace --all-targets --all-features --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p regolith-markdown-platform --test acceptance --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p regolith-markdown-vault-core --test offline_path --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p regolith-markdown-pdf-core --features pdfium --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p regolith-markdown-app-ui --features window --lib --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release binary
+        shell: pwsh
+        env:
+          REGOLITH_REQUIRE_PDFIUM: "1"
+        run: |
+          cargo build --release --bin regolith --features window --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Smoke-test the release binary version
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $out = (& target/release/regolith.exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($out -ne "Regolith $env:VERSION") {
+            Write-Error "regolith.exe --version printed '$out', expected 'Regolith $env:VERSION'"
+            exit 1
+          }
+
+      - name: Package Windows portable zip
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python packaging/windows/package_release.py target/release $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows release archive and checksum
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $zip = "releases/Windows/$env:VERSION/Regolith-$env:VERSION-x86_64-Windows.zip"
+          python packaging/windows/package_release.py --verify $zip --version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          Write-Host "Windows archive SHA-256: $actual"
+
+      - name: Smoke-test the packaged Windows executable
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "regolith-windows-smoke"
+          if (Test-Path $scratch) { Remove-Item -Recurse -Force $scratch }
+          $zip = "releases/Windows/$env:VERSION/Regolith-$env:VERSION-x86_64-Windows.zip"
+          Expand-Archive -Path $zip -DestinationPath $scratch
+          $exe = Join-Path $scratch "Regolith-$env:VERSION-x86_64/Regolith.exe"
+          $out = (& $exe --version | Out-String).Trim()
+          $code = $LASTEXITCODE
+          Remove-Item -Recurse -Force $scratch
+          if ($code -ne 0) { exit $code }
+          if ($out -ne "Regolith $env:VERSION") {
+            Write-Error "packaged Regolith.exe --version printed '$out', expected 'Regolith $env:VERSION'"
+            exit 1
+          }
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ steps.version.outputs.version }}
+          path: releases/Windows/${{ steps.version.outputs.version }}
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   publish:
     name: Publish GitHub Release
-    needs: build
-    if: ${{ inputs.publish_release == true }}
+    needs: [build, windows]
+    if: ${{ !cancelled() && inputs.publish_release == true && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.build.result == 'success' || needs.windows.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - name: Download tarball artifact
+        if: ${{ inputs.platforms != 'windows' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarball-${{ needs.build.outputs.version }}
           path: dist/tarball
 
       - name: Download AppImage artifact
+        if: ${{ inputs.platforms != 'windows' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: appimage-${{ needs.build.outputs.version }}
           path: dist/appimage
 
+      - name: Download Windows artifact
+        if: ${{ inputs.platforms != 'linux' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-${{ needs.windows.outputs.version }}
+          path: dist/windows
+
       - name: Verify downloaded checksums before publishing
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ needs.build.outputs.version || needs.windows.outputs.version }}
         run: |
           set -euo pipefail
           arch="$(uname -m)"
-          (cd dist/tarball && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
-          (cd dist/appimage && sha256sum -c -- "Regolith-${VERSION}-${arch}-AppImage.zip.sha256")
+          if [ "$PLATFORMS" != "windows" ]; then
+            (cd dist/tarball && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
+            (cd dist/appimage && sha256sum -c -- "Regolith-${VERSION}-${arch}-AppImage.zip.sha256")
+          fi
+          if [ "$PLATFORMS" != "linux" ]; then
+            (cd dist/windows && sha256sum -c -- "Regolith-${VERSION}-x86_64-Windows.zip.sha256")
+          fi
+
+      - name: Stage selected release assets
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          if [ "$PLATFORMS" != "windows" ]; then
+            cp -a dist/tarball/. dist/release/
+            cp -a dist/appimage/. dist/release/
+          fi
+          if [ "$PLATFORMS" != "linux" ]; then
+            cp -a dist/windows/. dist/release/
+          fi
+          ls -l dist/release
 
       - name: Publish release assets
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: v${{ needs.build.outputs.version }}
-          name: Regolith ${{ needs.build.outputs.version }}
+          tag_name: v${{ needs.build.outputs.version || needs.windows.outputs.version }}
+          name: Regolith ${{ needs.build.outputs.version || needs.windows.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist/tarball/*
-            dist/appimage/*
+            dist/release/*

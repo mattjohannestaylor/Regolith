@@ -86,6 +86,36 @@ const FALLBACK_NAMES: &[&str] = &[
     "NotoSansSymbols2-Regular.ttf",
 ];
 
+/// Windows ships its own CJK and wide-coverage faces instead of the Unix Noto/DejaVu files above, so
+/// a printed note with Japanese, Chinese, Korean or symbols still finds a face that has them.
+#[cfg(windows)]
+const PLATFORM_FALLBACK_NAMES: &[&str] = &[
+    "msyh.ttc",
+    "YuGothM.ttc",
+    "malgun.ttf",
+    "simsun.ttc",
+    "segoeui.ttf",
+    "seguisym.ttf",
+    "arial.ttf",
+];
+
+#[cfg(not(windows))]
+const PLATFORM_FALLBACK_NAMES: &[&str] = &[];
+
+/// Whether `file_name` is the font file `name`; Windows file names compare without case.
+fn font_file_matches(file_name: &std::ffi::OsStr, name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        file_name
+            .to_str()
+            .is_some_and(|found| found.eq_ignore_ascii_case(name))
+    }
+    #[cfg(not(windows))]
+    {
+        file_name == std::ffi::OsStr::new(name)
+    }
+}
+
 /// The first file called `name` in `dir` or in a folder below it, at most `depth` levels down.
 fn find_file(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -96,24 +126,60 @@ fn find_file(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
             {
                 return Some(found);
             }
-        } else if path.file_name().is_some_and(|n| n == name) {
+        } else if path
+            .file_name()
+            .is_some_and(|file_name| font_file_matches(file_name, name))
+        {
             return Some(path);
         }
     }
     None
 }
 
+/// The folders holding installed system fonts for the print fallback search.
+fn system_font_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    #[cfg(not(windows))]
+    {
+        folders.push(PathBuf::from("/usr/share/fonts"));
+        folders.push(PathBuf::from("/usr/local/share/fonts"));
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            folders.push(home.join(".local/share/fonts"));
+            folders.push(home.join(".fonts"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let windir = std::env::var_os("WINDIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        folders.push(windir.join("Fonts"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+            folders.push(
+                PathBuf::from(local)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            );
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+            folders.push(
+                PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            );
+        }
+    }
+    folders
+}
+
 /// The first of `names` that is in a system font folder.
 fn find_font(names: &[&str]) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut folders = vec![
-        PathBuf::from("/usr/share/fonts"),
-        PathBuf::from("/usr/local/share/fonts"),
-    ];
-    if let Some(home) = home {
-        folders.push(home.join(".local/share/fonts"));
-        folders.push(home.join(".fonts"));
-    }
+    let folders = system_font_folders();
     names
         .iter()
         .find_map(|name| folders.iter().find_map(|folder| find_file(folder, name, 5)))
@@ -138,6 +204,7 @@ pub(crate) fn print_writer() -> Box<dyn PdfWriter> {
         mono: Some(face(REGULAR)),
         fallback: FALLBACK_NAMES
             .iter()
+            .chain(PLATFORM_FALLBACK_NAMES.iter())
             .filter_map(|name| find_font(&[*name]).and_then(read_font))
             .collect(),
     };

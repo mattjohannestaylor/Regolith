@@ -1,6 +1,6 @@
 # Regolith
 
-A native, local-first markdown vault in Rust, interoperable with Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, git-backed history, PDFs and images. No web view. Terminal-inspired look, vector-only interface.
+A native, local-first markdown vault in Rust, interoperable with Obsidian. Plain `.md` files in a folder, live-preview editing, links, tasks, search, Obsidian Bases (`.base`), git-backed history, PDFs, images and native Mermaid, Excalidraw and draw.io diagrams. No web view. Terminal-inspired look, vector-only interface.
 
 ## Layout
 
@@ -10,14 +10,14 @@ docs/changelogs/             one changelog per version: <version>_changelog.md
 docs/user/                   user documentation
 PROGRESS.md                  open work only; finished work and measurements are in docs/changelogs/
 AGENTS.md                    context file for people and coding tools
-crates/                      26 crates (short directory names; packages are regolith-markdown-<name>)
+crates/                      28 crates (short directory names; packages are regolith-markdown-<name>)
 third_party/                 pinned upstream dependencies with Regolith patches and provenance
 fixtures/                    test inputs; f6-roundtrip/ is the committed corpus
 scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, gen_icons.py, gen_notices.py
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
 packaging/linux/             desktop entry, tarball and AppImage recipes, extra deb/rpm/Nix files, CI release script and their checker
 .github/workflows/ci.yml     manual Tests workflow: chunked checks, headless/window suites and static gates (no release build)
-.github/workflows/release.yml manual Release workflow: Linux tarball and AppImage build, smoke and optional publish
+.github/workflows/release.yml manual Release workflow: Linux tarball and AppImage build, smoke, Windows portable zip and optional publish
 ```
 
 ## Build
@@ -33,7 +33,7 @@ scripts/check-licenses.sh
 python3 packaging/linux/check_packages.py
 ```
 
-Run these checks through `cargo xtask logged` (see `AGENTS.md` logging rules); it records each command with the toolchain, tree and exit code in `Logs/`. `scripts/test_summary.py` separates the deliberately failing acceptance stubs from real failures and build errors.
+Test suites and validation run on GitHub Actions through the manual **Tests** workflow (`.github/workflows/ci.yml`); dispatch it from the Actions tab or with `gh workflow run ci.yml`. When running local checks, use `cargo xtask logged` (see `AGENTS.md` logging rules); it records each command with the toolchain, tree and exit code in `Logs/`. `scripts/test_summary.py` separates the deliberately failing acceptance stubs from real failures and build errors.
 
 ## Release gate
 
@@ -53,7 +53,7 @@ cargo run --bin regolith -- /path/to/your/vault
 # Or run the built binary:
 target/release/regolith /path/to/your/vault
 ```
-See `docs/user/` for the editor, blocks, panels and keyboard shortcuts.
+See `docs/user/` for the editor, Bases, views, blocks, panels and keyboard shortcuts.
 
 ### Opening a Markdown file with Regolith ("Open With")
 

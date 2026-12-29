@@ -33,8 +33,11 @@ it direct records the actual API dependency rather than relying on that accident
 
 ## Limits
 
-- Windows runtime acceptance tests exist, but this container has no Windows 11 runner. The crate and its
-  tests cross-compile and pass Windows-target Clippy; that is not runtime verification.
+- Windows-only code and acceptance tests (`crates/platform/tests/acceptance.rs`, plus the Windows
+  cases in `workspace`, `vault-core` and `app-ui`) run only on a Windows host. This Linux container has
+  no Windows 11 runner, and `.github/workflows/ci.yml` has no Windows job, so the Linux tests compile
+  and run only the non-Windows branches. The manual Release workflow's Windows job builds the binary
+  and smoke-tests `Regolith.exe --version`, not these tests.
 - Path-based checks are not an atomic defense against a hostile process replacing a parent directory
   between validation and use. Normal per-user profile/runtime parents are the intended boundary.
 - The owner-only DACL does not exclude Administrators/SYSTEM or revoke already-open handles. Explicitly

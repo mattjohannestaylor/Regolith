@@ -723,6 +723,8 @@ pub fn run(args: &[String]) -> ExitCode {
             "python3".to_string(),
             "scripts/test_summary.py".to_string(),
             test_log.to_string_lossy().into_owned(),
+            "--allowed-pending".to_string(),
+            ALLOWED_PENDING.join(","),
         ],
         &[],
         false,

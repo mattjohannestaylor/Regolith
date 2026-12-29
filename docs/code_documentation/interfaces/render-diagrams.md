@@ -24,6 +24,10 @@ allowed (REQ-DGM-1, HC-9).
 - **The palette** (REQ-DGM-3) has eleven starters in a fixed order: flowchart, sequence, class, state,
   entity-relationship, gantt, pie, user journey, git graph, mindmap, timeline.
 
+The native Mermaid editor's parser model, capabilities, structured views, form conversion and
+byte-preserving edits live in `crates/mermaid-editor` and are described in `mermaid-editor.md`; this
+crate remains the render/cache/timeout service used for notes and printing.
+
 ## What the tests exercise
 
 Non-blocking request; cache by content and theme; cache surviving a restart and holding SVG only;

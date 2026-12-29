@@ -89,10 +89,20 @@ pub struct NoteFile {
 pub enum FileKind {
     /// A markdown note (`.md`).
     Note,
+    /// An Obsidian Bases document (`.base`), a YAML text file that is neither a note nor an
+    /// attachment. It is stored and edited through the session document protocol like a note,
+    /// but it is never indexed or scanned as Markdown.
+    Base,
     /// Any other file in the vault.
     Attachment,
     /// A folder.
     Folder,
+}
+
+/// Whether a vault path names a `.base` document (case-insensitive extension).
+pub fn is_base(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case(".base")
 }
 
 /// One entry of the vault listing.
@@ -104,6 +114,9 @@ pub struct FileEntry {
     pub kind: FileKind,
     /// Size in bytes (0 for folders).
     pub size: u64,
+    /// Creation time, nanoseconds since the Unix epoch when the platform and file system expose
+    /// it. A file system without birth time leaves this `None`; readers fall back to `mtime_ns`.
+    pub created_ns: Option<i128>,
 }
 
 /// Errors from vault operations.
@@ -466,6 +479,13 @@ pub trait FileSystem: Send + Sync {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>>;
     /// Metadata of the path itself (does not follow a final symlink).
     fn metadata(&self, path: &Path) -> std::io::Result<FileMeta>;
+    /// Birth time of the path in nanoseconds since the Unix epoch, when the file system reports
+    /// it. The default returns `None` so in-memory and fault-injection file systems keep their
+    /// existing behaviour; callers fall back to `mtime_ns`.
+    fn created_ns(&self, path: &Path) -> std::io::Result<Option<i128>> {
+        let _ = path;
+        Ok(None)
+    }
     /// Entries of a directory, in no particular order.
     fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntryInfo>>;
     /// The path with symlinks resolved.

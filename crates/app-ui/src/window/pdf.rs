@@ -183,8 +183,14 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            drawio: None,
+            base: None,
+            diagram_source_input: None,
+            diagram_property_input: None,
             canvas: None,
             panel: None,
+            calendar: None,
+            todo: None,
             foreign: None,
             loose: None,
             view: TabView::Pdf,
@@ -697,16 +703,15 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.button(
+        self.fill_button(
             id,
             Content::Label(label.to_string()),
             Variant::Secondary,
-            Size::Md,
+            Size::Sm,
             ButtonState::default(),
             act(move |this, window, cx| this.pdf_edit(op, window, cx)),
             cx,
         )
-        .into_any_element()
     }
 
     /// The small chevron that opens one group's dropdown (D171).
@@ -716,11 +721,11 @@ impl RootView {
         id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let button = self.button(
+        let button = self.fill_button(
             id,
             Content::Icon("chevron-down"),
             Variant::Toggle,
-            Size::Md,
+            Size::Sm,
             ButtonState::on(self.pdf_tool_menu == Some(cluster)).tip(self.msg("pdf.more_tools")),
             act(move |this, _window, cx| {
                 this.log.event("click", &format!("pdf toolbar {cluster:?}"));
@@ -748,6 +753,8 @@ impl RootView {
         });
         div()
             .relative()
+            .flex_1()
+            .min_w(px(0.))
             .child(button)
             .children(menu)
             .into_any_element()
@@ -1156,10 +1163,12 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn pdf_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// Row 2 of the shared formatting bar for a PDF tab: the viewer controls (page, zoom,
+    /// document/close) and the grouped edit controls, moved from the two per-pane toolbars
+    /// (D171, D360). The page-number box is a direct control of the page group.
+    pub(super) fn pdf_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
         let p = self.palette;
-        let dark = self.dark;
-        let size = window.viewport_size();
+        let unit = self.metrics.ui_scale;
         let zoom_out_label = self.msg("pdf.zoom_out");
         let zoom_in_label = self.msg("pdf.zoom_in");
         let fit_label = self.msg("pdf.fit_width");
@@ -1169,23 +1178,9 @@ impl RootView {
         let close_label = self.msg("pdf.close");
         let rotate_label = self.msg("pdf.rotate_page");
         let save_copy_label = self.msg("pdf.save_copy");
-        let password_label = self.msg("pdf.password_required");
-        let wrong_label = self.msg("pdf.wrong_password");
-        let failed_label = self.msg("pdf.failed");
-        let field_label = self.msg("pdf.password_field");
-        let hint_label = self.msg("pdf.password_hint");
         let find_label = self.msg("pdf.find");
-        let find_none = self.msg("pdf.find_none");
-        let find_next_label = self.msg("pdf.find_next");
-        let find_previous_label = self.msg("pdf.find_previous");
-        let find_count = self.msg("pdf.find_count");
-        let find_needs_text = self.msg("pdf.find_needs_text");
         let highlight_label = self.msg("pdf.highlight");
         let outline_label = self.msg("pdf.outline");
-        let outline_empty = self.msg("pdf.outline_empty");
-        let remove_label = self.msg("pdf.annotation_delete");
-        let form_hint_label = self.msg("pdf.form_hint");
-        let form_set_label = self.msg("pdf.form_set");
         let edit_labels = [
             self.msg("pdf.delete_page"),
             self.msg("pdf.crop_page"),
@@ -1202,146 +1197,7 @@ impl RootView {
             self.msg("pdf.copy_pages"),
             self.msg("pdf.form_fields"),
         ];
-        // D171: the edit commands. Each group has its most used command as a button and the rest behind a
-        // chevron; the groups look like the ones in the row above.
-        let direct = |op: PdfEditOp, id: SharedString, label: &str, cx: &mut Context<Self>| {
-            self.pdf_edit_button(op, label.to_string().into(), id, cx)
-        };
-        let page = vec![
-            direct(
-                PdfEditOp::DeletePage,
-                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::DeletePage)),
-                &edit_labels[0],
-                cx,
-            ),
-            self.pdf_cluster_chevron(
-                PdfToolCluster::Page,
-                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Page)),
-                cx,
-            ),
-        ];
-        let markup = vec![
-            direct(
-                PdfEditOp::AddHighlight,
-                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::AddHighlight)),
-                &edit_labels[3],
-                cx,
-            ),
-            self.pdf_cluster_chevron(
-                PdfToolCluster::Markup,
-                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Markup)),
-                cx,
-            ),
-        ];
-        let objects = vec![
-            direct(
-                PdfEditOp::Flatten,
-                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::Flatten)),
-                &edit_labels[9],
-                cx,
-            ),
-            self.pdf_cluster_chevron(
-                PdfToolCluster::Objects,
-                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Objects)),
-                cx,
-            ),
-        ];
-        // Form fields toggles the field editor panel (D170).
-        let forms = vec![direct(
-            PdfEditOp::FormFields,
-            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::FormFields)),
-            &edit_labels[13],
-            cx,
-        )];
-        let edit_bar = div()
-            .id("pdf-edit-bar")
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap_y(px(4.))
-            .px(px(8.))
-            .pt(px(4.))
-            .pb(px(6.))
-            .bg(rgb(p.chrome))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .child(self.toolbar_group(&self.msg("pdf.page_group"), page, false))
-            .child(self.toolbar_group(&self.msg("pdf.markup_group"), markup, true))
-            .child(self.toolbar_group(&self.msg("pdf.objects_group"), objects, true))
-            .child(self.toolbar_group(&self.msg("pdf.form_group"), forms, true));
-
-        // SURF-6: the page-number box shows `n / N` and is editable. It is made once; its text
-        // follows the page the pane is showing, except while it has the cursor (so typing is never
-        // overwritten). Enter jumps to the number before the slash.
-        if self
-            .pdf
-            .as_ref()
-            .is_some_and(|pane| pane.page_input.is_none())
-        {
-            let (page, total) = self
-                .pdf
-                .as_ref()
-                .map(|pane| (pane.view.current_page(), pane.view.page_count()))
-                .unwrap_or((0, 0));
-            let input = cx.new(|cx| TextBox::new("n / N", window, cx));
-            input.update(cx, |input, cx| {
-                input.set_text(&format!("{} / {}", page + 1, total), cx)
-            });
-            cx.subscribe(
-                &input,
-                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
-                    if matches!(event, TextBoxEvent::Submit) {
-                        this.on_page_box_submit(&source, cx);
-                    }
-                },
-            )
-            .detach();
-            if let Some(pane) = self.pdf.as_mut() {
-                pane.page_input = Some(input);
-                pane.page_input_page = page;
-            }
-        }
-        let (current_page, page_count) = self
-            .pdf
-            .as_ref()
-            .map(|pane| (pane.view.current_page(), pane.view.page_count()))
-            .unwrap_or((0, 0));
-        let sync = self.pdf.as_ref().and_then(|pane| {
-            pane.page_input.clone().filter(|input| {
-                pane.page_input_page != current_page && !input.read(cx).is_focused(window, cx)
-            })
-        });
-        if let Some(input) = sync {
-            let text = format!("{} / {}", current_page + 1, page_count);
-            input.update(cx, |input, cx| input.set_text(&text, cx));
-            if let Some(pane) = self.pdf.as_mut() {
-                pane.page_input_page = current_page;
-            }
-        }
-
-        // SURF-6: fit width uses the real pages area, recorded by a canvas at the end of the pages
-        // column. The first frame has no measurement yet, so it uses the estimate and the page is
-        // fitted on the next one. This is done before the toolbar reads the zoom, or it shows the last one.
-        if let Some(pane) = self.pdf.as_mut() {
-            let (area_w, area_h) = *pane.area.borrow();
-            if area_w > 1.0 && area_h > 1.0 {
-                pane.view.set_viewport(area_w, area_h);
-                if pane.fit_width && pane.area_last != Some((area_w, area_h)) {
-                    let page = pane.view.current_page();
-                    pane.view.fit(page, FitMode::Width);
-                    pane.area_last = Some((area_w, area_h));
-                }
-            } else {
-                pane.view
-                    .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
-            }
-        }
-
-        // SURF-6 / D255: the toolbar is built before the pane is borrowed: PAGE (previous, page box,
-        // next), ZOOM (out, %, in, fit width, fit page) and DOCUMENT (find, highlight, outline,
-        // rotate, save a copy), then Close. The file name is the tab's title and is not repeated.
-        let Some((page_input, zoom_pct, fit_on, find_open, outline_open, form_inputs)) =
+        let Some((page_input, zoom_pct, fit_on, find_open, outline_open)) =
             self.pdf.as_ref().map(|pane| {
                 (
                     pane.page_input.clone(),
@@ -1349,11 +1205,10 @@ impl RootView {
                     pane.fit_width,
                     pane.find_open,
                     pane.outline_open,
-                    pane.form_inputs.clone(),
                 )
             })
         else {
-            return div().into_any_element();
+            return Vec::new();
         };
         let plain = |this: &Self,
                      id: &'static str,
@@ -1361,16 +1216,15 @@ impl RootView {
                      label: String,
                      action: OnClick,
                      cx: &mut Context<Self>| {
-            this.button(
+            this.fill_button(
                 id,
                 Content::Icon(icon),
                 Variant::Secondary,
-                Size::Md,
+                Size::Sm,
                 ButtonState::default().tip(label),
                 action,
                 cx,
             )
-            .into_any_element()
         };
         let toggle = |this: &Self,
                       id: &'static str,
@@ -1379,23 +1233,34 @@ impl RootView {
                       on: bool,
                       action: OnClick,
                       cx: &mut Context<Self>| {
-            this.button(
+            this.fill_button(
                 id,
                 Content::Icon(icon),
                 Variant::Toggle,
-                Size::Md,
+                Size::Sm,
                 ButtonState::on(on).tip(label),
                 action,
                 cx,
             )
-            .into_any_element()
+        };
+        let button = |this: &Self,
+                      id: &'static str,
+                      content: Content,
+                      variant: Variant,
+                      state: ButtonState,
+                      action: OnClick,
+                      cx: &mut Context<Self>| {
+            this.fill_button(id, content, variant, Size::Sm, state, action, cx)
         };
         let readout = |text: String| {
             div()
-                .h(px(26. * self.metrics.ui_scale))
-                .px(px(6. * self.metrics.ui_scale))
+                .flex_1()
+                .min_w(px(0.))
+                .h(px(24. * unit))
+                .px(px(4. * unit))
                 .flex()
                 .items_center()
+                .justify_center()
                 .text_size(TypeRole::Row.size(&self.metrics))
                 .whitespace_nowrap()
                 .child(text)
@@ -1404,9 +1269,10 @@ impl RootView {
         let page_box = page_input
             .map(|input| {
                 div()
-                    .w(px(98. * self.metrics.ui_scale))
-                    .h(px(26. * self.metrics.ui_scale))
-                    .px(px(6. * self.metrics.ui_scale))
+                    .flex_1()
+                    .min_w(px(56. * unit))
+                    .h(px(24. * unit))
+                    .px(px(6. * unit))
                     .border_1()
                     .border_color(rgb(p.border_strong))
                     .track_focus(&input.read(cx).focus_handle(cx))
@@ -1504,7 +1370,7 @@ impl RootView {
                 self,
                 "pdf-outline",
                 "outline",
-                outline_label.clone(),
+                outline_label,
                 outline_open,
                 act(|this, _window, cx| {
                     this.log.event("pdf", "outline toggled");
@@ -1520,46 +1386,198 @@ impl RootView {
                 act(|this, _window, cx| this.rotate_pdf_page(cx)),
                 cx,
             ),
-            self.button(
+            button(
+                self,
                 "pdf-save-copy",
                 Content::Label(save_copy_label),
                 Variant::Secondary,
-                Size::Md,
                 ButtonState::default(),
                 act(|this, _window, cx| this.save_pdf_copy(cx)),
                 cx,
-            )
-            .into_any_element(),
+            ),
+            button(
+                self,
+                "pdf-close",
+                Content::Icon("close"),
+                Variant::Ghost,
+                ButtonState::default().tip(close_label),
+                act(|this, window, cx| {
+                    this.log.event("pdf", "closed the PDF tab");
+                    this.pdf_close_tab(window, cx);
+                }),
+                cx,
+            ),
         ];
-        let close_button = self.button(
-            "pdf-close",
-            Content::Icon("close"),
-            Variant::Ghost,
-            Size::Md,
-            ButtonState::default().tip(close_label),
-            act(|this, window, cx| {
-                this.log.event("pdf", "closed the PDF tab");
-                this.pdf_close_tab(window, cx);
-            }),
+        let direct = |op: PdfEditOp, id: SharedString, label: &str, cx: &mut Context<Self>| {
+            self.pdf_edit_button(op, label.to_string().into(), id, cx)
+        };
+        let page = vec![
+            direct(
+                PdfEditOp::DeletePage,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::DeletePage)),
+                &edit_labels[0],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Page,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Page)),
+                cx,
+            ),
+        ];
+        let markup = vec![
+            direct(
+                PdfEditOp::AddHighlight,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::AddHighlight)),
+                &edit_labels[3],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Markup,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Markup)),
+                cx,
+            ),
+        ];
+        let objects = vec![
+            direct(
+                PdfEditOp::Flatten,
+                SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::Flatten)),
+                &edit_labels[9],
+                cx,
+            ),
+            self.pdf_cluster_chevron(
+                PdfToolCluster::Objects,
+                SharedString::from(format!("pdf-tool-{:?}-more", PdfToolCluster::Objects)),
+                cx,
+            ),
+        ];
+        let forms = vec![direct(
+            PdfEditOp::FormFields,
+            SharedString::from(format!("pdf-edit-{:?}", PdfEditOp::FormFields)),
+            &edit_labels[13],
             cx,
-        );
-        let header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap_y(px(4.))
-            .px(px(8.))
-            .pt(px(4.))
-            .pb(px(6.))
-            .bg(rgb(p.chrome))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .child(self.toolbar_group(&self.msg("pdf.group_page"), page_group, false))
-            .child(self.toolbar_group(&self.msg("pdf.group_zoom"), zoom_group, true))
-            .child(self.toolbar_group(&self.msg("pdf.group_document"), document_group, true))
-            .child(div().flex_1())
-            .child(close_button);
+        )];
+        vec![
+            ModeToolbarGroup {
+                label_key: "pdf.group_page",
+                items: page_group,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.group_zoom",
+                items: zoom_group,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.group_document",
+                items: document_group,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.page_group",
+                items: page,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.markup_group",
+                items: markup,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.objects_group",
+                items: objects,
+            },
+            ModeToolbarGroup {
+                label_key: "pdf.form_group",
+                items: forms,
+            },
+        ]
+    }
+
+    pub(super) fn pdf_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let dark = self.dark;
+        let size = window.viewport_size();
+        let password_label = self.msg("pdf.password_required");
+        let wrong_label = self.msg("pdf.wrong_password");
+        let failed_label = self.msg("pdf.failed");
+        let field_label = self.msg("pdf.password_field");
+        let hint_label = self.msg("pdf.password_hint");
+        let find_none = self.msg("pdf.find_none");
+        let find_next_label = self.msg("pdf.find_next");
+        let find_previous_label = self.msg("pdf.find_previous");
+        let find_count = self.msg("pdf.find_count");
+        let find_needs_text = self.msg("pdf.find_needs_text");
+        let outline_label = self.msg("pdf.outline");
+        let outline_empty = self.msg("pdf.outline_empty");
+        let remove_label = self.msg("pdf.annotation_delete");
+        let form_hint_label = self.msg("pdf.form_hint");
+        let form_set_label = self.msg("pdf.form_set");
+
+        // SURF-6: the page-number box shows `n / N` and is editable. It is made once; its text
+        // follows the page the pane is showing, except while it has the cursor (so typing is never
+        // overwritten). Enter jumps to the number before the slash.
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|pane| pane.page_input.is_none())
+        {
+            let (page, total) = self
+                .pdf
+                .as_ref()
+                .map(|pane| (pane.view.current_page(), pane.view.page_count()))
+                .unwrap_or((0, 0));
+            let input = cx.new(|cx| TextBox::new("n / N", window, cx));
+            input.update(cx, |input, cx| {
+                input.set_text(&format!("{} / {}", page + 1, total), cx)
+            });
+            cx.subscribe(
+                &input,
+                |this: &mut RootView, source, event: &TextBoxEvent, cx| {
+                    if matches!(event, TextBoxEvent::Submit) {
+                        this.on_page_box_submit(&source, cx);
+                    }
+                },
+            )
+            .detach();
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.page_input = Some(input);
+                pane.page_input_page = page;
+            }
+        }
+        let (current_page, page_count) = self
+            .pdf
+            .as_ref()
+            .map(|pane| (pane.view.current_page(), pane.view.page_count()))
+            .unwrap_or((0, 0));
+        let sync = self.pdf.as_ref().and_then(|pane| {
+            pane.page_input.clone().filter(|input| {
+                pane.page_input_page != current_page && !input.read(cx).is_focused(window, cx)
+            })
+        });
+        if let Some(input) = sync {
+            let text = format!("{} / {}", current_page + 1, page_count);
+            input.update(cx, |input, cx| input.set_text(&text, cx));
+            if let Some(pane) = self.pdf.as_mut() {
+                pane.page_input_page = current_page;
+            }
+        }
+
+        // SURF-6: fit width uses the real pages area, recorded by a canvas at the end of the pages
+        // column. The first frame has no measurement yet, so it uses the estimate and the page is
+        // fitted on the next one. This is done before the toolbar reads the zoom, or it shows the last one.
+        if let Some(pane) = self.pdf.as_mut() {
+            let (area_w, area_h) = *pane.area.borrow();
+            if area_w > 1.0 && area_h > 1.0 {
+                pane.view.set_viewport(area_w, area_h);
+                if pane.fit_width && pane.area_last != Some((area_w, area_h)) {
+                    let page = pane.view.current_page();
+                    pane.view.fit(page, FitMode::Width);
+                    pane.area_last = Some((area_w, area_h));
+                }
+            } else {
+                pane.view
+                    .set_viewport(f32::from(size.width) * 0.7, f32::from(size.height) - 120.0);
+            }
+        }
+
+        let Some(form_inputs) = self.pdf.as_ref().map(|pane| pane.form_inputs.clone()) else {
+            return div().into_any_element();
+        };
         let no_finds = self
             .pdf
             .as_ref()
@@ -2038,8 +2056,6 @@ impl RootView {
             .flex_col()
             .overflow_hidden()
             .text_color(rgb(p.text))
-            .child(header)
-            .child(edit_bar)
             .children(find_bar)
             .children(form_bar)
             .child(body)

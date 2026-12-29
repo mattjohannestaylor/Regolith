@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::contract::{
     Date, DateField, MetadataChange, Priority, QuickAddOptions, Recurrence, Task, TaskError,
-    TextEdit, ToggleOptions, Toggled, WriterFormat,
+    TextEdit, Time, ToggleOptions, Toggled, WriterFormat,
 };
 use crate::dates::{format_date, from_days, next, parse_date, parse_rule, to_days};
 
@@ -115,6 +115,88 @@ fn field_by_name(name: &str) -> Option<DateField> {
         "cancelled" | "canceled" => DateField::Cancelled,
         _ => return None,
     })
+}
+
+fn supports_time(field: DateField) -> bool {
+    matches!(
+        field,
+        DateField::Due | DateField::Start | DateField::Scheduled
+    )
+}
+
+fn set_date_slot(task: &mut Task, field: DateField, d: Date) -> bool {
+    let slot = match field {
+        DateField::Due => &mut task.due,
+        DateField::Start => &mut task.start,
+        DateField::Scheduled => &mut task.scheduled,
+        DateField::Created => &mut task.created,
+        DateField::Done => &mut task.done,
+        DateField::Cancelled => &mut task.cancelled,
+    };
+    if slot.is_some() {
+        return false;
+    }
+    *slot = Some(d);
+    true
+}
+
+fn set_time_slot(task: &mut Task, field: DateField, time: Option<Time>) {
+    let slot = match field {
+        DateField::Due => &mut task.due_time,
+        DateField::Start => &mut task.start_time,
+        DateField::Scheduled => &mut task.scheduled_time,
+        _ => return,
+    };
+    *slot = time;
+}
+
+fn date_of(task: &Task, field: DateField) -> Option<Date> {
+    match field {
+        DateField::Due => task.due,
+        DateField::Start => task.start,
+        DateField::Scheduled => task.scheduled,
+        DateField::Created => task.created,
+        DateField::Done => task.done,
+        DateField::Cancelled => task.cancelled,
+    }
+}
+
+fn time_of(task: &Task, field: DateField) -> Option<Time> {
+    match field {
+        DateField::Due => task.due_time,
+        DateField::Start => task.start_time,
+        DateField::Scheduled => task.scheduled_time,
+        _ => None,
+    }
+}
+
+fn looks_like_time_token(text: &str) -> bool {
+    !text.is_empty() && text.contains(':') && text.chars().all(|c| c.is_ascii_digit() || c == ':')
+}
+
+/// Parse an inline field's value as a date and, for the time-bearing fields, an optional
+/// ` HH:MM` suffix. A invalid time-like suffix does not discard the valid date; arbitrary extra
+/// text keeps the field unparsed as before.
+fn parse_inline_date(value: &str, allow_time: bool) -> Option<(Date, Option<Time>)> {
+    if value.len() < 10 || !value.is_char_boundary(10) {
+        return None;
+    }
+    let date = parse_date(&value[..10])?;
+    let rest = &value[10..];
+    if rest.is_empty() {
+        return Some((date, None));
+    }
+    if !allow_time || !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let token = rest.trim();
+    if let Some(t) = Time::parse(token) {
+        return Some((date, Some(t)));
+    }
+    if looks_like_time_token(token) {
+        return Some((date, None));
+    }
+    None
 }
 
 fn priority_emoji(p: Priority) -> char {
@@ -232,8 +314,11 @@ fn analyze(line: &str) -> Option<Analysis> {
         indent,
         description: String::new(),
         due: None,
+        due_time: None,
         start: None,
+        start_time: None,
         scheduled: None,
+        scheduled_time: None,
         created: None,
         done: None,
         cancelled: None,
@@ -244,21 +329,6 @@ fn analyze(line: &str) -> Option<Analysis> {
         tags: Vec::new(),
     };
     let mut spans: Vec<Span> = Vec::new();
-    let set_date = |task: &mut Task, field: DateField, d: Date| -> bool {
-        let slot = match field {
-            DateField::Due => &mut task.due,
-            DateField::Start => &mut task.start,
-            DateField::Scheduled => &mut task.scheduled,
-            DateField::Created => &mut task.created,
-            DateField::Done => &mut task.done,
-            DateField::Cancelled => &mut task.cancelled,
-        };
-        if slot.is_some() {
-            return false;
-        }
-        *slot = Some(d);
-        true
-    };
 
     let mut i = 0;
     while i < body.len() {
@@ -283,14 +353,39 @@ fn analyze(line: &str) -> Option<Analysis> {
                         .chars()
                         .next()
                         .is_none_or(|n| n.is_whitespace() || is_marker_emoji(n));
-                    if boundary && set_date(&mut task, field, d) {
-                        spans.push(Span {
-                            slot: Slot::Date(field),
-                            range: at..body_start + ds + 10,
-                            inline_key: None,
-                        });
-                        i = ds + 10;
-                        continue;
+                    if boundary {
+                        let date_end = ds + 10;
+                        let mut span_end = date_end;
+                        let mut time = None;
+                        if supports_time(field) {
+                            let after = &body[date_end..];
+                            let ws2 = after.len() - after.trim_start().len();
+                            if ws2 > 0 {
+                                let ts = date_end + ws2;
+                                if body.len() >= ts + 5
+                                    && body.is_char_boundary(ts + 5)
+                                    && let Some(t) = Time::parse(&body[ts..ts + 5])
+                                {
+                                    let after_time = body[ts + 5..].chars().next();
+                                    if after_time
+                                        .is_none_or(|n| n.is_whitespace() || is_marker_emoji(n))
+                                    {
+                                        time = Some(t);
+                                        span_end = ts + 5;
+                                    }
+                                }
+                            }
+                        }
+                        if set_date_slot(&mut task, field, d) {
+                            set_time_slot(&mut task, field, time);
+                            spans.push(Span {
+                                slot: Slot::Date(field),
+                                range: at..body_start + span_end,
+                                inline_key: None,
+                            });
+                            i = span_end;
+                            continue;
+                        }
                     }
                 }
             } else if c == REPEAT {
@@ -380,9 +475,10 @@ fn analyze(line: &str) -> Option<Analysis> {
                 let end = body_start + i + close + 1;
                 let mut accepted: Option<Slot> = None;
                 if let Some(field) = field_by_name(&key_l) {
-                    if let Some(d) = parse_date(value)
-                        && set_date(&mut task, field, d)
+                    if let Some((d, t)) = parse_inline_date(value, supports_time(field))
+                        && set_date_slot(&mut task, field, d)
                     {
+                        set_time_slot(&mut task, field, t);
                         accepted = Some(Slot::Date(field));
                     }
                 } else if key_l == "priority" {
@@ -473,15 +569,34 @@ pub(crate) fn parse_task(line: &str) -> Option<Task> {
     analyze(line).map(|a| a.task)
 }
 
-fn render_slot(writer_inline: bool, key: Option<&str>, change: &MetadataChange) -> Option<String> {
+fn render_date(
+    writer_inline: bool,
+    key: Option<&str>,
+    field: DateField,
+    date: Date,
+    time: Option<Time>,
+) -> String {
+    let date = format_date(date);
+    let time = time
+        .filter(|_| supports_time(field))
+        .map(|t| format!(" {}", t.format()))
+        .unwrap_or_default();
+    if writer_inline {
+        format!("[{}:: {date}{time}]", key.unwrap_or(field_name(field)))
+    } else {
+        format!("{} {date}{time}", emoji_of(field))
+    }
+}
+
+fn render_slot(
+    writer_inline: bool,
+    key: Option<&str>,
+    change: &MetadataChange,
+    time: Option<Time>,
+) -> Option<String> {
     match change {
         MetadataChange::Date(field, Some(d)) => {
-            let date = format_date(*d);
-            Some(if writer_inline {
-                format!("[{}:: {date}]", key.unwrap_or(field_name(*field)))
-            } else {
-                format!("{} {date}", emoji_of(*field))
-            })
+            Some(render_date(writer_inline, key, *field, *d, time))
         }
         MetadataChange::Priority(Some(p)) => Some(if writer_inline {
             format!("[{}:: {}]", key.unwrap_or("priority"), priority_word(*p))
@@ -504,7 +619,7 @@ fn render_slot(writer_inline: bool, key: Option<&str>, change: &MetadataChange) 
 
 fn slot_of(change: &MetadataChange) -> Slot {
     match change {
-        MetadataChange::Date(f, _) => Slot::Date(*f),
+        MetadataChange::Date(f, _) | MetadataChange::Time(f, _) => Slot::Date(*f),
         MetadataChange::Priority(_) => Slot::Priority,
         MetadataChange::Recurrence(_) => Slot::Recurrence,
         MetadataChange::Id(_) => Slot::Id,
@@ -544,6 +659,28 @@ pub(crate) fn set_meta(
     writer: WriterFormat,
 ) -> Result<String, TaskError> {
     let analysis = analyze(line).ok_or(TaskError::NotATask)?;
+    if let MetadataChange::Time(field, time) = change {
+        let Some(span) = analysis.spans.iter().find(|s| s.slot == Slot::Date(*field)) else {
+            return Ok(line.to_string());
+        };
+        if !supports_time(*field) {
+            return Ok(line.to_string());
+        }
+        let date = date_of(&analysis.task, *field).ok_or(TaskError::NotATask)?;
+        let text = render_date(
+            span.inline_key.is_some(),
+            span.inline_key.as_deref(),
+            *field,
+            date,
+            *time,
+        );
+        return Ok(format!(
+            "{}{}{}",
+            &line[..span.range.start],
+            text,
+            &line[span.range.end..]
+        ));
+    }
     let slot = slot_of(change);
     let existing = analysis.spans.iter().find(|s| s.slot == slot);
     let removal = matches!(
@@ -558,7 +695,11 @@ pub(crate) fn set_meta(
         (None, true) => Ok(line.to_string()),
         (Some(span), false) => {
             let inline = span.inline_key.is_some();
-            let text = render_slot(inline, span.inline_key.as_deref(), change)
+            let preserved_time = match change {
+                MetadataChange::Date(field, Some(_)) => time_of(&analysis.task, *field),
+                _ => None,
+            };
+            let text = render_slot(inline, span.inline_key.as_deref(), change, preserved_time)
                 .ok_or(TaskError::NotATask)?;
             Ok(format!(
                 "{}{}{}",
@@ -568,7 +709,7 @@ pub(crate) fn set_meta(
             ))
         }
         (None, false) => {
-            let text = render_slot(writer == WriterFormat::InlineFields, None, change)
+            let text = render_slot(writer == WriterFormat::InlineFields, None, change, None)
                 .ok_or(TaskError::NotATask)?;
             // A block id only counts at the end of its line, and links point at it (E10).
             let (body, id) = split_block_id(line);

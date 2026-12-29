@@ -21,6 +21,8 @@ pub(super) enum PromptAction {
     ShortenTrash(i64, String),
     /// Move this folder's files to the trash.
     TrashFolder(String),
+    /// Delete a non-empty page of the open draw.io drawing after confirmation.
+    DeleteDrawioPage(usize),
 }
 
 /// What is being closed when unsaved text stands in the way.
@@ -292,10 +294,20 @@ impl RootView {
             };
             match self.with_session(|s| s.save(doc)) {
                 Some(Ok(SaveResult::Conflict)) => {
+                    if crate::basetab::is_base_path(path.as_str()) {
+                        self.mark_base_save_failed(&path, "the base file changed on disk");
+                    }
                     self.status = self.msgf("status.conflict", &[("name", path.file_name())]);
                 }
                 Some(Ok(_)) => {
                     self.save_failures.remove(path.as_str());
+                    if crate::basetab::is_base_path(path.as_str())
+                        && let Some(text) = self
+                            .with_session(|s| s.editor(doc).map(|e| e.text()))
+                            .flatten()
+                    {
+                        self.mark_base_saved_at(&path, &text);
+                    }
                     self.log.event(
                         "save",
                         &format!("saved {} in the background", path.as_str()),
@@ -305,6 +317,9 @@ impl RootView {
                     let reason = self.failure_text(&error);
                     self.save_failures
                         .insert(path.as_str().to_string(), reason.clone());
+                    if crate::basetab::is_base_path(path.as_str()) {
+                        self.mark_base_save_failed(&path, &reason);
+                    }
                     self.log
                         .event("error", &format!("saving {}: {error:?}", path.as_str()));
                     self.status = self.msgf(
@@ -312,7 +327,11 @@ impl RootView {
                         &[("name", path.file_name()), ("reason", &reason)],
                     );
                 }
-                None => {}
+                None => {
+                    if crate::basetab::is_base_path(path.as_str()) {
+                        self.mark_base_save_failed(&path, "no vault is open");
+                    }
+                }
             }
         }
         cx.notify();
@@ -398,6 +417,7 @@ impl RootView {
         // Loose files and boards have no session document, so the window writes them (D279, §17 C2).
         self.save_all_loose(cx);
         self.save_all_canvas(cx);
+        self.save_all_drawio(cx);
         self.sync_all_excalidraw_sources(cx);
         self.remember_canvas_viewports();
         if leaving == Leaving::Window {
@@ -456,6 +476,7 @@ impl RootView {
             .filter(|t| {
                 (t.open.is_none() && self.tab_dirty(t))
                     || self.diagram_of(t).is_some_and(DiagramState::unsaved)
+                    || t.view == TabView::Drawio && self.tab_dirty(t)
                     || (t.view == TabView::ImageEditor
                         && self.image_editor.as_ref().is_some_and(|e| e.unsaved()))
             })
@@ -558,6 +579,34 @@ impl RootView {
             )
             .map_err(|e| e.to_string())?;
             written.push(copy.display().to_string());
+        }
+        let drawios: Vec<(VaultPath, Vec<u8>)> = self
+            .all_tabs()
+            .filter(|t| t.view == TabView::Drawio)
+            .filter_map(|t| {
+                let state = if self
+                    .tabs
+                    .active()
+                    .is_some_and(|active| std::ptr::eq(&active.payload, t))
+                {
+                    self.drawio.as_ref()
+                } else {
+                    t.drawio.as_ref()
+                }?;
+                if !state.is_dirty() {
+                    return None;
+                }
+                let path = state.path.clone()?;
+                let bytes = state.serialize().ok()?;
+                Some((path, bytes))
+            })
+            .collect();
+        for (path, bytes) in drawios {
+            match self.with_session(|s| s.save_text_beside(&path, &label, &bytes)) {
+                Some(Ok(copy)) => written.push(copy.as_str().to_string()),
+                Some(Err(error)) => return Err(self.failure_text(&error)),
+                None => return Err(self.msg("status.no_vault_open")),
+            }
         }
         let image_open = self.all_tabs().any(|t| t.view == TabView::ImageEditor);
         if let Some(editor) = self
@@ -755,6 +804,10 @@ impl RootView {
                 None
             }
             PromptAction::TrashFolder(folder) => self.trash_folder(&folder, window, cx).err(),
+            PromptAction::DeleteDrawioPage(page) => {
+                self.drawio_delete_page_confirmed(page, cx);
+                None
+            }
         };
         match failed {
             // The question stays until the text is safe or the user lets it go.

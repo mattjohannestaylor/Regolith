@@ -76,6 +76,7 @@ impl IndexSource for MemorySource {
                 path: p.clone(),
                 size: b.len() as u64,
                 mtime_ns: *m,
+                created_ns: Some(*m),
             })
             .collect())
     }
@@ -85,6 +86,7 @@ impl IndexSource for MemorySource {
             path: path.to_string(),
             size: b.len() as u64,
             mtime_ns: *m,
+            created_ns: Some(*m),
         }))
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, IndexError> {
@@ -1511,4 +1513,325 @@ fn req_srch_7_one_external_change_over_50k_files_is_one_document_of_work() {
             .collect::<Vec<_>>()
             .join(", ")
     );
+}
+
+// ---- all-file view and base files (Slice 0) -----------------------------------------------------
+
+#[test]
+fn req_idx_12_list_all_files_and_kinds() {
+    let source = MemorySource::new(&[
+        ("notes/a.md", "# A\n[[Board.base]]\n"),
+        (
+            "Board.base",
+            "views:\n  - type: table\n    name: View\n    order: [file.name]\n",
+        ),
+        ("pic.png", "png-bytes"),
+        ("BadGESt.pdf", "%PDF"),
+    ]);
+    let index = index_of(&source);
+    let files = index.files();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["BadGESt.pdf", "Board.base", "notes/a.md", "pic.png"]
+    );
+    let kind = |p: &str| files.iter().find(|f| f.path == p).expect("file").kind;
+    assert_eq!(kind("notes/a.md"), regolith_markdown_index::FileKind::Note);
+    assert_eq!(kind("Board.base"), regolith_markdown_index::FileKind::Base);
+    assert_eq!(kind("pic.png"), regolith_markdown_index::FileKind::Image);
+    assert_eq!(kind("BadGESt.pdf"), regolith_markdown_index::FileKind::Pdf);
+    let notes = index.notes();
+    assert_eq!(notes.len(), 1, "notes() stays notes-only");
+    assert_eq!(notes[0].path, "notes/a.md");
+    // Base files are not read as text by the index; only the note is read.
+    assert_eq!(
+        source.reads(),
+        1,
+        "the base file and attachments are not read"
+    );
+}
+
+#[test]
+fn req_idx_12_created_time_survives_cache_reload() {
+    let dir = TempDir::new("index-base-cache").expect("cache dir");
+    let cache = dir.path().join("cache");
+    let options = IndexOptions {
+        cache_dir: Some(cache),
+    };
+    let source = MemorySource::new(&[("a.md", "# A\n"), ("Board.base", "views: []\n")]);
+    let first_created;
+    {
+        let mut index = open_index(Box::new(source.clone()), &options).expect("open");
+        index.reconcile().expect("reconcile");
+        let files = index.files();
+        let base = files.iter().find(|f| f.path == "Board.base").expect("base");
+        first_created = base.created_ns;
+        assert!(
+            first_created.is_some(),
+            "created_ns is carried from SourceFile"
+        );
+        assert_eq!(base.kind, regolith_markdown_index::FileKind::Base);
+        assert_eq!(index.notes().len(), 1);
+    }
+    let reads_before = source.reads();
+    let reopened = open_index(Box::new(source.clone()), &options).expect("reopen");
+    let files = reopened.files();
+    let base = files.iter().find(|f| f.path == "Board.base").expect("base");
+    assert_eq!(base.created_ns, first_created);
+    assert_eq!(base.kind, regolith_markdown_index::FileKind::Base);
+    assert_eq!(reopened.notes().len(), 1);
+    assert_eq!(source.reads(), reads_before, "cache reload reads no files");
+}
+
+#[test]
+fn req_cal_1_appointment_lines_are_extracted_and_fenced_code_is_ignored() {
+    let source = MemorySource::new(&[
+        (
+            "Calendar.md",
+            "---\ntitle: x\n@appointment 2026-01-01 Frontmatter\n---\n# Calendar\n\n@appointment 2026-10-12 09:00-10:00 Standup\n- @appointment 2026-10-13 All day\n\n```\n@appointment 2026-10-14 In code\n```\n> * @appointment 2026-10-15 14:30 Review\n",
+        ),
+        (
+            "Other.md",
+            "# Other\n\n1) @appointment 2026-10-16 11:00-12:00 Planning\n",
+        ),
+    ]);
+    let index = index_of(&source);
+    let rows = index.appointments();
+    let summary: Vec<(&str, usize, &str)> = rows
+        .iter()
+        .map(|r| (r.path.as_str(), r.line, r.text.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "Calendar.md",
+                6,
+                "@appointment 2026-10-12 09:00-10:00 Standup"
+            ),
+            ("Calendar.md", 7, "- @appointment 2026-10-13 All day"),
+            (
+                "Calendar.md",
+                12,
+                "> * @appointment 2026-10-15 14:30 Review"
+            ),
+            (
+                "Other.md",
+                2,
+                "1) @appointment 2026-10-16 11:00-12:00 Planning"
+            ),
+        ],
+        "rows are in path then line order"
+    );
+    assert_eq!(
+        rows[0].line_start,
+        "---\ntitle: x\n@appointment 2026-01-01 Frontmatter\n---\n# Calendar\n\n".len()
+    );
+    assert_eq!(index.tasks().len(), 0, "task extraction is unchanged");
+}
+
+#[test]
+fn req_cal_2_appointment_rows_survive_rebuild_and_cache_reload() {
+    let cache = TempDir::new("index-appointments-cache").expect("temp dir");
+    let source = MemorySource::new(&[(
+        "a.md",
+        "# A\n\n- @appointment 2026-10-12 09:00-10:00 Standup\n",
+    )]);
+    let options = IndexOptions {
+        cache_dir: Some(cache.path().to_path_buf()),
+    };
+    {
+        let mut index = open_index(Box::new(source.clone()), &options).expect("open");
+        index.reconcile().expect("fill");
+        assert_eq!(index.appointments().len(), 1);
+    }
+    let reopened = open_index(Box::new(source.clone()), &options).expect("reopen");
+    let rows = reopened.appointments();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].text,
+        "- @appointment 2026-10-12 09:00-10:00 Standup"
+    );
+}
+
+#[test]
+fn req_cal_3_appointment_rows_follow_incremental_edit_remove_and_rename() {
+    fn summary(index: &dyn Index) -> Vec<(String, usize, String)> {
+        index
+            .appointments()
+            .into_iter()
+            .map(|row| (row.path, row.line, row.text))
+            .collect()
+    }
+
+    let source = MemorySource::new(&[
+        (
+            "Calendar.md",
+            "# Calendar\n\n@appointment 2026-10-12 09:00-10:00 Standup\n",
+        ),
+        ("Other.md", "# Other\n"),
+    ]);
+    let mut index = index_of(&source);
+    assert_eq!(
+        summary(index.as_ref()),
+        vec![(
+            "Calendar.md".to_string(),
+            2,
+            "@appointment 2026-10-12 09:00-10:00 Standup".to_string()
+        )]
+    );
+
+    // Incremental add of a note with an appointment.
+    let work_text = "# Work\n- @appointment 2026-10-13 14:00-15:00 Review\n";
+    source.set("Work.md", work_text);
+    let report = index
+        .update(&[Change::Upsert("Work.md".to_string())])
+        .expect("upsert Work.md");
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(
+        summary(index.as_ref()),
+        vec![
+            (
+                "Calendar.md".to_string(),
+                2,
+                "@appointment 2026-10-12 09:00-10:00 Standup".to_string()
+            ),
+            (
+                "Work.md".to_string(),
+                1,
+                "- @appointment 2026-10-13 14:00-15:00 Review".to_string()
+            ),
+        ]
+    );
+
+    // In-place edit replaces the path's rows and updates their line numbers/text.
+    let edited_calendar = "# Calendar\n\n@appointment 2026-10-12 09:30-10:30 Standup moved\n@appointment 2026-10-14 11:00-12:00 Planning\n";
+    source.set("Calendar.md", edited_calendar);
+    let report = index
+        .update(&[Change::Upsert("Calendar.md".to_string())])
+        .expect("update Calendar.md");
+    assert_eq!(report.files_indexed, 1);
+    let rows = summary(index.as_ref());
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Calendar.md".to_string(),
+                2,
+                "@appointment 2026-10-12 09:30-10:30 Standup moved".to_string()
+            ),
+            (
+                "Calendar.md".to_string(),
+                3,
+                "@appointment 2026-10-14 11:00-12:00 Planning".to_string()
+            ),
+            (
+                "Work.md".to_string(),
+                1,
+                "- @appointment 2026-10-13 14:00-15:00 Review".to_string()
+            ),
+        ]
+    );
+    let line_starts: Vec<usize> = index
+        .appointments()
+        .into_iter()
+        .map(|row| row.line_start)
+        .collect();
+    assert_eq!(
+        line_starts,
+        vec![
+            edited_calendar
+                .find("@appointment 2026-10-12")
+                .expect("first appointment offset"),
+            edited_calendar
+                .find("@appointment 2026-10-14")
+                .expect("second appointment offset"),
+            work_text
+                .find("- @appointment")
+                .expect("work appointment offset"),
+        ]
+    );
+
+    // Incremental remove drops the note's rows.
+    source.remove("Work.md");
+    let report = index
+        .update(&[Change::Remove("Work.md".to_string())])
+        .expect("remove Work.md");
+    assert_eq!(report.files_removed, 1);
+    assert_eq!(
+        summary(index.as_ref()),
+        vec![
+            (
+                "Calendar.md".to_string(),
+                2,
+                "@appointment 2026-10-12 09:30-10:30 Standup moved".to_string()
+            ),
+            (
+                "Calendar.md".to_string(),
+                3,
+                "@appointment 2026-10-14 11:00-12:00 Planning".to_string()
+            ),
+        ]
+    );
+
+    // The index API has no Rename change: a rename is Remove(old) + Upsert(new).
+    source.remove("Calendar.md");
+    source.set("Renamed/Calendar.md", edited_calendar);
+    let report = index
+        .update(&[
+            Change::Remove("Calendar.md".to_string()),
+            Change::Upsert("Renamed/Calendar.md".to_string()),
+        ])
+        .expect("rename Calendar.md");
+    assert_eq!((report.files_removed, report.files_indexed), (1, 1));
+    assert_eq!(
+        summary(index.as_ref()),
+        vec![
+            (
+                "Renamed/Calendar.md".to_string(),
+                2,
+                "@appointment 2026-10-12 09:30-10:30 Standup moved".to_string()
+            ),
+            (
+                "Renamed/Calendar.md".to_string(),
+                3,
+                "@appointment 2026-10-14 11:00-12:00 Planning".to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn req_idx_12_base_document_update_invalidates_version() {
+    let source = MemorySource::new(&[("Board.base", "views: []\n")]);
+    let mut index = index_of(&source);
+    let before = index.version();
+    let old = index
+        .files()
+        .into_iter()
+        .find(|f| f.path == "Board.base")
+        .expect("base");
+    source.set("Board.base", "views: []\n# changed and longer\n");
+    let report = index
+        .update(&[Change::Upsert("Board.base".to_string())])
+        .expect("update");
+    assert!(
+        index.version() > before,
+        "base update bumps the index version"
+    );
+    assert_eq!(report.files_indexed, 1);
+    let new = index
+        .files()
+        .into_iter()
+        .find(|f| f.path == "Board.base")
+        .expect("base");
+    assert!(new.size > old.size);
+    assert_eq!(index.notes().len(), 0, "a base file is never a note");
+    // Removing it drops the row and also bumps the version.
+    let before = index.version();
+    index
+        .update(&[Change::Remove("Board.base".to_string())])
+        .expect("remove");
+    assert!(index.version() > before);
+    assert!(index.files().is_empty());
 }

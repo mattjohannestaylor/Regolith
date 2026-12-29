@@ -1,0 +1,71 @@
+# Windows portable release
+
+The Windows 11 x86_64 release is a portable zip whose staged folder mirrors the Linux tarball exactly, except that the executable is `Regolith.exe` and the bundled PDFium library is `Bin/pdfium.dll`. The archive name is `Regolith-<version>-x86_64-Windows.zip`, matching the Linux pattern `Regolith-<version>-<arch>.tar.gz` with a `-Windows` suffix like the AppImage's `-AppImage` suffix. Its default local output is `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` with a matching `.sha256` beside it (the gitignored local staging folder).
+
+## Layout
+
+The archive contains one top-level folder, `Regolith-<version>-x86_64/`, with exactly six top-level items:
+
+```
+Regolith-<version>-x86_64/
+├── Regolith.exe          the application binary
+├── README.md
+├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
+├── DEPENDENCIES.md
+├── Bin/                  fixed installation payload; the application never writes here
+│   ├── pdfium.dll        the Windows x86_64 PDFium library (pdfium-render loads pdfium.dll)
+│   └── share/icons/hicolor/  all eight PNG sizes and the scalable SVG
+└── Data/                 the only writable folder
+    ├── Logs/
+    ├── Models/
+    ├── Cache/
+    ├── State/
+    └── settings.toml     empty on a fresh extraction
+```
+
+`Data/` is the fresh-install skeleton only. Deleting it leaves a valid install; the next launch recreates the skeleton. The icons live under `Bin/share/icons/hicolor` with the same eight PNG sizes and scalable SVG as the Linux tarball. `Bin/pdfium.dll` is the name the Windows dynamic loader uses (`libloading::library_filename("pdfium")` in `pdfium-render`), and `crates/pdf-core/src/pdfium_backend.rs` looks in `<exe folder>/Bin` before the executable folder.
+
+## Files in this directory
+
+| File | Purpose |
+| --- | --- |
+| `package_release.py` | stages the portable folder (validating the workspace version, documents, `Cargo.lock` stamp and PDFium pin), verifies its layout and byte-for-byte documents, writes a reproducible zip and `.sha256`, and verifies an existing archive with `--verify` (checksum, member order/names/timestamps, extracted layout, document bytes against the repository copies and the DLL pin; it does not recompute the `Cargo.lock` stamp or check `Cargo.lock` workspace versions) |
+| `check_packages.py` | stdlib-only static check of these files and `.github/workflows/release.yml`; `--print-version` prints the validated workspace version for the workflow |
+| `pdfium.sha256` | the SHA-256 of the tested Windows x86_64 `pdfium.dll` (one `<hash>  pdfium.dll` line) |
+| `README.md` | this file |
+
+## Local build (Windows 11 x64)
+
+Prerequisites are Rust 1.100.1 (the pinned toolchain in `rust-toolchain.toml`; `Cargo.toml` requires Rust 1.94 or newer), Python 3, Visual Studio C++ build tools with the Windows 10/11 SDK (including `rc.exe` for the embedded app icon resource and `fxc.exe`), and one SVG renderer for `scripts/gen_icons.py`: ImageMagick's `magick`, `rsvg-convert`, Inkscape or `cairosvg`. The icons are generated, not committed, so run `scripts/gen_icons.py` before building. `crates/app/build.rs` builds the embedded ICON resource from `packaging/windows/regolith.ico` when that file exists or otherwise from the generated PNGs under `packaging/linux/icons/hicolor`; when `rc.exe` is missing it warns and embeds no icon. Put `pdfium.dll` from the pinned `pdfium-win-x64.tgz` in the binary directory or point `REGOLITH_PDFIUM_LIB` at it; `REGOLITH_PDFIUM_LICENSE` can override the PDFium licence source checked at `fixtures/pdf-corpus/PDFIUM-LICENSE.txt`. Nothing is downloaded by the packaging script. `REGOLITH_PDFIUM_UNTESTED=1` allows a different DLL, and `REGOLITH_WINDOWS_KEEP=1` keeps the staging folder.
+
+```powershell
+python scripts/gen_icons.py
+cargo build --release --bin regolith --features window --locked
+$env:REGOLITH_PDFIUM_LIB = "C:\path\to\pdfium.dll"
+python packaging/windows/package_release.py target/release 0.5.12
+python packaging/windows/package_release.py --verify releases/Windows/0.5.12/Regolith-0.5.12-x86_64-Windows.zip --version 0.5.12
+```
+
+`package_release.py` refuses a version that is not `MAJOR.MINOR.PATCH`, does not match the workspace version in `Cargo.toml`, or has no matching `Cargo.lock` stamp in `LICENSE.md` (staging runs these document checks). It also refuses missing icons, documents or licence sources, a DLL whose name or SHA-256 does not match `pdfium.sha256` (unless `REGOLITH_PDFIUM_UNTESTED=1`), and any layout with missing or extra members. `--verify` re-checks the checksum, archive member set/order/timestamps, extracted layout, document bytes against the current repository copies and the DLL pin, but does not run the `Cargo.lock` stamp or workspace-version checks.
+
+## CI release
+
+`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, default `both`) and the `publish_release` input defaulting to false. Selecting `linux` skips the Windows job; selecting `windows` skips the Linux job. Its Windows job is named `Windows portable zip` and runs on `windows-latest` (x64) with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
+
+1. checks `Cargo.toml`, `Cargo.lock`, the `LICENSE.md` stamp and all static packaging checks with `python packaging/windows/check_packages.py --print-version`;
+2. keeps the main-only publish guard (`publish_release` requires `refs/heads/main`);
+3. downloads the pinned `chromium/8193` `pdfium-win-x64.tgz` and verifies its archive SHA-256 and the extracted `bin/pdfium.dll` against `packaging/windows/pdfium.sha256`;
+4. generates the icons and builds `cargo build --release --bin regolith --features window --locked`;
+5. packages, verifies the zip against its `.sha256` and layout, and smoke-tests `Regolith.exe --version` from the extracted archive;
+6. uploads the `windows-<version>` Actions artifact (`overwrite: true`, 30-day retention).
+
+The Windows job runs `cargo build --release --bin regolith --features window --locked` only. It runs no `cargo test`, clippy or Windows-only acceptance tests, and the `--version` smoke returns before runtime startup (`localise_libraries`, data-layout creation, logging, single-instance IPC, window launch or PDFium loading). The job also does not assert that the embedded icon resource was produced.
+
+When `publish_release` is true, the `publish` job downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball and AppImage when `both` or `linux` is selected, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` when `both` or `windows` is selected.
+
+## Local constraints and verification
+
+- This repository's Linux container cannot build or run the Windows executable; the Windows GitHub Actions runner is the build and smoke route. A local Windows 11 x64 machine with MSVC build tools is the local equivalent.
+- The Windows job verifies layout, bytes and `--version` from the extracted archive. It runs no cargo tests and does not drive the window, print, PDF rendering, portable data-layout startup or single-instance paths on a headless runner; those remain Windows 11 desktop checks.
+- The zip is reproducible (sorted member names, fixed 1980-01-01 timestamps, fixed Unix modes) and keeps text documents byte-for-byte (no BOM or CRLF rewriting during copy). `Data/settings.toml` is checked to be zero bytes. Member names use only forward slashes and are rejected if they contain `..`, a drive prefix or a backslash.
+- The release is portable and unsigned: it has no installer or code-signing certificate. The executable carries an embedded icon resource when `crates/app/build.rs` finds `rc.exe` and the icon PNGs (or `packaging/windows/regolith.ico`); when `rc.exe` is unavailable the build warns and the executable falls back to the generic system icon. `packaging/windows` owns the archive layout; the archive also depends on the icons generated by `scripts/gen_icons.py` and the executable resource from `crates/app/build.rs`. The root `README.md` and `DEPENDENCIES.md` document the Windows layout and build dependencies.

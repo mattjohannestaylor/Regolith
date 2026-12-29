@@ -21,6 +21,13 @@
 //! window is the default build (D183): `cargo run -p regolith-markdown-app`. An explicitly headless
 //! binary remains available with `--no-default-features` for library/test builds (INV-ARCH-1).
 
+// The release window build on Windows is a GUI program: it must not open a console window when
+// launched from Explorer. Debug builds and the headless binary keep the console for stderr.
+#![cfg_attr(
+    all(windows, feature = "window", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -94,9 +101,10 @@ fn refuse(log: &Arc<AppLog>, detail: &str) -> ExitCode {
 /// Point the XDG cache root and the temporary folder at `<Data>/Cache` before any library starts a
 /// thread (owner, 2026-12-24: nothing is written outside the portable install directory). Mesa,
 /// NVIDIA's GLCache, fontconfig and standard temporary files otherwise write to `$HOME/.cache` or
-/// `/tmp`; inside the app they stay in the one data folder. Also rebuilds the fresh `Data/` skeleton
-/// when the folder was deleted (owner, 2026-12-28). `REGOLITH_DATA_DIR` overrides the root just as it
-/// does for the app's own state.
+/// `/tmp`; on Windows the CRT and standard library use `TMP`/`TEMP`, so both are pointed at the
+/// same folder there. Inside the app they stay in the one data folder. Also rebuilds the fresh
+/// `Data/` skeleton when the folder was deleted (owner, 2026-12-28). `REGOLITH_DATA_DIR` overrides
+/// the root just as it does for the app's own state.
 fn localise_libraries() {
     let Some(data) = regolith_markdown_app_ui::ensure_data_layout() else {
         return;
@@ -110,6 +118,26 @@ fn localise_libraries() {
         std::env::set_var("TMP", &cache);
         std::env::set_var("TEMP", &cache);
     }
+}
+
+/// The user's home folder: `HOME` on Unix, and on Windows `HOME` when a launcher or Git Bash set
+/// it, else `USERPROFILE` (or `HOMEDRIVE` + `HOMEPATH`). `None` when no home is set.
+fn home_dir() -> Option<PathBuf> {
+    let from_env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let raw = from_env("HOME").or_else(|| {
+        if cfg!(windows) {
+            from_env("USERPROFILE").or_else(|| {
+                let drive = from_env("HOMEDRIVE")?;
+                let path = from_env("HOMEPATH")?;
+                let mut joined = std::ffi::OsString::from(drive);
+                joined.push(path);
+                Some(joined)
+            })
+        } else {
+            None
+        }
+    })?;
+    regolith_markdown_vault_core::canonical_path(&PathBuf::from(raw)).ok()
 }
 
 // Without the window the flags are parsed and then ignored (the headless binary only prints a message), so
@@ -176,10 +204,7 @@ fn main() -> ExitCode {
     // D250: no argument means no root here; the window reopens the newest recent vault or shows the
     // picker. A file argument names its vault and the note to focus. A file with no vault marker is a
     // loose file (D279, REQ-WIN-12): open in the running window, not as a new vault.
-    let home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .and_then(|h| regolith_markdown_vault_core::canonical_path(&h).ok());
+    let home = home_dir();
     let mut note: Option<PathBuf> = None;
     let mut loose = false;
     let mut files: Vec<PathBuf> = Vec::new();

@@ -184,13 +184,19 @@ fn req_cmd_2_a_single_row_of_icon_buttons_covers_markdown_formatting() {
 #[test]
 fn req_cmd_2_the_toolbar_groups_have_labels_and_a_quarter_larger_box() {
     use regolith_markdown_app_ui::{
-        FORMAT_BUTTON_SIZE, FORMAT_ICON_SIZE, ICONS, english_catalog, format_buttons, format_groups,
+        FORMAT_BAR_BUTTON_SIZE, FORMAT_BAR_HEIGHT, FORMAT_BAR_ICON_SIZE, FORMAT_BAR_ROW_HEIGHT,
+        FORMAT_BUTTON_SIZE, FORMAT_ICON_SIZE, ICONS, english_catalog, format_buttons,
+        format_groups,
     };
 
     // D366 (owner, 2026-12-25: "increase all those sizes by 25%") supersedes D256's 26 px box and
-    // 16 px icon.
+    // 16 px icon. The shared two-row bar is then reduced by exactly 25 % (owner, 2026-12-29).
     assert!((FORMAT_BUTTON_SIZE - 26.0 * 1.25).abs() < 0.01);
     assert!((FORMAT_ICON_SIZE - 16.0 * 1.25).abs() < 0.01);
+    assert!((FORMAT_BAR_BUTTON_SIZE - FORMAT_BUTTON_SIZE * 0.75).abs() < 0.01);
+    assert!((FORMAT_BAR_ICON_SIZE - FORMAT_ICON_SIZE * 0.75).abs() < 0.01);
+    assert!((FORMAT_BAR_ROW_HEIGHT - 48.25 * 0.75).abs() < 0.01);
+    assert!((FORMAT_BAR_HEIGHT - 108.5 * 0.75).abs() < 0.01);
 
     let buttons = format_buttons();
     let groups = format_groups();
@@ -4382,6 +4388,28 @@ fn req_set_1_the_trash_purge_is_started_on_launch_and_repeats() {
     );
 }
 
+#[test]
+fn req_win_5_the_window_sets_the_stable_regolith_app_id() {
+    // Building real GPUI window options needs an application and display, so this pins the actual
+    // `WindowOptions` literal passed to `cx.open_window` in `open_root_window`. Deleting `app_id`
+    // there would otherwise leave the Python sway-config test green while the real window lost its
+    // stable Wayland app_id / Xwayland WM_CLASS identity.
+    let source = window_source();
+    let window = fn_body(&source, "open_root_window");
+    let start = window
+        .find("WindowOptions {")
+        .expect("open_root_window builds WindowOptions");
+    let rest = &window[start..];
+    let end = rest
+        .find("move |window, cx|")
+        .expect("the window options precede the window closure");
+    let literal: String = rest[..end].chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        literal.contains("app_id:Some(\"regolith\".to_string())"),
+        "the real window must set WindowOptions.app_id = Some(\"regolith\")"
+    );
+}
+
 // ---- D164 / REQ-DGM-6: native Mermaid editor, and D151/D163 diagram views --------------------
 
 #[test]
@@ -4441,6 +4469,246 @@ fn req_dgm_6_b_visual_edits_and_source_edits_are_two_way() {
 }
 
 #[test]
+fn req_dgm_6_c_diagram_state_keeps_stale_preview_history_and_tab_isolation() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
+    use regolith_markdown_mermaid_editor::{Edit, NodeShape};
+
+    let mut state = DiagramState::new(DiagramDoc::Mermaid, String::new());
+    let starter = state.source.clone();
+    state
+        .apply(&Edit::AddNode {
+            id: "C".to_string(),
+            label: "Choice".to_string(),
+            shape: NodeShape::Rectangle,
+        })
+        .expect("visual edit");
+    let after_edit = state.source.clone();
+    state
+        .set_source("flowchart TD\n  X-->Y".to_string())
+        .expect("typing 1");
+    state
+        .set_source("flowchart TD\n  X-->Y\n  Y-->Z".to_string())
+        .expect("typing 2");
+    let typed = state.source.clone();
+    assert_eq!(
+        state.undo().as_deref(),
+        Some("edit source"),
+        "a typing burst undoes as one step"
+    );
+    assert_eq!(state.source, after_edit);
+    assert!(state.undo().is_some());
+    assert_eq!(state.source, starter);
+    assert!(state.redo().is_some());
+    assert_eq!(state.source, after_edit);
+    assert!(state.redo().is_some());
+    assert_eq!(state.source, typed);
+
+    let other = DiagramState::new(DiagramDoc::Mermaid, String::new());
+    let other_before = other.source.clone();
+    let _ = state.undo();
+    assert_eq!(other.source, other_before, "history is per tab");
+    assert!(!other.can_undo(), "a fresh tab has no history");
+
+    state.set_selection(Some("A".to_string()));
+    state
+        .set_source("flowchart LR\n  A-->B".to_string())
+        .expect("A still exists");
+    assert_eq!(state.selected.as_deref(), Some("A"));
+    state
+        .set_source("flowchart LR\n  X-->Y".to_string())
+        .expect("valid replacement");
+    assert_eq!(
+        state.selected, None,
+        "selection clears when its key disappears"
+    );
+
+    let damaged = "flowchart TD\n  subgraph Group\n  A --> B\n";
+    let valid_before = state.parsed().cloned();
+    state
+        .set_source(damaged.to_string())
+        .expect_err("damaged source is reported");
+    assert_eq!(state.source, damaged, "typed source is kept");
+    assert!(state.source_invalid());
+    assert!(state.stale_preview());
+    assert!(state.parsed().is_some(), "last valid preview is retained");
+    assert_eq!(
+        state.parsed().map(|d| d.source.clone()),
+        valid_before.map(|d| d.source)
+    );
+    let refused = state
+        .apply(&Edit::AddNode {
+            id: "Q".to_string(),
+            label: "Q".to_string(),
+            shape: NodeShape::Rectangle,
+        })
+        .expect_err("visual edits are refused while source is invalid");
+    assert!(refused.to_string().contains("fix the source"));
+    assert_eq!(state.source, damaged, "refusal leaves source untouched");
+    assert!(state.svg().is_err(), "export is refused while invalid");
+    state
+        .set_source("flowchart LR\n  X-->Y".to_string())
+        .expect("fixing the source recovers");
+    assert!(!state.source_invalid());
+    assert!(!state.stale_preview());
+}
+
+#[test]
+fn req_dgm_6_c_generic_form_conversion_and_undo_round_trip() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
+
+    let mut state = DiagramState::new(
+        DiagramDoc::Mermaid,
+        "classDiagram\n  class Animal\n".to_string(),
+    );
+    let form = state
+        .selection_form("Animal")
+        .expect("class selection has a generic form");
+    assert!(form.fields.iter().any(|field| field.key == "label"));
+    assert!(form.fields.iter().any(|field| field.key == "annotation"));
+    state
+        .apply_form(
+            "Animal",
+            &[
+                ("label".to_string(), "Billing invoice".to_string()),
+                ("annotation".to_string(), "".to_string()),
+            ],
+        )
+        .expect("the form applies through the model");
+    assert!(state.source.contains("class \"Billing invoice\" as Animal"));
+    assert!(state.undo().is_some(), "form edits share the undo timeline");
+    assert!(state.source.contains("class Animal"));
+    assert_eq!(
+        state.selection_form("Animal").map(|f| f.title),
+        Some("Class Animal".to_string())
+    );
+    // Flowchart's existing property box still maps to the same form path.
+    let flow = DiagramState::new(DiagramDoc::Mermaid, String::new());
+    let flow_form = flow.selection_form("A").expect("flowchart node form");
+    assert_eq!(flow_form.value("label"), Some("Start"));
+}
+
+#[test]
+fn req_dgm_6_c_capability_menu_reasons_are_honest() {
+    use regolith_markdown_app_ui::diagramtab::mermaid_menu_reason;
+    use regolith_markdown_mermaid_editor::{DiagramKind, capabilities};
+
+    let flow = capabilities(DiagramKind::Flowchart);
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_node", Some(&flow), false, false),
+        None
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_edge", Some(&flow), false, false),
+        None
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_delete_node", Some(&flow), false, false),
+        Some("menu.reason.select_item_first")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_delete_node", Some(&flow), true, false),
+        None
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_direction", Some(&flow), false, false),
+        None
+    );
+
+    let pie = capabilities(DiagramKind::Pie);
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_node", Some(&pie), false, false),
+        None
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_edge", Some(&pie), false, false),
+        Some("menu.reason.no_add_relation")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_direction", Some(&pie), false, false),
+        Some("menu.reason.no_direction")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_node", Some(&pie), false, true),
+        Some("menu.reason.fix_source")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_export_svg", Some(&pie), false, true),
+        Some("menu.reason.fix_source")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_source", Some(&pie), false, true),
+        None,
+        "the source box stays available so the user can fix the source"
+    );
+
+    let c4 = capabilities(DiagramKind::C4);
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_add_node", Some(&c4), false, false),
+        Some("menu.reason.no_add_action")
+    );
+    assert_eq!(
+        mermaid_menu_reason("menu.mermaid_delete_node", Some(&c4), true, false),
+        Some("menu.reason.no_delete_action")
+    );
+}
+
+#[test]
+fn req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired() {
+    let source = window_source();
+    for needle in [
+        "default_add_edit",
+        "default_add_relation_edit",
+        "default_delete_edit",
+        "selection_form",
+        "mermaid_menu_reason",
+        ".mmd",
+        "diagram_save_mermaid",
+        "diagram-list-row-",
+        "source_only_features",
+        "diagram-invalid-banner",
+        "source_only",
+        "apply_form",
+    ] {
+        assert!(source.contains(needle), "window source is missing {needle}");
+    }
+    let window_head =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
+            .expect("window.rs");
+    assert!(window_head.contains("ends_with(\".mmd\")"));
+    assert!(window_head.contains("DiagramDoc::Mermaid"));
+    let diagramtab =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/diagramtab.rs"))
+            .expect("diagramtab.rs");
+    assert!(diagramtab.contains("pub fn mermaid_menu_reason"));
+    assert!(diagramtab.contains("pub fn undo"));
+    assert!(diagramtab.contains("stale_preview"));
+
+    let catalog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/catalog.rs"))
+            .expect("catalog");
+    for key in [
+        "menu.reason.fix_source",
+        "menu.reason.no_add_action",
+        "menu.reason.no_add_relation",
+        "menu.reason.no_delete_action",
+        "menu.reason.select_item_first",
+        "menu.reason.no_direction",
+        "diagram.add_class",
+        "diagram.add_slice",
+        "diagram.form_apply",
+    ] {
+        assert!(catalog.contains(key), "catalog is missing {key}");
+    }
+
+    let docs = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/views.md"),
+    )
+    .expect("views docs");
+    assert!(docs.contains(".mmd"));
+    assert!(docs.contains("C4 and block diagrams remain source-edited"));
+}
+
+#[test]
 fn req_dgm_7_a_excalidraw_and_drawio_open_without_a_browser() {
     use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState};
 
@@ -4482,17 +4750,18 @@ fn req_dgm_7_b_the_window_wires_three_native_diagram_tabs() {
         assert!(source.contains(key), "missing key binding {key}");
     }
     let pane = fn_body(&source, "diagram_pane");
+    let toolbar = fn_body(&source, "diagram_toolbar_groups");
     assert!(
-        pane.contains("diagram.export_svg"),
-        "SVG export is reachable"
+        toolbar.contains("diagram.export_svg"),
+        "SVG export is reachable from the shared row 2"
     );
     assert!(
-        pane.contains("diagram.export_png"),
-        "PNG export is reachable"
+        toolbar.contains("diagram.export_png"),
+        "PNG export is reachable from the shared row 2"
     );
     assert!(
-        pane.contains("diagram.add_node"),
-        "visual node editing is reachable"
+        toolbar.contains("diagram.add_node"),
+        "visual node editing is reachable from the shared row 2"
     );
     assert!(
         pane.contains("diagram.apply_source"),
@@ -4742,11 +5011,11 @@ fn d260_session(
 const D260_VAULT: &[(&str, &str)] = &[
     (
         "Templates/Daily.md",
-        "---\nstatus: draft\n---\n# Daily\n- [ ] template task\n[[notes/a]]\n",
+        "---\nstatus: draft\n---\n# Daily\n- [ ] template task\n@appointment 2026-10-12 09:00-10:00 Template appointment\n[[notes/a]]\n",
     ),
     (
         "notes/a.md",
-        "---\nstatus: done\n---\n# A\n- [ ] real task\n[[b]] [[Templates/Daily]]\n",
+        "---\nstatus: done\n---\n# A\n- [ ] real task\n@appointment 2026-10-12 11:00-12:00 Real appointment\n[[b]] [[Templates/Daily]]\n",
     ),
     ("notes/b.md", "# B\n"),
 ];
@@ -4786,6 +5055,431 @@ fn req_graph_tpl_1_template_notes_are_not_nodes() {
     assert!(
         !ids.iter().any(|id| id.contains("Templates")),
         "no template node, not even as a link target: {ids:?}"
+    );
+}
+
+// ---- Calendar and Todo views --------------------------------------------------------------------
+
+#[test]
+fn req_cal_1_month_navigation_keeps_the_day_when_it_exists_and_clamps_it() {
+    use regolith_markdown_app_ui::surfaces::{add_months, days_in_month, month_bounds};
+    use regolith_markdown_tasks::Date;
+    let dec31 = Date {
+        year: 2026,
+        month: 12,
+        day: 31,
+    };
+    assert_eq!(
+        add_months(dec31, 1),
+        Date {
+            year: 2027,
+            month: 1,
+            day: 31
+        }
+    );
+    assert_eq!(
+        add_months(dec31, -12),
+        Date {
+            year: 2025,
+            month: 12,
+            day: 31
+        }
+    );
+    assert_eq!(
+        add_months(
+            Date {
+                year: 2024,
+                month: 1,
+                day: 31
+            },
+            1
+        ),
+        Date {
+            year: 2024,
+            month: 2,
+            day: 29
+        }
+    );
+    assert_eq!(days_in_month(2026, 2), 28);
+    assert_eq!(days_in_month(2024, 2), 29);
+    assert_eq!(
+        month_bounds(Date {
+            year: 2026,
+            month: 12,
+            day: 29
+        }),
+        (
+            Date {
+                year: 2026,
+                month: 12,
+                day: 1
+            },
+            Date {
+                year: 2026,
+                month: 12,
+                day: 31
+            }
+        )
+    );
+}
+
+#[test]
+fn req_cal_2_calendar_days_show_past_and_future_tasks_and_apply_the_filter() {
+    use regolith_markdown_tasks::{
+        Appointment, CalendarFilter, CalendarKind, Date, IndexedAppointment, IndexedTask,
+        TaskScope, Time, calendar_days, parse_task_line,
+    };
+    let appointment = IndexedAppointment {
+        path: "notes/events.md".into(),
+        line: 0,
+        line_start: 0,
+        text: "2026-12-15 09:30-10:15 Meeting".into(),
+        appointment: Appointment {
+            date: Date {
+                year: 2026,
+                month: 12,
+                day: 15,
+            },
+            start: Some(Time {
+                hour: 9,
+                minute: 30,
+            }),
+            end: Some(Time {
+                hour: 10,
+                minute: 15,
+            }),
+            title: "Meeting".into(),
+            tags: vec!["work".into()],
+        },
+    };
+    let task = |line: &str, date: Date| {
+        let mut parsed = parse_task_line(line).expect("a task line");
+        parsed.scheduled = Some(date);
+        IndexedTask {
+            path: "notes/todo.md".into(),
+            line: 0,
+            line_start: 0,
+            text: line.into(),
+            task: parsed,
+        }
+    };
+    let past = task(
+        "- [ ] past task",
+        Date {
+            year: 2020,
+            month: 1,
+            day: 2,
+        },
+    );
+    let future = task(
+        "- [ ] future task",
+        Date {
+            year: 2029,
+            month: 12,
+            day: 31,
+        },
+    );
+    let done = task(
+        "- [x] finished task",
+        Date {
+            year: 2026,
+            month: 12,
+            day: 20,
+        },
+    );
+    let from = Date {
+        year: 2020,
+        month: 1,
+        day: 1,
+    };
+    let to = Date {
+        year: 2029,
+        month: 12,
+        day: 31,
+    };
+    let tasks = [past, future, done];
+    let filter = CalendarFilter::default();
+    let days = calendar_days(
+        std::slice::from_ref(&appointment),
+        &tasks,
+        from,
+        to,
+        &filter,
+    );
+    let entries: Vec<_> = days.iter().flat_map(|d| d.entries.iter()).collect();
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(&e.kind, CalendarKind::Appointment) && e.title == "Meeting"),
+        "the appointment is on its day: {entries:?}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| matches!(&e.kind, CalendarKind::Task))
+            .count(),
+        2,
+        "open past and future scheduled tasks both appear, without a temporal gate: {entries:?}"
+    );
+    let no_appointments = CalendarFilter {
+        show_appointments: false,
+        ..Default::default()
+    };
+    let days = calendar_days(
+        std::slice::from_ref(&appointment),
+        &tasks,
+        from,
+        to,
+        &no_appointments,
+    );
+    assert!(
+        days.iter()
+            .flat_map(|d| d.entries.iter())
+            .all(|e| !matches!(&e.kind, CalendarKind::Appointment))
+    );
+    let no_tasks = CalendarFilter {
+        show_tasks: false,
+        ..Default::default()
+    };
+    let days = calendar_days(
+        std::slice::from_ref(&appointment),
+        &tasks,
+        from,
+        to,
+        &no_tasks,
+    );
+    assert!(
+        days.iter()
+            .flat_map(|d| d.entries.iter())
+            .all(|e| !matches!(&e.kind, CalendarKind::Task))
+    );
+    let done_only = CalendarFilter {
+        task_scope: TaskScope::Done,
+        ..Default::default()
+    };
+    let days = calendar_days(
+        std::slice::from_ref(&appointment),
+        &tasks,
+        from,
+        to,
+        &done_only,
+    );
+    let done_entries: Vec<_> = days
+        .iter()
+        .flat_map(|d| d.entries.iter())
+        .filter(|e| matches!(&e.kind, CalendarKind::Task))
+        .collect();
+    assert_eq!(done_entries.len(), 1, "{done_entries:?}");
+    assert!(done_entries[0].done);
+    let query = CalendarFilter {
+        query: "Meeting".into(),
+        ..Default::default()
+    };
+    let days = calendar_days(std::slice::from_ref(&appointment), &tasks, from, to, &query);
+    let entries: Vec<_> = days.iter().flat_map(|d| d.entries.iter()).collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(matches!(&entries[0].kind, CalendarKind::Appointment));
+    assert_eq!(Time::parse("09:30").expect("a time").format(), "09:30");
+}
+
+#[test]
+fn req_cal_3_task_toggle_changes_only_the_line_for_past_and_future_schedules() {
+    use regolith_markdown_app_ui::blockviews::toggle_task_bytes;
+    use regolith_markdown_tasks::{Date, IndexedTask, parse_task_line};
+    let today = Date {
+        year: 2026,
+        month: 12,
+        day: 29,
+    };
+    for date in [(2020, 1, 1), (2030, 1, 1)] {
+        let line = format!("- [ ] plan ⏳ {:04}-{:02}-{:02}", date.0, date.1, date.2);
+        let task = parse_task_line(&line).expect("a task line");
+        let indexed = IndexedTask {
+            path: "a.md".into(),
+            line: 1,
+            line_start: 4,
+            text: line.clone(),
+            task,
+        };
+        let file = format!("# A\n{line}\nkeep this line\n");
+        let before: Vec<&str> = file.lines().collect();
+        let out = toggle_task_bytes(file.as_bytes(), &indexed, today)
+            .expect("a past or future scheduled task toggles");
+        let text = String::from_utf8(out).expect("utf8");
+        let expected_line = format!(
+            "- [x] plan ⏳ {:04}-{:02}-{:02} ✅ 2026-12-29",
+            date.0, date.1, date.2
+        );
+        let expected = format!("# A\n{expected_line}\nkeep this line\n");
+        assert_eq!(
+            text, expected,
+            "only the target line changes and it gains the done date"
+        );
+        let after: Vec<&str> = text.lines().collect();
+        for (i, (old, new)) in before.iter().zip(after.iter()).enumerate() {
+            if i == 1 {
+                assert_eq!(
+                    *new,
+                    expected_line.as_str(),
+                    "the target line is done and stamped"
+                );
+            } else {
+                assert_eq!(old, new, "line {i} must be unchanged");
+            }
+        }
+        let toggled = parse_task_line(after[1]).expect("the toggled line still parses");
+        assert!(toggled.is_done(), "status becomes done");
+        assert_eq!(toggled.done, Some(today), "the done date is stamped");
+        assert!(text.contains("- [x] plan"), "{text}");
+    }
+}
+
+#[test]
+fn req_cal_4_line_offset_points_at_the_open_target_line() {
+    use regolith_markdown_app_ui::surfaces::line_offset;
+    let text = "one\ntwo\nthree\n";
+    assert_eq!(line_offset(text, 0), 0);
+    assert_eq!(line_offset(text, 1), 4);
+    assert_eq!(line_offset(text, 2), 8);
+    assert_eq!(line_offset(text, 99), text.len());
+}
+
+#[test]
+fn req_cal_5_vault_appointments_skip_the_template_folder() {
+    let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
+    let session = ws.session_mut(id).expect("session");
+    let appointments = regolith_markdown_app_ui::surfaces::vault_appointments(&*session);
+    assert_eq!(
+        appointments.len(),
+        1,
+        "the real appointment is returned and the template one is excluded: {appointments:?}"
+    );
+    assert_eq!(appointments[0].path, "notes/a.md");
+    assert_eq!(appointments[0].appointment.title, "Real appointment");
+    assert!(
+        appointments
+            .iter()
+            .all(|a| !a.path.starts_with("Templates/")),
+        "{appointments:?}"
+    );
+    assert!(
+        appointments
+            .iter()
+            .all(|a| a.appointment.title != "Template appointment"),
+        "{appointments:?}"
+    );
+}
+
+#[test]
+fn req_cal_6_line_offset_handles_crlf_and_out_of_range() {
+    use regolith_markdown_app_ui::surfaces::line_offset;
+    let text = "one\r\ntwo\r\nthree\r\n";
+    assert_eq!(line_offset(text, 0), 0);
+    assert_eq!(line_offset(text, 1), 5);
+    assert_eq!(line_offset(text, 2), 10);
+    assert_eq!(&text[line_offset(text, 2)..], "three\r\n");
+    assert_eq!(line_offset(text, 3), text.len());
+    assert_eq!(line_offset(text, 99), text.len());
+    assert_eq!(line_offset("", 1), 0);
+}
+
+#[test]
+fn req_todo_1_todo_lists_group_tasks_by_note_in_path_order_and_filter_by_scope() {
+    use regolith_markdown_tasks::{IndexedTask, TaskScope, parse_task_line, todo_lists};
+    let indexed = |path: &str, line: usize, text: &str| IndexedTask {
+        path: path.into(),
+        line,
+        line_start: 0,
+        text: text.into(),
+        task: parse_task_line(text).expect("a task line"),
+    };
+    let tasks = [
+        indexed("notes/b.md", 0, "- [ ] write report ⏳ 2026-12-30"),
+        indexed("notes/a.md", 0, "- [ ] plan trip"),
+        indexed("notes/a.md", 1, "- [x] booked"),
+    ];
+    let open = todo_lists(&tasks, TaskScope::Open, "");
+    let paths: Vec<&str> = open.iter().map(|l| l.path.as_str()).collect();
+    assert_eq!(paths, vec!["notes/a.md", "notes/b.md"], "{open:?}");
+    assert_eq!(open[0].title, "a");
+    assert_eq!(open[0].tasks.len(), 1);
+    assert_eq!(open[1].tasks.len(), 1);
+    let all = todo_lists(&tasks, TaskScope::All, "");
+    assert_eq!(all[0].tasks.len(), 2);
+    let done = todo_lists(&tasks, TaskScope::Done, "");
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].path, "notes/a.md");
+    assert_eq!(done[0].tasks.len(), 1);
+}
+
+#[test]
+fn req_todo_2_todo_lists_filter_open_tasks_past_and_future_by_query() {
+    use regolith_markdown_tasks::{IndexedTask, TaskScope, parse_task_line, todo_lists};
+    let indexed = |path: &str, line: usize, text: &str| IndexedTask {
+        path: path.into(),
+        line,
+        line_start: 0,
+        text: text.into(),
+        task: parse_task_line(text).expect("a task line"),
+    };
+    let tasks = [
+        indexed("notes/a.md", 0, "- [ ] past task ⏳ 2020-01-01"),
+        indexed("notes/a.md", 1, "- [ ] future task ⏳ 2030-01-01"),
+    ];
+    assert_eq!(todo_lists(&tasks, TaskScope::Open, "").len(), 1);
+    assert_eq!(
+        todo_lists(&tasks, TaskScope::Open, "")[0].tasks.len(),
+        2,
+        "a past and a future scheduled task are both open"
+    );
+    let filtered = todo_lists(&tasks, TaskScope::Open, "future");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].tasks.len(), 1);
+    assert!(filtered[0].tasks[0].task.description.contains("future"));
+    assert!(todo_lists(&tasks, TaskScope::Open, "no such task").is_empty());
+}
+
+#[test]
+fn req_todo_3_vault_tasks_and_appointments_exclude_templates_and_group_lists() {
+    use regolith_markdown_tasks::{TaskScope, todo_lists};
+    let (_s, _v, mut ws, id) = d260_session(D260_VAULT);
+    let session = ws.session_mut(id).expect("session");
+    let tasks = regolith_markdown_app_ui::surfaces::vault_tasks(&*session);
+    assert_eq!(
+        tasks
+            .iter()
+            .map(|t| (t.path.as_str(), t.task.description.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("notes/a.md", "real task")],
+        "only non-template tasks reach the todo lists: {tasks:?}"
+    );
+    let lists = todo_lists(&tasks, TaskScope::Open, "");
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    assert_eq!(lists[0].path, "notes/a.md");
+    assert_eq!(lists[0].title, "a");
+    assert_eq!(
+        lists[0]
+            .tasks
+            .iter()
+            .map(|t| t.task.description.as_str())
+            .collect::<Vec<_>>(),
+        vec!["real task"]
+    );
+    let appointments = regolith_markdown_app_ui::surfaces::vault_appointments(&*session);
+    assert_eq!(
+        appointments
+            .iter()
+            .map(|a| (a.path.as_str(), a.appointment.title.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("notes/a.md", "Real appointment")],
+        "appointments leave the template folder out too: {appointments:?}"
+    );
+    assert!(
+        lists.iter().all(|l| !l.path.starts_with("Templates/"))
+            && appointments
+                .iter()
+                .all(|a| !a.path.starts_with("Templates/")),
+        "no template note appears in a list or appointment"
     );
 }
 

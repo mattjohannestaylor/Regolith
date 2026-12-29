@@ -2104,3 +2104,189 @@ fn req_vlt_3_a_save_written_ahead_on_another_thread_keeps_every_check() {
             .is_none()
     );
 }
+
+// ---- `.base` files (base ticket Slice 0) ----------------------------------------------------
+
+#[test]
+fn req_vlt_12_classify_base_files_and_keep_md_note_rules() {
+    let dir = TempDir::new("base-kind").expect("temp dir");
+    dir.write("Board.base", b"views: []\n").expect("write");
+    dir.write("UPPER.BASE", b"views: []\n").expect("write");
+    dir.write("note.md", b"# note\n").expect("write");
+    dir.write("note.MD", b"# note\n").expect("write");
+    dir.write("pic.png", b"png").expect("write");
+    let vault = open_vault(dir.path(), &VaultOptions::default()).expect("open");
+    let entries = vault.list().expect("list");
+    let kind = |p: &str| {
+        entries
+            .iter()
+            .find(|e| e.path.as_str() == p)
+            .unwrap_or_else(|| panic!("{p} not listed"))
+            .kind
+    };
+    assert_eq!(kind("Board.base"), FileKind::Base);
+    assert_eq!(kind("UPPER.BASE"), FileKind::Base);
+    assert_eq!(kind("note.md"), FileKind::Note);
+    assert_eq!(kind("note.MD"), FileKind::Note);
+    assert_eq!(kind("pic.png"), FileKind::Attachment);
+    assert!(regolith_markdown_vault_core::is_base("a/b/Board.base"));
+    assert!(regolith_markdown_vault_core::is_base("Board.BASE"));
+    assert!(!regolith_markdown_vault_core::is_base("Board.md"));
+    assert!(!regolith_markdown_vault_core::is_base("base"));
+
+    // Base files are ordinary link candidates: `[[Board.base]]` resolves to the base file.
+    let mut vault = open_vault(dir.path(), &VaultOptions::default()).expect("open");
+    let sf = vault.read(&vp("Board.base")).expect("read base bytes");
+    assert_eq!(sf.bytes, b"views: []\n");
+    let saved = vault
+        .save(
+            &vp("Board.base"),
+            b"views: []\n# saved\n",
+            Some(&sf.fingerprint),
+        )
+        .expect("save base");
+    assert!(matches!(saved, SaveOutcome::Saved(_)));
+    assert_eq!(
+        vault.read(&vp("Board.base")).expect("read back").bytes,
+        b"views: []\n# saved\n"
+    );
+}
+
+#[test]
+fn req_vlt_12_base_file_created_time_metadata() {
+    use regolith_markdown_testkit::faults::StdFs;
+    use regolith_markdown_vault_core::{DirEntryInfo, FileMeta};
+
+    struct CreatedFs(StdFs);
+    impl FileSystem for CreatedFs {
+        fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+        fn metadata(&self, path: &std::path::Path) -> std::io::Result<FileMeta> {
+            self.0.metadata(path)
+        }
+        fn created_ns(&self, path: &std::path::Path) -> std::io::Result<Option<i128>> {
+            Ok(Some(self.0.metadata(path)?.mtime_ns + 123))
+        }
+        fn read_dir(&self, path: &std::path::Path) -> std::io::Result<Vec<DirEntryInfo>> {
+            self.0.read_dir(path)
+        }
+        fn canonicalize(&self, path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+            self.0.canonicalize(path)
+        }
+        fn create_temp_file(
+            &self,
+            dir: &std::path::Path,
+            stem: &str,
+        ) -> std::io::Result<std::path::PathBuf> {
+            self.0.create_temp_file(dir, stem)
+        }
+        fn write_all(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+            self.0.write_all(path, bytes)
+        }
+        fn sync_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+            self.0.sync_file(path)
+        }
+        fn set_mode(&self, path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+            self.0.set_mode(path, mode)
+        }
+        fn rename(&self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+            self.0.rename(from, to)
+        }
+        fn sync_dir(&self, dir: &std::path::Path) -> std::io::Result<()> {
+            self.0.sync_dir(dir)
+        }
+        fn remove_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+            self.0.remove_file(path)
+        }
+        fn create_dir_all(&self, path: &std::path::Path) -> std::io::Result<()> {
+            self.0.create_dir_all(path)
+        }
+    }
+
+    let dir = TempDir::new("base-ctime").expect("temp dir");
+    dir.write("Board.base", b"views: []\n").expect("write");
+    let vault = open_vault_with(
+        dir.path(),
+        &VaultOptions::default(),
+        Box::new(CreatedFs(StdFs)),
+    )
+    .expect("open");
+    let entries = vault.list().expect("list");
+    let base = entries
+        .iter()
+        .find(|e| e.path.as_str() == "Board.base")
+        .expect("base listed");
+    assert_eq!(base.kind, FileKind::Base);
+    let meta = std::fs::metadata(dir.path().join("Board.base")).expect("metadata");
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as i128);
+    assert_eq!(base.created_ns, Some(mtime + 123));
+
+    // The real-disk file system exposes created_ns as Option (None is a valid fallback on file
+    // systems without birth time; base evaluation falls back to mtime).
+    let real = open_vault(dir.path(), &VaultOptions::default()).expect("open real");
+    let entry = real
+        .list()
+        .expect("list")
+        .into_iter()
+        .find(|e| e.path.as_str() == "Board.base")
+        .expect("base");
+    if let Some(created) = entry.created_ns {
+        assert!(created > 0);
+    }
+}
+
+#[test]
+fn req_vlt_7_base_links_rename_and_trash() {
+    let (dir, mut vault) = vault_with(&[
+        ("Board.base", "views: []\n"),
+        (
+            "note.md",
+            "See [[Board.base]], ![[Board.base#View]] and [b](Board.base).\n",
+        ),
+    ]);
+    let links = vault.links_from(&vp("note.md")).expect("links");
+    assert!(
+        links
+            .iter()
+            .all(|l| matches!(&l.target, regolith_markdown_vault_core::Resolution::Resolved(p) if p.as_str() == "Board.base")),
+        "all three links resolve to the base file: {:?}",
+        links
+    );
+    let plan = vault
+        .plan_rename(&vp("Board.base"), &vp("Boards/Board.base"))
+        .expect("plan");
+    assert!(!plan.edits.is_empty());
+    assert!(plan.edits.iter().all(|e| e.path.as_str() == "note.md"));
+    assert!(
+        plan.edits
+            .iter()
+            .all(|e| e.new_text.contains("Boards/Board.base")),
+        "{:?}",
+        plan.edits
+    );
+    vault.apply_rename(&plan).expect("apply");
+    assert!(!dir.path().join("Board.base").exists());
+    assert!(dir.path().join("Boards/Board.base").exists());
+    let note = vault.read(&vp("note.md")).expect("read note");
+    let text = String::from_utf8(note.bytes).expect("utf8");
+    // A basename-only wikilink still resolves after the move and is left unchanged; the markdown
+    // link needs the new path.
+    assert!(text.contains("[[Board.base]]"), "{text}");
+    assert!(text.contains("![[Board.base#View]]"), "{text}");
+    assert!(text.contains("(Boards/Board.base)"), "{text}");
+    let links = vault
+        .links_from(&vp("note.md"))
+        .expect("links after rename");
+    assert!(
+        links
+            .iter()
+            .all(|l| matches!(&l.target, regolith_markdown_vault_core::Resolution::Resolved(p) if p.as_str() == "Boards/Board.base")),
+        "links still resolve to the moved base: {:?}",
+        links
+    );
+}

@@ -27,8 +27,9 @@ the same tests apply (5.11). If the engine decision changes, the contract stays 
   inside it or touches its boundary; so a caret at 2 or 10 reveals `a **bold** b` (element 2..10),
   a caret at 1 or 11 does not. Select-all reveals only elements at its endpoints. Block markers
   (`# `, `> `) are revealed when the caret is on their line; an unrevealed bullet shows a glyph
-  and an unrevealed task box is a checkbox widget. Block widgets (table, math, Mermaid, image) show
-  their output while the caret is outside and swap to source when it enters (R3). During IME
+  and an unrevealed task box is a checkbox widget. Block widgets (table, math, Mermaid, image and the
+  registered block fences such as `base`) show their output while the caret is outside and swap to
+  source when it enters (R3). During IME
   composition the reveal state is frozen (R4). Revealing never changes the buffer or the version (R5).
 - **Modes.** `LivePreview` is the default. `Source` conceals nothing. `Reading` is read-only
   (`EditorError::ReadOnly`). Switching keeps selections and history and never edits the text.

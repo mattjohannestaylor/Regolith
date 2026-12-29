@@ -51,8 +51,14 @@ impl RootView {
             trash: None,
             attachment: None,
             diagram: None,
+            drawio: None,
+            base: None,
+            diagram_source_input: None,
+            diagram_property_input: None,
             canvas: None,
             panel: None,
+            calendar: None,
+            todo: None,
             foreign: None,
             loose: None,
             trail: Default::default(),
@@ -77,20 +83,58 @@ impl RootView {
             },
         )
         .detach();
-        let state = PanelState {
-            filter: Some(filter),
-            rows,
-            selected: None,
-            table: (view == TabView::FrontmatterIndex).then(|| self.frontmatter_index()),
-            ..Default::default()
-        };
         match view {
-            TabView::Tags => self.tags = Some(state),
-            TabView::Tasks => self.tasks = Some(state),
-            TabView::FrontmatterIndex => self.frontmatter_index = Some(state),
+            TabView::Tags => {
+                self.tags = Some(PanelState {
+                    filter: Some(filter),
+                    rows,
+                    selected: None,
+                    table: None,
+                    ..Default::default()
+                })
+            }
+            TabView::Tasks => {
+                self.tasks = Some(PanelState {
+                    filter: Some(filter),
+                    rows,
+                    selected: None,
+                    table: None,
+                    ..Default::default()
+                })
+            }
+            TabView::FrontmatterIndex => {
+                let table = self.frontmatter_index();
+                self.frontmatter_index = Some(PanelState {
+                    filter: Some(filter),
+                    rows,
+                    selected: None,
+                    table: Some(table),
+                    ..Default::default()
+                })
+            }
+            TabView::Calendar => {
+                self.calendar = Some(CalendarState {
+                    date: crate::surfaces::today_date(),
+                    filter: Some(filter),
+                    show_appointments: true,
+                    show_tasks: true,
+                    task_scope: regolith_markdown_tasks::TaskScope::Open,
+                });
+            }
+            TabView::Todo => {
+                self.todo = Some(TodoState {
+                    filter: Some(filter),
+                    task_scope: regolith_markdown_tasks::TaskScope::Open,
+                });
+            }
             _ => {}
         }
         self.log.event("panel", &format!("opened a {view:?} tab"));
+        if view == TabView::Calendar {
+            self.log.event("calendar", "opened");
+        } else if view == TabView::Todo {
+            self.log.event("todo", "opened");
+        }
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -379,7 +423,7 @@ impl RootView {
                 .event("panel", &format!("opened {} from a row", row.path));
             if row.line > 0 {
                 let text = self.editor().read(cx).text().to_string();
-                let offset = text.lines().take(row.line).map(|l| l.len() + 1).sum();
+                let offset = crate::surfaces::line_offset(&text, row.line);
                 self.jump_to(offset, window, cx);
             }
         }

@@ -1,0 +1,6 @@
+views:
+  - type: map
+    name: Custom Map
+    latitude: note.latitude
+    longitude: note.longitude
+    pluginSetting: preserved

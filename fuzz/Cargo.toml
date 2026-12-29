@@ -15,6 +15,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 regolith-markdown-syntax = { path = "../crates/md-syntax" }
 regolith-markdown-blocks = { path = "../crates/blocks" }
+regolith-markdown-base = { path = "../crates/base" }
 
 [workspace]
 members = ["."]
@@ -43,6 +44,27 @@ bench = false
 [[bin]]
 name = "parse_query"
 path = "fuzz_targets/parse_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base_yaml"
+path = "fuzz_targets/base_yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base_expr"
+path = "fuzz_targets/base_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base_patch"
+path = "fuzz_targets/base_patch.rs"
 test = false
 doc = false
 bench = false

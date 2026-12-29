@@ -1,0 +1,4 @@
+# The PDFium DLL Regolith packages on Windows x86_64, extracted from the pinned
+# pdfium-binaries chromium/8193 pdfium-win-x64.tgz archive (bin/pdfium.dll). The packaging
+# script refuses any other file unless REGOLITH_PDFIUM_UNTESTED=1.
+c77f05e64e9f096bf2f1259cb0223510463c895232e4aa4eca210a4f5c972341  pdfium.dll

@@ -1,6 +1,6 @@
 # The window and its tabs
 
-The Regolith window has one tab strip. Notes, the graph, PDFs, attachments, version history, trash and the navigation panels are **tabs**: they open in the same tab strip, switch with `Ctrl+Tab` or the tab bar, and close with `Ctrl+W` or the tab's `×`. **Settings** is the exception: it opens as a popup over the note, so the note keeps its caret and autosave.
+The Regolith window has one tab strip. Notes, the graph, PDFs, the native Mermaid, Excalidraw and draw.io editors, Bases, attachments, version history, trash and the navigation panels (including Tasks, Calendar and Todo) are **tabs**: they open in the same tab strip, switch with `Ctrl+Tab` or the tab bar, and close with `Ctrl+W` or the tab's `×`. **Settings** is the exception: it opens as a popup over the note, so the note keeps its caret and autosave.
 
 ## Opening a file that is not in a vault
 
@@ -8,7 +8,7 @@ A Markdown file with no `.regolith` or `.obsidian` folder above it is a **loose 
 
 ## Menus and keyboard
 
-The menu bar has nine menus — File, Edit, Find, Insert, View, Graph, Note, Vault and Settings — always visible at the top. Every item calls the same command as the command palette and the keyboard shortcut, so the three never drift apart. Menus close two seconds after the pointer leaves them, including open submenus. **Quick Switcher** (`Ctrl+P`, File → Open note) finds notes by name, recently opened first; the **command palette** is `Ctrl+Shift+P`.
+The menu bar has nine menus — File, Edit, Find, Insert, View, Graph, Note, Vault and Settings — always visible at the top. Every item calls the same command as the command palette and the keyboard shortcut, so the three never drift apart. Menus close two seconds after the pointer leaves them, including open submenus. **Quick Switcher** (`Ctrl+P`, File → Open note) finds notes by name, recently opened first; the **command palette** is `Ctrl+Shift+P`. The View menu's **Tasks view**, **Calendar view** and **Todo view** rows open those main tabs; see [Navigation panels](panels.md). The File menu's **New base** and **Insert new base** rows, and the file tree's **New base here** row, create `.base` files; see [Bases](bases.md).
 
 | Action | Key |
 |---|---|
@@ -28,6 +28,7 @@ The menu bar has nine menus — File, Edit, Find, Insert, View, Graph, Note, Vau
 | Local graph | `Ctrl+Alt+G` |
 | History | `Ctrl+Alt+H` |
 | Backlinks / Tags / Tasks | `Ctrl+Alt+K` / `Ctrl+Alt+L` / `Ctrl+Alt+J` |
+| Calendar / Todo | `Ctrl+Alt+Shift+J` / `Ctrl+Alt+Shift+K` |
 | Templates | `Ctrl+Alt+E` |
 | Properties | `Ctrl+Alt+Y` |
 | Frontmatter Index / Canvas | `Ctrl+Alt+Shift+B` / `Ctrl+Alt+Shift+C` |
@@ -65,7 +66,9 @@ Only what you tell it to. Opening, reading, searching and closing a vault write 
 
 ## Editing
 
-Notes open in live preview: markdown is rendered in place, with its markers shown around the caret. `Ctrl+Alt+M` cycles live preview, source and reading mode; reading mode is read-only. The formatting bar fills the width of the window with labelled groups: History, Text, Heading, Lists, Blocks, Insert and Table. Each button applies to the selection and can be undone. **Insert** adds a PDF, a Mermaid, Excalidraw or draw.io diagram, a canvas or any other file of the vault. The **Table** buttons are grey until the caret is in a table. What does not fit in a narrow window is under the button at the right end.
+Notes open in live preview: markdown is rendered in place, with its markers shown around the caret. `Ctrl+Alt+M` cycles live preview, source and reading mode; reading mode is read-only.
+
+The formatting bar is a fixed two-row bar at the top of the page that fills the width of the window and keeps the same shape in every mode. Row 1 holds the shared basics in every mode, under **History** and **Text**: Undo, Redo, Clear formatting, Bold, Italic, Strikethrough, Underline, Highlight, Code, Inline math, Link, Wiki link, Image and Footnote. On a note those buttons apply to the selection and can be undone. On the PDF, Mermaid, Excalidraw, Base and draw.io tabs row 1 stays in place: Undo and Redo act on that tab's own history where it has one (Mermaid, Excalidraw, Base and draw.io; PDF has none), and the text-formatting buttons are disabled with a tooltip that says why. Row 2 changes with the active tab: on a note it holds the **Heading**, **Lists**, **Blocks**, **Insert** and **Table** groups, where **Insert** adds a PDF, a Mermaid, Excalidraw or draw.io diagram, a canvas or any other file of the vault, and the **Table** buttons stay grey until the caret is in a table; on a PDF, Mermaid, Excalidraw, Base or draw.io tab it holds that tab's own controls (described in [Views beyond notes](views.md) and [Bases](bases.md)). The buttons grow wider to fill a wider window. On a narrow note tab, whole groups from row 2 move in turn to the `»` menu at the right end of that row; row 1 never collapses. On notes `Ctrl+Alt+B` or View → Formatting bar shows or hides the bar, and reading mode hides it; the PDF, diagram, Base and draw.io tabs always show their bar. The floating card editor on a canvas keeps its own compact single-line formatting row.
 
 The top row has **Save** and two save switches. **Save** writes at once. **Instant save** (on by default) writes one second after the last change. **Autosave** writes after the interval chosen in Settings (5 minutes unless you change it) once the keyboard rests. The two switches are mutually exclusive, and with both off nothing is written on a timer — leaving a tab or closing the window still writes a dirty note. Renaming is available from the Edit menu, the file tree's right-click menu, the Outline's right-click menu and `F2` (function keys are not captured reliably on every window system). Local file links open normally; web and email links you click open in your browser or mail app — Regolith itself still connects to nothing.
 

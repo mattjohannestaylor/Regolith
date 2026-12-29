@@ -46,6 +46,14 @@ depends_on = ["vault-core"]
 license = "AGPL-3.0-or-later"
 depends_on = ["index"]
 
+# Pure Obsidian Bases support (`.base` YAML, expressions, evaluation, summaries, view models).
+# No workspace crate depends on base except app-ui; base depends only on index and md-syntax and
+# performs no I/O. External dependencies: jiff (MIT OR Unlicense) and regex (MIT OR Apache-2.0),
+# both already in Cargo.lock.
+[crate.base]
+license = "AGPL-3.0-or-later"
+depends_on = ["index", "md-syntax"]
+
 [crate.graph]
 license = "AGPL-3.0-or-later"
 depends_on = []
@@ -65,9 +73,15 @@ depends_on = ["media"]
 # Native Excalidraw/draw.io viewing (D151, D161-D163, D165) and the visual Mermaid editor model
 # (D164, REQ-DGM-6). The viewer sanitizes a draw.io SVG with the blocks filter (D360); the editor
 # model depends only on external crates already used in the workspace.
+# Native draw.io document engine: ordered XML preservation, styles, codecs, shapes, routing,
+# safe HTML labels, rendering and edit operations (no GPUI; no new third-party crates).
+[crate.drawio]
+license = "AGPL-3.0-or-later"
+depends_on = []
+
 [crate.diagram-view]
 license = "AGPL-3.0-or-later"
-depends_on = ["blocks"]
+depends_on = ["blocks", "drawio"]
 
 [crate.mermaid-editor]
 license = "AGPL-3.0-or-later"
@@ -91,7 +105,7 @@ depends_on = ["editor-core", "editor-engine"]
 
 [crate.app-ui]
 license = "AGPL-3.0-or-later"
-depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "diagram-view", "mermaid-editor", "pdf-core", "app-model", "editor-ui", "editor-engine"]
+depends_on = ["text-buffer", "md-syntax", "md-transforms", "editor-core", "vault-core", "index", "extract", "vcs", "tasks", "graph", "workspace", "media", "render-diagrams", "blocks", "diagram-view", "drawio", "mermaid-editor", "pdf-core", "app-model", "editor-ui", "editor-engine", "base"]
 
 [crate.app]
 license = "AGPL-3.0-or-later"

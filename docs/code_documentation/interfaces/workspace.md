@@ -14,6 +14,8 @@ watcher, index, git service, documents. A window is only a presentation of a ses
 (REQ-WIN-2). Events are one stream per session; each window keeps a cursor, so every window sees the
 same events in the same order, and a rename is one `BulkApplied` event (REQ-WIN-8).
 
+A `.base` file is stored like any other vault text file through the session document protocol: `open_document`, editing, undo and redo, save, recovery and merge work on its YAML source without the session parsing it as Markdown or as a Base. The vault lists it with `FileKind::Base` and the index exposes it through the all-file view, not `notes()`. `IndexSource` file rows carry optional `created_ns` from `Metadata::created()` where the platform reports it, and `FsSource` leaves it `None` when birth time is unavailable.
+
 Nothing here opens a window. `app-ui` attaches real windows to the handles. Time is a `Clock` trait
 so midnight rollover is testable. Single-instance handoff (REQ-WIN-4, D184) uses a private Unix-domain
 socket in the runtime directory, never in a vault and never a TCP/IP socket. Linux and Windows both use

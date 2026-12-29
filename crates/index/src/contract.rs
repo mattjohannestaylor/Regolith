@@ -22,6 +22,40 @@ pub struct SourceFile {
     pub size: u64,
     /// Modification time in nanoseconds since the Unix epoch.
     pub mtime_ns: i128,
+    /// Creation time in nanoseconds since the Unix epoch where the platform reports it; `None`
+    /// falls back to `mtime_ns` for `file.ctime`.
+    pub created_ns: Option<i128>,
+}
+
+/// What kind of file a [`FileInfo`] row describes. This is the all-file view
+/// used by bases; `Kind::Note` remains the only kind `Index::notes()` returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// A Markdown note (`.md`).
+    Note,
+    /// A PDF.
+    Pdf,
+    /// An image attachment.
+    Image,
+    /// An Obsidian Bases document (`.base`).
+    Base,
+    /// Any other attachment or file.
+    Other,
+}
+
+/// One file row for bases: every non-ignored file in path order, notes, attachments and bases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileInfo {
+    /// Path relative to the vault root.
+    pub path: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: i128,
+    /// Creation time in nanoseconds since the Unix epoch, when known.
+    pub created_ns: Option<i128>,
+    /// File kind.
+    pub kind: FileKind,
 }
 
 /// Where the index gets files from. The workspace adapts a `Vault` to this; tests use memory.
@@ -360,6 +394,19 @@ pub struct TaskRow {
     pub text: String,
 }
 
+/// An appointment line, for the `tasks` crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppointmentRow {
+    /// The note.
+    pub path: String,
+    /// Zero-based line number.
+    pub line: usize,
+    /// Byte offset of the start of the line.
+    pub line_start: usize,
+    /// The whole line, without its line break.
+    pub text: String,
+}
+
 /// What the index knows about one note, for query blocks (6.18.7). Everything here was read when
 /// the note was indexed; asking for it reads no file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -435,6 +482,11 @@ pub trait Index {
     /// Every note (not other files), in path order, with what a query block may read.
     fn notes(&self) -> Vec<NoteInfo>;
 
+    /// Every file in the vault (notes, attachments and base files), in path order, with the
+    /// metadata a base evaluation needs. This is additive to `notes()` and leaves search, the
+    /// Frontmatter Index and query blocks notes-only.
+    fn files(&self) -> Vec<FileInfo>;
+
     /// Apply watcher changes (REQ-SRCH-7).
     fn update(&mut self, changes: &[Change]) -> Result<UpdateReport, IndexError>;
 
@@ -505,6 +557,9 @@ pub trait Index {
 
     /// Every task line in the vault, in path then line order.
     fn tasks(&self) -> Vec<TaskRow>;
+
+    /// Every appointment line in the vault, in path then line order.
+    fn appointments(&self) -> Vec<AppointmentRow>;
 }
 
 /// Open an index over `source`. With a cache directory that holds a valid index, its metadata is

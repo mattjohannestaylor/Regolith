@@ -1,42 +1,31 @@
 # tasks contract
 
-Requirements: REQ-TASK-1 to 8 (section 6.5), D24, D27. Code: `crates/tasks/src/contract.rs`.
-Tests: `crates/tasks/tests/acceptance.rs`.
+Requirements: REQ-TASK-1 to 8 (section 6.5), D24, D27. Code: `crates/tasks/src/contract.rs`, with `parse.rs`, `dates.rs`, `views.rs`, `appointment.rs` and `calendar.rs` behind it. Tests: `crates/tasks/tests/acceptance.rs`.
 
 ## What it is
 
-A task is a list item with a checkbox; its metadata is plain text in the same line (P1, P4). Everything
-here is a **pure function over text that returns the exact edit to make**. The crate never touches a
-file: `workspace` applies the edit through `vault-core`, and the criterion "only the target line
-changes" (REQ-TASK-6) is checked on the edit itself. Dates are calendar dates with no time and no zone,
-so daylight-saving changes cannot affect date arithmetic (REQ-TASK-4).
+A task is a list item with a checkbox; its metadata is plain text in the same line (P1, P4). Everything here is a **pure function over text that returns the exact edit to make**. The crate never touches a file: `workspace` applies the edit through `vault-core`, and the criterion "only the target line changes" (REQ-TASK-6) is checked on the edit itself. Dates are calendar dates with no time zone, and the optional time-of-day fields are unzoned `Time` values (`HH:MM`), so daylight-saving changes cannot affect date arithmetic (REQ-TASK-4). `appointment.rs` parses appointment lines and `calendar.rs` builds calendar days and todo groups without reading the clock.
 
-Surface: `parse_task_line`, `set_metadata`, `toggle`, `verified_toggle` (re-read, find the line by
-number and text hash, abort if it changed), `quick_add`, `parse_recurrence` and `next_occurrence`,
-`tasks_from_rows` (from `index`), saved views as TOML (`view_to_toml`, `view_from_toml`) and
-`apply_view` (filter, group, sort, limit).
+Surface: `parse_task_line`, `set_metadata`, `toggle`, `verified_toggle` (re-read, find the line by number and text hash, abort if it changed), `quick_add`, `parse_recurrence` and `next_occurrence`, `tasks_from_rows` (from `index`), saved views as TOML (`view_to_toml`, `view_from_toml`) and `apply_view` (filter, group, sort, limit); `Time`, `Date`, `DateField`, `Task`, `IndexedTask` and `TaskScope`; appointments `parse_appointment_line`, `appointments_from_rows`, `Appointment` and `IndexedAppointment`; and `calendar_days` and `todo_lists` with `CalendarFilter`, `CalendarEntry`, `CalendarDay` and `TodoList`.
 
 ## Decisions `[A]`
 
-- **Status** is any single character; space is to-do, `x` or `X` done, anything else custom.
-- **Ordered lists count as tasks** (`1. [ ] x`); indentation and the list marker are preserved.
-- **Both syntaxes are read, the writer is configurable**; the default writer is emoji (D24).
-  `[repeat:: ...]` is an alias of `[recurrence:: ...]`. A variation selector after an emoji is accepted.
+- **Status** is any single character; space is to-do, `x` or `X` done, anything else custom. `Task::is_done` recognizes only `x` and `X`; the calendar and todo scopes treat `-` as cancelled and group it with done tasks.
+- **Ordered lists count as tasks** (`1. [ ] x`); indentation, blockquote prefixes and the list marker are preserved.
+- **Both syntaxes are read, the writer is configurable**; the default writer is emoji (D24). `[repeat:: ...]` is an alias of `[recurrence:: ...]`. A variation selector after an emoji is accepted.
 - **Impossible dates are not metadata** (`2026-02-30` stays in the description).
+- **Times are optional on due, start and scheduled only.** Emoji tokens (`📅 2026-10-12 14:30`, `🛫 ...`, `⏳ ...`) and inline fields (`[due:: 2026-10-12 14:30]`, `[start:: ...]`, `[scheduled:: ...]`) accept a whitespace-separated `HH:MM` time after the `YYYY-MM-DD` date; `HH:MM` is a strict 24-hour zero-padded time from `00:00` to `23:59`. Created, done and cancelled dates stay date-only. A malformed time-like (`25:00`) keeps a valid date and records no time; an invalid inline time is consumed with its field while an invalid emoji time stays in the description, and arbitrary extra text keeps an inline field unparsed. Replacing a dated token preserves its time in place, `MetadataChange::Time` changes only the suffix of an existing dated token (and returns the line unchanged when no dated token exists or the field does not support a time), and a recurring next occurrence moves the dates while keeping their times.
 - **Removing metadata** keeps the order of the rest of the line.
-- **Completing a recurring task** puts the **new occurrence below** the completed one. "Fixed schedule"
-  shifts from the old due date; "when done" shifts from the completion date. **Without a due date, the
-  first date present drives the shift; with no date at all there is nothing to count from and no new
-  occurrence is made.**
+- **Completing a recurring task** puts the **new occurrence below** the completed one. "Fixed schedule" shifts from the old due date; "when done" shifts from the completion date. **Without a due date, the first date present drives the shift; with no date at all there is nothing to count from and no new occurrence is made.**
 - **Sorting**: earliest first, undated last.
+- **Appointments** are ordinary Markdown lines with optional indentation, blockquote `>` prefixes and an optional list marker (`-`, `*`, `+`, or 1–9 digits with `.` or `)`), then `@appointment` and whitespace, a valid `YYYY-MM-DD` date, an optional `HH:MM` start and optional `-HH:MM`/`–HH:MM` end range (an en dash is accepted as the range separator, the end must be at least the start, and no spaces sit around the dash), and a non-empty title. Without a time the appointment is all day. A first token after the date that starts with a digit and contains `:` is treated as a time or range; if it is malformed the line is rejected rather than parsed as an all-day title. `#tags` in the title are extracted into `Appointment.tags` (a `#` at a word boundary, then alphanumeric, `_`, `-` or `/`, trailing `/` trimmed, duplicates removed) and stay in `title`.
+- **Calendar aggregation** (`calendar_days`) is pure and independent of today. It returns every date in the inclusive `from..=to` range (empty when `from > to`), with each day's entries filtered by `CalendarFilter`: `show_appointments` and `show_tasks` toggles; `TaskScope::{Open, Done, All}` where Open excludes done `x`/`X` and cancelled `-` and Done includes them; a case-insensitive substring `query` over title/description, path or raw line text; and an optional `tag` matching exactly or a nested tag under it, ignoring a leading `#`. A task is dated by its scheduled date when present, otherwise its due date, and its start date alone does not place it on the calendar; its calendar start time comes from that chosen field (`scheduled_time`, otherwise `due_time`). Entries sort all-day first, then start and end time, appointment before task, title case-insensitively, path and line.
+- **Todo grouping** (`todo_lists`) is pure and independent of today. It groups tasks by note path ascending with tasks in line order, drops empty notes, strips a case-insensitive `.md` suffix from the title, and filters by the same scope and a case-insensitive substring over description, path or note title.
 
 ## What the tests exercise
 
-Golden parsing over both syntaxes and custom statuses; recurrence tables (month ends, leap years,
-weekday lists, "last day", DST-safe date math); toggle round trips proving only the target line
-changes; verified toggle aborting on a changed line; quick-add placement; view TOML round trip and
-filtering, grouping and sorting.
+Golden parsing over both syntaxes and custom statuses; time parsing and formatting; optional time suffixes on due, start and scheduled in both emoji and inline fields; time preservation, replacement and removal through `set_metadata` and recurring occurrences; appointment parsing, titles, times, ranges, tags and index row conversion; calendar day coverage, deterministic sorting, filters, scopes, queries, tags, scheduled-over-due date and time selection, and the absence of a temporal gate; todo grouping order, scope and query filtering; recurrence tables (month ends, leap years, weekday lists, "last day", DST-safe date math); toggle round trips proving only the target line changes; verified toggle aborting on a changed line; quick-add placement; view TOML round trip and filtering, grouping and sorting.
 
 ## Not covered
 
-The task panel itself (REQ-TASK-5's UI: click to jump, in-place checkbox) is `app-ui`.
+The task panel itself (REQ-TASK-5's UI: click to jump, in-place checkbox) and the Tasks, Calendar and Todo tabs are `app-ui`; appointment index extraction is `index`. The Calendar displays appointments and offers no appointment creation or editing.

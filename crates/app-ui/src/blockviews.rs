@@ -27,9 +27,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use regolith_markdown_base::{
+    BaseData as _, BaseResult as BaseEvalResult, Cell as BaseCell, EvalContext,
+    MemoryData as BaseMemoryData, Value as BaseValue, ViewSurface,
+    display_text as base_display_text,
+};
 use regolith_markdown_blocks::chart::ChartTheme;
 use regolith_markdown_blocks::query::{
-    Budget, Cell, MemoryData, QueryData, ResultRow, RowTarget, ViewKind,
+    Budget, Cell, MemoryData, QueryData, QueryResult, ResultGroup, ResultRow, RowKind, RowTarget,
+    ViewKind,
 };
 #[cfg(feature = "window")]
 use regolith_markdown_blocks::sanitize::{SanitizeReport, sanitize_generated_svg};
@@ -44,6 +50,7 @@ use regolith_markdown_render_diagrams::{MermaidBackend, Renderer};
 use regolith_markdown_tasks::{
     Date, IndexedTask, ToggleOptions, View, line_hash, verified_toggle, view_from_toml,
 };
+use regolith_markdown_vault_core::VaultPath;
 
 use crate::clock::query_clock;
 use regolith_markdown_workspace::SavedViewFile;
@@ -51,7 +58,7 @@ use regolith_markdown_workspace::SavedViewFile;
 /// The kinds the editor draws in place (D64). `mermaid` is rendered to SVG by the diagram service and drawn as a
 /// vector picture; no bitmap cache (HC-9, item 20). Without the `window` feature there is no backend, so the fence
 /// stays as source text.
-pub const DRAWN_KINDS: [&str; 7] = [
+pub const DRAWN_KINDS: [&str; 8] = [
     "rg-chart",
     "rg-svg",
     "rg-html",
@@ -59,6 +66,7 @@ pub const DRAWN_KINDS: [&str; 7] = [
     "mermaid",
     "excalidraw",
     "drawio",
+    "base",
 ];
 
 /// Render an `excalidraw` or `drawio` fence as a sanitized SVG card, embedded in a note (D151, D163, D165).
@@ -179,6 +187,12 @@ pub const ROW_HEIGHT: f32 = 30.0;
 
 /// The kind of a query block.
 pub const QUERY_KIND: &str = "rg-query";
+
+/// The kind of an inline `base` fenced block.
+pub const BASE_KIND: &str = "base";
+
+/// The deepest embed nesting that still draws a base embed (the canvas embed's cap).
+pub const BASE_EMBED_MAX_DEPTH: u32 = 3;
 
 /// The width the editor lays out at when it has none to give (its default), in layout units.
 pub const DEFAULT_LAYOUT_WIDTH: u32 = 600;
@@ -447,6 +461,514 @@ pub fn is_drawn_kind(kind: &str) -> bool {
     DRAWN_KINDS.contains(&kind)
 }
 
+/// Whether a base embed at `depth` may draw; the cap is exclusive, as for canvas embeds.
+pub fn base_embed_depth_allows(depth: u32) -> bool {
+    depth < BASE_EMBED_MAX_DEPTH
+}
+
+/// One file-resolution result for a written `.base` embed target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BaseEmbedResolution {
+    /// The one vault path the target names.
+    Found(VaultPath),
+    /// More than one vault `.base` file has the bare name; never guessed.
+    Ambiguous {
+        /// The target as written.
+        target: String,
+        /// Matching vault paths, in file-list order.
+        matches: Vec<String>,
+    },
+    /// Nothing in the vault names the target.
+    Missing,
+}
+
+/// Resolve a written `.base` embed target (`Board.base`, `folder/Board.base`) over the vault's
+/// file list. Exact case-insensitive path first, then a unique case-insensitive file name. Pure.
+pub fn resolve_base_embed(files: &[VaultPath], target: &str) -> BaseEmbedResolution {
+    if let Some(found) = crate::basetab::find_base_file(files, target) {
+        return BaseEmbedResolution::Found(found);
+    }
+    let wanted = target.trim().trim_start_matches('/');
+    let matches: Vec<String> = files
+        .iter()
+        .filter(|file| {
+            crate::basetab::is_base_path(file.as_str())
+                && file.file_name().eq_ignore_ascii_case(wanted)
+        })
+        .map(|file| file.as_str().to_string())
+        .collect();
+    if matches.len() > 1 {
+        BaseEmbedResolution::Ambiguous {
+            target: target.to_string(),
+            matches,
+        }
+    } else {
+        BaseEmbedResolution::Missing
+    }
+}
+
+/// The placeholder reason for a missing base embed.
+pub fn base_embed_missing_reason(target: &str) -> String {
+    format!("no base at {target} in this vault")
+}
+
+/// The placeholder reason for an ambiguous base embed.
+pub fn base_embed_ambiguous_reason(target: &str, matches: &[String]) -> String {
+    format!(
+        "more than one base matches {target}: {}",
+        matches.join(", ")
+    )
+}
+
+/// A base evaluation failure with the source position, when the failure is a parse error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseEvalFailure {
+    /// Source line, from 1, or 0 for a whole-base failure.
+    pub line: u32,
+    /// Source column, from 1, or 0 for a whole-base failure.
+    pub col: u32,
+    /// Human-readable reason.
+    pub message: String,
+}
+
+impl BaseEvalFailure {
+    /// One readable line for a placeholder or status message.
+    pub fn reason(&self) -> String {
+        if self.line == 0 {
+            self.message.clone()
+        } else {
+            format!("Line {}, column {}: {}", self.line, self.col, self.message)
+        }
+    }
+}
+
+/// The evaluation context a base block or embed uses: the injected clock and time zone, a stable
+/// random seed, and `this_path` (the base file in a tab, the containing note in an embed or inline
+/// block). Base never reads the clock itself; this helper does.
+pub fn base_eval_context(this_path: Option<&str>, now_ms: i64) -> EvalContext {
+    let mut ctx = EvalContext::zoned(now_ms.max(0), jiff::tz::TimeZone::system());
+    ctx.this_path = this_path.map(str::to_string);
+    ctx.random_seed = 0x5eed_1234_abcd_ef01;
+    ctx
+}
+
+/// Evaluate a base source in an embed/inline context (`fragment` picks a view by name; `None` picks
+/// the first view). Returns the result and classified surface, or a readable failure.
+pub fn evaluate_base_source(
+    source: &str,
+    fragment: Option<&str>,
+    data: &BaseMemoryData,
+    this_path: Option<&str>,
+    now_ms: i64,
+) -> Result<(BaseEvalResult, ViewSurface), BaseEvalFailure> {
+    let ctx = base_eval_context(this_path, now_ms);
+    let (result, surface) =
+        crate::basetab::BaseTab::evaluate_embedded(source, fragment, data, &ctx);
+    if result.fatal {
+        if let Some(diag) = result.diagnostics.iter().find(|d| d.is_error()) {
+            return Err(BaseEvalFailure {
+                line: diag.line,
+                col: diag.col,
+                message: diag.message.clone(),
+            });
+        }
+        return Err(BaseEvalFailure {
+            line: 0,
+            col: 0,
+            message: "The base source could not be parsed".to_string(),
+        });
+    }
+    if !result.supported {
+        let message = match &surface {
+            ViewSurface::Unsupported { reason, .. } => reason.clone(),
+            _ => result
+                .status_message()
+                .unwrap_or_else(|| "This base view cannot be shown".to_string()),
+        };
+        return Err(BaseEvalFailure {
+            line: 0,
+            col: 0,
+            message,
+        });
+    }
+    Ok((result, surface))
+}
+
+fn base_cell_to_query(cell: &BaseCell) -> Cell {
+    if let Some(error) = &cell.error {
+        return Cell::Text(format!("Error: {error}"));
+    }
+    match &cell.value {
+        BaseValue::Null => Cell::Empty,
+        BaseValue::Bool(value) => Cell::Bool(*value),
+        BaseValue::Number(value) => Cell::Number(*value),
+        BaseValue::String(value) => Cell::Text(value.clone()),
+        BaseValue::Date(value) => Cell::Date(value.display()),
+        BaseValue::Duration(value) => Cell::Text(value.display()),
+        BaseValue::List(items) => Cell::List(items.iter().map(base_display_text).collect()),
+        BaseValue::Object(_) => Cell::Text(base_display_text(&cell.value)),
+        BaseValue::File(path) => Cell::Link {
+            text: path.clone(),
+            path: path.clone(),
+        },
+        BaseValue::Link(link) => Cell::Link {
+            text: link.display.clone().unwrap_or_else(|| link.target.clone()),
+            path: link.resolved.clone().unwrap_or_else(|| link.target.clone()),
+        },
+        BaseValue::Url(value) => Cell::Text(value.clone()),
+        BaseValue::Image(value) => Cell::Text(value.clone()),
+        BaseValue::Icon(value) => Cell::Text(value.clone()),
+        BaseValue::Html(_) => Cell::Text(crate::basetab::cell_display(cell)),
+        BaseValue::Regex(value) => Cell::Text(format!("/{}/{}", value.pattern, value.flags)),
+    }
+}
+
+/// Convert an evaluated base view into the existing query block output: a table for tables, a
+/// list of rows for cards/list/kanban, every row targeting its vault file. Errors become readable
+/// error cards, and an empty result carries the "no rows" text the query card already understands.
+pub fn base_result_to_block_output(
+    source: &str,
+    result: &BaseEvalResult,
+    surface: &ViewSurface,
+) -> BlockOutput {
+    let view = match surface {
+        ViewSurface::Table(_) => ViewKind::Table,
+        ViewSurface::Cards(_) | ViewSurface::List(_) | ViewSurface::Kanban(_) => ViewKind::List,
+        ViewSurface::Unsupported { .. } => ViewKind::Table,
+    };
+    let columns: Vec<String> = result.columns.iter().map(|c| c.title.clone()).collect();
+    let row_of = |row: &regolith_markdown_base::ResultRow| ResultRow {
+        cells: row.cells.iter().map(base_cell_to_query).collect(),
+        target: Some(RowTarget::Note {
+            path: row.path.clone(),
+        }),
+    };
+    let groups = if result.grouped && !result.groups.is_empty() {
+        result
+            .groups
+            .iter()
+            .map(|group| ResultGroup {
+                title: Some(if group.label.is_empty() {
+                    "None".to_string()
+                } else {
+                    group.label.clone()
+                }),
+                rows: group
+                    .rows
+                    .iter()
+                    .filter_map(|&index| result.rows.get(index))
+                    .map(|row| row_of(row))
+                    .collect(),
+            })
+            .collect()
+    } else if result.rows.is_empty() {
+        Vec::new()
+    } else {
+        vec![ResultGroup {
+            title: None,
+            rows: result.rows.iter().map(|row| row_of(row)).collect(),
+        }]
+    };
+    let empty_text = result
+        .notice
+        .clone()
+        .unwrap_or_else(|| "No rows.".to_string());
+    let alt = match &result.notice {
+        Some(notice) if !notice.is_empty() => format!(
+            "Base view {}: {} rows. {notice}",
+            result.view_name, result.visible_count
+        ),
+        _ => format!(
+            "Base view {}: {} rows",
+            result.view_name, result.visible_count
+        ),
+    };
+    let query = QueryResult {
+        row_kind: RowKind::Notes,
+        view,
+        title: Some(result.view_name.clone()),
+        columns,
+        groups,
+        grouped: result.grouped,
+        count: None,
+        chart: None,
+        total: result.total_matched,
+        shown: result.visible_count,
+        truncated: result.visible_count < result.total_matched,
+        partial: result.partial,
+        canceled: false,
+        scanned: 0,
+        empty_text,
+        notice: result.notice.clone().unwrap_or_default(),
+        alt,
+        announcement: format!("{} rows", result.visible_count),
+    };
+    let _ = source;
+    BlockOutput::Query(Box::new(regolith_markdown_blocks::QueryOutput {
+        result: query,
+        chart: None,
+    }))
+}
+
+/// Evaluate an inline `base` fence to the query block output, or a readable error card.
+pub fn base_block_output(
+    source: &str,
+    data: Option<&BaseMemoryData>,
+    this_path: Option<&str>,
+    now_ms: i64,
+) -> BlockOutput {
+    let Some(data) = data else {
+        return BlockOutput::Error(BlockFailure {
+            kind: BASE_KIND.to_string(),
+            error: BlockError::whole(
+                "no vault index is open, so this base has no files to evaluate",
+            ),
+            source: source.to_string(),
+        });
+    };
+    match evaluate_base_source(source, None, data, this_path, now_ms) {
+        Ok((result, surface)) => base_result_to_block_output(source, &result, &surface),
+        Err(failure) => BlockOutput::Error(BlockFailure {
+            kind: BASE_KIND.to_string(),
+            error: BlockError::new(failure.line, failure.col, failure.message),
+            source: source.to_string(),
+        }),
+    }
+}
+
+/// One row of a base embed's readable table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseEmbedRow {
+    /// Cell texts in display order.
+    pub cells: Vec<String>,
+    /// Vault path a click opens, for a file row.
+    pub target: Option<String>,
+    /// A group heading or other non-clickable separator row.
+    pub header: bool,
+}
+
+/// The pure, headless model an embed draws: a readable table of the evaluated view's rows with
+/// clickable targets, plus the view name, notices and empty text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BaseEmbedModel {
+    /// The `.base` file's vault path.
+    pub path: String,
+    /// The embedding note's path, used as `this`.
+    pub this_path: Option<String>,
+    /// Selected view name.
+    pub view_name: String,
+    /// Surface kind (`table`, `cards`, `list`, `kanban`).
+    pub view_kind: String,
+    /// Column titles.
+    pub columns: Vec<String>,
+    /// Display rows in view order.
+    pub rows: Vec<BaseEmbedRow>,
+    /// Limit/search/group notice, if any.
+    pub notice: Option<String>,
+    /// Diagnostic status line, if any.
+    pub status: Option<String>,
+    /// Total rows matching the view filters before limit.
+    pub total_matched: usize,
+    /// Rows displayed.
+    pub visible_count: usize,
+    /// Whether evaluation stopped at a budget and returned partial rows.
+    pub partial: bool,
+    /// Text shown when the table is empty.
+    pub empty_text: String,
+}
+
+fn base_surface_table(
+    _result: &BaseEvalResult,
+    surface: &ViewSurface,
+) -> (&'static str, Vec<String>, Vec<BaseEmbedRow>) {
+    match surface {
+        ViewSurface::Table(table) => {
+            let columns: Vec<String> = table.columns.iter().map(|c| c.title.clone()).collect();
+            let mut rows = Vec::new();
+            if !table.groups.is_empty() {
+                for group in &table.groups {
+                    let label = if group.label.is_empty() {
+                        "None".to_string()
+                    } else {
+                        group.label.clone()
+                    };
+                    rows.push(BaseEmbedRow {
+                        cells: vec![label],
+                        target: None,
+                        header: true,
+                    });
+                    for &index in &group.rows {
+                        if let Some(row) = table.rows.get(index) {
+                            rows.push(BaseEmbedRow {
+                                cells: row.cells.iter().map(|c| c.text.clone()).collect(),
+                                target: Some(row.path.clone()),
+                                header: false,
+                            });
+                        }
+                    }
+                }
+            } else {
+                for row in &table.rows {
+                    rows.push(BaseEmbedRow {
+                        cells: row.cells.iter().map(|c| c.text.clone()).collect(),
+                        target: Some(row.path.clone()),
+                        header: false,
+                    });
+                }
+            }
+            ("table", columns, rows)
+        }
+        ViewSurface::Cards(cards) => {
+            let mut field_titles: Vec<String> = Vec::new();
+            for card in &cards.cards {
+                for field in &card.fields {
+                    if !field_titles.contains(&field.title) {
+                        field_titles.push(field.title.clone());
+                    }
+                }
+            }
+            let mut columns = vec!["Title".to_string()];
+            columns.extend(field_titles.iter().cloned());
+            let row_of = |card: &regolith_markdown_base::CardModel| {
+                let mut cells = vec![card.title.clone()];
+                for title in &field_titles {
+                    cells.push(
+                        card.fields
+                            .iter()
+                            .find(|field| &field.title == title)
+                            .map(|field| field.cell.text.clone())
+                            .unwrap_or_default(),
+                    );
+                }
+                BaseEmbedRow {
+                    cells,
+                    target: Some(card.path.clone()),
+                    header: false,
+                }
+            };
+            let mut rows = Vec::new();
+            if !cards.groups.is_empty() {
+                for group in &cards.groups {
+                    let label = if group.label.is_empty() {
+                        "None".to_string()
+                    } else {
+                        group.label.clone()
+                    };
+                    rows.push(BaseEmbedRow {
+                        cells: vec![label],
+                        target: None,
+                        header: true,
+                    });
+                    for &index in &group.rows {
+                        if let Some(card) = cards.cards.get(index) {
+                            rows.push(row_of(card));
+                        }
+                    }
+                }
+            } else {
+                rows.extend(cards.cards.iter().map(|card| row_of(card)));
+            }
+            ("cards", columns, rows)
+        }
+        ViewSurface::List(list) => {
+            let columns = vec!["Item".to_string()];
+            let mut rows = Vec::new();
+            if !list.groups.is_empty() {
+                for group in &list.groups {
+                    let label = if group.label.is_empty() {
+                        "None".to_string()
+                    } else {
+                        group.label.clone()
+                    };
+                    rows.push(BaseEmbedRow {
+                        cells: vec![label],
+                        target: None,
+                        header: true,
+                    });
+                    for &index in &group.rows {
+                        if let Some(item) = list.items.get(index) {
+                            rows.push(BaseEmbedRow {
+                                cells: vec![item.line.clone()],
+                                target: Some(item.path.clone()),
+                                header: false,
+                            });
+                        }
+                    }
+                }
+            } else {
+                for item in &list.items {
+                    rows.push(BaseEmbedRow {
+                        cells: vec![item.line.clone()],
+                        target: Some(item.path.clone()),
+                        header: false,
+                    });
+                }
+            }
+            ("list", columns, rows)
+        }
+        ViewSurface::Kanban(board) => {
+            let columns = vec!["Column".to_string(), "Card".to_string()];
+            let mut rows = Vec::new();
+            for column in &board.columns {
+                let label = if column.label.is_empty() {
+                    "None".to_string()
+                } else {
+                    column.label.clone()
+                };
+                for card in &column.cards {
+                    rows.push(BaseEmbedRow {
+                        cells: vec![label.clone(), card.title.clone()],
+                        target: Some(card.path.clone()),
+                        header: false,
+                    });
+                }
+            }
+            ("kanban", columns, rows)
+        }
+        ViewSurface::Unsupported { .. } => ("unsupported", Vec::new(), Vec::new()),
+    }
+}
+
+/// Evaluate a `.base` source for an embed: `path` is the base file (for the model), `this_path` the
+/// embedding note, `fragment` the optional `#View` selection. The returned model is purely data so
+/// tests and the window share one conversion.
+pub fn base_embed_model(
+    path: &str,
+    this_path: Option<&str>,
+    fragment: Option<&str>,
+    source: &str,
+    data: &BaseMemoryData,
+    now_ms: i64,
+) -> Result<BaseEmbedModel, BaseEvalFailure> {
+    let (result, surface) = evaluate_base_source(source, fragment, data, this_path, now_ms)?;
+    let (view_kind, columns, rows) = base_surface_table(&result, &surface);
+    let empty_text = if rows
+        .iter()
+        .all(|row| row.header || row.cells.iter().all(|cell| cell.is_empty()))
+    {
+        result
+            .notice
+            .clone()
+            .unwrap_or_else(|| "No rows.".to_string())
+    } else {
+        String::new()
+    };
+    Ok(BaseEmbedModel {
+        path: path.to_string(),
+        this_path: this_path.map(str::to_string),
+        view_name: result.view_name.clone(),
+        view_kind: view_kind.to_string(),
+        columns,
+        rows,
+        notice: result.notice.clone(),
+        status: result.status_message(),
+        total_matched: result.total_matched,
+        visible_count: result.visible_count,
+        partial: result.partial,
+        empty_text,
+    })
+}
+
 /// The saved task views of a vault, from the files the session reads (REQ-TASK-5, REQ-QRY-11). A file that is not a
 /// valid view is left out. Also returns a stamp of the files' names and texts, so the window can tell when they change.
 pub fn saved_views_from(files: &[SavedViewFile]) -> (Vec<View>, u64) {
@@ -502,6 +1024,12 @@ fn block_key(kind: &str, source: &str) -> (String, String) {
     )
 }
 
+/// Cache context of an inline base block: the containing note path and its source. Both the card id
+/// and the block key include it, so two notes with the same fence do not share a `this` context.
+fn base_context_key(this_path: Option<&str>, source: &str) -> String {
+    format!("{}\u{0}{source}", this_path.unwrap_or(""))
+}
+
 /// The fence a line starts with: its marker, its length and the text after it. The editor's rule: only the same
 /// marker, at least as long and with nothing after it, closes a block.
 fn fence_run(line: &str) -> Option<(char, usize, &str)> {
@@ -549,7 +1077,7 @@ pub fn reserved_height(kind: &str) -> f32 {
         "rg-chart" => 240.0,
         "rg-svg" => 200.0,
         "rg-html" => 160.0,
-        "rg-query" => 220.0,
+        "rg-query" | "base" => 220.0,
         _ => 120.0,
     }
 }
@@ -845,6 +1373,8 @@ pub struct CardRequest {
     pub width: u32,
     /// The height the card reserves.
     pub height: f32,
+    /// For an inline `base` block: the containing note path, used as `this` and in the cache key.
+    pub this_path: Option<String>,
 }
 
 struct Card {
@@ -866,8 +1396,15 @@ pub struct BlockViews {
     query_limit: usize,
     /// The index rows queries read, copied from the session's index (REQ-QRY-12); none until the window supplies them.
     data: Option<Arc<MemoryData>>,
+    /// The vault file snapshot inline `base` blocks and base embeds evaluate against.
+    base_data: Option<Arc<BaseMemoryData>>,
+    /// The default `this` path for an inline base block requested without a per-editor path (tests
+    /// and single-note callers); the window passes each editor's note path explicitly.
+    this_path: Option<String>,
     /// The index version and the day the query cards were last started for, so a change of either draws them again.
     query_stamp: Option<(u64, i32, u8, u8)>,
+    /// The base snapshot version and the day the base cards were last started for.
+    base_stamp: Option<(u64, bool, i32, u8, u8)>,
     /// A card's state changed outside a finished drawing (a query went stale); `pump` reports it.
     dirty: bool,
     /// When the index copy is made again: 250 ms after the last change of the index, and when the day changes (REQ-QRY-9).
@@ -903,7 +1440,10 @@ impl BlockViews {
             outline: Vec::new(),
             actions: Rc::new(RefCell::new(Vec::new())),
             data: None,
+            base_data: None,
+            this_path: None,
             query_stamp: None,
+            base_stamp: None,
             dirty: false,
             plan: RefreshPlan::new(query_clock(unix_now()).today),
             seen_version: None,
@@ -932,20 +1472,49 @@ impl BlockViews {
     }
 
     /// The cache key of a block drawn now. A query also depends on the index version and on today's date, so its
-    /// drawing is made again when either changes (REQ-BLK-3).
-    fn key_for(&self, kind: &str, source: &str, width: u32, now: i64) -> BlockKey {
-        let key = BlockKey::new(kind, source, &self.theme_id, width);
-        if kind != QUERY_KIND {
-            return key;
+    /// drawing is made again when either changes (REQ-BLK-3). An inline base block additionally keys the
+    /// containing note path (`this`) and the base snapshot version.
+    fn key_for(
+        &self,
+        kind: &str,
+        source: &str,
+        width: u32,
+        now: i64,
+        this_path: Option<&str>,
+    ) -> BlockKey {
+        let key_source = if kind == BASE_KIND {
+            base_context_key(this_path, source)
+        } else {
+            source.to_string()
+        };
+        let key = BlockKey::new(kind, &key_source, &self.theme_id, width);
+        if kind == QUERY_KIND {
+            let today = query_clock(now).today;
+            return key.with_query(self.data.as_ref().map_or(0, |d| d.version()), today);
         }
-        let today = query_clock(now).today;
-        key.with_query(self.data.as_ref().map_or(0, |d| d.version()), today)
+        if kind == BASE_KIND {
+            let today = query_clock(now).today;
+            let version = self.base_data.as_ref().map_or(0, |d| d.version());
+            return key.with_query(version, today);
+        }
+        key
     }
 
-    /// Start drawing a block on a worker thread. A query reads the index copy held now.
-    fn submit(&mut self, kind: &str, source: &str, width: u32, key: BlockKey, now: i64) {
+    /// Start drawing a block on a worker thread. A query reads the index copy held now; a base
+    /// block reads the base snapshot and evaluates with the containing note as `this`.
+    fn submit(
+        &mut self,
+        kind: &str,
+        source: &str,
+        width: u32,
+        key: BlockKey,
+        now: i64,
+        this_path: Option<&str>,
+    ) {
         let query_limit = self.query_limit;
         let data = self.data.clone();
+        let base_data = self.base_data.clone();
+        let base_this = this_path.map(str::to_string);
         let chart = self.colors.chart_theme();
         let diagram = self.colors.page_theme();
         let (kind_owned, source_owned) = (kind.to_string(), source.to_string());
@@ -964,6 +1533,15 @@ impl BlockViews {
                 if kind_owned == "excalidraw" || kind_owned == "drawio" {
                     let _ = cancel;
                     return diagram_fence_output(&kind_owned, &source_owned);
+                }
+                if kind_owned == BASE_KIND {
+                    let _ = cancel;
+                    return base_block_output(
+                        &source_owned,
+                        base_data.as_deref(),
+                        base_this.as_deref(),
+                        now.saturating_mul(1000),
+                    );
                 }
                 let ctx = RenderContext {
                     query_limit_default: query_limit,
@@ -1011,11 +1589,30 @@ impl BlockViews {
         self.data = data;
     }
 
-    /// The window reports the index version on every tick. Returns whether queries need a fresh copy of the index now
+    /// Give inline `base` blocks a copy of the vault snapshot. Cards already drawn keep what they
+    /// show until [`BlockViews::sync_bases`] (or [`BlockViews::sync_queries`]) draws them again.
+    pub fn set_base_data(&mut self, data: Option<Arc<BaseMemoryData>>) {
+        self.base_data = data;
+    }
+
+    /// The default `this` path for inline base blocks asked for through [`BlockViews::request`].
+    pub fn set_this_path(&mut self, path: Option<String>) {
+        self.this_path = path;
+    }
+
+    /// The version of the base snapshot inline blocks read, or `None` when there is none yet.
+    pub fn base_data_version(&self) -> Option<u64> {
+        self.base_data.as_ref().map(|d| d.version())
+    }
+
+    /// The window reports the index version on every tick. Returns whether blocks need a fresh copy of the index now
     /// (REQ-QRY-9): at once when there is no copy yet, then 250 ms after the last change of the version and when the day
     /// changes, and each of those once. `now_ms` is a steady clock in milliseconds.
     pub fn index_due(&mut self, version: u64, now_ms: u64) -> bool {
-        if self.data.is_none() {
+        if (self.wants_query_data() && self.data.is_none())
+            || (self.wants_base_data() && self.base_data.is_none())
+            || (!self.wants_data() && self.data.is_none())
+        {
             self.seen_version = Some(version);
             return true;
         }
@@ -1037,15 +1634,64 @@ impl BlockViews {
         self.data.as_ref().map(|d| d.version())
     }
 
-    /// Whether any query card is on the page or asked for, so the window knows an index copy is worth making.
-    pub fn wants_data(&self) -> bool {
+    /// Whether any query card is on the page or asked for.
+    pub fn wants_query_data(&self) -> bool {
         self.queue.iter().any(|r| r.kind == QUERY_KIND)
             || self.cards.values().any(|c| c.request.kind == QUERY_KIND)
     }
 
+    /// Whether any inline `base` block is on the page or asked for.
+    pub fn wants_base_data(&self) -> bool {
+        self.queue.iter().any(|r| r.kind == BASE_KIND)
+            || self.cards.values().any(|c| c.request.kind == BASE_KIND)
+    }
+
+    /// Whether any card on the page or asked for reads the vault snapshot.
+    pub fn wants_data(&self) -> bool {
+        self.wants_query_data() || self.wants_base_data()
+    }
+
+    /// Draw every base card again when the base snapshot or the date is not the one they were drawn
+    /// for. Each keeps its old rows marked refreshing until the new ones arrive.
+    pub fn sync_bases(&mut self) {
+        let now = unix_now();
+        let today = query_clock(now).today;
+        let version = self.base_data.as_ref().map_or(0, |d| d.version());
+        let present = self.base_data.is_some();
+        let stamp = (version, present, today.year, today.month, today.day);
+        if self.base_stamp == Some(stamp) {
+            return;
+        }
+        self.base_stamp = Some(stamp);
+        let ids: Vec<String> = self
+            .cards
+            .iter()
+            .filter(|(_, c)| c.request.kind == BASE_KIND)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let Some(card) = self.cards.get(&id) else {
+                continue;
+            };
+            let (source, width, this_path) = (
+                card.request.source.clone(),
+                card.request.width,
+                card.request.this_path.clone(),
+            );
+            let key = self.key_for(BASE_KIND, &source, width, now, this_path.as_deref());
+            if let Some(card) = self.cards.get_mut(&id) {
+                card.request.key = key.clone();
+            }
+            self.submit(BASE_KIND, &source, width, key, now, this_path.as_deref());
+            self.dirty = true;
+        }
+    }
+
     /// Draw every query card again when the index copy or the date is not the one they were drawn for. Each card
     /// keeps its old rows, marked as refreshing, until the new ones arrive. Cheap when nothing changed.
+    /// Also refreshes inline base cards through [`BlockViews::sync_bases`].
     pub fn sync_queries(&mut self) {
+        self.sync_bases();
         let now = unix_now();
         let today = query_clock(now).today;
         let version = self.data.as_ref().map_or(0, |d| d.version());
@@ -1069,11 +1715,11 @@ impl BlockViews {
                 card.request.source.clone(),
                 card.request.width,
             );
-            let key = self.key_for(&kind, &source, width, now);
+            let key = self.key_for(&kind, &source, width, now, None);
             if let Some(card) = self.cards.get_mut(&id) {
                 card.request.key = key.clone();
             }
-            self.submit(&kind, &source, width, key, now);
+            self.submit(&kind, &source, width, key, now, None);
             self.dirty = true;
         }
     }
@@ -1115,6 +1761,24 @@ impl BlockViews {
     /// The editor asks for a fenced block or a `[TOC]`. Returns the card's id, or `None` for a kind
     /// that is not drawn in place. A card already asked for is not queued twice.
     pub fn request(&mut self, kind: &str, source: &str, width: u32) -> Option<String> {
+        let this_path = if kind == BASE_KIND {
+            self.this_path.clone()
+        } else {
+            None
+        };
+        self.request_with_this(kind, source, width, this_path.as_deref())
+    }
+
+    /// As [`BlockViews::request`], with the containing note path for an inline `base` block. The
+    /// editor providers pass each tab editor's note path here so two notes with the same fence
+    /// source do not share a `this` context.
+    pub fn request_with_this(
+        &mut self,
+        kind: &str,
+        source: &str,
+        width: u32,
+        this_path: Option<&str>,
+    ) -> Option<String> {
         let (kind_key, source_key, height) = if kind == TOC_KIND {
             (
                 TOC_KIND.to_string(),
@@ -1126,14 +1790,24 @@ impl BlockViews {
         } else {
             return None;
         };
+        let this = if kind_key == BASE_KIND {
+            this_path.map(str::to_string)
+        } else {
+            None
+        };
         let width = self.layout_width(width);
-        let id = card_id(&kind_key, &source_key, width);
+        let id_source = if kind_key == BASE_KIND {
+            base_context_key(this.as_deref(), &source_key)
+        } else {
+            source_key.clone()
+        };
+        let id = card_id(&kind_key, &id_source, width);
         if let Some(card) = self.cards.get_mut(&id) {
             card.seen = self.epoch;
         }
         let known = self.cards.contains_key(&id) || self.queue.iter().any(|r| r.id == id);
         if !known {
-            let key = self.key_for(&kind_key, &source_key, width, unix_now());
+            let key = self.key_for(&kind_key, &source_key, width, unix_now(), this.as_deref());
             self.queue.push(CardRequest {
                 id: id.clone(),
                 key,
@@ -1141,6 +1815,7 @@ impl BlockViews {
                 source: source_key,
                 width,
                 height,
+                this_path: this,
             });
         }
         Some(id)
@@ -1190,7 +1865,13 @@ impl BlockViews {
             }
             // The index copy may have changed since the request was made: the drawing is keyed by the one it reads.
             let now = unix_now();
-            let key = self.key_for(&req.kind, &req.source, req.width, now);
+            let key = self.key_for(
+                &req.kind,
+                &req.source,
+                req.width,
+                now,
+                req.this_path.as_deref(),
+            );
             self.cards.insert(
                 req.id.clone(),
                 Card {
@@ -1202,7 +1883,14 @@ impl BlockViews {
                     seen: self.epoch,
                 },
             );
-            self.submit(&req.kind, &req.source, req.width, key, now);
+            self.submit(
+                &req.kind,
+                &req.source,
+                req.width,
+                key,
+                now,
+                req.this_path.as_deref(),
+            );
         }
         new
     }

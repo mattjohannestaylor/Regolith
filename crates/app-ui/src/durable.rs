@@ -48,6 +48,21 @@ fn sync_folder(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// On Windows `rename` replaces an existing destination. To create a name without ever replacing
+/// someone else's file when a file system has no hard links (FAT/exFAT), claim the name first with
+/// an exclusive create, then rename over our own empty placeholder. Any rename failure removes the
+/// placeholder again.
+#[cfg(windows)]
+pub(crate) fn rename_new_windows(from: &Path, to: &Path) -> Result<()> {
+    let placeholder = OpenOptions::new().write(true).create_new(true).open(to)?;
+    drop(placeholder);
+    if let Err(error) = fs::rename(from, to) {
+        let _ = fs::remove_file(to);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Create `target`. `AlreadyExists` when something has that name; it is never replaced.
 pub fn write_new(target: &Path, bytes: &[u8]) -> Result<()> {
     let dir = folder_of(target);
@@ -58,7 +73,16 @@ pub fn write_new(target: &Path, bytes: &[u8]) -> Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
         Err(_) if fs::symlink_metadata(target).is_ok() => Err(ErrorKind::AlreadyExists.into()),
-        Err(_) => fs::rename(&temp, target),
+        Err(_) => {
+            #[cfg(windows)]
+            {
+                rename_new_windows(&temp, target)
+            }
+            #[cfg(not(windows))]
+            {
+                fs::rename(&temp, target)
+            }
+        }
     };
     let _ = fs::remove_file(&temp);
     placed?;

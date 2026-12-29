@@ -3,7 +3,10 @@
 use mermaid_rs_renderer::ir::XYSeriesKind;
 use mermaid_rs_renderer::{DiagramKind, Direction, Graph, Layout, NodeShape};
 
+use crate::capability::{DiagramCapabilities, capabilities_for_source};
+use crate::error::EditorError;
 use crate::source;
+use crate::view::{DiagramDetails, FormSpec, edge_key, node_key};
 
 /// All 23 diagram kinds the renderer in `mermaid-rs-renderer` 0.3.1 supports (`D164(a)`).
 pub const ALL_KINDS: [DiagramKind; 23] = [
@@ -119,6 +122,12 @@ pub struct Diagram {
     pub width: f32,
     pub height: f32,
     chart: ChartView,
+    /// What can be edited for this kind, including source-only notices detected in the source.
+    pub capabilities: DiagramCapabilities,
+    /// Structured per-kind view (kept along with the renderer's graph and layout).
+    pub details: DiagramDetails,
+    graph: Graph,
+    layout: Layout,
 }
 
 impl Diagram {
@@ -151,6 +160,8 @@ impl Diagram {
             })
             .collect();
         let chart = chart_view(source, graph);
+        let capabilities = capabilities_for_source(graph.kind, source);
+        let details = crate::kinds::build_details(source, graph, layout);
         Self {
             source: source.to_string(),
             kind: graph.kind,
@@ -160,7 +171,101 @@ impl Diagram {
             width: layout.width,
             height: layout.height,
             chart,
+            capabilities,
+            details,
+            graph: graph.clone(),
+            layout: layout.clone(),
         }
+    }
+
+    /// The renderer's parsed graph IR retained for verification and structured views.
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    /// The renderer's layout retained for geometry introspection.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// The capability description for this parsed diagram.
+    pub fn capabilities(&self) -> &DiagramCapabilities {
+        &self.capabilities
+    }
+
+    /// The structured per-kind view.
+    pub fn details(&self) -> &DiagramDetails {
+        &self.details
+    }
+
+    /// The selection key scheme: Flowchart nodes keep their node id for compatibility with
+    /// existing callers; edges use `edge:<index>`; other kinds use their structured keys.
+    pub fn selection_key_for_node(&self, id: &str) -> String {
+        if self.kind == DiagramKind::Flowchart {
+            node_key(&Node {
+                id: id.to_string(),
+                label: String::new(),
+                shape: NodeShape::Rectangle,
+                rect: Rect::default(),
+            })
+        } else {
+            id.to_string()
+        }
+    }
+
+    pub fn selection_key_for_edge(&self, index: usize) -> String {
+        edge_key(index)
+    }
+
+    /// A generic form description for the current selection, if the kind has one.
+    pub fn selection_form(&self, key: &str) -> Option<FormSpec> {
+        crate::kinds::selection_form(self, key)
+    }
+
+    /// Convert submitted form values into a typed edit without mutating source. Validation lives
+    /// in the model so the UI and tests share it.
+    pub fn form_edit(
+        &self,
+        key: &str,
+        values: &[(String, String)],
+    ) -> Result<crate::Edit, EditorError> {
+        crate::kinds::form_edit(self, key, values)
+    }
+
+    /// Apply submitted form values through the edit pipeline.
+    pub fn apply_form(
+        &self,
+        key: &str,
+        values: &[(String, String)],
+    ) -> Result<crate::ApplyResult, EditorError> {
+        let edit = self.form_edit(key, values)?;
+        crate::apply_edit(&self.source, &edit)
+    }
+
+    /// Default `Add item` edit for the active kind (used by the capability-aware toolbar).
+    pub fn default_add_edit(&self, selected: Option<&str>) -> Option<crate::Edit> {
+        crate::kinds::default_add_edit(self, selected)
+    }
+
+    /// Default `Add relationship` edit for the active kind.
+    pub fn default_add_relation_edit(&self, selected: Option<&str>) -> Option<crate::Edit> {
+        crate::kinds::default_add_relation_edit(self, selected)
+    }
+
+    /// Default delete edit for the selected key, when the kind supports it.
+    pub fn default_delete_edit(&self, selected: &str) -> Option<crate::Edit> {
+        crate::kinds::default_delete_edit(self, selected)
+    }
+
+    /// Whether a selection key still exists in this parsed diagram.
+    pub fn has_selection_key(&self, key: &str) -> bool {
+        self.node(key).is_some()
+            || self.details.has_key(key)
+            || key.starts_with("edge:")
+            || key == "title"
+            || key == "x-axis"
+            || key == "y-axis"
+            || key.starts_with("quadrant:")
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {
@@ -265,7 +370,23 @@ pub fn supports_visual_nodes(kind: DiagramKind) -> bool {
 /// The first slice of source editing is flowchart/graph syntax; other kinds have their own
 /// syntax and must get their own edit representation before being enabled (an open decision).
 pub fn supports_source_node_edits(kind: DiagramKind) -> bool {
-    kind == DiagramKind::Flowchart
+    matches!(
+        kind,
+        DiagramKind::Flowchart
+            | DiagramKind::Class
+            | DiagramKind::State
+            | DiagramKind::Er
+            | DiagramKind::Requirement
+            | DiagramKind::Mindmap
+            | DiagramKind::Sequence
+            | DiagramKind::Sankey
+            | DiagramKind::Kanban
+            | DiagramKind::Architecture
+            | DiagramKind::GitGraph
+            | DiagramKind::Packet
+            | DiagramKind::Treemap
+            | DiagramKind::ZenUML
+    )
 }
 
 fn distance_to_segment(point: Point, a: Point, b: Point) -> f32 {
@@ -407,9 +528,9 @@ pub(crate) fn unquote(text: &str) -> String {
 
 fn number(value: f32) -> String {
     if value.is_finite() && (value - value.round()).abs() < f32::EPSILON {
-        format!("{}", value.round() as i64)
+        (value.round() as i64).to_string()
     } else {
-        format!("{value}")
+        value.to_string()
     }
 }
 

@@ -274,6 +274,30 @@ fn attr<'a>(
         })
 }
 
+/// Parse a draw.io file or embedded draw.io SVG with the native document engine.
+///
+/// The fence viewer keeps its existing first-page SVG adapter for exact compatibility with the
+/// `req_dgm_6_*` rendering contracts; callers that need every page or the editable model use
+/// this API and [`drawio_page_svg`].
+pub fn drawio_document(
+    bytes: &[u8],
+) -> Result<regolith_markdown_drawio::DrawioDocument, DiagramError> {
+    regolith_markdown_drawio::DrawioDocument::parse(bytes)
+        .map_err(|error| DiagramError::Damaged(error.to_string()))
+}
+
+/// Render one 0-based page of a draw.io file or embedded draw.io SVG with the native engine.
+pub fn drawio_page_svg(bytes: &[u8], page: usize) -> Result<String, DiagramError> {
+    let document = drawio_document(bytes)?;
+    regolith_markdown_drawio::render_page_svg(&document, page)
+        .map_err(|error| DiagramError::Render(error.to_string()))
+}
+
+/// Number of pages in a draw.io file or embedded draw.io SVG.
+pub fn drawio_page_count(bytes: &[u8]) -> Result<usize, DiagramError> {
+    Ok(drawio_document(bytes)?.pages.len())
+}
+
 /// Convert a detected diagram to SVG text.
 pub fn to_svg(diagram: &Diagram) -> Result<String, DiagramError> {
     match diagram {

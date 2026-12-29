@@ -5,15 +5,20 @@ Code: `crates/index/src/contract.rs`. Tests: `crates/index/tests/acceptance.rs`.
 
 ## What it is
 
-Everything derived from the vault: a full-text index, a metadata store (links, tags, headings, block
-IDs, properties, tasks, the file table) and the quick-switch matcher. All of it can be rebuilt from the
-files at any time (REQ-SRCH-1); nothing in it is the only copy of anything. It reads files through the
-`IndexSource` trait, so it is tested without a vault, and it writes only into the cache directory it is
-given. `index` depends on `vault-core` and, since D47, on `md-syntax` (it stores `LinkRef` and friends).
+Everything derived from the vault: a full-text index, a metadata store (links, tags, headings, block IDs, properties, tasks, appointments, the file table) and the quick-switch matcher. All of it can be rebuilt from the files at any time (REQ-SRCH-1); nothing in it is the only copy of anything. It reads files through the `IndexSource` trait, so it is tested without a vault, and it writes only into the cache directory it is given. `index` depends on `vault-core` and, since D47, on `md-syntax` (it stores `LinkRef` and friends).
 
-`Index` is the object-safe trait; `new_index(source, options)` creates one. Updates arrive as `Change`
-values (created, modified, removed, renamed) so a rename updates rows instead of rescanning.
-`TaskRow` (path, line, text) is the hand-off to `tasks`.
+`Index` is the object-safe trait; `new_index(source, options)` creates one. Updates arrive as `Change` values (created, modified, removed, renamed) so a rename updates rows instead of rescanning. `TaskRow` and `AppointmentRow` (each with path, zero-based line, line-start byte offset and text) are the hand-offs to `tasks`. `Index::tasks()` and `Index::appointments()` return every line of their kind in path-then-line order. Appointment rows are extracted from note body lines whose optional indentation, blockquote `>` prefixes and optional list marker (`-`, `*`, `+`, or 1–9 digits with `.` or `)`) are followed by `@appointment` and whitespace; frontmatter and fenced code are not scanned. The index only recognizes that prefix; full date, time, range, title and tag validation is in `tasks` (`parse_appointment_line`), and appointment rows survive rebuilds and v2 cache reloads with the other note metadata.
+
+`Index::files()` is the all-file view used by Bases: every non-ignored file in path order with
+`path`, `size`, `mtime_ns`, optional `created_ns` and `FileKind::{Note, Pdf, Image, Base, Other}`.
+`Index::notes()` remains notes-only, and search, the Frontmatter Index and query blocks read the note
+rows only. `.base` files are listed with kind `Base` and their bytes are never parsed as notes or
+Markdown; updates to or removal of a base file still bump the index version so Base views recompute.
+`created_ns` is the file system's birth time when reported and falls back to mtime in Base
+evaluation; it is stored in the v2 index cache (`index-v2.bin`, magic `RGLTHIDX2`), and a v1 cache is
+rejected and rebuilt. The `SourceFile` and `FileInfo` creation-time field is additive; an in-memory
+source can leave it `None`. Property values with non-text list items (`PropertyValue::TypedList`) are
+matched recursively in property search.
 
 ## Decisions `[A]`
 
@@ -27,14 +32,15 @@ values (created, modified, removed, renamed) so a rename updates rows instead of
   "quantum" even when it never writes it.
 - **Quick switch** (SRCH-7): `quick_switch("")` lists recently opened notes first, then all notes, up
   to the limit; otherwise fuzzy matching over file names, titles, aliases and headings.
+- **All files**: `files()` returns all files with their kinds and creation time; a base file update
+  or removal bumps the version without indexing it as a note.
+- **Appointments**: note body lines with the optional indentation, blockquote, list-marker and `@appointment` prefix are stored as `AppointmentRow` values alongside task rows; full parsing is delegated to `tasks`.
 - **Resolution** is delegated to the same rules as `vault-core` (LNK-1) so the two never disagree;
   ambiguous links stay ambiguous in the index.
 
 ## What the tests exercise
 
-Query parsing tables; search over a small corpus (fields, phrases, filters, prefix, ranking order);
-backlinks and unlinked mentions; tags, headings, block IDs and properties; quick switch; incremental
-update equals a full rebuild; the cache is derived data and deleting it loses nothing.
+Query parsing tables; search over a small corpus (fields, phrases, filters, prefix, ranking order); backlinks and unlinked mentions; tags, headings, block IDs and properties; appointment extraction with frontmatter and fenced-code exclusion and cache reload; quick switch; incremental update equals a full rebuild; the cache is derived data and deleting it loses nothing.
 
 ## Not covered
 

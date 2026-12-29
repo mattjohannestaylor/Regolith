@@ -1791,13 +1791,38 @@ pub(super) fn create_canvas_file_atomic(
         file.sync_all()
             .map_err(|e| CanvasCreateError::Io(format!("{}: {e}", temp.display())))?;
         drop(file);
-        std::fs::hard_link(&temp, &target).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                CanvasCreateError::AlreadyExists
-            } else {
-                CanvasCreateError::Io(format!("{}: {e}", target.display()))
+        match std::fs::hard_link(&temp, &target) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(CanvasCreateError::AlreadyExists)
             }
-        })
+            Err(_error) => {
+                // Windows' rename replaces an existing destination. Where the file system has no
+                // hard links (FAT/exFAT), claim the name exclusively before replacing our own empty
+                // placeholder so an existing board is never overwritten.
+                #[cfg(windows)]
+                {
+                    if target.symlink_metadata().is_ok() {
+                        Err(CanvasCreateError::AlreadyExists)
+                    } else {
+                        crate::durable::rename_new_windows(&temp, &target).map_err(|e| {
+                            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                                CanvasCreateError::AlreadyExists
+                            } else {
+                                CanvasCreateError::Io(format!("{}: {e}", target.display()))
+                            }
+                        })
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    Err(CanvasCreateError::Io(format!(
+                        "{}: {_error}",
+                        target.display()
+                    )))
+                }
+            }
+        }
     })();
     let _ = std::fs::remove_file(&temp);
     written?;
@@ -4609,6 +4634,17 @@ pub(super) fn property_text(value: &regolith_markdown_syntax::PropertyValue) -> 
     match value {
         V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
         V::List(items) => items.join(", "),
+        V::TypedList(items) => items
+            .iter()
+            .map(|item| match item {
+                V::Text(s) | V::Date(s) | V::DateTime(s) | V::Other(s) => s.clone(),
+                V::List(list) => list.join(", "),
+                V::TypedList(inner) => inner.len().to_string(),
+                V::Number(n) => n.to_string(),
+                V::Checkbox(b) => b.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         V::Number(n) => n.to_string(),
         V::Checkbox(b) => b.to_string(),
     }
@@ -4628,6 +4664,28 @@ pub(super) struct PanelState {
     /// D260: the frontmatter index, and its sort (`None` column = the Note column; `true` = ascending).
     pub(super) table: Option<crate::surfaces::FrontmatterIndex>,
     pub(super) sort: Option<(Option<usize>, bool)>,
+}
+
+/// State of the Calendar view: the month in view, the filter box and what the agenda shows.
+pub(super) struct CalendarState {
+    /// A date in the shown month (initially today). The month range is derived from it.
+    pub(super) date: regolith_markdown_tasks::Date,
+    /// The box that narrows the calendar.
+    pub(super) filter: Option<Entity<TextBox>>,
+    /// Whether appointment rows are shown.
+    pub(super) show_appointments: bool,
+    /// Whether task rows are shown.
+    pub(super) show_tasks: bool,
+    /// Which task states are shown.
+    pub(super) task_scope: regolith_markdown_tasks::TaskScope,
+}
+
+/// State of the Todo view: the filter box and the task scope.
+pub(super) struct TodoState {
+    /// The box that narrows the lists.
+    pub(super) filter: Option<Entity<TextBox>>,
+    /// Which task states are shown.
+    pub(super) task_scope: regolith_markdown_tasks::TaskScope,
 }
 
 /// The state of an attachment tab (item 4): a non-note file from the vault, shown on its own rather than buried
@@ -4759,6 +4817,8 @@ pub(super) enum TabView {
     Attachment,
     Tags,
     Tasks,
+    Calendar,
+    Todo,
     Templates,
     FrontmatterIndex,
     Canvas,
@@ -4775,6 +4835,8 @@ pub(super) enum TabView {
     Excalidraw,
     /// A draw.io SVG or raw file viewed natively (D163).
     Drawio,
+    /// A `.base` YAML document shown as a rendered view or source.
+    Base,
     /// The standing tab left when the last tab closes (TABS-1): no document, not drawn in the tab
     /// strip, never saved in the layout and never closable. It exists so the window keeps one
     /// active tab for the editor accessors and draws the "No note open" start surface.
@@ -4788,6 +4850,8 @@ impl TabView {
             self,
             TabView::Graph
                 | TabView::Tasks
+                | TabView::Calendar
+                | TabView::Todo
                 | TabView::FrontmatterIndex
                 | TabView::Pdf
                 | TabView::Trash
@@ -4795,6 +4859,7 @@ impl TabView {
                 | TabView::MermaidEditor
                 | TabView::Excalidraw
                 | TabView::Drawio
+                | TabView::Base
         )
     }
 }
@@ -4876,11 +4941,23 @@ pub(super) struct NoteTab {
     pub(super) attachment: Option<AttachmentState>,
     /// This tab's diagram document, while another tab is active (D151, D163, D164).
     pub(super) diagram: Option<crate::diagramtab::DiagramState>,
+    /// This tab's editable draw.io document, while another tab is active.
+    pub(super) drawio: Option<crate::drawiotab::DrawioTab>,
+    /// This tab's rendered/source `.base` state, while another tab is active (or on the window when active).
+    pub(super) base: Option<crate::basetab::BaseTab>,
+    /// This tab's Mermaid source text box, swapped with the tab like the diagram state.
+    pub(super) diagram_source_input: Option<Entity<crate::textbox::TextBox>>,
+    /// This tab's Mermaid property/form text box, swapped with the tab.
+    pub(super) diagram_property_input: Option<Entity<crate::textbox::TextBox>>,
     /// This tab's canvas board, while another tab is active (ticket §12, Q2 a). The active tab's is
     /// `RootView::canvas`, so two boards open at once behave like two notes.
     pub(super) canvas: Option<CanvasTab>,
     /// This tab's navigation-panel rows, while another tab is active (items 21/22/25).
     pub(super) panel: Option<PanelState>,
+    /// This tab's Calendar state, while another tab is active.
+    pub(super) calendar: Option<CalendarState>,
+    /// This tab's Todo state, while another tab is active.
+    pub(super) todo: Option<TodoState>,
     /// This tab's read-only cross-vault note, while another tab is active (D172, D180 audit).
     pub(super) foreign: Option<ForeignNoteState>,
     /// This tab's editable loose file, while another tab is active (D279, REQ-WIN-12).

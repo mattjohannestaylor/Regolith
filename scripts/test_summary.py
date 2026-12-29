@@ -4,6 +4,7 @@
     cargo xtask logged cargo test --workspace --no-fail-fast
     python3 scripts/test_summary.py            # reads the newest cargo-test log in Logs/
     python3 scripts/test_summary.py Logs/<file>.log
+    python3 scripts/test_summary.py Logs/<file>.log --allowed-pending REQ-OCR-2,REQ-VLT-8,REQ-WIN-11
 
 A failing test counts as a pending stub (the stubs of Gate 0, task G0-6) only when all of these hold:
 
@@ -28,6 +29,7 @@ counted as a pass. A `process didn't exit successfully` line, an empty `test fai
 with test output but no `test result` summary are treated as real failures for the same reason.
 
 Exit status is 0 only when there are no real failures, no unaccounted failures and no build errors.
+With `--allowed-pending ID,ID,...`, any pending requirement ID outside that allowlist is an error too.
 """
 import pathlib
 import re
@@ -236,10 +238,40 @@ def newest_test_log():
     return None
 
 
+def parse_args(argv):
+    """Return (log path or None, allowed pending ids or None, error or None)."""
+    path = None
+    allowed_pending = None
+    args = list(argv[1:])
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--allowed-pending":
+            if index + 1 >= len(args):
+                return None, None, "--allowed-pending needs a comma-separated list of requirement IDs"
+            value = args[index + 1]
+            index += 2
+            allowed_pending = {part.strip() for part in value.split(",") if part.strip()}
+        elif arg.startswith("--allowed-pending="):
+            value = arg.split("=", 1)[1]
+            index += 1
+            allowed_pending = {part.strip() for part in value.split(",") if part.strip()}
+        elif arg.startswith("-"):
+            return None, None, "unknown option %s" % arg
+        elif path is None:
+            path = pathlib.Path(arg)
+            index += 1
+        else:
+            return None, None, "unexpected argument %s" % arg
+    return path, allowed_pending, None
+
+
 def main(argv):
-    if len(argv) > 1:
-        path = pathlib.Path(argv[1])
-    else:
+    path, allowed_pending, error = parse_args(argv)
+    if error is not None:
+        print("test_summary.py: %s" % error, file=sys.stderr)
+        return 2
+    if path is None:
         path = newest_test_log()
         if path is None:
             print("no cargo-test log found in Logs/; pass the log path as an argument", file=sys.stderr)
@@ -254,10 +286,19 @@ def main(argv):
         print("%s: %s" % (path, e), file=sys.stderr)
         return 2
 
+    unapproved = (
+        sorted(set(result["pending_ids"]) - allowed_pending)
+        if allowed_pending is not None
+        else []
+    )
     print("log: %s" % path)
     print("passed: %d   pending stubs: %d   REAL failures: %d   build errors: %d" % (
         result["passed"], len(result["pending"]), len(result["real"]), len(result["build_errors"])))
     print("pending requirements: %s" % (" ".join(result["pending_ids"]) or "(none)"))
+    if allowed_pending is not None:
+        print("allowed pending requirements: %s" % (" ".join(sorted(allowed_pending)) or "(none)"))
+        if unapproved:
+            print("UNAPPROVED PENDING REQUIREMENTS: %s" % " ".join(unapproved))
     if result["build_errors"]:
         print("\nBUILD ERRORS:")
         for line in result["build_errors"]:
@@ -266,9 +307,9 @@ def main(argv):
         print("\n=== FAILED: %s   (in %s)" % (name, binary or "unknown binary"))
         print("why not a pending stub: %s" % reason)
         print(output or "(no output captured)")
-    if not result["real"] and not result["build_errors"]:
+    if not result["real"] and not result["build_errors"] and not unapproved:
         print("\nno real failures")
-    return 1 if result["real"] or result["build_errors"] else 0
+    return 1 if result["real"] or result["build_errors"] or unapproved else 0
 
 
 if __name__ == "__main__":

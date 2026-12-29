@@ -10,6 +10,7 @@ pub(super) enum FileAction {
     OpenNewTab(String),
     OpenSplitRight(String),
     NewNote(String),
+    NewBase(String),
     NewFolder(String),
     Rename(String),
     Duplicate(String),
@@ -102,14 +103,20 @@ fn file_rows(path: &str) -> Vec<FileRow> {
         false,
     ));
     rows.push((
+        "tree.menu.new_base",
+        FileAction::NewBase(parent_of(path)),
+        false,
+    ));
+    rows.push((
         "tree.menu.new_folder",
         FileAction::NewFolder(parent_of(path)),
         true,
     ));
     rows.push(("tree.menu.rename", FileAction::Rename(p()), false));
     rows.push(("tree.menu.duplicate", FileAction::Duplicate(p()), false));
+    let linkable = note || crate::basetab::is_base_path(path);
     rows.push(("tree.menu.copy_path", FileAction::CopyPath(p()), !note));
-    if note {
+    if linkable {
         rows.push(("tree.menu.copy_link", FileAction::CopyLink(p()), true));
     }
     rows.push(("tree.menu.trash", FileAction::Trash(p()), false));
@@ -136,11 +143,12 @@ fn folder_rows(folder: &str) -> Vec<FileRow> {
     let f = || folder.to_string();
     let mut rows = vec![
         ("tree.menu.new_note", FileAction::NewNote(f()), false),
+        ("tree.menu.new_base", FileAction::NewBase(f()), false),
         ("tree.menu.new_folder", FileAction::NewFolder(f()), false),
         ("tree.menu.collapse_all", FileAction::CollapseAll, false),
     ];
     if !folder.is_empty() {
-        rows[2].2 = true;
+        rows[3].2 = true;
         rows.push(("tree.menu.rename", FileAction::Rename(f()), false));
         rows.push(("tree.menu.copy_path", FileAction::CopyPath(f()), true));
         rows.push((
@@ -281,6 +289,12 @@ impl RootView {
         use regolith_markdown_editor_engine as engine;
         if action == EditAction::Copy && self.tab().view == TabView::Pdf {
             window.dispatch_action(Box::new(CopyPdfSelection), cx);
+            return;
+        }
+        if self.tab().view == TabView::Base
+            && matches!(action, EditAction::Copy | EditAction::Paste)
+        {
+            self.base_edit_action(action, window, cx);
             return;
         }
         if self.tab().view != TabView::Loose && !self.surface_ready(TabView::Note, "edit") {
@@ -488,6 +502,12 @@ impl RootView {
                     self.tree.expanded.insert(folder.clone());
                 }
                 self.new_note_in(&folder, window, cx);
+            }
+            FileAction::NewBase(folder) => {
+                let Some(path) = self.create_base_file(&folder, cx) else {
+                    return;
+                };
+                self.open_base(&path, window, cx);
             }
             FileAction::NewFolder(parent) => self.open_folder_prompt(&parent, window, cx),
             FileAction::Sort(sort) => self.sort_tree(sort),
@@ -991,6 +1011,7 @@ mod tests {
             ids,
             [
                 "tree.menu.new_note",
+                "tree.menu.new_base",
                 "tree.menu.new_folder",
                 "tree.menu.collapse_all"
             ],

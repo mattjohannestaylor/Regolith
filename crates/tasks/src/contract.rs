@@ -6,16 +6,39 @@
 //! never touches a file. The workspace applies the edit through `vault-core`, and the criterion
 //! "only the target line changes" (REQ-TASK-6) is checked on the edit itself.
 //!
-//! Dates are calendar dates with no time and no zone, so date arithmetic cannot be affected by
-//! daylight-saving changes (REQ-TASK-4).
+//! Dates are calendar dates with no zone, and the optional time-of-day fields are unzoned `HH:MM`
+//! wall-clock values, so daylight-saving changes cannot be affected by or affect date arithmetic
+//! (REQ-TASK-4). Appointment lines (`@appointment ...`) parse with optional start/end times, and
+//! the calendar-day and todo-list builders are pure projections of indexed tasks and appointments.
 //!
 //! Emoji tokens follow the Tasks plugin `[U]`: due 📅, start 🛫, scheduled ⏳, created ➕, done ✅,
 //! cancelled ❌, recurrence 🔁, priority 🔺 ⏫ 🔼 🔽 ⏬, id 🆔, depends-on ⛔. Inline fields use the
-//! same names: `[due:: 2026-10-12]`.
+//! same names: `[due:: 2026-10-12]`. Due, start and scheduled may carry a trailing ` HH:MM` time.
 
 use std::ops::Range;
 
-use regolith_markdown_index::TaskRow;
+use regolith_markdown_index::{AppointmentRow, TaskRow};
+
+/// A time of day without a date or time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Time {
+    /// Hour 0 to 23.
+    pub hour: u8,
+    /// Minute 0 to 59.
+    pub minute: u8,
+}
+
+impl Time {
+    /// Parse exactly `HH:MM` (24-hour clock, two ASCII digits each). `None` for anything else.
+    pub fn parse(text: &str) -> Option<Time> {
+        crate::dates::parse_time(text)
+    }
+
+    /// Zero-padded `HH:MM`.
+    pub fn format(self) -> String {
+        crate::dates::format_time(self)
+    }
+}
 
 /// A calendar date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -154,10 +177,16 @@ pub struct Task {
     pub description: String,
     /// Due date.
     pub due: Option<Date>,
+    /// Due time, when the due token carried ` HH:MM`.
+    pub due_time: Option<Time>,
     /// Start date.
     pub start: Option<Date>,
+    /// Start time, when the start token carried ` HH:MM`.
+    pub start_time: Option<Time>,
     /// Scheduled date.
     pub scheduled: Option<Date>,
+    /// Scheduled time, when the scheduled token carried ` HH:MM`.
+    pub scheduled_time: Option<Time>,
     /// Created date.
     pub created: Option<Date>,
     /// Done date.
@@ -221,6 +250,9 @@ pub enum DateField {
 pub enum MetadataChange {
     /// Set or (with `None`) remove a date.
     Date(DateField, Option<Date>),
+    /// Set or remove the time suffix of an existing dated token. Only due, start and scheduled
+    /// carry a time; setting a time when the field has no dated token leaves the line unchanged.
+    Time(DateField, Option<Time>),
     /// Set or remove the priority.
     Priority(Option<Priority>),
     /// Set or remove the recurrence text (what follows 🔁).
@@ -339,6 +371,166 @@ pub fn quick_add(
 }
 
 // ---- Saved views (REQ-TASK-5) --------------------------------------------------------------------
+
+// ---- Appointments -------------------------------------------------------------------------------
+
+/// A parsed appointment line: a dated title with an optional start and end time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Appointment {
+    /// The appointment date.
+    pub date: Date,
+    /// Start time, or `None` for an all-day appointment.
+    pub start: Option<Time>,
+    /// End time; only present when a start time is present and end >= start.
+    pub end: Option<Time>,
+    /// The title as written, without surrounding white space.
+    pub title: String,
+    /// `#tag` names in the title, without `#`.
+    pub tags: Vec<String>,
+}
+
+/// Parse an appointment line. The line has optional indentation, blockquote prefixes and an
+/// optional list marker before `@appointment`, then a date, an optional `HH:MM` start and
+/// `-HH:MM`/`–HH:MM` end range, and a non-empty title. `None` for malformed dates, times, ranges,
+/// a missing title or a line that does not start with the literal after its optional prefixes.
+pub fn parse_appointment_line(line: &str) -> Option<Appointment> {
+    crate::appointment::parse(line)
+}
+
+/// An appointment found in the vault: the parsed appointment and where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedAppointment {
+    /// The note.
+    pub path: String,
+    /// Zero-based line.
+    pub line: usize,
+    /// Byte offset of the start of the line.
+    pub line_start: usize,
+    /// The whole line.
+    pub text: String,
+    /// The parsed appointment.
+    pub appointment: Appointment,
+}
+
+/// Turn index rows into appointments, skipping rows that no longer parse.
+pub fn appointments_from_rows(rows: &[AppointmentRow]) -> Vec<IndexedAppointment> {
+    crate::appointment::from_rows(rows)
+}
+
+// ---- Calendar and todo lists --------------------------------------------------------------------
+
+/// Which statuses a calendar or todo list includes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskScope {
+    /// Not done and not cancelled (`-`).
+    #[default]
+    Open,
+    /// Done or cancelled (`-`).
+    Done,
+    /// Both open and done.
+    All,
+}
+
+/// Filters for the calendar view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarFilter {
+    /// Show appointments.
+    pub show_appointments: bool,
+    /// Show scheduled/due tasks.
+    pub show_tasks: bool,
+    /// Which task statuses are visible.
+    pub task_scope: TaskScope,
+    /// Case-insensitive substring over title/description, path or line text.
+    pub query: String,
+    /// Optional tag filter (exact or nested under it; a leading `#` is ignored).
+    pub tag: Option<String>,
+}
+
+impl Default for CalendarFilter {
+    fn default() -> Self {
+        CalendarFilter {
+            show_appointments: true,
+            show_tasks: true,
+            task_scope: TaskScope::Open,
+            query: String::new(),
+            tag: None,
+        }
+    }
+}
+
+/// What kind of calendar entry this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarKind {
+    /// An `@appointment` line.
+    Appointment,
+    /// A task with a scheduled or due date.
+    Task,
+}
+
+/// One entry on a calendar day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarEntry {
+    /// Appointment or task.
+    pub kind: CalendarKind,
+    /// The day it belongs to.
+    pub date: Date,
+    /// Start time, or `None` for all-day.
+    pub start: Option<Time>,
+    /// End time, when given.
+    pub end: Option<Time>,
+    /// Appointment title or task description.
+    pub title: String,
+    /// The note path.
+    pub path: String,
+    /// Zero-based line.
+    pub line: usize,
+    /// Byte offset of the start of the line.
+    pub line_start: usize,
+    /// The whole line.
+    pub text: String,
+    /// Whether a task is done (always false for an appointment).
+    pub done: bool,
+    /// The parsed task, when this entry is a task.
+    pub task: Option<Task>,
+}
+
+/// All entries on one date.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarDay {
+    /// The date.
+    pub date: Date,
+    /// Entries on that date, sorted deterministically.
+    pub entries: Vec<CalendarEntry>,
+}
+
+/// Build the calendar days from `from` to `to` inclusive, with one entry per appointment or task
+/// day. There is no dependence on today: every date in the range is treated the same way.
+pub fn calendar_days(
+    appointments: &[IndexedAppointment],
+    tasks: &[IndexedTask],
+    from: Date,
+    to: Date,
+    filter: &CalendarFilter,
+) -> Vec<CalendarDay> {
+    crate::calendar::calendar_days(appointments, tasks, from, to, filter)
+}
+
+/// Tasks grouped by note for the todo-list view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodoList {
+    /// The note path.
+    pub path: String,
+    /// The note's file stem (name without folder and `.md`).
+    pub title: String,
+    /// Filtered tasks in line order.
+    pub tasks: Vec<IndexedTask>,
+}
+
+/// Group tasks by note for the todo-list view. Lists are ordered by path ascending, tasks inside
+/// each list by line ascending; empty lists are omitted.
+pub fn todo_lists(tasks: &[IndexedTask], scope: TaskScope, query: &str) -> Vec<TodoList> {
+    crate::calendar::todo_lists(tasks, scope, query)
+}
 
 /// A task found in the vault: the parsed task and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -489,8 +681,11 @@ mod tests {
             indent: 0,
             description: String::new(),
             due: None,
+            due_time: None,
             start: None,
+            start_time: None,
             scheduled: None,
+            scheduled_time: None,
             created: None,
             done: None,
             cancelled: None,

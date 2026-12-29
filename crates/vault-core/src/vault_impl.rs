@@ -254,6 +254,8 @@ impl VaultImpl {
                 } else {
                     let kind = if is_markdown(&rel) {
                         FileKind::Note
+                    } else if crate::contract::is_base(&rel) {
+                        FileKind::Base
                     } else {
                         FileKind::Attachment
                     };
@@ -593,6 +595,25 @@ fn aliases_in(text: &str) -> Vec<String> {
         if prop.key.eq_ignore_ascii_case("aliases") || prop.key.eq_ignore_ascii_case("alias") {
             match prop.value {
                 PropertyValue::List(list) => out.extend(list),
+                PropertyValue::TypedList(items) => {
+                    for item in items {
+                        match item {
+                            PropertyValue::Text(t) => out.push(t),
+                            PropertyValue::Number(n) => out.push(n.to_string()),
+                            PropertyValue::Checkbox(b) => out.push(b.to_string()),
+                            PropertyValue::Date(d) | PropertyValue::DateTime(d) => out.push(d),
+                            PropertyValue::List(list) => out.extend(list),
+                            PropertyValue::TypedList(nested) => {
+                                for n in nested {
+                                    if let PropertyValue::Text(t) = n {
+                                        out.push(t);
+                                    }
+                                }
+                            }
+                            PropertyValue::Other(raw) => out.push(raw),
+                        }
+                    }
+                }
                 PropertyValue::Text(t) => out.push(t),
                 _ => {}
             }
@@ -632,6 +653,18 @@ impl Vault for VaultImpl {
             let Ok(vp) = VaultPath::new(&path) else {
                 continue;
             };
+            let created_ns = if kind == FileKind::Folder {
+                None
+            } else {
+                self.fs
+                    .created_ns(
+                        &self
+                            .root
+                            .join(path.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                    )
+                    .ok()
+                    .flatten()
+            };
             out.push(FileEntry {
                 path: vp,
                 kind,
@@ -640,6 +673,7 @@ impl Vault for VaultImpl {
                 } else {
                     meta.size
                 },
+                created_ns,
             });
         }
         Ok(out)

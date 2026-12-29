@@ -9,9 +9,29 @@ use std::ops::Range;
 use mermaid_rs_renderer::{Direction, NodeShape};
 
 use crate::error::EditorError;
+use crate::kinds::{self, KindEdit};
 use crate::model::{self, Diagram, supports_source_node_edits};
 use crate::parse;
 use crate::source;
+
+/// The same input caps the render backend applies before layout (1,000,000 bytes, 100,000 lines).
+pub const MAX_SOURCE_BYTES: usize = 1_000_000;
+pub const MAX_SOURCE_LINES: usize = 100_000;
+
+fn check_source_caps(source: &str) -> Result<(), EditorError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(EditorError::unsupported(format!(
+            "the Mermaid source is {} bytes, above the {MAX_SOURCE_BYTES}-byte editor limit; edit large diagrams in the source box only",
+            source.len()
+        )));
+    }
+    if source.lines().count() > MAX_SOURCE_LINES {
+        return Err(EditorError::unsupported(format!(
+            "the Mermaid source has more than {MAX_SOURCE_LINES} lines, above the editor limit; edit large diagrams in the source box only"
+        )));
+    }
+    Ok(())
+}
 
 /// A replacement of one byte range in the source. Ranges are half-open UTF-8 byte offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +92,8 @@ pub enum Edit {
         key: String,
         value: String,
     },
+    /// A kind-specific structured edit (guimermaid ticket).
+    Kind(KindEdit),
 }
 
 /// Replay source edits against the text they were computed from. Out-of-range or overlapping
@@ -116,8 +138,25 @@ pub fn apply_edits(source: &str, edits: &[Edit]) -> Result<ApplyResult, EditorEr
 
 /// Apply one edit and reparse, refusing edits that cannot be expressed or did not take effect.
 pub fn apply_edit(source: &str, edit: &Edit) -> Result<ApplyResult, EditorError> {
+    check_source_caps(source)?;
     let before = parse(source)?;
     validate_arguments(edit)?;
+
+    if let Edit::Kind(kind_edit) = edit {
+        return kinds::apply_kind_edit(&before, kind_edit, source);
+    }
+    if before.kind != mermaid_rs_renderer::DiagramKind::Flowchart {
+        return match edit {
+            Edit::SetDirection { direction } => {
+                kinds::apply_set_direction(&before, *direction, source)
+            }
+            Edit::SetTitle { title } => kinds::apply_set_title(&before, title, source),
+            Edit::SetProperty { key, value } => {
+                kinds::apply_set_property(&before, key, value, source)
+            }
+            other => kinds::apply_generic_edit(&before, other, source),
+        };
+    }
 
     let (new_source, edits, description) = match edit {
         Edit::AddNode { id, label, shape } => add_node(&before, id, label, *shape)?,
@@ -142,6 +181,7 @@ pub fn apply_edit(source: &str, edit: &Edit) -> Result<ApplyResult, EditorError>
                 set_property(&before, key, value)?
             }
         }
+        Edit::Kind(_) => unreachable!("kind edits returned above"),
     };
 
     let after = parse(&new_source).map_err(|err| {
@@ -205,6 +245,7 @@ fn validate_arguments(edit: &Edit) -> Result<(), EditorError> {
             }
         }
         Edit::SetDirection { .. } => {}
+        Edit::Kind(_) => {}
     }
     Ok(())
 }
@@ -251,6 +292,7 @@ fn verify(edit: &Edit, after: &Diagram, new_source: &str) -> Result<(), EditorEr
                     .any(|property| property.key == *key && property.value == *value)
             }
         }
+        Edit::Kind(_) => false,
     };
     if ok {
         Ok(())

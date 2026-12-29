@@ -1,0 +1,6 @@
+﻿# CRLF and BOM fixture
+filters: 'file.ext == "md"'
+views:
+  - type: table
+    name: Windows
+    order: [file.name]

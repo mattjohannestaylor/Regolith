@@ -11,7 +11,9 @@ the packages install, and copies the SVG as the scalable icon:
 
 `DIR` is `packaging/linux/icons` unless `--out` says otherwise. The generated files are not committed. The PNGs are
 drawn by the first of these that is installed: `rsvg-convert`, `inkscape`, the `cairosvg` Python module, ImageMagick.
-Written, not run by the authoring session (D54), except the SVG, which was drawn with `cairosvg` and looked at.
+On Windows `magick` is preferred, and a bare `convert` is used only after `convert --version` proves it is ImageMagick
+(Windows ships an unrelated `convert.exe` in System32). Written, not run by the authoring session (D54), except the SVG,
+which was drawn with `cairosvg` and looked at.
 """
 
 import argparse
@@ -45,10 +47,38 @@ def command(tool: str, source: pathlib.Path, size: int, target: pathlib.Path) ->
     raise ValueError(f"unknown tool {tool}")
 
 
-def find_tool():
+def is_imagemagick(tool, runner=None):
+    """Whether running `tool --version` reports ImageMagick (not Windows' System32 convert.exe)."""
+    run = subprocess.run if runner is None else runner
+    try:
+        result = run([tool, "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    output = (result.stdout or "") + (result.stderr or "")
+    return result.returncode == 0 and "ImageMagick" in output
+
+
+def find_tool(platform=None, which=None, runner=None):
     """The first available way to draw an SVG: a command name, "cairosvg" for the Python module, or None."""
+    platform = sys.platform if platform is None else platform
+    which = shutil.which if which is None else which
+    runner = subprocess.run if runner is None else runner
+    if platform.startswith("win"):
+        for tool in ("magick", "rsvg-convert", "inkscape"):
+            if which(tool):
+                return tool
+        try:
+            import cairosvg  # noqa: F401
+
+            return "cairosvg"
+        except ImportError:
+            pass
+        convert = which("convert")
+        if convert and is_imagemagick(convert, runner):
+            return "convert"
+        return None
     for tool in ("rsvg-convert", "inkscape"):
-        if shutil.which(tool):
+        if which(tool):
             return tool
     try:
         import cairosvg  # noqa: F401
@@ -56,9 +86,11 @@ def find_tool():
         return "cairosvg"
     except ImportError:
         pass
-    for tool in ("magick", "convert"):
-        if shutil.which(tool):
-            return tool
+    if which("magick"):
+        return "magick"
+    convert = which("convert")
+    if convert and is_imagemagick(convert, runner):
+        return "convert"
     return None
 
 

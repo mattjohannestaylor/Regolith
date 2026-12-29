@@ -5647,3 +5647,26 @@ fn req_vlt_1_one_bad_file_does_not_keep_the_vault_from_opening() {
     assert_eq!(hits.len(), 1);
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).expect("unlock");
 }
+
+#[test]
+fn req_win_base_document_opens_saves_and_recovers_like_a_note() {
+    let mut e = env();
+    let dir = vault_with(&[("Board.base", "views: []\n")]);
+    let w = open(&mut e, &dir);
+    let s = sess(&mut *e.ws, w.session);
+    let doc = s
+        .open_document(&vp("Board.base"))
+        .expect("open base document");
+    let view = s.attach_view(w.window, doc).expect("attach base view");
+    insert(s, view, 0, "filters: 'price > 1'\n");
+    assert_eq!(text_of(&*s, view), "filters: 'price > 1'\nviews: []\n");
+    assert_eq!(s.save(doc), Ok(SaveResult::Saved));
+    assert_eq!(
+        dir.read("Board.base").expect("read base"),
+        b"filters: 'price > 1'\nviews: []\n"
+    );
+    assert!(s.undo(view).expect("undo").is_some());
+    assert_eq!(text_of(&*s, view), "views: []\n");
+    assert!(s.redo(view).expect("redo").is_some());
+    assert_eq!(text_of(&*s, view), "filters: 'price > 1'\nviews: []\n");
+}
