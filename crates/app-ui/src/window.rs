@@ -19,8 +19,8 @@ use gpui::RenderImage;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
     KeyBinding, KeyDownEvent, MouseMoveEvent, ParentElement, PathBuilder, PathPromptOptions,
-    Pixels, Render, Role, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds,
-    WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size, svg,
+    Pixels, Render, Role, ScrollHandle, SharedString, Styled, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9739,6 +9739,13 @@ fn open_root_window(
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
+            // The X11 window is created before the first render, so the titlebar title must be set
+            // here: sway applies its border rule when the window maps, and a no-vault picker
+            // returns before `RootView::render` sets the full title.
+            titlebar: Some(TitlebarOptions {
+                title: Some(SharedString::from("Regolith")),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         move |window, cx| {

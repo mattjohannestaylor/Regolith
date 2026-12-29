@@ -1,9 +1,9 @@
 # PROGRESS — open work
 
-## 0.5.10 publish and CI validation
+## 0.5.11 push and CI validation
 
-- The 0.5.10 commit containing the GitHub Actions fixes, regenerated XTEST references, grouped third-party notices and version bump is prepared on top of `6d5659c` (`0.5.9 - release`); push it to `origin/main` and dispatch the manual **Tests** workflow on that commit.
-- **Tests** run `52415342727` on 0.5.9 failed in 3 jobs; the root causes, fixes and local checks are recorded in `docs/changelogs/0.5.10_changelog.md`. Collect the new run's job results and fix any remaining repository failures.
+- Push the 0.5.11 commit on top of `fd41eee1` (`0.5.10`) and dispatch the manual **Tests** workflow on that commit.
+- Collect the new run's job results; the 0.5.10 failure and the 0.5.11 fix are recorded in `docs/changelogs/0.5.11_changelog.md`.
 - **Release** workflow has not been dispatched yet; the release build/smokes remain untested on GitHub Actions.
 
 ## 1.1 diagram editing and Bases tickets

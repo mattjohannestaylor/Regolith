@@ -9,7 +9,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py                     # updates the notices in LICENSE.md
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/build_deb.sh target/release 0.5.10 [output.deb]
+#         packaging/linux/build_deb.sh target/release 0.5.11 [output.deb]
 #
 # Nothing is downloaded. PDFium's shared library must be supplied: either put `libpdfium.so` in the binary
 # directory or set REGOLITH_PDFIUM_LIB. Set REGOLITH_PDFIUM_LICENSE to override the licence file shipped
@@ -33,7 +33,7 @@ usage() {
     cat >&2 <<'USAGE'
 Usage: build_deb.sh BIN_DIR VERSION [OUTPUT.deb]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
-  VERSION   package version, e.g. 0.5.10
+  VERSION   package version, e.g. 0.5.11
   OUTPUT    output .deb (default ./regolith_VERSION_ARCH.deb)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, DEBFULLNAME, DEBEMAIL
 USAGE
