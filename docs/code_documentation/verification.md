@@ -106,7 +106,12 @@ the other benchmarks use; the PDF row says NOT RUN without `REGOLITH_PDFIUM`.
 The `packaging` step runs `packaging/linux/check_packages.py`, which checks every packaging script
 against the icon generator and the licence files, and invokes `packaging/windows/check_packages.py`
 for the Windows portable release layout, pinned PDFium inputs and `.github/workflows/release.yml`
-(including its `platforms` and `publish_release` inputs and Windows job). The Linux checker caught that `build_deb.sh` and `appimage.sh` were committed without
+(including its `platforms` and `publish_release` inputs and its per-channel `tarball_build`/
+`tarball_tests`, `appimage_build`/`appimage_tests` and `windows_build`/`windows_tests` jobs). The
+checkers require each channel to build and package in its own job and exercise its own artifact in a
+separate test job on its own runner, with the Windows artifact job running
+`scripts/windows_runtime_smoke.py --zip` and the Tests Windows job running
+`scripts/windows_runtime_smoke.py --app`. The Linux checker caught that `build_deb.sh` and `appimage.sh` were committed without
 their executable bit even though the script itself claimed they had it; both now carry mode 100755,
 and the step is part of the gate so the mode cannot silently regress.
 
@@ -127,6 +132,23 @@ the AF_UNIX limit; the 0.5.2 test vault gap was the earlier release-only failure
 tests handed the repository fixture explicitly and never ran a shipped-layout binary. The pure parts
 (layout staging, long staging path, fixture comparison, log parsing, isolated environment) are tested
 by `scripts/test_release_smoke.py` in the `python tests` step.
+
+The GitHub Actions **Release** workflow runs the compiled release artifacts themselves. Each Linux
+channel has its own build job and its own artifact test job on separate runners: `tarball_build` and
+`appimage_build` run `packaging/linux/ci_release.sh` with one `FORMAT` each in the pinned Ubuntu
+22.04 container, and `tarball_tests` and `appimage_tests` run `scripts/artifact_suite.py --kind
+tarball|appimage` on a separate `ubuntu-24.04` runner. The suite verifies the artifact checksum and
+layout, runs `scripts/release_smoke.py --install` (tarball) or `scripts/appimage_smoke.py --package`
+(AppImage) on the extracted package, installs the optional OCR models into the artifact's
+`Data/Models`, and runs the full `x11_capture` suite plus `scripts/inventory_controls.py` with
+`REGOLITH_APP_BIN` pointing at the shipped executable through an isolation wrapper, so every
+scenario launches the artifact rather than `target/debug/regolith`. The `windows_build` and
+`windows_tests` jobs are separate `windows-latest` jobs; `windows_tests` verifies the portable zip
+and runs `scripts/windows_runtime_smoke.py --zip`, which launches the extracted `Regolith.exe`,
+captures its real window, creates and saves a note through real keyboard input, closes the vault,
+quits cleanly, recreates `Data/` and checks no writes outside `Data/`. The manual **Tests** workflow
+has a `windows` job that compiles the workspace, runs targeted Windows tests and runs
+`scripts/windows_runtime_smoke.py --app target/debug/regolith.exe`.
 
 ## Hard prerequisites
 
@@ -169,10 +191,11 @@ loader is `crates/pdf-core/src/pdfium_backend.rs`.
   `REGOLITH_UPDATE_GOLDEN=1` under `cargo xtask logged` when a deliberate output change lands.
 - The gate runs on this container's Linux/X11 path. Windows-only acceptance tests
   (`crates/platform/tests/acceptance.rs` and the Windows cases in `workspace`, `vault-core` and
-  `app-ui`) are compiled out on Linux, and `.github/workflows/ci.yml` has no automated Windows job
-  yet. The manual Release workflow's Windows job builds `Regolith.exe` and smoke-tests `--version`
-  only; it runs no cargo tests and does not launch the window, print, PDF or runtime-startup paths.
-  Windows 11 desktop, mixed-DPI and IME checks are owner work.
+  `app-ui`) are compiled out on Linux; the manual Tests workflow's `windows` job compiles the
+  workspace with all targets and features and runs the targeted Windows tests, and the manual Release
+  workflow runs the packaged `Regolith.exe` through `scripts/windows_runtime_smoke.py --zip` on its
+  own Windows artifact test runner. Print, PDF rendering, IME, mixed-DPI and Windows 11 desktop
+  checks remain owner work.
 
 ## Roadmap for the GUI suite
 

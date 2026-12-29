@@ -303,38 +303,155 @@ fn fence_close(line: &str, open: (char, usize)) -> bool {
     n >= open.1 && t[n * open.0.len_utf8()..].trim().is_empty()
 }
 
-/// Whether a line (after optional indentation, blockquote markers and a list marker) starts with
-/// `@appointment` followed by white space. The full appointment syntax is validated in the tasks
-/// crate; the index extracts the row by the same prefix.
-pub(crate) fn is_appointment_line(line: &str) -> bool {
-    let mut t = line.trim_start();
-    while let Some(rest) = t.strip_prefix('>') {
-        t = rest.trim_start();
+fn appointment_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
     }
-    let rest = if matches!(t.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
-        let after = &t[1..];
-        if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
-            return false;
-        }
-        after.trim_start_matches([' ', '\t'])
-    } else {
-        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            t
-        } else if digits <= 9 && matches!(t.as_bytes().get(digits), Some(b'.' | b')')) {
-            let after = &t[digits + 1..];
-            if !matches!(after.as_bytes().first(), Some(b' ' | b'\t')) {
-                return false;
-            }
-            after.trim_start_matches([' ', '\t'])
+    let digits = |r: std::ops::Range<usize>| -> Option<u32> {
+        if b[r.clone()].iter().all(u8::is_ascii_digit) {
+            text[r].parse().ok()
         } else {
-            return false;
+            None
         }
     };
-    let Some(after) = rest.strip_prefix("@appointment") else {
+    let Some(year) = digits(0..4) else {
         return false;
     };
-    after.chars().next().is_some_and(char::is_whitespace)
+    let Some(month) = digits(5..7) else {
+        return false;
+    };
+    let Some(day) = digits(8..10) else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || day < 1 {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        _ => 28,
+    };
+    day <= max
+}
+
+fn appointment_time(text: &str) -> Option<(u8, u8)> {
+    let b = text.as_bytes();
+    if b.len() != 5 || b[2] != b':' {
+        return None;
+    }
+    if !b
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 2 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    let hour = (b[0] - b'0') * 10 + (b[1] - b'0');
+    let minute = (b[3] - b'0') * 10 + (b[4] - b'0');
+    (hour <= 23 && minute <= 59).then_some((hour, minute))
+}
+
+fn appointment_time_range(rest: &str) -> bool {
+    if rest.len() < 5 || !rest.is_char_boundary(5) {
+        return false;
+    }
+    let Some(start) = appointment_time(&rest[..5]) else {
+        return false;
+    };
+    let mut pos = 5;
+    if let Some(first) = rest[pos..].chars().next()
+        && (first == '-' || first == '\u{2013}')
+    {
+        pos += first.len_utf8();
+        if rest.len() < pos + 5 || !rest.is_char_boundary(pos + 5) {
+            return false;
+        }
+        let Some(end) = appointment_time(&rest[pos..pos + 5]) else {
+            return false;
+        };
+        if end < start {
+            return false;
+        }
+        pos += 5;
+    }
+    let tail = &rest[pos..];
+    let Some(sep) = tail.chars().next() else {
+        return false;
+    };
+    if !sep.is_whitespace() {
+        return false;
+    }
+    let ws = tail.len() - tail.trim_start_matches(char::is_whitespace).len();
+    !tail[ws..].is_empty()
+}
+
+/// Whether a line is a complete appointment: optional indentation, blockquote markers and list
+/// marker, then `@appointment`, whitespace, a valid date, an optional time or time range and a
+/// non-empty title. Mirrors `tasks::appointment::parse` so the index and tasks agree on rows.
+pub(crate) fn is_appointment_line(line: &str) -> bool {
+    let mut t = line.trim_start_matches(char::is_whitespace);
+    while let Some(rest) = t.strip_prefix('>') {
+        t = rest.trim_start_matches(char::is_whitespace);
+    }
+    let Some(first) = t.chars().next() else {
+        return false;
+    };
+    let after_marker = if matches!(first, '-' | '*' | '+') {
+        let rest = &t[first.len_utf8()..];
+        let ws = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
+        if ws == 0 {
+            return false;
+        }
+        &rest[ws..]
+    } else if first.is_ascii_digit() {
+        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 9 || !matches!(t.as_bytes().get(digits), Some(b'.' | b')')) {
+            return false;
+        }
+        let rest = &t[digits + 1..];
+        let ws = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
+        if ws == 0 {
+            return false;
+        }
+        &rest[ws..]
+    } else {
+        t
+    };
+    let Some(rest) = after_marker.strip_prefix("@appointment") else {
+        return false;
+    };
+    let ws = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
+    if ws == 0 {
+        return false;
+    }
+    let rest = &rest[ws..];
+    if rest.len() < 10 || !rest.is_char_boundary(10) || !appointment_date(&rest[..10]) {
+        return false;
+    }
+    let after_date = &rest[10..];
+    let ws = after_date.len() - after_date.trim_start_matches(char::is_whitespace).len();
+    if ws == 0 {
+        return false;
+    }
+    let rest = &after_date[ws..];
+    if rest.is_empty() {
+        return false;
+    }
+    let token_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let first_token = &rest[..token_end];
+    let time_like = first_token
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit())
+        && first_token.contains(':');
+    if time_like {
+        appointment_time_range(rest)
+    } else {
+        !rest.trim_end().is_empty()
+    }
 }
 
 /// Whether a line (after any blockquote markers) is a task list item.

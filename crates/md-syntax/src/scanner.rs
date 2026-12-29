@@ -663,7 +663,7 @@ fn finish_property(text: &str, p: Pending) -> RawProp {
     let value_text = &text[vs..ve];
     let raw_after_colon = || {
         text[p.value_start..last_end]
-            .trim_start_matches(|c| c == '\r' || c == '\n')
+            .trim_start_matches(['\r', '\n'])
             .trim_end()
             .to_string()
     };

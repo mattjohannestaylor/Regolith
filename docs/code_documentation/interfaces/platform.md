@@ -35,9 +35,13 @@ it direct records the actual API dependency rather than relying on that accident
 
 - Windows-only code and acceptance tests (`crates/platform/tests/acceptance.rs`, plus the Windows
   cases in `workspace`, `vault-core` and `app-ui`) run only on a Windows host. This Linux container has
-  no Windows 11 runner, and `.github/workflows/ci.yml` has no Windows job, so the Linux tests compile
-  and run only the non-Windows branches. The manual Release workflow's Windows job builds the binary
-  and smoke-tests `Regolith.exe --version`, not these tests.
+  no Windows 11 runner, so local Linux tests compile and run only the non-Windows branches. The
+  manual Tests workflow's `windows` job compiles the workspace with all targets and features and runs
+  the targeted `platform` acceptance, `vault-core` offline-path, `pdf-core` library and `app-ui`
+  library tests, then drives the compiled debug `Regolith.exe` through
+  `scripts/windows_runtime_smoke.py --app`. The manual Release workflow builds and packages the
+  Windows zip in `windows_build` and exercises the packaged `Regolith.exe` in the separate
+  `windows_tests` job with `scripts/windows_runtime_smoke.py --zip`.
 - Path-based checks are not an atomic defense against a hostile process replacing a parent directory
   between validation and use. Normal per-user profile/runtime parents are the intended boundary.
 - The owner-only DACL does not exclude Administrators/SYSTEM or revoke already-open handles. Explicitly

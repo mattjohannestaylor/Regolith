@@ -1,7 +1,9 @@
 name: Release
 
-# Manual only and separate from the Tests workflow: this lever builds and smoke-tests the Linux
-# tarball and AppImage and/or the Windows portable zip, selected by inputs.platforms.
+# Manual only and separate from the Tests workflow: this lever compiles, packages and tests each
+# release channel on its own runner, selected by inputs.platforms. Every channel has its own
+# build/package job and its own artifact test-suite job; publishing waits for every selected
+# channel's build and artifact tests to pass.
 on:
   workflow_dispatch:
     inputs:
@@ -44,8 +46,8 @@ env:
   REGOLITH_PDFIUM_WIN_TGZ_SHA256: 7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f
 
 jobs:
-  build:
-    name: Linux tarball and AppImage
+  tarball_build:
+    name: Linux tarball build
     if: ${{ inputs.platforms != 'windows' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -54,51 +56,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Validate release version
+      - name: Validate release version and packaging files
         id: version
         run: |
           set -euo pipefail
-          version="$(python3 - <<'PY'
-          import hashlib
-          import pathlib
-          import re
-          import sys
-
-          root = pathlib.Path(".")
-          text = (root / "Cargo.toml").read_text(encoding="utf-8")
-          match = re.search(r'^version = "([^"]+)"', text, re.MULTILINE)
-          if not match:
-              sys.exit("Cargo.toml has no workspace version")
-          version = match.group(1)
-          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-              sys.exit(f"invalid workspace version: {version}")
-
-          lock = (root / "Cargo.lock").read_text(encoding="utf-8")
-          workspace = []
-          for block in lock.split("[[package]]"):
-              name = re.search(r'^name = "([^"]+)"', block, re.MULTILINE)
-              # Path dependencies under third_party/ also have no source; the workspace crates are
-              # the ones named regolith-markdown-*.
-              if not name or not name.group(1).startswith("regolith-markdown-"):
-                  continue
-              if "source =" in block:
-                  continue
-              found = re.search(r'^version = "([^"]+)"', block, re.MULTILINE)
-              if not found or found.group(1) != version:
-                  sys.exit(f"Cargo.lock workspace entry {name.group(1)} is not {version}")
-              workspace.append(name.group(1))
-          if not workspace:
-              sys.exit("Cargo.lock has no workspace entries")
-
-          stamp = hashlib.sha256((root / "Cargo.lock").read_bytes()).hexdigest()
-          license_text = (root / "LICENSE.md").read_text(encoding="utf-8")
-          if f"Cargo.lock sha256: {stamp}" not in license_text:
-              sys.exit("LICENSE.md notices do not match Cargo.lock")
-          print(version)
-          PY
-          )"
+          version="$(python3 packaging/windows/check_packages.py --print-version)"
           python3 packaging/linux/check_packages.py
-          python3 packaging/windows/check_packages.py
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release version: $version"
 
@@ -112,9 +75,10 @@ jobs:
             exit 1
           fi
 
-      - name: Build and smoke-test both formats in Ubuntu 22.04
+      - name: Build and package the Linux tarball in Ubuntu 22.04
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          FORMAT: tarball
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
@@ -122,6 +86,140 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/src:rw" \
             --workdir /src \
             -e VERSION \
+            -e FORMAT \
+            -e REGOLITH_RUSTUP_URL \
+            -e REGOLITH_RUSTUP_SHA256 \
+            -e REGOLITH_PDFIUM_URL \
+            -e REGOLITH_PDFIUM_TGZ_SHA256 \
+            -e PYTHONDONTWRITEBYTECODE \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f \
+            bash packaging/linux/ci_release.sh
+
+      - name: Verify tarball checksum
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          (cd "releases/Tarball/$VERSION" && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
+
+      - name: Upload tarball artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball-${{ steps.version.outputs.version }}
+          path: releases/Tarball/${{ steps.version.outputs.version }}
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  tarball_tests:
+    name: Linux tarball artifact tests
+    needs: tarball_build
+    if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      WLR_RENDERER: pixman
+      WLR_LIBINPUT_NO_DEVICES: "1"
+      REGOLITH_X11_SHARDS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: System libraries, headless sway, portals and comparison tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bubblewrap dbus fonts-dejavu-core fonts-noto-cjk gsettings-desktop-schemas \
+            grim graphicsmagick imagemagick libegl1 libegl-mesa0 libfontconfig-dev \
+            libfreetype-dev libgl1 libgl1-mesa-dri libglib2.0-bin libgles2 libglx-mesa0 \
+            libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            sway util-linux wtype xauth xclip xdg-desktop-portal xdg-desktop-portal-gtk \
+            xdotool xvfb xwayland
+          sudo install -d -m 1777 /tmp/.X11-unix
+          sudo chmod 1777 /tmp/.X11-unix
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Download tarball artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball-${{ needs.tarball_build.outputs.version }}
+          path: dist/tarball
+
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch_ocr_models.py --dest "$RUNNER_TEMP/ocr-models"
+
+      - name: Tarball artifact smoke and real-window suite
+        env:
+          VERSION: ${{ needs.tarball_build.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/artifact_suite.py --kind tarball \
+            --artifact "dist/tarball/Regolith-${VERSION}-x86_64.tar.gz" \
+            --log-dir Logs/artifact-tarball \
+            --ocr-models "$RUNNER_TEMP/ocr-models"
+
+      - name: Upload tarball artifact test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}
+          path: Logs/artifact-tarball
+          if-no-files-found: ignore
+          retention-days: 14
+
+  appimage_build:
+    name: Linux AppImage build
+    if: ${{ inputs.platforms != 'windows' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate release version and packaging files
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(python3 packaging/windows/check_packages.py --print-version)"
+          python3 packaging/linux/check_packages.py
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version"
+
+      - name: Restrict publishing to main
+        if: ${{ inputs.publish_release }}
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "publish_release is only allowed from refs/heads/main, got $REF" >&2
+            exit 1
+          fi
+
+      - name: Build and package the Linux AppImage in Ubuntu 22.04
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          FORMAT: appimage
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          timeout --kill-after=10s 4500s docker run --rm --init \
+            --volume "$GITHUB_WORKSPACE:/src:rw" \
+            --workdir /src \
+            -e VERSION \
+            -e FORMAT \
             -e REGOLITH_RUSTUP_URL \
             -e REGOLITH_RUSTUP_SHA256 \
             -e REGOLITH_PDFIUM_URL \
@@ -134,23 +232,13 @@ jobs:
             ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f \
             bash packaging/linux/ci_release.sh
 
-      - name: Verify release checksums
+      - name: Verify AppImage checksum
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           arch="$(uname -m)"
-          (cd "releases/Tarball/$VERSION" && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
           (cd "releases/AppImage/$VERSION" && sha256sum -c -- "Regolith-${VERSION}-${arch}-AppImage.zip.sha256")
-
-      - name: Upload tarball artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarball-${{ steps.version.outputs.version }}
-          path: releases/Tarball/${{ steps.version.outputs.version }}
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -161,8 +249,73 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  windows:
-    name: Windows portable zip
+  appimage_tests:
+    name: Linux AppImage artifact tests
+    needs: appimage_build
+    if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      WLR_RENDERER: pixman
+      WLR_LIBINPUT_NO_DEVICES: "1"
+      REGOLITH_X11_SHARDS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: System libraries, headless sway, portals and comparison tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bubblewrap dbus fonts-dejavu-core fonts-noto-cjk gsettings-desktop-schemas \
+            grim graphicsmagick imagemagick libegl1 libegl-mesa0 libfontconfig-dev \
+            libfreetype-dev libgl1 libgl1-mesa-dri libglib2.0-bin libgles2 libglx-mesa0 \
+            libvulkan-dev libvulkan1 libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers \
+            sway util-linux wtype xauth xclip xdg-desktop-portal xdg-desktop-portal-gtk \
+            xdotool xvfb xwayland
+          sudo install -d -m 1777 /tmp/.X11-unix
+          sudo chmod 1777 /tmp/.X11-unix
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: regolith-linux
+
+      - name: Download AppImage artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appimage-${{ needs.appimage_build.outputs.version }}
+          path: dist/appimage
+
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch_ocr_models.py --dest "$RUNNER_TEMP/ocr-models"
+
+      - name: AppImage artifact smoke and real-window suite
+        env:
+          VERSION: ${{ needs.appimage_build.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/artifact_suite.py --kind appimage \
+            --artifact "dist/appimage/Regolith-${VERSION}-x86_64-AppImage.zip" \
+            --log-dir Logs/artifact-appimage \
+            --ocr-models "$RUNNER_TEMP/ocr-models"
+
+      - name: Upload AppImage artifact test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}
+          path: Logs/artifact-appimage
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows_build:
+    name: Windows portable zip build
     if: ${{ inputs.platforms != 'linux' }}
     runs-on: windows-latest
     timeout-minutes: 120
@@ -278,18 +431,6 @@ jobs:
           cargo build --release --bin regolith --features window --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Smoke-test the release binary version
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $out = (& target/release/regolith.exe --version | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($out -ne "Regolith $env:VERSION") {
-            Write-Error "regolith.exe --version printed '$out', expected 'Regolith $env:VERSION'"
-            exit 1
-          }
-
       - name: Package Windows portable zip
         shell: pwsh
         env:
@@ -309,25 +450,6 @@ jobs:
           $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
           Write-Host "Windows archive SHA-256: $actual"
 
-      - name: Smoke-test the packaged Windows executable
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $scratch = Join-Path $env:RUNNER_TEMP "regolith-windows-smoke"
-          if (Test-Path $scratch) { Remove-Item -Recurse -Force $scratch }
-          $zip = "releases/Windows/$env:VERSION/Regolith-$env:VERSION-x86_64-Windows.zip"
-          Expand-Archive -Path $zip -DestinationPath $scratch
-          $exe = Join-Path $scratch "Regolith-$env:VERSION-x86_64/Regolith.exe"
-          $out = (& $exe --version | Out-String).Trim()
-          $code = $LASTEXITCODE
-          Remove-Item -Recurse -Force $scratch
-          if ($code -ne 0) { exit $code }
-          if ($out -ne "Regolith $env:VERSION") {
-            Write-Error "packaged Regolith.exe --version printed '$out', expected 'Regolith $env:VERSION'"
-            exit 1
-          }
-
       - name: Upload Windows artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -337,10 +459,62 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  windows_tests:
+    name: Windows portable artifact tests
+    needs: windows_build
+    if: ${{ needs.windows_build.result == 'success' && inputs.platforms != 'linux' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-${{ needs.windows_build.outputs.version }}
+          path: dist/windows
+
+      - name: Verify packaged Windows archive and checksum
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.windows_build.outputs.version }}
+        run: |
+          $zip = "dist/windows/Regolith-$env:VERSION-x86_64-Windows.zip"
+          python packaging/windows/package_release.py --verify $zip --version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          Write-Host "Downloaded Windows archive SHA-256: $actual"
+
+      - name: Run packaged Windows executable runtime smoke
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.windows_build.outputs.version }}
+        run: |
+          $zip = "dist/windows/Regolith-$env:VERSION-x86_64-Windows.zip"
+          python scripts/windows_runtime_smoke.py --zip $zip --log-dir Logs/windows-runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows runtime test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests-logs-${{ needs.windows_build.outputs.version }}
+          path: Logs/windows-runtime
+          if-no-files-found: ignore
+          retention-days: 14
+
   publish:
     name: Publish GitHub Release
-    needs: [build, windows]
-    if: ${{ !cancelled() && inputs.publish_release == true && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.build.result == 'success' || needs.windows.result == 'success') }}
+    needs: [tarball_build, tarball_tests, appimage_build, appimage_tests, windows_build, windows_tests]
+    if: >-
+      ${{ !cancelled() && inputs.publish_release == true &&
+          (inputs.platforms == 'windows' ||
+            (needs.tarball_build.result == 'success' && needs.tarball_tests.result == 'success' &&
+             needs.appimage_build.result == 'success' && needs.appimage_tests.result == 'success')) &&
+          (inputs.platforms == 'linux' ||
+            (needs.windows_build.result == 'success' && needs.windows_tests.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -349,27 +523,27 @@ jobs:
         if: ${{ inputs.platforms != 'windows' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tarball-${{ needs.build.outputs.version }}
+          name: tarball-${{ needs.tarball_build.outputs.version }}
           path: dist/tarball
 
       - name: Download AppImage artifact
         if: ${{ inputs.platforms != 'windows' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appimage-${{ needs.build.outputs.version }}
+          name: appimage-${{ needs.appimage_build.outputs.version }}
           path: dist/appimage
 
       - name: Download Windows artifact
         if: ${{ inputs.platforms != 'linux' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-${{ needs.windows.outputs.version }}
+          name: windows-${{ needs.windows_build.outputs.version }}
           path: dist/windows
 
       - name: Verify downloaded checksums before publishing
         env:
           PLATFORMS: ${{ inputs.platforms }}
-          VERSION: ${{ needs.build.outputs.version || needs.windows.outputs.version }}
+          VERSION: ${{ needs.tarball_build.outputs.version || needs.appimage_build.outputs.version || needs.windows_build.outputs.version }}
         run: |
           set -euo pipefail
           arch="$(uname -m)"
@@ -399,8 +573,8 @@ jobs:
       - name: Publish release assets
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: v${{ needs.build.outputs.version || needs.windows.outputs.version }}
-          name: Regolith ${{ needs.build.outputs.version || needs.windows.outputs.version }}
+          tag_name: v${{ needs.tarball_build.outputs.version || needs.appimage_build.outputs.version || needs.windows_build.outputs.version }}
+          name: Regolith ${{ needs.tarball_build.outputs.version || needs.appimage_build.outputs.version || needs.windows_build.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           fail_on_unmatched_files: true

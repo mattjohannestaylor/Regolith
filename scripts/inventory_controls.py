@@ -619,7 +619,7 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
         found.add(match.group(1))
     # The draw.io style-property controls are built in loops over `(id, key, catalog)` tables.
     for match in re.finditer(
-        r'\(\s*"(drawio-prop-[a-z0-9-]+)",\s*"[^"]+",\s*"drawio\.[a-z_]+"\s*\)', text
+        r'\(\s*"(drawio-prop-[a-z0-9-]+)",\s*"[^"]+",\s*"drawio\.[a-z_]+"\s*,?\s*\)', text
     ):
         found.add(match.group(1))
     # The Base embed row attaches its press handler to `line` after its id chain, so the chain

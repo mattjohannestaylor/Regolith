@@ -180,7 +180,7 @@ def validate_version(version: str) -> None:
     if not lock_path.is_file():
         fail("Cargo.lock is missing")
     lock = read_text(lock_path)
-    workspace = []
+    workspace = 0
     mismatches = []
     for block in lock.split("[[package]]"):
         name = re.search(r'^name = "([^"]+)"', block, re.MULTILINE)
@@ -188,11 +188,10 @@ def validate_version(version: str) -> None:
             continue
         if "source =" in block:
             continue
+        workspace += 1
         found = re.search(r'^version = "([^"]+)"', block, re.MULTILINE)
         if not found or found.group(1) != version:
             mismatches.append(name.group(1))
-        else:
-            workspace.append(name.group(1))
     if not workspace:
         fail("Cargo.lock has no workspace entries")
     if mismatches:

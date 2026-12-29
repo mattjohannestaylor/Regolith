@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 WINDOWS = Path(__file__).resolve().parent
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 # The pinned inputs the Windows release job downloads. These were verified against the
 # pdfium-binaries chromium/8193 release: the archive SHA-256 and the extracted bin/pdfium.dll
@@ -321,6 +322,11 @@ def check_windows_readme(version: str | None) -> None:
         "BOM",
         "CRLF",
         "pdfium.sha256",
+        "windows_build",
+        "windows_tests",
+        "scripts/windows_runtime_smoke.py",
+        "Logs/windows-runtime",
+        "real-window",
     ):
         check(needle in text, f"packaging/windows/README.md documents {needle!r}")
     if version:
@@ -396,32 +402,217 @@ def check_release_workflow() -> None:
         f"release.yml pins the Windows PDFium archive SHA-256 at {EXPECTED_PDFIUM_TGZ_SHA256}",
     )
 
-    build = job_block(workflow, "build")
-    check("name: Linux tarball and AppImage" in build, "release.yml keeps the Linux build job")
-    check(
-        "if: ${{ inputs.platforms != 'windows' }}" in build,
-        "the Linux build job skips when only Windows is selected",
-    )
-    check(
-        "Restrict publishing to main" in build and "refs/heads/main" in build,
-        "release.yml keeps the main-only publish guard in the build job",
-    )
-    check("python3 packaging/linux/check_packages.py" in build, "build validates Linux packaging")
-    check(
-        "python3 packaging/windows/check_packages.py" in build,
-        "build validates Windows packaging statically",
-    )
-
-    windows = job_block(workflow, "windows")
-    check(bool(windows), "release.yml has a windows job")
-    if windows:
-        check("name: Windows portable zip" in windows, "the job name is Windows portable zip")
+    for legacy in ("build", "windows"):
         check(
-            "if: ${{ inputs.platforms != 'linux' }}" in windows,
-            "the Windows job skips when only Linux is selected",
+            not job_block(workflow, legacy),
+            f"release.yml has no combined legacy {legacy!r} job",
         )
-        check("runs-on: windows-latest" in windows, "the Windows job runs on windows-latest")
-        check("timeout-minutes: 120" in windows, "the Windows job has a bounded timeout")
+    for job in (
+        "tarball_build",
+        "tarball_tests",
+        "appimage_build",
+        "appimage_tests",
+        "windows_build",
+        "windows_tests",
+        "publish",
+    ):
+        check(bool(job_block(workflow, job)), f"release.yml has a {job} job")
+
+    tarball_build = job_block(workflow, "tarball_build")
+    if tarball_build:
+        check("name: Linux tarball build" in tarball_build, "the tarball build job is named")
+        check(
+            "if: ${{ inputs.platforms != 'windows' }}" in tarball_build,
+            "the tarball build skips when only Windows is selected",
+        )
+        check("runs-on: ubuntu-24.04" in tarball_build, "the tarball build runs on ubuntu-24.04")
+        check("timeout-minutes: 90" in tarball_build, "the tarball build has a bounded timeout")
+        check(
+            "version: ${{ steps.version.outputs.version }}" in tarball_build,
+            "the tarball build exposes the validated version",
+        )
+        check(
+            "python3 packaging/windows/check_packages.py --print-version" in tarball_build,
+            "the tarball build validates the manifest version",
+        )
+        check(
+            "python3 packaging/linux/check_packages.py" in tarball_build,
+            "the tarball build validates the Linux packaging files",
+        )
+        check(
+            "Restrict publishing to main" in tarball_build
+            and "refs/heads/main" in tarball_build,
+            "release.yml keeps the main-only publish guard in the tarball build job",
+        )
+        check("FORMAT: tarball" in tarball_build, "the tarball build selects FORMAT=tarball")
+        check(
+            "bash packaging/linux/ci_release.sh" in tarball_build,
+            "the tarball build runs ci_release.sh",
+        )
+        check(
+            "Regolith-${VERSION}-${arch}.tar.gz.sha256" in tarball_build,
+            "the tarball build verifies the tarball checksum",
+        )
+        check(
+            "name: tarball-${{ steps.version.outputs.version }}" in tarball_build
+            and "path: releases/Tarball/${{ steps.version.outputs.version }}" in tarball_build,
+            "the tarball build uploads only its own tarball artifact",
+        )
+        check(
+            "releases/AppImage" not in tarball_build
+            and "FORMAT: appimage" not in tarball_build,
+            "the tarball build never builds the AppImage channel",
+        )
+
+    tarball_tests = job_block(workflow, "tarball_tests")
+    if tarball_tests:
+        check(
+            "name: Linux tarball artifact tests" in tarball_tests,
+            "the tarball artifact test job is named",
+        )
+        check("needs: tarball_build" in tarball_tests, "tarball tests need the tarball build")
+        check(
+            "if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' }}"
+            in tarball_tests,
+            "tarball tests run only after a successful tarball build on Linux selections",
+        )
+        check(
+            "runs-on: ubuntu-24.04" in tarball_tests
+            and "timeout-minutes: 120" in tarball_tests,
+            "tarball tests run on a separate ubuntu-24.04 runner with a bounded timeout",
+        )
+        for needle in (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b",
+            "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "REGOLITH_X11_SHARDS: \"2\"",
+            "sudo apt-get install -y",
+            "scripts/fetch_ocr_models.py --dest \"$RUNNER_TEMP/ocr-models\"",
+            "name: tarball-${{ needs.tarball_build.outputs.version }}",
+            "path: dist/tarball",
+            "python3 scripts/artifact_suite.py --kind tarball",
+            "--artifact \"dist/tarball/Regolith-${VERSION}-x86_64.tar.gz\"",
+            "--log-dir Logs/artifact-tarball",
+            "--ocr-models \"$RUNNER_TEMP/ocr-models\"",
+            "name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}",
+            "path: Logs/artifact-tarball",
+        ):
+            check(needle in tarball_tests, f"the tarball test job contains {needle!r}")
+        check(
+            "ci_release.sh" not in tarball_tests
+            and "docker run" not in tarball_tests
+            and "--kind appimage" not in tarball_tests,
+            "the tarball test job never compiles or tests the AppImage channel",
+        )
+
+    appimage_build = job_block(workflow, "appimage_build")
+    if appimage_build:
+        check("name: Linux AppImage build" in appimage_build, "the AppImage build job is named")
+        check(
+            "if: ${{ inputs.platforms != 'windows' }}" in appimage_build,
+            "the AppImage build skips when only Windows is selected",
+        )
+        check("runs-on: ubuntu-24.04" in appimage_build, "the AppImage build runs on ubuntu-24.04")
+        check("timeout-minutes: 90" in appimage_build, "the AppImage build has a bounded timeout")
+        check(
+            "version: ${{ steps.version.outputs.version }}" in appimage_build,
+            "the AppImage build exposes the validated version",
+        )
+        check(
+            "python3 packaging/windows/check_packages.py --print-version" in appimage_build
+            and "python3 packaging/linux/check_packages.py" in appimage_build,
+            "the AppImage build validates the manifest version and packaging files",
+        )
+        check(
+            "Restrict publishing to main" in appimage_build
+            and "refs/heads/main" in appimage_build,
+            "release.yml keeps the main-only publish guard in the AppImage build job",
+        )
+        check("FORMAT: appimage" in appimage_build, "the AppImage build selects FORMAT=appimage")
+        check(
+            "-e REGOLITH_APPIMAGETOOL_URL" in appimage_build
+            and "-e REGOLITH_APPIMAGETOOL_SHA256" in appimage_build,
+            "the AppImage build passes the pinned appimagetool inputs to the container",
+        )
+        check(
+            "bash packaging/linux/ci_release.sh" in appimage_build,
+            "the AppImage build runs ci_release.sh",
+        )
+        check(
+            "Regolith-${VERSION}-${arch}-AppImage.zip.sha256" in appimage_build,
+            "the AppImage build verifies the AppImage zip checksum",
+        )
+        check(
+            "name: appimage-${{ steps.version.outputs.version }}" in appimage_build
+            and "path: releases/AppImage/${{ steps.version.outputs.version }}" in appimage_build,
+            "the AppImage build uploads only its own AppImage artifact",
+        )
+        check(
+            "releases/Tarball" not in appimage_build
+            and "FORMAT: tarball" not in appimage_build,
+            "the AppImage build never builds the tarball channel",
+        )
+
+    appimage_tests = job_block(workflow, "appimage_tests")
+    if appimage_tests:
+        check(
+            "name: Linux AppImage artifact tests" in appimage_tests,
+            "the AppImage artifact test job is named",
+        )
+        check(
+            "needs: appimage_build" in appimage_tests,
+            "AppImage tests need the AppImage build",
+        )
+        check(
+            "if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' }}"
+            in appimage_tests,
+            "AppImage tests run only after a successful AppImage build on Linux selections",
+        )
+        check(
+            "runs-on: ubuntu-24.04" in appimage_tests
+            and "timeout-minutes: 120" in appimage_tests,
+            "AppImage tests run on a separate ubuntu-24.04 runner with a bounded timeout",
+        )
+        for needle in (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b",
+            "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "REGOLITH_X11_SHARDS: \"2\"",
+            "sudo apt-get install -y",
+            "scripts/fetch_ocr_models.py --dest \"$RUNNER_TEMP/ocr-models\"",
+            "name: appimage-${{ needs.appimage_build.outputs.version }}",
+            "path: dist/appimage",
+            "python3 scripts/artifact_suite.py --kind appimage",
+            "--artifact \"dist/appimage/Regolith-${VERSION}-x86_64-AppImage.zip\"",
+            "--log-dir Logs/artifact-appimage",
+            "--ocr-models \"$RUNNER_TEMP/ocr-models\"",
+            "name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}",
+            "path: Logs/artifact-appimage",
+        ):
+            check(needle in appimage_tests, f"the AppImage test job contains {needle!r}")
+        check(
+            "ci_release.sh" not in appimage_tests
+            and "docker run" not in appimage_tests
+            and "--kind tarball" not in appimage_tests,
+            "the AppImage test job never compiles or tests the tarball channel",
+        )
+
+    windows_build = job_block(workflow, "windows_build")
+    if windows_build:
+        check(
+            "name: Windows portable zip build" in windows_build,
+            "the Windows build job is named Windows portable zip build",
+        )
+        check(
+            "if: ${{ inputs.platforms != 'linux' }}" in windows_build,
+            "the Windows build skips when only Linux is selected",
+        )
+        check("runs-on: windows-latest" in windows_build, "the Windows build runs on windows-latest")
+        check("timeout-minutes: 120" in windows_build, "the Windows build has a bounded timeout")
+        check(
+            "version: ${{ steps.version.outputs.version }}" in windows_build,
+            "the Windows build exposes the validated version",
+        )
         for needle in (
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b",
@@ -444,47 +635,125 @@ def check_release_workflow() -> None:
             "cargo test -p regolith-markdown-pdf-core --features pdfium --lib --locked",
             "cargo test -p regolith-markdown-app-ui --features window --lib --locked",
             "cargo build --release --bin regolith --features window --locked",
-            "regolith.exe --version",
             "python packaging/windows/package_release.py target/release",
             "package_release.py --verify",
-            "Expand-Archive",
             "name: windows-${{ steps.version.outputs.version }}",
             "path: releases/Windows/${{ steps.version.outputs.version }}",
             "if-no-files-found: error",
             "retention-days: 30",
             "overwrite: true",
         ):
-            check(needle in windows, f"the Windows job contains {needle!r}")
+            check(needle in windows_build, f"the Windows build job contains {needle!r}")
+        check(
+            "windows_runtime_smoke.py" not in windows_build,
+            "the Windows build job does not run the artifact runtime suite in the compile job",
+        )
+
+    windows_tests = job_block(workflow, "windows_tests")
+    if windows_tests:
+        check(
+            "name: Windows portable artifact tests" in windows_tests,
+            "the Windows artifact test job is named Windows portable artifact tests",
+        )
+        check(
+            "needs: windows_build" in windows_tests,
+            "the Windows artifact tests need the Windows build",
+        )
+        check(
+            "if: ${{ needs.windows_build.result == 'success' && inputs.platforms != 'linux' }}"
+            in windows_tests,
+            "the Windows artifact tests run after a successful build on Windows selections",
+        )
+        check(
+            "runs-on: windows-latest" in windows_tests
+            and "timeout-minutes: 60" in windows_tests,
+            "the Windows artifact tests run on a separate windows-latest runner",
+        )
+        check("contents: read" in windows_tests, "the Windows test job keeps contents: read")
+        for needle in (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            "name: windows-${{ needs.windows_build.outputs.version }}",
+            "path: dist/windows",
+            "python packaging/windows/package_release.py --verify $zip --version $env:VERSION",
+            "python scripts/windows_runtime_smoke.py --zip $zip --log-dir Logs/windows-runtime",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            "name: windows-tests-logs-${{ needs.windows_build.outputs.version }}",
+            "path: Logs/windows-runtime",
+        ):
+            check(needle in windows_tests, f"the Windows test job contains {needle!r}")
+        check(
+            "cargo build" not in windows_tests
+            and "cargo test" not in windows_tests
+            and "ci_release.sh" not in windows_tests,
+            "the Windows test job does not compile the release",
+        )
 
     publish = job_block(workflow, "publish")
-    check(bool(publish), "release.yml has a publish job")
     if publish:
         check(
-            bool(re.search(r"(?m)^    needs:\s*(?:\[build,\s*windows\]|.*build.*windows)", publish)),
-            "publish needs both build and windows",
+            bool(
+                re.search(
+                    r"(?m)^    needs:\s*\[tarball_build,\s*tarball_tests,\s*appimage_build,\s*"
+                    r"appimage_tests,\s*windows_build,\s*windows_tests\]\s*$",
+                    publish,
+                )
+            ),
+            "publish needs both build and test jobs for every channel",
         )
         check(
             "inputs.publish_release == true" in publish
-            and "needs.build.result == 'success'" in publish
-            and "needs.windows.result == 'success'" in publish,
-            "publish only runs when publish_release is true and selected jobs succeed",
+            and all(
+                f"needs.{job}.result == 'success'" in publish
+                for job in (
+                    "tarball_build",
+                    "tarball_tests",
+                    "appimage_build",
+                    "appimage_tests",
+                    "windows_build",
+                    "windows_tests",
+                )
+            ),
+            "publish only runs when publish_release is true and all selected build/test jobs succeed",
         )
         check(
-            "inputs.platforms != 'windows'" in publish
+            "inputs.platforms == 'windows'" in publish
+            and "inputs.platforms == 'linux'" in publish
+            and "inputs.platforms != 'windows'" in publish
             and "inputs.platforms != 'linux'" in publish,
-            "publish downloads only the selected platform artifacts",
+            "publish gates and downloads only the selected platform artifacts",
         )
         check("contents: write" in publish, "publish has contents: write only in its job")
         for needle in (
             "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-            "name: windows-${{ needs.windows.outputs.version }}",
+            "name: tarball-${{ needs.tarball_build.outputs.version }}",
+            "path: dist/tarball",
+            "name: appimage-${{ needs.appimage_build.outputs.version }}",
+            "path: dist/appimage",
+            "name: windows-${{ needs.windows_build.outputs.version }}",
             "path: dist/windows",
+            "Regolith-${VERSION}-${arch}.tar.gz.sha256",
+            "Regolith-${VERSION}-${arch}-AppImage.zip.sha256",
             "Regolith-${VERSION}-x86_64-Windows.zip.sha256",
             "dist/release/*",
             "softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5",
         ):
             check(needle in publish, f"the publish job contains {needle!r}")
 
+    ci_workflow = read_text(CI_WORKFLOW)
+    windows_ci = job_block(ci_workflow, "windows")
+    check(bool(windows_ci), ".github/workflows/ci.yml has a windows job")
+    if windows_ci:
+        check(
+            "python scripts/windows_runtime_smoke.py --app target/debug/regolith.exe "
+            "--log-dir Logs/windows-runtime" in windows_ci,
+            "the Tests Windows job drives the compiled debug executable through its real window",
+        )
+        check(
+            "name: windows-runtime-logs" in windows_ci
+            and "path: Logs/windows-runtime" in windows_ci,
+            "the Tests Windows job uploads the runtime smoke logs",
+        )
 
 def main() -> int:
     for name in ("package_release.py", "check_packages.py", "README.md", "pdfium.sha256"):

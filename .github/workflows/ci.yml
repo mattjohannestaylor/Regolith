@@ -275,6 +275,21 @@ jobs:
           cargo build --bin regolith --features window --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run compiled Windows executable runtime smoke
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime_smoke.py --app target/debug/regolith.exe --log-dir Logs/windows-runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows runtime smoke logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-runtime-logs
+          path: Logs/windows-runtime
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Validate Windows packaging
         shell: pwsh
         run: |

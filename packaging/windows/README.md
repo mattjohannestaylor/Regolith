@@ -50,22 +50,32 @@ python packaging/windows/package_release.py --verify releases/Windows/0.5.12/Reg
 
 ## CI release
 
-`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, default `both`) and the `publish_release` input defaulting to false. Selecting `linux` skips the Windows job; selecting `windows` skips the Linux job. Its Windows job is named `Windows portable zip` and runs on `windows-latest` (x64) with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
+`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, default `both`) and the `publish_release` input defaulting to false. Each release channel has its own build/package job and its own artifact test-suite job on its own runner: `windows_build` and `windows_tests` on `windows-latest` (x64), alongside `tarball_build`/`tarball_tests` and `appimage_build`/`appimage_tests` on `ubuntu-24.04`. The channels run in parallel and never share a compile runner or container; selecting `linux` skips both Windows jobs and selecting `windows` skips all four Linux jobs. `windows_build` runs with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
 
 1. checks `Cargo.toml`, `Cargo.lock`, the `LICENSE.md` stamp and all static packaging checks with `python packaging/windows/check_packages.py --print-version`;
 2. keeps the main-only publish guard (`publish_release` requires `refs/heads/main`);
 3. downloads the pinned `chromium/8193` `pdfium-win-x64.tgz` and verifies its archive SHA-256 and the extracted `bin/pdfium.dll` against `packaging/windows/pdfium.sha256`;
-4. generates the icons and builds `cargo build --release --bin regolith --features window --locked`;
-5. packages, verifies the zip against its `.sha256` and layout, and smoke-tests `Regolith.exe --version` from the extracted archive;
+4. verifies an SVG renderer, generates the icons, runs the workspace check (`cargo check --workspace --all-targets --all-features --locked`) and the targeted Windows platform/offline-path/PDFium/window-library tests;
+5. builds `cargo build --release --bin regolith --features window --locked`, packages `Regolith-<version>-x86_64-Windows.zip`, and verifies the archive layout and checksum;
 6. uploads the `windows-<version>` Actions artifact (`overwrite: true`, 30-day retention).
 
-The Windows job runs `cargo build --release --bin regolith --features window --locked` only. It runs no `cargo test`, clippy or Windows-only acceptance tests, and the `--version` smoke returns before runtime startup (`localise_libraries`, data-layout creation, logging, single-instance IPC, window launch or PDFium loading). The job also does not assert that the embedded icon resource was produced.
+The separate `windows_tests` job downloads that artifact, verifies the zip with `package_release.py --verify` and its SHA-256, and runs `python scripts/windows_runtime_smoke.py --zip "$zip" --log-dir Logs/windows-runtime`. The runtime smoke extracts the portable zip into a folder whose path has spaces, launches the shipped `Regolith.exe` with the embedded `--test-vault` from an empty working folder under guarded `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`TEMP` folders, and requires:
 
-When `publish_release` is true, the `publish` job downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball and AppImage when `both` or `linux` is selected, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` when `both` or `windows` is selected.
+- the app log's `start` record to name the extracted `Regolith.exe`, the empty working folder and `["--test-vault"]`, with `os windows` and `arch x86_64`;
+- the temporary test-vault copy under `Data/Cache/test-vaults` to match `test_vaults/test_vault_primary` byte for byte;
+- a real top-level window with a non-blank, varied captured frame (a real-window capture saved under `--log-dir`);
+- real keyboard input to create `Untitled.md` (`Ctrl+N`), type text into the editor, and reach the debounced save (or `Ctrl+S`), with the saved file on disk containing the typed text;
+- `Ctrl+Alt+Q` to close the vault and delete the temporary copy, and `Ctrl+Q` to quit with exit code 0 and the `exit     code 0` log line;
+- deleting `Data/` and launching again to recreate the fresh `Cache/`, `Logs/`, `Models/`, `State/` and empty `settings.toml` skeleton;
+- no writes under the guarded home/temp/working folders, and the fixed install payload outside `Data/` to stay unchanged.
+
+The test job uploads its copied app logs and window screenshots as `windows-tests-logs-<version>` (`Logs/windows-runtime`). The Tests workflow (`.github/workflows/ci.yml`) has a `windows` job that compiles the workspace and runs the targeted Windows tests, builds `target/debug/regolith.exe`, and runs the same runtime smoke with `--app target/debug/regolith.exe --log-dir Logs/windows-runtime` against a sandbox `Data/` folder; its logs upload as `windows-runtime-logs`.
+
+When `publish_release` is true, the `publish` job needs the build and test jobs of every selected channel, downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball and AppImage when `both` or `linux` is selected, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` when `both` or `windows` is selected.
 
 ## Local constraints and verification
 
-- This repository's Linux container cannot build or run the Windows executable; the Windows GitHub Actions runner is the build and smoke route. A local Windows 11 x64 machine with MSVC build tools is the local equivalent.
-- The Windows job verifies layout, bytes and `--version` from the extracted archive. It runs no cargo tests and does not drive the window, print, PDF rendering, portable data-layout startup or single-instance paths on a headless runner; those remain Windows 11 desktop checks.
+- This repository's Linux container cannot build or run the Windows executable; the Windows GitHub Actions runner is the build, smoke and runtime-test route. A local Windows 11 x64 machine with MSVC build tools is the local equivalent; the same `scripts/windows_runtime_smoke.py --app` or `--zip` runs there.
+- The Windows artifact test job drives the shipped executable's real window, editor keys, save, vault close, quit, fresh-`Data/` relaunch and no-outside-writes checks. Manual Windows 11 desktop checks still cover print, PDF rendering, IME/mixed DPI and single-instance desktop handoff; the smoke copies the test-vault fixture and checks the app log and disk state.
 - The zip is reproducible (sorted member names, fixed 1980-01-01 timestamps, fixed Unix modes) and keeps text documents byte-for-byte (no BOM or CRLF rewriting during copy). `Data/settings.toml` is checked to be zero bytes. Member names use only forward slashes and are rejected if they contain `..`, a drive prefix or a backslash.
 - The release is portable and unsigned: it has no installer or code-signing certificate. The executable carries an embedded icon resource when `crates/app/build.rs` finds `rc.exe` and the icon PNGs (or `packaging/windows/regolith.ico`); when `rc.exe` is unavailable the build warns and the executable falls back to the generic system icon. `packaging/windows` owns the archive layout; the archive also depends on the icons generated by `scripts/gen_icons.py` and the executable resource from `crates/app/build.rs`. The root `README.md` and `DEPENDENCIES.md` document the Windows layout and build dependencies.

@@ -219,15 +219,36 @@ def main() -> int:
         'VERSION_ID:-}" == "22.04"',
         "REGOLITH_RUSTUP_SHA256",
         "REGOLITH_PDFIUM_TGZ_SHA256",
+        "REGOLITH_APPIMAGETOOL_URL",
         "REGOLITH_APPIMAGETOOL_SHA256",
         "GLIBC_",
         "scripts/gen_icons.py",
+        "FORMAT",
+        "tarball|appimage",
+        "RELEASE_VERSION",
         "packaging/linux/tarball.sh",
         "packaging/linux/appimage_release.sh",
-        "scripts/release_smoke.py",
-        "APPIMAGE_EXTRACT_AND_RUN",
+        '[[ "$FORMAT" == "appimage" ]]',
+        '[[ "$FORMAT" == "tarball" ]]',
     ):
         check(needle in ci_release, f"ci_release.sh contains {needle!r}")
+    check(
+        "scripts/release_smoke.py" not in ci_release
+        and "APPIMAGE_EXTRACT_AND_RUN" not in ci_release,
+        "ci_release.sh builds one channel only; artifact smokes run in the per-channel test jobs",
+    )
+    linux_readme = read(LINUX / "README.md")
+    for needle in (
+        "tarball_build",
+        "tarball_tests",
+        "appimage_build",
+        "appimage_tests",
+        "windows_tests",
+        "scripts/artifact_suite.py",
+        "scripts/appimage_smoke.py",
+        "scripts/windows_runtime_smoke.py",
+    ):
+        check(needle in linux_readme, f"packaging/linux/README.md documents {needle!r}")
 
     # The version is written once, in Cargo.toml; the recipes that repeat it must agree.
     version = re.search(r'^version = "([^"]+)"', read(ROOT / "Cargo.toml"), re.MULTILINE)

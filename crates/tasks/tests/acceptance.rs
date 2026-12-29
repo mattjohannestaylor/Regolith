@@ -2557,12 +2557,12 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
     assert_eq!(
         default,
         [
-            "Dentist",
-            "Team Sync",
+            "Dentist #health",
+            "Team Sync #work",
             "Personal task #home",
             "Submit report #work/urgent"
         ],
-        "default: appointments and open tasks only, sorted"
+        "default: appointments and open tasks only, sorted; tags stay in title"
     );
 
     let no_apps = day(&CalendarFilter {
@@ -2582,7 +2582,7 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
         show_tasks: false,
         ..CalendarFilter::default()
     });
-    assert_eq!(no_tasks, ["Dentist", "Team Sync"]);
+    assert_eq!(no_tasks, ["Dentist #health", "Team Sync #work"]);
 
     let done = day(&CalendarFilter {
         task_scope: TaskScope::Done,
@@ -2614,7 +2614,7 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
             query: "DENTIST".to_string(),
             ..CalendarFilter::default()
         }),
-        ["Dentist"],
+        ["Dentist #health"],
         "query is case-insensitive over the title"
     );
     assert_eq!(
@@ -2630,7 +2630,7 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
             query: "cal.md".to_string(),
             ..CalendarFilter::default()
         }),
-        ["Team Sync"],
+        ["Team Sync #work"],
         "query matches the path"
     );
     assert_eq!(
@@ -2649,7 +2649,7 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
             ..CalendarFilter::default()
         }),
         [
-            "Team Sync",
+            "Team Sync #work",
             "Finished thing #work",
             "Submit report #work/urgent"
         ],
@@ -2675,7 +2675,7 @@ fn req_cal_6_calendar_filters_scopes_queries_and_tags() {
             query: "team".to_string(),
             ..CalendarFilter::default()
         }),
-        ["Team Sync"],
+        ["Team Sync #work"],
         "query and tag combine with and"
     );
 }

@@ -234,6 +234,7 @@ fn req_vlt_3_creating_a_file_creates_missing_folders() {
     assert_eq!(dir.read("keep.md").expect("read"), b"keep\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn req_vlt_3_the_file_mode_is_preserved() {
     use std::os::unix::fs::PermissionsExt;

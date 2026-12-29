@@ -11,9 +11,7 @@ fn after_prefix(line: &str) -> Option<&str> {
     while let Some(rest) = t.strip_prefix('>') {
         t = rest.trim_start_matches(char::is_whitespace);
     }
-    let Some(first) = t.chars().next() else {
-        return None;
-    };
+    let first = t.chars().next()?;
     let after_marker = if matches!(first, '-' | '*' | '+') {
         let rest = &t[first.len_utf8()..];
         let ws = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
@@ -90,9 +88,7 @@ fn parse_time_range(rest: &str) -> Option<(Time, Option<Time>, &str)> {
         pos += 5;
     }
     let tail = &rest[pos..];
-    let Some(sep) = tail.chars().next() else {
-        return None;
-    };
+    let sep = tail.chars().next()?;
     if !sep.is_whitespace() {
         return None;
     }

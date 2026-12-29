@@ -1,7 +1,9 @@
 # PROGRESS — open work
 
-## 1.1 integration and validation
+## Validation of compiled artifact suites and per-channel release pipeline
 
-- Commit and push the integrated 1.1 working tree (manifest stays 0.5.12 per owner ruling) and dispatch the manual **Tests** workflow (`.github/workflows/ci.yml`) on GitHub Actions.
-- Collect the workflow result for every job (lint, static checks, workspace tests, Windows compile/tests, PDF backends, diagram tests, screenshots, real-window XTEST/control inventory, Wayland capture); fix failures and record the evidence in `docs/changelogs/0.5.13_changelog.md`.
+- Commit and push the working-tree fixes, new smoke/artifact scripts, per-channel release workflow, checkers and docs; dispatch the manual **Tests** and **Release** (`platforms=both`, `publish_release=false`) workflows; inspect every Linux and Windows job and the downloaded artifacts; record the results in `docs/changelogs/0.5.13_changelog.md`; clear this file.
+
+## Release gate
+
 - Keep `publish_release` off. The 0.5.13 version bump, release build/publish and final release verification happen only after the owner's explicit release instruction.
