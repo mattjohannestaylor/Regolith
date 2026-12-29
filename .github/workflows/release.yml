@@ -28,7 +28,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One group per selected channel: separate tarball, AppImage and Windows dispatches run in
+  # parallel, while another dispatch of the same channel replaces only the pending one.
+  group: release-${{ github.ref }}-${{ inputs.platforms }}
   cancel-in-progress: false
 
 env:
