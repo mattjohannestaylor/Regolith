@@ -1,12 +1,10 @@
 # PROGRESS — open work
 
-## Validation and AppImage runtime pin fix
+## Validation and portal typing fix
 
-- `80fb6f3` passed all four workflows (`Tests 52667539972`, tarball `52667542513`, AppImage `52667544904`, Windows `52667547513`) with `publish_release=false`; exact job IDs and key log lines are in `docs/changelogs/0.5.13_changelog.md`. While inspecting the AppImage build log it was found that pinned appimagetool 1.9.1 ignored `APPIMAGETOOL_RUNTIME_FILE` and downloaded the `continuous` runtime; `packaging/linux/appimage.sh` now passes `--runtime-file "$APPIMAGETOOL_RUNTIME_FILE"` explicitly, with `packaging/linux/check_packages.py` enforcing it and `packaging/linux/README.md` documenting it.
-- Local verification: `Logs/20261230-034835/` built a test AppImage with pinned appimagetool 1.9.1 and the pinned runtime file with no runtime download and exit 0; `Logs/20261230-034842/` ran `packaging/linux/check_packages.py` with `124 checks passed, 0 failed`.
-- Fix committed and pushed as `4d54bd2` (`0.5.12 - Pass the pinned AppImage runtime file explicitly`). Dispatched fresh runs on `main`: Tests `52673999378`; tarball `52674002080`; AppImage `52674005473`; Windows `52674007833` (`publish_release=false`).
-- At dispatch: Tests jobs are `163011789358` (format/clippy/check), `163011789502` (diagram corpus), `163011789584` (Windows compile/targeted tests), `163011789600` (PDFium/hayro), `163011789611` (headless goldens), `163011789616` (workspace/window tests), `163011789667` (static gates/packaging/Python), `163011789673` (real-window XTEST/control runtime), `163011789774` (Wayland capture). Release build jobs are `163011797776` (tarball), `163011809693` (AppImage), `163011818060` (Windows), with each channel's artifact tests job to follow.
-- Next: inspect every job and artifact test suite for these runs, fix any failure, record exact run/job IDs and key log lines in `docs/changelogs/0.5.13_changelog.md`, then clear this file.
+- `4d54bd2` passed tarball (`52674002080`), AppImage (`52674005473`) and Windows (`52674007833`) release runs and eight of nine Tests jobs (`52673999378`); the Tests XTEST job (`163011789673`) failed `context-print` because the portal path was typed before GTK focused the location entry (screenshots `location-context-print` and `destination-typed-context-print` both 11647 colours, Return then had nothing to accept). `scripts/x11_capture.py` now clicks the location entry (`PORTAL_LOCATION_ENTRY_POINT = (700, 160)`) and sends `ctrl+a` before typing a portal path; `scripts/test_x11_capture.py` checks the point lies inside `PORTAL_LOCATION_REGION`.
+- Local checks: `Logs/20261230-044229/` ran 34 `test_x11_capture` tests OK; `Logs/20261230-044234/` completed all six portal scenarios (`context-print`, `picker-portal`, `print`, `print-pdf`, `theme-portal`, `vault-portal`) with exit 0; `Logs/20261230-044410/` completed `context-print` and `theme-portal` with exit 0.
+- Next: commit and push this fix, dispatch fresh Tests and three channel Release runs with `publish_release=false`, inspect every job and artifact test suite, record exact run/job IDs and key log lines in `docs/changelogs/0.5.13_changelog.md`, then clear this file.
 
 ## Release gate
 

@@ -378,6 +378,11 @@ class X11CaptureTests(unittest.TestCase):
             self.assertGreaterEqual(top, 0)
             self.assertLessEqual(left + width, 1920)
             self.assertLessEqual(top + height, 1080)
+        left_top, size = x.PORTAL_LOCATION_REGION.split()
+        left, top = (int(value) for value in left_top.split(","))
+        width, height = (int(value) for value in size.split("x"))
+        px, py = x.PORTAL_LOCATION_ENTRY_POINT
+        self.assertTrue(left <= px < left + width and top <= py < top + height)
 
     def test_shards_split_every_scenario_exactly_once(self):
         names = [f"s{i}" for i in range(70)]

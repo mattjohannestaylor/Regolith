@@ -68,6 +68,11 @@ PORTAL_BUTTON_REGION = "1295,912 210x52"
 # The top of the chooser where ctrl+l opens the location entry, away from the pointer over the
 # sidebar (whose tooltip changes pixels without any keyboard action taking effect).
 PORTAL_LOCATION_REGION = "600,135 900x90"
+# A point inside the empty location entry (the entry spans x=600..1475, y=143..175 at 1920x1080).
+# The harness clicks it before typing a portal destination: the entry changes pixels as soon as
+# ctrl+l opens it, but under heavy load GTK may not have given it keyboard focus yet, and the typed
+# path would otherwise vanish (context-print failed this way in the 4d54bd2 Tests XTEST run).
+PORTAL_LOCATION_ENTRY_POINT = (700, 160)
 # The folder listing under the Home folder (config and data), to the right of the sidebar tooltip.
 # Navigating to the typed destination (an empty folder in every portal scenario) clears these rows;
 # the caret is above this region.
@@ -6162,11 +6167,19 @@ def run_capture_locked(args) -> dict:
                             elif verb == "type":
                                 _, name, text = action
                                 seen = log_count(app_log, "resolved ")
-                                run([xdotool, "type", "--delay", "60", "--", text])
                                 if in_portal:
-                                    # The portal's entry field is not in the app log.
+                                    # Click the location entry explicitly before typing: the entry
+                                    # can be visible before GTK has focused it, and a dropped portal
+                                    # path then makes Return look lost. The portal has no app log for
+                                    # its entry field. Clicking also focuses the chooser window.
+                                    move(*PORTAL_LOCATION_ENTRY_POINT)
+                                    run([xdotool, "click", "1"])
+                                    time.sleep(0.15 * PACE)
+                                    run([xdotool, "key", "ctrl+a"])
+                                    run([xdotool, "type", "--delay", "60", "--", text])
                                     settle_app(app_log)
                                 else:
+                                    run([xdotool, "type", "--delay", "60", "--", text])
                                     # Typed characters are keystrokes too; the app logs each one.
                                     wait_input(app_log, "resolved ", seen, 6.0)
                                     settle_app(app_log)
