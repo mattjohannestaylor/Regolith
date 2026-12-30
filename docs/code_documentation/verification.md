@@ -108,9 +108,10 @@ against the icon generator and the licence files, and invokes `packaging/windows
 for the Windows portable release layout, pinned PDFium inputs and `.github/workflows/release.yml`
 (including its `platforms` and `publish_release` inputs and its per-channel `tarball_build`/
 `tarball_tests`, `appimage_build`/`appimage_tests` and `windows_build`/`windows_tests` jobs). The
-checkers require each channel to build and package in its own job and exercise its own artifact in a
-separate test job on its own runner, with the Windows artifact job running
-`scripts/windows_runtime_smoke.py --zip` and the Tests Windows job running
+checkers require each channel to build and package in its own job and exercise its own artifact in
+five separate concurrent test-shard jobs on their own runners (`--shards 5 --shard 0..4`, 18 jobs
+for all three channels with the three builds), with the Windows artifact shards running
+`scripts/windows_runtime_smoke.py --zip --shards 5 --shard N` and the Tests Windows job running
 `scripts/windows_runtime_smoke.py --app`. The Linux checker caught that `build_deb.sh` and `appimage.sh` were committed without
 their executable bit even though the script itself claimed they had it; both now carry mode 100755,
 and the step is part of the gate so the mode cannot silently regress.
@@ -134,21 +135,23 @@ tests handed the repository fixture explicitly and never ran a shipped-layout bi
 by `scripts/test_release_smoke.py` in the `python tests` step.
 
 The GitHub Actions **Release** workflow runs the compiled release artifacts themselves. Each Linux
-channel has its own build job and its own artifact test job on separate runners: `tarball_build` and
-`appimage_build` run `packaging/linux/ci_release.sh` with one `FORMAT` each in the pinned Ubuntu
-22.04 container, and `tarball_tests` and `appimage_tests` run `scripts/artifact_suite.py --kind
-tarball|appimage` on a separate `ubuntu-24.04` runner. The suite verifies the artifact checksum and
-layout, runs `scripts/release_smoke.py --install` (tarball) or `scripts/appimage_smoke.py --package`
-(AppImage) on the extracted package, installs the optional OCR models into the artifact's
-`Data/Models`, and runs the full `x11_capture` suite plus `scripts/inventory_controls.py` with
-`REGOLITH_APP_BIN` pointing at the shipped executable through an isolation wrapper, so every
-scenario launches the artifact rather than `target/debug/regolith`. The `windows_build` and
-`windows_tests` jobs are separate `windows-latest` jobs; `windows_tests` verifies the portable zip
-and runs `scripts/windows_runtime_smoke.py --zip`, which launches the extracted `Regolith.exe`,
-captures its real window, creates and saves a note through real keyboard input, closes the vault,
-quits cleanly, recreates `Data/` and checks no writes outside `Data/`. The manual **Tests** workflow
-has a `windows` job that compiles the workspace, runs targeted Windows tests and runs
-`scripts/windows_runtime_smoke.py --app target/debug/regolith.exe`.
+channel has its own build job and five concurrent artifact-test shard jobs on separate runners:
+`tarball_build` and `appimage_build` run `packaging/linux/ci_release.sh` with one `FORMAT` each in
+the pinned Ubuntu 22.04 container, and the five `tarball_tests` / `appimage_tests` matrix shards
+run `scripts/artifact_suite.py --kind tarball|appimage --shards 5 --shard N` on separate
+`ubuntu-24.04` runners. Every shard verifies the artifact checksum and layout and runs its disjoint
+fifth of the `x11_capture` suite plus `scripts/inventory_controls.py --scenarios <slice>` with
+`REGOLITH_APP_BIN` pointing at the shipped executable through an isolation wrapper; shard 0 also runs
+`scripts/release_smoke.py --install` (tarball) or `scripts/appimage_smoke.py --package` (AppImage)
+on the extracted package, and every shard installs the optional OCR models into the artifact's
+`Data/Models`. The `windows_build` job and five `windows_tests` matrix shards are separate
+`windows-latest` jobs; each shard verifies the portable zip and runs
+`scripts/windows_runtime_smoke.py --zip --shards 5 --shard N`, covering the start contract, real
+window capture, keyboard-created and saved note, vault close/delete, clean quit, fresh `Data/` and
+no writes outside `Data/` across the five runners. Three channels are 3 builds + 15 test shards =
+18 concurrent jobs, under the Free-plan 20-job limit. The manual **Tests** workflow has a `windows`
+job that compiles the workspace, runs targeted Windows tests and runs the full
+`scripts/windows_runtime_smoke.py --app target/debug/regolith.exe` unchanged.
 
 ## Hard prerequisites
 
@@ -194,7 +197,7 @@ loader is `crates/pdf-core/src/pdfium_backend.rs`.
   `app-ui`) are compiled out on Linux; the manual Tests workflow's `windows` job compiles the
   workspace with all targets and features and runs the targeted Windows tests, and the manual Release
   workflow runs the packaged `Regolith.exe` through `scripts/windows_runtime_smoke.py --zip` on its
-  own Windows artifact test runner. Print, PDF rendering, IME, mixed-DPI and Windows 11 desktop
+  five Windows artifact-test shard runners. Print, PDF rendering, IME, mixed-DPI and Windows 11 desktop
   checks remain owner work.
 
 ## Roadmap for the GUI suite

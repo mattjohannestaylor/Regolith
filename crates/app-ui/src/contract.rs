@@ -542,12 +542,17 @@ fn toolbar_row_layout<'a>(
     active: &[usize],
     from: usize,
     to: usize,
-    first_mode: Option<usize>,
-    has_universal: bool,
     overflow: bool,
     bar: f32,
     unit: f32,
 ) -> ToolbarRowLayout<'a> {
+    let first_mode = active
+        .iter()
+        .copied()
+        .find(|&i| groups[i].section == ToolbarSection::Mode && groups[i].controls > 0);
+    let has_universal = active
+        .iter()
+        .any(|&i| groups[i].section == ToolbarSection::Universal && groups[i].controls > 0);
     let mut segments = Vec::new();
     let mut cursor = 0usize;
     for &index in active {
@@ -604,7 +609,7 @@ fn toolbar_row_layout<'a>(
 }
 
 /// Lays one active flow out across two rows. Candidate cuts are the two balanced control counts
-/// (`total / 2` and `(total + 1) / 2`, which differ by at most one and may split a group at a
+/// (`total / 2` and `total.div_ceil(2)`, which differ by at most one and may split a group at a
 /// control boundary); the candidate whose smaller-row slot is widest wins, with the lower cut on a
 /// tie. This keeps control counts near-equal while avoiding a fixed-cost imbalance between rows.
 fn wrapped_toolbar_layout<'a>(
@@ -615,15 +620,8 @@ fn wrapped_toolbar_layout<'a>(
     bar: f32,
     unit: f32,
 ) -> Vec<ToolbarRowLayout<'a>> {
-    let first_mode = active
-        .iter()
-        .copied()
-        .find(|&i| groups[i].section == ToolbarSection::Mode && groups[i].controls > 0);
-    let has_universal = active
-        .iter()
-        .any(|&i| groups[i].section == ToolbarSection::Universal && groups[i].controls > 0);
     let mut cuts = Vec::new();
-    for cut in [total / 2, (total + 1) / 2] {
+    for cut in [total / 2, total.div_ceil(2)] {
         if cut >= 1 && cut < total && !cuts.contains(&cut) {
             cuts.push(cut);
         }
@@ -633,28 +631,8 @@ fn wrapped_toolbar_layout<'a>(
     }
     let mut best: Option<(f32, Vec<ToolbarRowLayout<'a>>)> = None;
     for cut in cuts {
-        let first = toolbar_row_layout(
-            groups,
-            active,
-            0,
-            cut.min(total),
-            first_mode,
-            has_universal,
-            false,
-            bar,
-            unit,
-        );
-        let second = toolbar_row_layout(
-            groups,
-            active,
-            cut.min(total),
-            total,
-            first_mode,
-            has_universal,
-            overflow,
-            bar,
-            unit,
-        );
+        let first = toolbar_row_layout(groups, active, 0, cut.min(total), false, bar, unit);
+        let second = toolbar_row_layout(groups, active, cut.min(total), total, overflow, bar, unit);
         let worst = match (first.controls > 0, second.controls > 0) {
             (true, true) => first.button.min(second.button),
             (true, false) => first.button,
@@ -1492,97 +1470,283 @@ mod tests {
             .collect()
     }
 
-    /// Owner, 2026-12-29: a fixed two-row bar whose rows scale horizontally with the window.
+    /// Owner, 2026-12-29: a fixed two-row bar whose rows scale horizontally with the window;
+    /// owner, 2026-12-30: one ordered flow wrapped at a balanced control count across the rows.
     #[test]
     fn the_toolbar_fills_the_window_at_every_width() {
         let groups = toolbar();
+        let flow = format_flow(&groups);
+        assert_eq!(format_universal_groups(), &["history", "text"][..]);
+        assert_eq!(
+            FORMAT_MARKDOWN_GROUPS,
+            &["headings", "lists", "blocks", "insert", "table"][..]
+        );
+        for (index, group) in flow.iter().enumerate() {
+            assert_eq!(group.id, groups[index].0);
+            assert_eq!(group.controls, groups[index].1);
+            assert_eq!(
+                group.section,
+                if FORMAT_UNIVERSAL_GROUPS.contains(&group.id) {
+                    ToolbarSection::Universal
+                } else {
+                    ToolbarSection::Mode
+                }
+            );
+        }
+        let overflow_order = ["blocks", "insert", "lists", "table"];
+        let position = |id: &str| overflow_order.iter().position(|candidate| *candidate == id);
         for unit in [0.9f32, 1.0, 1.1, 1.25] {
             for width in (700..=5120).step_by(37) {
                 let bar = width as f32;
-                let layout = toolbar_lines(&groups, bar, unit);
+                let layout = toolbar_lines(&flow, bar, unit);
                 assert_eq!(layout.lines.len(), 2, "{width}: always two rows");
-                assert_eq!(
-                    layout.lines[0].as_slice(),
-                    FORMAT_ROW_ONE_GROUPS,
-                    "{width}: row 1 is fixed in every mode"
+                assert!(
+                    layout.moved.iter().all(|id| position(id).is_some()),
+                    "{width}: only whole per-mode groups move to overflow"
                 );
-                let shown: Vec<&str> = layout.lines.iter().flatten().copied().collect();
-                let wanted: Vec<&str> = groups
+                assert!(
+                    layout
+                        .moved
+                        .windows(2)
+                        .all(|pair| position(pair[0]) < position(pair[1])),
+                    "{width}: overflow keeps the documented order"
+                );
+                let active: Vec<(usize, usize)> = flow
                     .iter()
-                    .map(|(id, _)| *id)
-                    .filter(|id| !layout.moved.contains(id))
+                    .enumerate()
+                    .filter(|(_, group)| !layout.moved.contains(&group.id))
+                    .flat_map(|(index, group)| {
+                        (0..group.controls).map(move |control| (index, control))
+                    })
                     .collect();
-                assert_eq!(shown, wanted, "{width}: every other group, in order");
-                for (k, (line, button)) in layout.lines.iter().zip(&layout.button).enumerate() {
-                    let count = |id: &&str| groups.iter().find(|(g, _)| g == id).unwrap().1;
-                    let buttons: usize = line.iter().map(count).sum();
-                    let mut used = buttons as f32 * button
-                        + ((buttons - line.len()) as f32 * FORMAT_GAP
-                            + (line.len() - 1) as f32 * FORMAT_SEPARATOR)
-                            * unit;
-                    if k + 1 == layout.lines.len() && !layout.moved.is_empty() {
-                        used += (FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR) * unit;
+                let mut shown = Vec::new();
+                let mut dividers = 0usize;
+                let first_mode = flow
+                    .iter()
+                    .enumerate()
+                    .find(|(_, group)| {
+                        group.section == ToolbarSection::Mode
+                            && group.controls > 0
+                            && !layout.moved.contains(&group.id)
+                    })
+                    .map(|(index, _)| index);
+                let has_universal = flow.iter().any(|group| {
+                    group.section == ToolbarSection::Universal
+                        && group.controls > 0
+                        && !layout.moved.contains(&group.id)
+                });
+                for (k, line) in layout.lines.iter().enumerate() {
+                    let mut controls = 0usize;
+                    for segment in &line.segments {
+                        let group = &flow[segment.group];
+                        assert_eq!(segment.id, group.id);
+                        assert_eq!(segment.section, group.section);
+                        assert!(segment.start < segment.end && segment.end <= group.controls);
+                        assert_eq!(segment.continuation, segment.start > 0);
+                        let expected_divider = group.section == ToolbarSection::Mode
+                            && Some(segment.group) == first_mode
+                            && has_universal
+                            && segment.start == 0;
+                        assert_eq!(segment.divider_before, expected_divider);
+                        if expected_divider {
+                            dividers += 1;
+                        }
+                        for control in segment.start..segment.end {
+                            shown.push((segment.group, control));
+                            controls += 1;
+                        }
                     }
+                    assert_eq!(line.controls, controls, "{width} at {unit}: row {k} count");
+                    let gaps: usize = line
+                        .segments
+                        .iter()
+                        .map(|segment| (segment.end - segment.start).saturating_sub(1))
+                        .sum();
+                    let separators = line.segments.len().saturating_sub(1)
+                        + usize::from(
+                            line.segments
+                                .first()
+                                .is_some_and(|segment| segment.divider_before),
+                        );
+                    let extra = if k + 1 == layout.lines.len() && !layout.moved.is_empty() {
+                        (FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR) * unit
+                    } else {
+                        0.0
+                    };
+                    let fixed = (gaps as f32 * FORMAT_GAP + separators as f32 * FORMAT_SEPARATOR)
+                        * unit
+                        + extra;
+                    let expected = if controls == 0 {
+                        0.0
+                    } else {
+                        ((bar - fixed) / controls as f32).floor().max(1.0)
+                    };
+                    assert!(
+                        (line.button - expected).abs() < 0.001,
+                        "{width} at {unit}: row {k} slot {} != {expected}",
+                        line.button
+                    );
+                    let used = controls as f32 * line.button + fixed;
                     assert!(
                         used <= bar + 0.01,
                         "{width} at {unit}: line {k} is {used} wide"
                     );
-                    assert!(
-                        used > bar - buttons as f32 - 0.01,
-                        "{width} at {unit}: line {k} leaves {} px empty",
-                        bar - used
-                    );
+                    if line.button > 1.0 {
+                        assert!(
+                            used > bar - controls as f32 - 0.01,
+                            "{width} at {unit}: line {k} leaves {} px empty",
+                            bar - used
+                        );
+                    }
+                    if controls > 0 {
+                        assert!(
+                            line.button >= (FORMAT_BUTTON_MIN * unit).floor(),
+                            "{width} at {unit}: line {k} slot {} is below the clickable minimum",
+                            line.button
+                        );
+                    }
                 }
+                assert_eq!(
+                    shown, active,
+                    "{width}: every active control, in flow order"
+                );
+                assert_eq!(
+                    dividers,
+                    usize::from(first_mode.is_some() && has_universal),
+                    "{width}: one universal/mode divider, on the first mode segment"
+                );
+                assert!(
+                    layout.lines[0].controls.abs_diff(layout.lines[1].controls) <= 1,
+                    "{width}: rows are balanced ({} vs {})",
+                    layout.lines[0].controls,
+                    layout.lines[1].controls
+                );
             }
         }
+        // Pinned Markdown wrap at 1920x1080: universal history/text first, then balanced rows
+        // that split the blocks group and repeat its label as a continuation on the second row.
+        let markdown = toolbar_lines(&flow, 1920.0, 1.0);
+        assert!(markdown.moved.is_empty());
+        assert_eq!(markdown.lines.len(), 2);
+        assert_eq!(markdown.lines[0].controls, 31);
+        assert_eq!(markdown.lines[1].controls, 31);
+        let row_ids = |line: &ToolbarRowLayout<'_>| -> Vec<String> {
+            line.segments
+                .iter()
+                .map(|segment| segment.id.to_string())
+                .collect()
+        };
+        assert_eq!(
+            row_ids(&markdown.lines[0]),
+            ["history", "text", "headings", "lists", "blocks"]
+        );
+        assert!(markdown.lines[0].segments[2].divider_before);
+        let split = markdown.lines[0].segments.last().expect("blocks segment");
+        assert_eq!((split.id, split.start, split.end), ("blocks", 0, 3));
+        assert_eq!(row_ids(&markdown.lines[1]), ["blocks", "insert", "table"]);
+        let continuation = &markdown.lines[1].segments[0];
+        assert!(continuation.continuation);
+        assert_eq!((continuation.id, continuation.start), ("blocks", 3));
+        assert!(!continuation.divider_before);
         // The bar stays two rows at every width: there is no one-line collapse.
-        assert!(toolbar_lines(&groups, 1263.0, 1.0).moved.is_empty());
-        assert_eq!(toolbar_lines(&groups, 1263.0, 1.0).lines.len(), 2);
-        assert_eq!(toolbar_lines(&groups, 2543.0, 1.0).lines.len(), 2);
-        // At 1280 px and 125 % the row-2 blocks group leaves to keep every button clickable.
-        assert_eq!(toolbar_lines(&groups, 960.0, 1.0).moved, ["blocks"]);
-        assert_eq!(toolbar_lines(&groups, 1263.0, 1.25).moved, ["blocks"]);
+        assert_eq!(toolbar_lines(&flow, 1263.0, 1.0).lines.len(), 2);
+        assert_eq!(toolbar_lines(&flow, 2543.0, 1.0).lines.len(), 2);
+        // Narrow enough and every whole movable per-mode group leaves in order; universal stays,
+        // as does the Headings group, which is not in the documented overflow candidates.
+        let narrow = toolbar_lines(&flow, 300.0, 1.0);
+        assert_eq!(narrow.moved, ["blocks", "insert", "lists", "table"]);
+        assert_eq!(narrow.lines.len(), 2);
+        let mut kept: Vec<&str> = narrow
+            .lines
+            .iter()
+            .flat_map(|line| line.segments.iter().map(|segment| segment.id))
+            .collect();
+        kept.dedup();
+        assert_eq!(kept, ["history", "text", "headings"]);
+        assert!(
+            kept.iter()
+                .all(|id| matches!(*id, "history" | "text" | "headings"))
+        );
     }
 
     #[test]
     fn horizontal_scaling_grows_every_row_with_the_window() {
         let groups = toolbar();
-        let narrow = toolbar_lines(&groups, 1600.0, 1.0);
-        let wide = toolbar_lines(&groups, 2400.0, 1.0);
+        let flow = format_flow(&groups);
+        let narrow = toolbar_lines(&flow, 1600.0, 1.0);
+        let wide = toolbar_lines(&flow, 2400.0, 1.0);
         assert!(narrow.moved.is_empty() && wide.moved.is_empty());
-        assert!(wide.button[0] > narrow.button[0]);
-        assert!(wide.button[1] > narrow.button[1]);
-        assert!(wide.button[0] >= FORMAT_BAR_BUTTON_SIZE);
-        assert!(wide.button[1] >= FORMAT_BAR_BUTTON_SIZE);
-        // Both rows share the same width formula: all buttons on a row get one width.
+        assert_eq!(narrow.lines.len(), 2);
+        assert_eq!(wide.lines.len(), 2);
+        assert_eq!(narrow.lines[0].controls, 31);
+        assert_eq!(narrow.lines[1].controls, 31);
+        assert!(wide.lines[0].button > narrow.lines[0].button);
+        assert!(wide.lines[1].button > narrow.lines[1].button);
+        assert!(wide.lines[0].button >= FORMAT_BAR_BUTTON_SIZE);
+        assert!(wide.lines[1].button >= FORMAT_BAR_BUTTON_SIZE);
+        // Both rows share the same width formula: all controls on a row get one width.
         for row in [&narrow, &wide] {
             assert_eq!(row.lines.len(), 2);
-            assert_eq!(row.button.len(), 2);
+            for line in &row.lines {
+                assert!(line.button > 0.0);
+                assert!(
+                    line.segments
+                        .iter()
+                        .all(|segment| segment.start < segment.end)
+                );
+            }
         }
     }
 
     #[test]
     fn row_membership_is_fixed_and_changes_with_the_mode() {
-        assert_eq!(format_row_one_groups(), &["history", "text"][..]);
+        assert_eq!(format_universal_groups(), &["history", "text"][..]);
         assert_eq!(
-            format_row_two_groups(ToolbarMode::Markdown),
-            FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec()
+            format_mode_groups(ToolbarMode::Markdown),
+            FORMAT_MARKDOWN_GROUPS.to_vec()
+        );
+        let flow = format_flow(&toolbar());
+        assert_eq!(
+            flow.iter()
+                .filter(|group| group.section == ToolbarSection::Universal)
+                .map(|group| group.id)
+                .collect::<Vec<_>>(),
+            format_universal_groups()
         );
         for mode in ToolbarMode::ALL {
-            let row_one = format_row_one_groups();
-            assert!(row_one.contains(&"history") && row_one.contains(&"text"));
-            let row_two = format_row_two_groups(mode);
-            assert!(!row_two.is_empty(), "{mode:?} has its own row 2");
+            let universal = format_universal_groups();
+            assert!(universal.contains(&"history") && universal.contains(&"text"));
+            let mode_groups = format_mode_groups(mode);
+            assert!(!mode_groups.is_empty(), "{mode:?} has its own groups");
             if mode != ToolbarMode::Markdown {
                 assert!(
-                    row_two.iter().all(|id| !row_one.contains(id)),
-                    "{mode:?} row 2 is separate from row 1"
+                    mode_groups.iter().all(|id| !universal.contains(id)),
+                    "{mode:?} mode groups are separate from the universal groups"
                 );
-                assert_ne!(row_two, FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec());
+                assert_ne!(mode_groups, FORMAT_MARKDOWN_GROUPS.to_vec());
                 assert!(!mode_toolbar_groups(mode).is_empty());
+                let mode_flow = format_flow(
+                    &format_groups()
+                        .iter()
+                        .map(|group| (group.id, 1))
+                        .chain(mode_toolbar_groups(mode).iter().map(|group| (group.id, 1)))
+                        .collect::<Vec<_>>(),
+                );
+                assert!(
+                    mode_flow
+                        .iter()
+                        .take(universal.len())
+                        .all(|group| group.section == ToolbarSection::Universal)
+                );
+                assert!(
+                    mode_flow
+                        .iter()
+                        .skip(universal.len())
+                        .all(|group| group.section == ToolbarSection::Mode)
+                );
             }
         }
-        let markdown = FORMAT_ROW_TWO_MARKDOWN_GROUPS;
+        let markdown = FORMAT_MARKDOWN_GROUPS;
         for mode in [
             ToolbarMode::Pdf,
             ToolbarMode::Mermaid,
@@ -1590,23 +1754,26 @@ mod tests {
             ToolbarMode::Base,
             ToolbarMode::Drawio,
         ] {
-            let ids = format_row_two_groups(mode);
+            let ids = format_mode_groups(mode);
             assert!(ids.iter().all(|id| !markdown.contains(id)), "{mode:?}");
         }
-        // Row-1 controls are the same fixed set in every mode.
-        let row_one: Vec<&str> = format_buttons()
+        // The universal controls are the same fixed set in every mode.
+        let universal_controls: Vec<&str> = format_buttons()
             .iter()
-            .filter(|b| FORMAT_ROW_ONE_GROUPS.contains(&b.group))
+            .filter(|b| FORMAT_UNIVERSAL_GROUPS.contains(&b.group))
             .map(|b| b.id)
             .collect();
-        assert_eq!(row_one.len(), 14);
+        assert_eq!(universal_controls.len(), 14);
         for id in [
             "format.undo",
             "format.redo",
             "format.bold",
             "format.underline",
         ] {
-            assert!(row_one.contains(&id), "missing fixed row-1 control {id}");
+            assert!(
+                universal_controls.contains(&id),
+                "missing fixed universal control {id}"
+            );
         }
     }
 
@@ -1614,7 +1781,7 @@ mod tests {
     fn basic_commands_route_or_disable_with_a_reason_per_mode() {
         assert!(
             ToolbarMode::Markdown
-                .row_one_unavailable_reason("format.bold")
+                .universal_unavailable_reason("format.bold")
                 .is_none()
         );
         for mode in [
@@ -1624,24 +1791,24 @@ mod tests {
             ToolbarMode::Drawio,
         ] {
             assert!(mode.routes_undo_redo());
-            assert!(mode.row_one_unavailable_reason("format.undo").is_none());
-            assert!(mode.row_one_unavailable_reason("format.redo").is_none());
+            assert!(mode.universal_unavailable_reason("format.undo").is_none());
+            assert!(mode.universal_unavailable_reason("format.redo").is_none());
             assert_eq!(
-                mode.row_one_unavailable_reason("format.bold"),
+                mode.universal_unavailable_reason("format.bold"),
                 Some("format.unavailable.mode")
             );
         }
         assert!(!ToolbarMode::Pdf.routes_undo_redo());
         assert_eq!(
-            ToolbarMode::Pdf.row_one_unavailable_reason("format.undo"),
+            ToolbarMode::Pdf.universal_unavailable_reason("format.undo"),
             Some("format.unavailable.no_history")
         );
         assert_eq!(
-            ToolbarMode::Pdf.row_one_unavailable_reason("format.redo"),
+            ToolbarMode::Pdf.universal_unavailable_reason("format.redo"),
             Some("format.unavailable.no_history")
         );
         assert_eq!(
-            ToolbarMode::Pdf.row_one_unavailable_reason("format.italic"),
+            ToolbarMode::Pdf.universal_unavailable_reason("format.italic"),
             Some("format.unavailable.mode")
         );
         // No duplicate undo/redo controls remain in Base or draw.io row 2.

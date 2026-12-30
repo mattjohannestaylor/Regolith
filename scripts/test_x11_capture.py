@@ -108,7 +108,7 @@ class X11CaptureTests(unittest.TestCase):
         self.assertIn("gaps left 2", config)
         self.assertIn("gaps top 22", config)
         self.assertEqual(x.window_size("smoke"), "1920 1080")
-        self.assertEqual(x.window_size("toolbar-overflow"), "1280 720")
+        self.assertEqual(x.window_size("toolbar-overflow"), "900 720")
         self.assertNotIn("xwayland disable", config)
 
     def test_actions_are_parsed_with_optional_capture_names(self):
@@ -135,17 +135,17 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_anchored_steps_resolve_to_the_named_point(self):
         # D249: @NAME is ANCHORS[NAME]; ~DX,DY is a signed offset; drag takes two endpoints.
-        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 503, 89))
+        self.assertEqual(x.parse_action("click:@tb.bold=bold"), ("click", "bold", 234, 89))
         self.assertEqual(x.parse_action("clickright:@tb.bold=bold-right"),
-                         ("clickright", "bold-right", 503, 89))
+                         ("clickright", "bold-right", 234, 89))
         self.assertEqual(x.parse_action("click:@tb.bold~-5,3=bold-off"),
-                         ("click", "bold-off", 498, 92))
+                         ("click", "bold-off", 229, 92))
         self.assertEqual(x.parse_action("wheel:@tb.bold,4=wheeled"),
-                         ("wheel", "wheeled", 503, 89, 4))
+                         ("wheel", "wheeled", 234, 89, 4))
         self.assertEqual(x.parse_action("drag:@tb.bold>@tb.italic=range"),
-                         ("drag", "range", 503, 89, 637, 89))
+                         ("drag", "range", 234, 89, 293, 89))
         self.assertEqual(x.parse_action("drag:@tb.bold~1,2>@tb.italic~-3,4=range-off"),
-                         ("drag", "range-off", 504, 91, 634, 93))
+                         ("drag", "range-off", 235, 91, 290, 93))
 
     def test_an_unknown_anchor_fails_at_parse_time(self):
         with self.assertRaises(ValueError) as caught:
@@ -271,14 +271,14 @@ class X11CaptureTests(unittest.TestCase):
 
     def test_doubleclick_names_a_point_like_a_click(self):
         self.assertEqual(
-            x.parse_action("doubleclick:@tb.bold=twice"), ("doubleclick", "twice", 503, 89)
+            x.parse_action("doubleclick:@tb.bold=twice"), ("doubleclick", "twice", 234, 89)
         )
 
     def test_move_is_a_hover_with_no_press(self):
         # D259: `move` names a point like a click does, and the runner only moves the pointer there.
         self.assertEqual(x.parse_action("move:10,20=hover"), ("move", "hover", 10, 20))
         self.assertEqual(
-            x.parse_action("move:@tb.bold=hover-bold"), ("move", "hover-bold", 503, 89)
+            x.parse_action("move:@tb.bold=hover-bold"), ("move", "hover-bold", 234, 89)
         )
 
     def test_batch_output_directories_match_the_single_run_layout(self):

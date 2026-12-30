@@ -1809,6 +1809,7 @@ fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
                     let binary = vcs
                         .info()
                         .git_binary
+                        .as_ref()
                         .expect("git installed in a standard directory is found without PATH");
                     assert!(binary.is_absolute(), "the found git is an explicit path");
                     assert!(binary.is_file(), "the found git binary exists: {binary:?}");

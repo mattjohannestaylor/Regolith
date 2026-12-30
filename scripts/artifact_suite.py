@@ -1,28 +1,31 @@
 #!/usr/bin/env python3
 """Run the real-window XTEST suite against a compiled release artifact's executable.
 
-Owner decision, 2026-12-29: each release channel owns its own compile, package and end-user test
-suite on its own runner. This runner unpacks one channel's archive (the portable tarball or the
-AppImage release zip), checks its shipped layout and checksum, runs the channel's portable smoke on
-that extracted package (`scripts/release_smoke.py --install` for the tarball,
-`scripts/appimage_smoke.py --package` for the AppImage), installs optional OCR models into the
-artifact's `Data/Models`, then creates an isolation wrapper that keeps the harness's per-scenario
-data root while forcing the artifact to load its own bundled PDFium. It runs the same
-`crates/app-ui/tests/x11_capture.rs` suite that the development checkout runs. Because the wrapper
-is `REGOLITH_APP_BIN`, every scenario launches the shipped executable, not
+Owner decision, 2026-12-29/30: each release channel owns its own compile, package and end-user test
+suite on its own runners. Each release test channel runs five separate concurrent artifact-test
+shards (`--shards 5 --shard 0..4`) on five runners, with the channel's build job running alongside
+them. This runner unpacks one channel's archive (the portable tarball or the AppImage release zip),
+checks its shipped layout and checksum, runs the channel's portable smoke on that extracted package
+on shard 0 (`scripts/release_smoke.py --install` for the tarball, `scripts/appimage_smoke.py
+--package` for the AppImage), installs optional OCR models into the artifact's `Data/Models`, then
+creates an isolation wrapper that keeps the harness's per-scenario data root while forcing the
+artifact to load its own bundled PDFium. It runs the same `crates/app-ui/tests/x11_capture.rs`
+suite that the development checkout runs, restricted to this shard's disjoint scenario slice.
+Because the wrapper is `REGOLITH_APP_BIN`, every scenario launches the shipped executable, not
 `target/debug/regolith`.
 
 Usage:
 
     python3 scripts/artifact_suite.py --kind tarball \
-        --artifact dist/tarball/Regolith-0.6.0-x86_64.tar.gz \
-        --ocr-models /path/to/models
+        --artifact dist/tarball/Regolith-0.6.1-x86_64.tar.gz \
+        --ocr-models /path/to/models --shards 5 --shard 0
     python3 scripts/artifact_suite.py --kind appimage \
-        --artifact dist/appimage/Regolith-0.6.0-x86_64-AppImage.zip
+        --artifact dist/appimage/Regolith-0.6.1-x86_64-AppImage.zip --shards 5 --shard 1
 
-The scenario screenshots and app logs stay under `--log-dir` (default `Logs/artifact-<kind>`),
-which the workflow can inspect or upload. `--staging` names the scratch folder (default: a fresh
-folder under REGOLITH_TMP or the system temp); it is removed at the end unless `--keep` is set.
+The scenario screenshots and app logs stay under `--log-dir` (default
+`Logs/artifact-<kind>-shard-<shard>`), which the workflow uploads per shard. `--staging` names the
+scratch folder (default: a fresh folder under REGOLITH_TMP or the system temp); it is removed at
+the end unless `--keep` is set.
 """
 
 from __future__ import annotations
@@ -46,6 +49,95 @@ import release_smoke as rs  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 OCR_MODELS = ("text-detection.onnx", "text-recognition.onnx")
+# Scenarios that share a Rust test (they are asserted together in x11_capture.rs) must land on the
+# same shard so that test still sees every file it checks. `every_inventoried_control...` covers
+# many scenarios and filters its own groups per shard.
+COUPLED_SCENARIOS = (
+    ("appearance-all", "graph-views"),
+    ("daily", "weekly"),
+    ("menu-note-rest", "weekly"),
+    ("formatting", "insert-files"),
+    ("query-open", "query-toggle"),
+    ("split", "tabs-controls"),
+    ("history", "settings-menu", "vault"),
+    ("settings-scale-text", "settings-scale-ui"),
+    (
+        "reference-main",
+        "reference-picker",
+        "reference-search",
+        "reference-settings",
+        "reference-sidebar",
+        "reference-toolbar",
+    ),
+)
+
+
+def scenario_groups(
+    names: list[str],
+    coupled: tuple[tuple[str, ...], ...] = COUPLED_SCENARIOS,
+) -> list[tuple[str, ...]]:
+    """Group scenarios that a single Rust test asserts together, keeping every name once."""
+    parent = {name: name for name in names}
+
+    def find(name: str) -> str:
+        while parent[name] != name:
+            parent[name] = parent[parent[name]]
+            name = parent[name]
+        return name
+
+    def union(left: str, right: str) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    for group in coupled:
+        present = [name for name in group if name in parent]
+        for name in present[1:]:
+            union(present[0], name)
+    buckets: dict[str, list[str]] = {}
+    for name in names:
+        buckets.setdefault(find(name), []).append(name)
+    return [tuple(sorted(bucket)) for bucket in buckets.values()]
+
+
+def shard_scenarios(
+    names: list[str],
+    shards: int,
+    index: int,
+    costs: dict[str, float] | None = None,
+    coupled: tuple[tuple[str, ...], ...] = COUPLED_SCENARIOS,
+) -> list[str]:
+    """The disjoint scenario slice for shard `index` of `shards` (coupled groups stay together).
+
+    Groups are dealt longest-first to the least-loaded shard, like `x11_capture.shard_names`, so
+    the five Release runners finish together. Without explicit `costs`, each scenario costs 1.
+    """
+    if shards < 1:
+        raise ValueError("--shards must be at least 1")
+    if not 0 <= index < shards:
+        raise ValueError(f"--shard {index} is outside 0..{shards - 1}")
+    weights = {name: (costs or {}).get(name, 1.0) for name in names}
+    groups = scenario_groups(names, coupled)
+    ordered = sorted(
+        groups,
+        key=lambda group: (-sum(weights[name] for name in group), group),
+    )
+    load = [0.0] * shards
+    mine: list[str] = []
+    for group in ordered:
+        target = min(range(shards), key=lambda slot: (load[slot], slot))
+        load[target] += sum(weights[name] for name in group)
+        if target == index:
+            mine.extend(group)
+    return sorted(mine)
+
+
+def scenario_costs(names: list[str]) -> dict[str, float]:
+    """Action counts from x11_capture.py's SCENARIOS table, used to balance the five shards."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import x11_capture  # noqa: PLC0415
+
+    return {name: float(len(x11_capture.SCENARIOS[name])) for name in names}
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -306,9 +398,19 @@ def run_suite(
     prepared: dict[str, object],
     log_dir: pathlib.Path,
     shards: int,
+    shard: int,
     scenarios: str | None,
 ) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
+    if scenarios:
+        names = [name.strip() for name in scenarios.split(",") if name.strip()]
+    else:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import x11_capture  # noqa: PLC0415
+
+        names = sorted(x11_capture.SCENARIOS)
+    costs = scenario_costs(names)
+    mine = shard_scenarios(names, shards, shard, costs)
     env = dict(os.environ)
     for key in (
         "REGOLITH_PDFIUM",
@@ -323,9 +425,9 @@ def run_suite(
     # cases; the wrapper unsets it before launching the artifact so the shipped library is loaded.
     env["REGOLITH_PDFIUM"] = str(prepared["pdfium_marker"])
     env["REGOLITH_LOG_DIR"] = str(log_dir)
-    env["REGOLITH_X11_SHARDS"] = str(shards)
-    if scenarios:
-        env["REGOLITH_X11_SCENARIOS"] = scenarios
+    # The five shards are separate GitHub runners now; one inner x11_capture process per runner.
+    env["REGOLITH_X11_SHARDS"] = "1"
+    env["REGOLITH_X11_SCENARIOS"] = ",".join(mine)
     models = prepared.get("models")
     if models:
         det, rec = models  # type: ignore[misc]
@@ -333,7 +435,7 @@ def run_suite(
         env["REGOLITH_OCR_REC"] = str(rec)
     print(
         f"artifact suite: driving {prepared['executable']} through the real-window XTEST suite "
-        f"({shards} shard(s))",
+        f"(shard {shard + 1}/{shards}, {len(mine)} scenario(s))",
         flush=True,
     )
     result = subprocess.run(
@@ -365,6 +467,8 @@ def run_suite(
             str(ROOT / "scripts" / "inventory_controls.py"),
             "--logs",
             str(log_dir),
+            "--scenarios",
+            ",".join(mine),
         ],
         cwd=ROOT,
         env=env,
@@ -374,7 +478,8 @@ def run_suite(
         raise RuntimeError(
             f"the runtime control inventory failed against the artifact (exit {inventory.returncode})"
         )
-    print(f"artifact suite: PASS against {prepared['executable']}", flush=True)
+    print(f"artifact suite: PASS shard {shard + 1}/{shards} against {prepared['executable']}",
+          flush=True)
 
 
 def main() -> int:
@@ -384,12 +489,15 @@ def main() -> int:
     parser.add_argument("--staging", default=None, help="scratch folder for extraction")
     parser.add_argument("--log-dir", default=None, help="where scenario logs/screenshots go")
     parser.add_argument("--ocr-models", default=None, help="folder holding the two OCR models")
-    parser.add_argument("--shards", type=int, default=2, help="parallel XTEST shards")
+    parser.add_argument("--shards", type=int, default=1, help="number of cross-runner XTEST shards")
+    parser.add_argument("--shard", type=int, default=0, help="which shard this runner is, 0-based")
     parser.add_argument("--scenarios", default=None, help="comma-separated scenario subset (dev)")
     parser.add_argument("--keep", action="store_true", help="keep the extraction staging folder")
     args = parser.parse_args()
     if args.shards < 1:
         parser.error("--shards must be at least 1")
+    if not 0 <= args.shard < args.shards:
+        parser.error(f"--shard must be in 0..{args.shards - 1}")
 
     artifact = pathlib.Path(args.artifact).resolve()
     if not artifact.is_file():
@@ -411,7 +519,7 @@ def main() -> int:
     log_dir = (
         pathlib.Path(args.log_dir).resolve()
         if args.log_dir
-        else ROOT / "Logs" / f"artifact-{args.kind}"
+        else ROOT / "Logs" / f"artifact-{args.kind}-shard-{args.shard}"
     )
     models_dir = pathlib.Path(args.ocr_models).resolve() if args.ocr_models else None
     if log_dir.exists():
@@ -424,9 +532,16 @@ def main() -> int:
             f"(version {version})",
             flush=True,
         )
-        run_portable_smoke(args.kind, prepared["package"], log_dir)  # type: ignore[arg-type]
+        if args.shard == 0:
+            run_portable_smoke(args.kind, prepared["package"], log_dir)  # type: ignore[arg-type]
+        else:
+            print(
+                f"artifact suite: shard {args.shard + 1}/{args.shards} skips the portable "
+                "smoke (shard 0 runs it)",
+                flush=True,
+            )
         prepared["models"] = install_ocr_models(prepared["package"], models_dir)  # type: ignore[arg-type]
-        run_suite(prepared, log_dir, args.shards, args.scenarios)
+        run_suite(prepared, log_dir, args.shards, args.shard, args.scenarios)
         return 0
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(f"artifact suite: FAIL: {error}", file=sys.stderr)

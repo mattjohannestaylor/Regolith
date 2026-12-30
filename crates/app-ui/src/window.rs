@@ -7771,14 +7771,14 @@ impl RootView {
                     } else {
                         row.child(self.format_group(&title, buttons, false, FORMAT_BAR_BUTTON_SIZE))
                     };
-                } else if let Some(gi) = seg.group.checked_sub(universal_count) {
-                    if let Some((label_key, items)) = dynamic_groups.get_mut(gi) {
-                        let key = *label_key;
-                        let items: Vec<AnyElement> = items.by_ref().take(count).collect();
-                        let grow = count.max(1) as f32;
-                        let label = self.msg(key);
-                        row = row.child(self.format_group_stretched(&label, items, grow));
-                    }
+                } else if let Some(gi) = seg.group.checked_sub(universal_count)
+                    && let Some((label_key, items)) = dynamic_groups.get_mut(gi)
+                {
+                    let key = *label_key;
+                    let items: Vec<AnyElement> = items.by_ref().take(count).collect();
+                    let grow = count.max(1) as f32;
+                    let label = self.msg(key);
+                    row = row.child(self.format_group_stretched(&label, items, grow));
                 }
             }
             if k == last_line && !layout.moved.is_empty() {

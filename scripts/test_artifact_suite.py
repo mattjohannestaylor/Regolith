@@ -182,6 +182,51 @@ class ArtifactSuiteTests(unittest.TestCase):
         self.assertEqual(prepared["pdfium_marker"], prepared["executable"])
         self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", prepared["wrapper"].read_text(encoding="utf-8"))
 
+    def test_real_scenario_catalog_splits_into_five_disjoint_nonempty_shards(self):
+        import x11_capture  # noqa: PLC0415
+
+        names = sorted(x11_capture.SCENARIOS)
+        for group in suite.COUPLED_SCENARIOS:
+            for name in group:
+                self.assertIn(name, x11_capture.SCENARIOS)
+        costs = suite.scenario_costs(names)
+        slices = [suite.shard_scenarios(names, 5, index, costs) for index in range(5)]
+        self.assertTrue(all(slices))
+        flat = [name for group in slices for name in group]
+        self.assertEqual(sorted(flat), names)
+        self.assertEqual(len(flat), len(set(flat)))
+
+    def test_shard_scenarios_partition_every_scenario_and_keep_coupled_tests_together(self):
+        names = [
+            "appearance-all",
+            "graph-views",
+            "daily",
+            "weekly",
+            "menu-note-rest",
+            "alpha",
+            "beta",
+            "gamma",
+            "delta",
+        ]
+        costs = {name: float(len(names) - index) for index, name in enumerate(names)}
+        slices = [suite.shard_scenarios(names, 5, index, costs) for index in range(5)]
+        flat = [name for group in slices for name in group]
+        self.assertEqual(sorted(flat), sorted(names))
+        self.assertEqual(len(flat), len(set(flat)))
+        for group in suite.COUPLED_SCENARIOS:
+            present = [name for name in group if name in names]
+            if len(present) < 2:
+                continue
+            for shard in slices:
+                inside = [name in shard for name in present]
+                self.assertTrue(all(inside) or not any(inside), (present, shard))
+        with self.assertRaises(ValueError):
+            suite.shard_scenarios(names, 0, 0)
+        with self.assertRaises(ValueError):
+            suite.shard_scenarios(names, 5, 5)
+        with self.assertRaises(ValueError):
+            suite.shard_scenarios(names, 5, -1)
+
     def test_verify_tarball_layout_rejects_extra_or_missing_payload(self):
         archive_path, _ = make_tarball(self.root)
         top = suite.extract_tarball(archive_path, self.root / "layout")

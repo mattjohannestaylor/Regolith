@@ -21,6 +21,19 @@ def _body(source: str, start: str, end: str) -> str:
     return source[at : source.index(end, at)]
 
 
+def _table_rows(source: str, table: str) -> list[str]:
+    """The row ids of one `static NAME: &[MenuRow]` table in source order."""
+    marker = f"static {table}: &[MenuRow] ="
+    start = source.index(marker)
+    if "insert_rows!" in source[start : start + 120]:
+        end = source.index(";\n", start)
+        body = source[start:end]
+        # The macro holds literal ids and no handler closures.
+        return re.findall(r'"([\w.]+)"', body[body.index("insert_rows!") :])
+    end = source.index("\n];", start)
+    return ROW_ID.findall(source[start:end])
+
+
 def row_heights(source: str | None = None) -> dict[str, int]:
     """The middle of every menu and submenu row at UI scale 1, by row id."""
     source = SOURCE.read_text(encoding="utf-8") if source is None else source
@@ -28,18 +41,20 @@ def row_heights(source: str | None = None) -> dict[str, int]:
     menus = re.split(r"\bMenuId::\w+,\s*", _body(source, "fn menu_definitions()", "\n    }\n"))[1:]
     out: dict[str, int] = {}
     for menu in menus:
+        rows = ROW_ID.findall(menu)
+        if not rows:
+            # A top-level function menu names its static row table instead of an inline table.
+            table = re.search(r'"menu\.[\w.]+",\s*(\w+)\)', menu)
+            assert table, f"cannot find the row table of menu {menu[:80]!r}"
+            rows = _table_rows(source, table.group(1))
         y = FIRST_ROW
-        for row in ROW_ID.findall(menu):
+        for row in rows:
             out[row] = y
             y += ROW + (SEPARATOR if row in after else 0)
     for parent, table in re.findall(
         r'\("([\w.]+)", (\w+)\)', _body(source, "fn submenu_definitions()", "\n    }\n")
     ):
-        body = _body(source, f"static {table}: &[MenuRow] =", ";\n")
-        # A row's closure can hold a `;`, so a table of rows ends at its own bracket instead.
-        if "insert_rows!" not in body:
-            body = _body(source, f"static {table}: &[MenuRow] =", "\n];")
-        rows = re.findall(r'"([\w.]+)"', body) if "insert_rows!" in body else ROW_ID.findall(body)
+        rows = _table_rows(source, table)
         y = out[parent] + SUBMENU_INSET
         steps = [ROW + (SEPARATOR if row in after else 0) for row in rows]
         y -= max(0, y + sum(steps[:-1]) - LOWEST_ROW)

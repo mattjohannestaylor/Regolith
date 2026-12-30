@@ -40,8 +40,8 @@ it direct records the actual API dependency rather than relying on that accident
   the targeted `platform` acceptance, `vault-core` offline-path, `pdf-core` library and `app-ui`
   library tests, then drives the compiled debug `Regolith.exe` through
   `scripts/windows_runtime_smoke.py --app`. The manual Release workflow builds and packages the
-  Windows zip in `windows_build` and exercises the packaged `Regolith.exe` in the separate
-  `windows_tests` job with `scripts/windows_runtime_smoke.py --zip`.
+  Windows zip in `windows_build` and exercises the packaged `Regolith.exe` across five concurrent
+  `windows_tests` shard jobs with `scripts/windows_runtime_smoke.py --zip --shards 5 --shard N`.
 - Path-based checks are not an atomic defense against a hostile process replacing a parent directory
   between validation and use. Normal per-user profile/runtime parents are the intended boundary.
 - The owner-only DACL does not exclude Administrators/SYSTEM or revoke already-open handles. Explicitly

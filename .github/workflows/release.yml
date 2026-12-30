@@ -121,16 +121,19 @@ jobs:
           overwrite: true
 
   tarball_tests:
-    name: Linux tarball artifact tests
+    name: Linux tarball artifact tests (shard ${{ matrix.shard }})
     needs: tarball_build
     if: ${{ needs.tarball_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'appimage' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     env:
       LIBGL_ALWAYS_SOFTWARE: "1"
       WLR_RENDERER: pixman
       WLR_LIBINPUT_NO_DEVICES: "1"
-      REGOLITH_X11_SHARDS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -169,19 +172,21 @@ jobs:
       - name: Tarball artifact smoke and real-window suite
         env:
           VERSION: ${{ needs.tarball_build.outputs.version }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           python3 scripts/artifact_suite.py --kind tarball \
             --artifact "dist/tarball/Regolith-${VERSION}-x86_64.tar.gz" \
-            --log-dir Logs/artifact-tarball \
-            --ocr-models "$RUNNER_TEMP/ocr-models"
+            --log-dir "Logs/artifact-tarball-${SHARD}" \
+            --ocr-models "$RUNNER_TEMP/ocr-models" \
+            --shards 5 --shard "$SHARD"
 
       - name: Upload tarball artifact test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}
-          path: Logs/artifact-tarball
+          name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}-${{ matrix.shard }}
+          path: Logs/artifact-tarball-${{ matrix.shard }}
           if-no-files-found: ignore
           retention-days: 14
 
@@ -258,16 +263,19 @@ jobs:
           overwrite: true
 
   appimage_tests:
-    name: Linux AppImage artifact tests
+    name: Linux AppImage artifact tests (shard ${{ matrix.shard }})
     needs: appimage_build
     if: ${{ needs.appimage_build.result == 'success' && inputs.platforms != 'windows' && inputs.platforms != 'tarball' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     env:
       LIBGL_ALWAYS_SOFTWARE: "1"
       WLR_RENDERER: pixman
       WLR_LIBINPUT_NO_DEVICES: "1"
-      REGOLITH_X11_SHARDS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -306,19 +314,21 @@ jobs:
       - name: AppImage artifact smoke and real-window suite
         env:
           VERSION: ${{ needs.appimage_build.outputs.version }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           python3 scripts/artifact_suite.py --kind appimage \
             --artifact "dist/appimage/Regolith-${VERSION}-x86_64-AppImage.zip" \
-            --log-dir Logs/artifact-appimage \
-            --ocr-models "$RUNNER_TEMP/ocr-models"
+            --log-dir "Logs/artifact-appimage-${SHARD}" \
+            --ocr-models "$RUNNER_TEMP/ocr-models" \
+            --shards 5 --shard "$SHARD"
 
       - name: Upload AppImage artifact test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}
-          path: Logs/artifact-appimage
+          name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}-${{ matrix.shard }}
+          path: Logs/artifact-appimage-${{ matrix.shard }}
           if-no-files-found: ignore
           retention-days: 14
 
@@ -468,13 +478,17 @@ jobs:
           overwrite: true
 
   windows_tests:
-    name: Windows portable artifact tests
+    name: Windows portable artifact tests (shard ${{ matrix.shard }})
     needs: windows_build
     if: ${{ needs.windows_build.result == 'success' && (inputs.platforms == 'both' || inputs.platforms == 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -499,17 +513,18 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.windows_build.outputs.version }}
+          SHARD: ${{ matrix.shard }}
         run: |
           $zip = "dist/windows/Regolith-$env:VERSION-x86_64-Windows.zip"
-          python scripts/windows_runtime_smoke.py --zip $zip --log-dir Logs/windows-runtime
+          python scripts/windows_runtime_smoke.py --zip $zip --log-dir "Logs/windows-runtime-$env:SHARD" --shards 5 --shard $env:SHARD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows runtime test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-tests-logs-${{ needs.windows_build.outputs.version }}
-          path: Logs/windows-runtime
+          name: windows-tests-logs-${{ needs.windows_build.outputs.version }}-${{ matrix.shard }}
+          path: Logs/windows-runtime-${{ matrix.shard }}
           if-no-files-found: ignore
           retention-days: 14
 

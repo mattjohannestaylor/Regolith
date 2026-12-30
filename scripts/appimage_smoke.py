@@ -17,7 +17,7 @@ runs the shipped AppImage under a private Xvfb with isolated HOME/XDG/TMPDIR gua
 
 Usage:
 
-    python3 scripts/appimage_smoke.py --package /path/to/Regolith-0.6.0-x86_64-AppImage
+    python3 scripts/appimage_smoke.py --package /path/to/Regolith-0.6.1-x86_64-AppImage
 
 The pure layout checks are tested by `scripts/test_appimage_smoke.py`.
 """

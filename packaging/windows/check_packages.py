@@ -324,7 +324,9 @@ def check_windows_readme(version: str | None) -> None:
         "pdfium.sha256",
         "windows_build",
         "windows_tests",
+        "shard: [0, 1, 2, 3, 4]",
         "scripts/windows_runtime_smoke.py",
+        "--shards 5 --shard",
         "Logs/windows-runtime",
         "real-window",
     ):
@@ -486,22 +488,30 @@ def check_release_workflow() -> None:
             "tarball tests run on a separate ubuntu-24.04 runner with a bounded timeout",
         )
         for needle in (
+            "name: Linux tarball artifact tests (shard ${{ matrix.shard }})",
+            "strategy:",
+            "fail-fast: false",
+            "shard: [0, 1, 2, 3, 4]",
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b",
             "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
-            "REGOLITH_X11_SHARDS: \"2\"",
             "sudo apt-get install -y",
             "scripts/fetch_ocr_models.py --dest \"$RUNNER_TEMP/ocr-models\"",
             "name: tarball-${{ needs.tarball_build.outputs.version }}",
             "path: dist/tarball",
             "python3 scripts/artifact_suite.py --kind tarball",
             "--artifact \"dist/tarball/Regolith-${VERSION}-x86_64.tar.gz\"",
-            "--log-dir Logs/artifact-tarball",
+            "--log-dir \"Logs/artifact-tarball-${SHARD}\"",
             "--ocr-models \"$RUNNER_TEMP/ocr-models\"",
-            "name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}",
-            "path: Logs/artifact-tarball",
+            "--shards 5 --shard \"$SHARD\"",
+            "name: tarball-tests-logs-${{ needs.tarball_build.outputs.version }}-${{ matrix.shard }}",
+            "path: Logs/artifact-tarball-${{ matrix.shard }}",
         ):
             check(needle in tarball_tests, f"the tarball test job contains {needle!r}")
+        check(
+            "REGOLITH_X11_SHARDS" not in tarball_tests,
+            "the tarball test shards run on separate runners, not inside one runner",
+        )
         check(
             "ci_release.sh" not in tarball_tests
             and "docker run" not in tarball_tests
@@ -579,22 +589,30 @@ def check_release_workflow() -> None:
             "AppImage tests run on a separate ubuntu-24.04 runner with a bounded timeout",
         )
         for needle in (
+            "name: Linux AppImage artifact tests (shard ${{ matrix.shard }})",
+            "strategy:",
+            "fail-fast: false",
+            "shard: [0, 1, 2, 3, 4]",
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b",
             "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
-            "REGOLITH_X11_SHARDS: \"2\"",
             "sudo apt-get install -y",
             "scripts/fetch_ocr_models.py --dest \"$RUNNER_TEMP/ocr-models\"",
             "name: appimage-${{ needs.appimage_build.outputs.version }}",
             "path: dist/appimage",
             "python3 scripts/artifact_suite.py --kind appimage",
             "--artifact \"dist/appimage/Regolith-${VERSION}-x86_64-AppImage.zip\"",
-            "--log-dir Logs/artifact-appimage",
+            "--log-dir \"Logs/artifact-appimage-${SHARD}\"",
             "--ocr-models \"$RUNNER_TEMP/ocr-models\"",
-            "name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}",
-            "path: Logs/artifact-appimage",
+            "--shards 5 --shard \"$SHARD\"",
+            "name: appimage-tests-logs-${{ needs.appimage_build.outputs.version }}-${{ matrix.shard }}",
+            "path: Logs/artifact-appimage-${{ matrix.shard }}",
         ):
             check(needle in appimage_tests, f"the AppImage test job contains {needle!r}")
+        check(
+            "REGOLITH_X11_SHARDS" not in appimage_tests,
+            "the AppImage test shards run on separate runners, not inside one runner",
+        )
         check(
             "ci_release.sh" not in appimage_tests
             and "docker run" not in appimage_tests
@@ -677,15 +695,19 @@ def check_release_workflow() -> None:
         )
         check("contents: read" in windows_tests, "the Windows test job keeps contents: read")
         for needle in (
+            "name: Windows portable artifact tests (shard ${{ matrix.shard }})",
+            "strategy:",
+            "fail-fast: false",
+            "shard: [0, 1, 2, 3, 4]",
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
             "name: windows-${{ needs.windows_build.outputs.version }}",
             "path: dist/windows",
             "python packaging/windows/package_release.py --verify $zip --version $env:VERSION",
-            "python scripts/windows_runtime_smoke.py --zip $zip --log-dir Logs/windows-runtime",
+            "python scripts/windows_runtime_smoke.py --zip $zip --log-dir \"Logs/windows-runtime-$env:SHARD\" --shards 5 --shard $env:SHARD",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-            "name: windows-tests-logs-${{ needs.windows_build.outputs.version }}",
-            "path: Logs/windows-runtime",
+            "name: windows-tests-logs-${{ needs.windows_build.outputs.version }}-${{ matrix.shard }}",
+            "path: Logs/windows-runtime-${{ matrix.shard }}",
         ):
             check(needle in windows_tests, f"the Windows test job contains {needle!r}")
         check(

@@ -42,15 +42,15 @@ Prerequisites are Rust 1.100.1 (the pinned toolchain in `rust-toolchain.toml`; `
 python scripts/gen_icons.py
 cargo build --release --bin regolith --features window --locked
 $env:REGOLITH_PDFIUM_LIB = "C:\path\to\pdfium.dll"
-python packaging/windows/package_release.py target/release 0.6.0
-python packaging/windows/package_release.py --verify releases/Windows/0.6.0/Regolith-0.6.0-x86_64-Windows.zip --version 0.6.0
+python packaging/windows/package_release.py target/release 0.6.1
+python packaging/windows/package_release.py --verify releases/Windows/0.6.1/Regolith-0.6.1-x86_64-Windows.zip --version 0.6.1
 ```
 
 `package_release.py` refuses a version that is not `MAJOR.MINOR.PATCH`, does not match the workspace version in `Cargo.toml`, or has no matching `Cargo.lock` stamp in `LICENSE.md` (staging runs these document checks). It also refuses missing icons, documents or licence sources, a DLL whose name or SHA-256 does not match `pdfium.sha256` (unless `REGOLITH_PDFIUM_UNTESTED=1`), and any layout with missing or extra members. `--verify` re-checks the checksum, archive member set/order/timestamps, extracted layout, document bytes against the current repository copies and the DLL pin, but does not run the `Cargo.lock` stamp or workspace-version checks.
 
 ## CI release
 
-`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, `tarball`, `appimage`, default `both`) and the `publish_release` input defaulting to false. Each release channel has its own build/package job and its own artifact test-suite job on its own runner: `windows_build` and `windows_tests` on `windows-latest` (x64), alongside `tarball_build`/`tarball_tests` and `appimage_build`/`appimage_tests` on `ubuntu-24.04`. The channels run in parallel and never share a compile runner or container; selecting `linux` skips both Windows jobs, `windows` skips all four Linux jobs, and `tarball` or `appimage` runs only that one Linux channel. `windows_build` runs with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
+`.github/workflows/release.yml` remains manual (`workflow_dispatch`) with a `platforms` choice input (`both`, `linux`, `windows`, `tarball`, `appimage`, default `both`) and the `publish_release` input defaulting to false. Each release channel has its own build/package job and five concurrent artifact-test shard jobs on their own runners: `windows_build` and the five `windows_tests` matrix shards on `windows-latest` (x64), alongside `tarball_build`/`tarball_tests` and `appimage_build`/`appimage_tests` on `ubuntu-24.04`. The channels run in parallel and never share a compile runner or container; selecting `linux` skips the Windows jobs, `windows` skips the Linux jobs, and `tarball` or `appimage` runs only that one Linux channel. All three channels are 3 builds plus 15 test shards = 18 concurrent jobs, under the 20-job Free-plan limit. `windows_build` runs with `contents: read`, the same full-SHA action pins and the same Rust 1.100.1 toolchain pin as the Linux jobs. It:
 
 1. checks `Cargo.toml`, `Cargo.lock`, the `LICENSE.md` stamp and all static packaging checks with `python packaging/windows/check_packages.py --print-version`;
 2. keeps the main-only publish guard (`publish_release` requires `refs/heads/main`);
@@ -59,7 +59,7 @@ python packaging/windows/package_release.py --verify releases/Windows/0.6.0/Rego
 5. builds `cargo build --release --bin regolith --features window --locked`, packages `Regolith-<version>-x86_64-Windows.zip`, and verifies the archive layout and checksum;
 6. uploads the `windows-<version>` Actions artifact (`overwrite: true`, 30-day retention).
 
-The separate `windows_tests` job downloads that artifact, verifies the zip with `package_release.py --verify` and its SHA-256, and runs `python scripts/windows_runtime_smoke.py --zip "$zip" --log-dir Logs/windows-runtime`. The runtime smoke extracts the portable zip into a folder whose path has spaces, launches the shipped `Regolith.exe` with the embedded `--test-vault` from an empty working folder under guarded `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`TEMP` folders, and requires:
+The separate `windows_tests` matrix runs five concurrent shards (`shard: [0, 1, 2, 3, 4]`); each downloads that artifact, verifies the zip with `package_release.py --verify` and its SHA-256, and runs `python scripts/windows_runtime_smoke.py --zip "$zip" --log-dir "Logs/windows-runtime-<shard>" --shards 5 --shard <shard>`. Shards 0-3 check the start contract, real window frame, saved note, and vault close/delete respectively; shard 4 runs the full first and fresh-Data launches and checks clean quit, fresh `Data/` skeleton and no outside writes. The runtime smoke extracts the portable zip into a folder whose path has spaces, launches the shipped `Regolith.exe` with the embedded `--test-vault` from an empty working folder under guarded `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`TEMP` folders, and requires:
 
 - the app log's `start` record to name the extracted `Regolith.exe`, the empty working folder and `["--test-vault"]`, with `os windows` and `arch x86_64`;
 - the temporary test-vault copy under `Data/Cache/test-vaults` to match `test_vaults/test_vault_primary` byte for byte;
@@ -69,7 +69,7 @@ The separate `windows_tests` job downloads that artifact, verifies the zip with 
 - deleting `Data/` and launching again to recreate the fresh `Cache/`, `Logs/`, `Models/`, `State/` and empty `settings.toml` skeleton;
 - no writes under the guarded home/temp/working folders, and the fixed install payload outside `Data/` to stay unchanged.
 
-The test job uploads its copied app logs and window screenshots as `windows-tests-logs-<version>` (`Logs/windows-runtime`). The Tests workflow (`.github/workflows/ci.yml`) has a `windows` job that compiles the workspace and runs the targeted Windows tests, builds `target/debug/regolith.exe`, and runs the same runtime smoke with `--app target/debug/regolith.exe --log-dir Logs/windows-runtime` against a sandbox `Data/` folder; its logs upload as `windows-runtime-logs`.
+Each test shard uploads its copied app logs and window screenshots as `windows-tests-logs-<version>-<shard>` (`Logs/windows-runtime-<shard>`). The Tests workflow (`.github/workflows/ci.yml`) has a `windows` job that compiles the workspace and runs the targeted Windows tests, builds `target/debug/regolith.exe`, and runs the full runtime smoke unchanged with `--app target/debug/regolith.exe --log-dir Logs/windows-runtime` against a sandbox `Data/` folder; its logs upload as `windows-runtime-logs`.
 
 When `publish_release` is true, the `publish` job needs the build and test jobs of every selected channel, downloads only the selected platform's artifacts, re-checks their `.sha256` files, and publishes those assets in the `v<version>` GitHub Release: the Linux tarball for `both`, `linux` or `tarball`, the AppImage for `both`, `linux` or `appimage`, and `Regolith-<version>-x86_64-Windows.zip` with its `.sha256` for `both` or `windows`.
 

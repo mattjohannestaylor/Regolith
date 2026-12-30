@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """REQ-QC-1: the formatting row and every top-menu row have a real XTEST click.
 
-This covers the 62-button formatting row and the rows of the nine top-level
-menus (including the Mermaid, Excalidraw, draw.io and Graph rows). The lists are read from the
+This covers the 62-button formatting row and the rows of the fifteen top-level
+menus (including the PDF, Mermaid, Excalidraw, draw.io, Canvas, Bases and Graph menus). The lists are read from the
 sources: the formatting ids from `FORMAT_BUTTONS` in `crates/app-ui/src/contract.rs`, the menu ids
 from `menu_definitions()` in `crates/app-ui/src/window.rs`, and the clicks from the scenarios in
 `scripts/x11_capture.py`; nothing is copied from a capture by hand except the scenario/label map
@@ -62,8 +62,15 @@ MENU_CLICKS = {
     "menu.replace_note": ("note-find", "find-replace-row"),
     # D360: the File and Edit rows, and the way back and forward.
     "menu.new_note": ("menu-file-edit", "file-new-note"),
+    "menu.new_mermaid": ("new-files", "file-new-mermaid"),
+    "menu.new_drawio": ("new-files", "file-new-drawio"),
+    "menu.new_excalidraw": ("new-files", "file-new-excalidraw"),
+    "menu.new_pdf": ("new-files", "file-new-pdf"),
+    "menu.new_json": ("new-files", "file-new-json"),
+    "menu.new_txt": ("new-files", "file-new-txt"),
     "menu.new_folder": ("menu-file-edit", "file-new-folder"),
     "menu.quick_open": ("menu-file-edit", "file-quick-open"),
+    "menu.save_as": ("save-as", "file-save-as"),
     "menu.reopen_tab": ("menu-file-edit", "file-reopen"),
     "menu.quit": ("menu-file-edit", "file-quit"),
     "menu.undo": ("menu-file-edit", "edit-undo"),
@@ -77,28 +84,36 @@ MENU_CLICKS = {
     "menu.forward": ("menu-file-edit", "view-forward"),
     "menu.formatting": ("menu-rows", "edit-formatting"),
     "menu.insert_block": ("menu-edit-rest", "insert-block-row"),
-    "menu.insert_history": ("insert-menu", "insert-history-menu"),
-    "menu.insert_text": ("insert-menu", "insert-text-menu"),
     "menu.insert_headings": ("insert-menu", "insert-headings-menu"),
     "menu.insert_lists": ("insert-menu", "insert-lists-menu"),
     "menu.insert_blocks": ("insert-menu", "insert-blocks-menu"),
-    "menu.insert_media": ("insert-menu", "insert-media-menu"),
+    "menu.insert_dates": ("insert-menu", "insert-dates-menu"),
+    "menu.insert_image": ("insert-menu", "insert-image-menu"),
+    "menu.insert_pdf": ("insert-menu", "insert-pdf-menu"),
+    "menu.insert_mermaid": ("insert-menu", "insert-mermaid-menu"),
+    "menu.insert_drawio": ("insert-menu", "insert-drawio-menu"),
+    "menu.insert_excalidraw": ("insert-menu", "insert-excalidraw-menu"),
+    "menu.insert_canvas": ("insert-menu", "insert-canvas-menu"),
     "menu.insert_table": ("insert-menu", "insert-table-menu"),
-    # MENU-3: one clicked leaf per Insert group; the other 49 are in MENU_NOT_RUN below.
-    "format.undo": ("insert-menu", "insert-history-undo"),
-    "format.bold": ("insert-menu", "insert-text-bold"),
+    # MENU-3: one clicked leaf per Insert submenu; the other rows share a toolbar command id
+    # and are in MENU_NOT_RUN below.
     "format.paragraph": ("insert-menu", "insert-headings-paragraph"),
     "format.bullet": ("insert-menu", "insert-lists-bullet"),
     "format.fence": ("insert-menu", "insert-blocks-fence"),
     "format.table_row_above": ("insert-menu", "insert-table-row-above"),
-    "insert.mermaid": ("insert-menu", "insert-media-mermaid"),
-    # MENU-2: the View submenu parents, the Graph menu's own rows, and the rows the
-    # `view-function-menus` scenario clicks.
-    "menu.pdf_menu": ("view-function-menus", "view-fn-pdf-parent"),
-    "menu.mermaid_menu": ("menu-views-rest", "view-mermaid-parent"),
-    "menu.excalidraw_menu": ("menu-views-rest", "view-excalidraw-parent"),
-    "menu.drawio_menu": ("menu-views-rest", "view-drawio-parent"),
-    "menu.canvas_menu": ("menu-views-rest", "view-canvas-parent"),
+    "insert.mermaid": ("insert-menu", "insert-mermaid-new"),
+    "insert.date_day": ("insert-menu", "insert-date-day"),
+    "insert.date_month": ("insert-menu", "insert-date-month"),
+    "insert.date_year": ("insert-menu", "insert-date-year"),
+    "insert.image": ("insert-menu", "insert-image"),
+    "insert.new_pdf": ("insert-menu", "insert-new-pdf"),
+    "insert.existing_mermaid": ("insert-menu", "insert-existing-mermaid"),
+    "insert.existing_drawio": ("insert-menu", "insert-existing-drawio"),
+    "insert.existing_excalidraw": ("insert-menu", "insert-existing-excalidraw"),
+    "insert.new_canvas": ("insert-menu", "insert-new-canvas"),
+    # MENU-2: the top-level PDF, Mermaid, Excalidraw, draw.io, Canvas and Bases menus, the
+    # Graph menu's own rows, and the rows the `view-function-menus` scenario clicks.
+    # The menu titles themselves are not rows; their dropdown rows are.
     "menu.pdf_page_next": ("view-function-menus", "fn-pdf-page-next"),
     "menu.pdf_zoom_in": ("view-function-menus", "fn-pdf-zoom-in"),
     "menu.pdf_close": ("view-function-menus", "fn-pdf-close"),
@@ -149,6 +164,8 @@ MENU_CLICKS = {
     "menu.todo": ("calendar-todo", "view-todo"),
     "base.create": ("base-create", "file-new-base"),
     "base.insert": ("base-create", "file-insert-base"),
+    "menu.base_open": ("base-create", "base-open-row"),
+    "menu.base_close": ("base-create", "base-close-row"),
     "menu.frontmatter_index": ("menu-rows-more", "view-frontmatter-index"),
     "menu.canvas": ("menu-views-rest", "view-canvas"),
     "diagram.menu_mermaid": ("menu-views-rest", "view-mermaid"),
@@ -190,14 +207,13 @@ _INSERT_DUPLICATE_REASON = (
 )
 MENU_NOT_RUN: dict[str, str] = {
     row: _INSERT_DUPLICATE_REASON
-    for row in (        "format.redo", "format.clear",
-        "format.italic", "format.strike", "format.underline", "format.highlight", "format.code",
-        "format.math", "format.link", "format.wikilink", "format.image", "format.footnote",
+    for row in (
+        "format.image",
         "format.h1", "format.h2", "format.h3", "format.h4", "format.h5", "format.h6",
         "format.numbered", "format.task", "format.quote", "format.callout", "format.indent",
         "format.outdent",
         "format.math_block", "format.divider", "format.table", "format.convert_table",
-        "block.chart", "block.query", "block.svg", "block.html", "format.date", "format.formula",
+        "block.chart", "block.query", "block.svg", "block.html", "format.formula",
         "format.table_row_below", "format.table_col_left", "format.table_col_right",
         "format.table_delete_row", "format.table_delete_col", "format.table_move_row_up",
         "format.table_move_row_down", "format.table_move_col_left", "format.table_move_col_right",
@@ -255,6 +271,36 @@ MENU_NOT_RUN.update(
     }
 )
 
+# Bases: New and Insert are the File rows' commands; the other rows call the Base toolbar
+# control of the same action. Both are clicked and asserted in their own scenarios.
+_BASE_FILE_DUPLICATE_REASON = (
+    "same command as the File menu's base.create/base.insert row, which base-create clicks and "
+    "the Rust suite asserts"
+)
+_BASE_TOOLBAR_DUPLICATE_REASON = (
+    "same command as the Base toolbar control of the same action, which base-toolbar/base-edit "
+    "click and the Rust suite asserts"
+)
+MENU_NOT_RUN.update(
+    {
+        row: _BASE_FILE_DUPLICATE_REASON
+        for row in ("menu.base_new", "menu.base_insert")
+    }
+)
+MENU_NOT_RUN.update(
+    {
+        row: _BASE_TOOLBAR_DUPLICATE_REASON
+        for row in (
+            "menu.base_save", "menu.base_mode", "menu.base_search", "menu.base_filter",
+            "menu.base_sort", "menu.base_group", "menu.base_summary", "menu.base_view_type",
+            "menu.base_add_view", "menu.base_row_height", "menu.base_markers",
+            "menu.base_image_fit", "menu.base_copy", "menu.base_export_csv",
+            "menu.base_new_note", "menu.base_edit_cell", "menu.base_toggle_checkbox",
+            "menu.base_move_card",
+        )
+    }
+)
+
 
 def normalized(name: str) -> str:
     """The scenario labels dots as hyphens (`format.undo` is `format-undo`); underscores too."""
@@ -273,25 +319,31 @@ def formatting_button_ids(root: pathlib.Path = ROOT) -> list[str]:
 
 
 def submenu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
-    """The Insert submenu leaves: the quoted ids inside the six `INSERT_*` row tables (MENU-3)."""
+    """The format menus and Insert submenu leaves: the quoted ids inside their row tables."""
     text = window_source(root)
     start = text.index("static VIEW_PDF")
     end = text.index("impl RootView", start)
     span = text[start:end]
-    ids = re.findall(r'\("((?:menu\.|diagram\.menu_)[a-z_]+)",\s*\|', span)
-    insert_start = span.index("static INSERT_HISTORY")
-    ids += re.findall(r'"([a-z0-9_.]+)"', span[insert_start:])
+    ids = re.findall(r'\("((?:menu\.|diagram\.menu_|base\.)[a-z0-9_.]+)",\s*\|', span)
+    # The Insert tables follow the function-menu tables and are either `insert_rows!` macros or
+    # plain `("id", handler)` entries; read every id from the first Insert table onward.
+    insert_at = re.search(r"static INSERT_[A-Z_]+", span)
+    assert insert_at, f"no static INSERT_ table in {WINDOW}"
+    ids += re.findall(r'"([a-z0-9_.]+)"', span[insert_at.start():])
     assert ids, f"no submenu rows found in {WINDOW}"
     assert len(ids) == len(set(ids)), f"duplicate submenu row in {WINDOW}: {ids}"
     return ids
 
 
 def menu_row_ids(root: pathlib.Path = ROOT) -> list[str]:
-    """Every row id of `menu_definitions()` and the Insert submenus. Labels are not rows."""
+    """Every row id of `menu_definitions()` and the submenu rows. Labels are not rows."""
     text = window_source(root)
     start = text.index("fn menu_definitions()")
     end = text.index("/// The visible menu bar", start)
-    ids = re.findall(r'\("((?:menu\.|diagram\.menu_|base\.)[a-z0-9_.]+)",\s*\|', text[start:end])
+    ids = re.findall(
+        r'\("((?:menu\.|diagram\.menu_|base\.|insert\.)[a-z0-9_.]+)",\s*\|',
+        text[start:end],
+    )
     # MENU-3: the submenu leaves carry the toolbar's own command ids; the gate must read them too,
     # or the Insert rows would silently escape it.
     ids += submenu_row_ids(root)

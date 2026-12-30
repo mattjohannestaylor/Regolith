@@ -27,7 +27,7 @@ Local release builds stage their output under the repository's gitignored `relea
 
 **Tests and the release build are two separate manual levers.** **Actions → Tests → Run workflow** (`.github/workflows/ci.yml`) runs chunked Linux jobs for formatting/clippy/check, static gates and Python tests, workspace and window unit tests, PDFium/hayro backends, diagram backends, headless goldens, the XTEST real-window suite with runtime control inventory, and the Wayland capture, without building or packaging a release. It also has a `windows` job on `windows-latest` that installs Rust 1.100.1, downloads and checks the pinned Windows PDFium, runs the workspace check (`--all-targets --all-features`) and targeted Windows platform/offline-path/PDFium/window-library tests, builds `Regolith.exe`, and drives that compiled debug executable through `scripts/windows_runtime_smoke.py --app` (real test-vault window, keyboard-created and saved note, clean close and quit, fresh `Data/` recreation, no writes outside `Data/`). The Linux Tests jobs run cargo-built tests and harnesses against the debug binary and do not package release artifacts. **Actions → Release → Run workflow** builds, packages and tests the release artifacts. Nothing runs on push or pull request.
 
-**Manual CI is the primary release build, with one compile/build/package job and one artifact test-suite job per channel.** Run **Actions → Release → Run workflow** on `main` (`.github/workflows/release.yml`). Choose `platforms`: `both` (default) runs all three channels; `linux` runs both Linux channels; `windows` runs only the Windows channel; `tarball` or `appimage` runs one Linux channel alone. Every channel owns a separate build job and a separate artifact test-suite job on its own runner, and the channels run in parallel without sharing a compile runner or container: `tarball_build` and `tarball_tests` (`ubuntu-24.04`), `appimage_build` and `appimage_tests` (`ubuntu-24.04`), and `windows_build` and `windows_tests` (`windows-latest`). The workflow takes the version from `Cargo.toml`, checks `Cargo.lock`, the licence stamp and the Python packaging checkers; each Linux build job runs `packaging/linux/ci_release.sh` for its single `FORMAT` inside a pinned `ubuntu:22.04` container (glibc 2.35). Inside the container it downloads the pinned checksum-verified rustup installer, installs Rust 1.100.1, verifies the binary requires no `GLIBC_` symbol newer than `2.35`, downloads the pinned checksum-verified PDFium archive (and `appimagetool` plus the pinned type2 runtime for the AppImage channel), generates the icons, builds that channel's archive, and checks its `.sha256`. Each Linux test job downloads only its own channel's artifact and runs `scripts/artifact_suite.py`: it verifies the checksum and shipped layout, runs that channel's portable smoke on the extracted package (`scripts/release_smoke.py --install` for the tarball, `scripts/appimage_smoke.py --package` for the AppImage), installs the optional OCR models into the artifact's `Data/Models`, and runs the full real-window XTEST suite plus runtime control inventory against the shipped executable (not `target/debug/regolith`). The Windows build job downloads the pinned checksum-verified `chromium/8193` Windows x64 PDFium archive, verifies `pdfium.dll` against `packaging/windows/pdfium.sha256`, runs the workspace check and targeted Windows tests, builds `Regolith.exe`, packages `Regolith-<version>-x86_64-Windows.zip`, and verifies its layout and checksum. The Windows test job on its own `windows-latest` runner verifies the downloaded archive and runs `scripts/windows_runtime_smoke.py --zip`: it extracts the portable zip, launches `Regolith.exe` with the embedded `--test-vault`, checks the real window capture, creates and saves a note through real keyboard input, closes the vault and quits cleanly, recreates the fresh `Data/` skeleton, and checks that nothing is written outside `Data/`. Each build job uploads its channel artifact (`tarball-<version>`, `appimage-<version>`, `windows-<version>`); each test job uploads its logs. Leave `publish_release` off for downloadable artifacts only; enable it on `main` to create a GitHub Release tagged `v<version>` only after the build and test jobs for every selected channel succeed.
+**Manual CI is the primary release build, with one compile/build/package job and five concurrent artifact-test shard jobs per channel (18 jobs for all three channels, within the 20-job Free-plan limit).** Run **Actions → Release → Run workflow** on `main` (`.github/workflows/release.yml`). Choose `platforms`: `both` (default) runs all three channels; `linux` runs both Linux channels; `windows` runs only the Windows channel; `tarball` or `appimage` runs one Linux channel alone. For channel work, dispatch one Release run per channel so their separate concurrency groups run in parallel. Every channel owns a separate build job and five separate artifact-test shard jobs on their own runners, and the channels run in parallel without sharing a compile runner or container: `tarball_build` and the five `tarball_tests` matrix shards (`ubuntu-24.04`), `appimage_build` and the five `appimage_tests` shards (`ubuntu-24.04`), and `windows_build` and the five `windows_tests` shards (`windows-latest`). The workflow takes the version from `Cargo.toml`, checks `Cargo.lock`, the licence stamp and the Python packaging checkers; each Linux build job runs `packaging/linux/ci_release.sh` for its single `FORMAT` inside a pinned `ubuntu:22.04` container (glibc 2.35). Inside the container it downloads the pinned checksum-verified rustup installer, installs Rust 1.100.1, verifies the binary requires no `GLIBC_` symbol newer than `2.35`, downloads the pinned checksum-verified PDFium archive (and `appimagetool` plus the pinned type2 runtime for the AppImage channel), generates the icons, builds that channel's archive, and checks its `.sha256`. Each Linux test shard downloads only its own channel's artifact and runs `scripts/artifact_suite.py --shards 5 --shard N`: it verifies the checksum and shipped layout, runs that channel's portable smoke on the extracted package on shard 0 (`scripts/release_smoke.py --install` for the tarball, `scripts/appimage_smoke.py --package` for the AppImage), installs the optional OCR models into the artifact's `Data/Models`, and runs its disjoint fifth of the real-window XTEST suite plus that slice's runtime control inventory against the shipped executable (not `target/debug/regolith`). The Windows build job downloads the pinned checksum-verified `chromium/8193` Windows x64 PDFium archive, verifies `pdfium.dll` against `packaging/windows/pdfium.sha256`, runs the workspace check and targeted Windows tests, builds `Regolith.exe`, packages `Regolith-<version>-x86_64-Windows.zip`, and verifies its layout and checksum. The five Windows test shards each verify the downloaded archive and run `scripts/windows_runtime_smoke.py --zip --shards 5 --shard N`: shards 0-3 check the start contract, real window frame, saved note and vault close/delete; shard 4 runs the full first and fresh-Data launches, clean quit, fresh `Data/` skeleton and no writes outside `Data/`. Each build job uploads its channel artifact (`tarball-<version>`, `appimage-<version>`, `windows-<version>`); each test shard uploads its logs under a shard-suffixed artifact name. Leave `publish_release` off for downloadable artifacts only; enable it on `main` to create a GitHub Release tagged `v<version>` only after the build and all five test shards for every selected channel succeed.
 
 **Local compilation is the backup route for Matt's system** (and for offline work) when the manual CI release is unavailable. The commands in the sections below build the same archives locally (into the gitignored `releases/` staging folder or an explicit output path); they do not require GitHub Actions.
 
@@ -62,8 +62,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.6.0 /tmp/regolith_0.6.0_amd64.deb
-sudo dpkg -i /tmp/regolith_0.6.0_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.6.1 /tmp/regolith_0.6.1_amd64.deb
+sudo dpkg -i /tmp/regolith_0.6.1_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -84,12 +84,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.0.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.1.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.6.0/,' .
+    --transform='s,^,regolith-0.6.1/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.0-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.1-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -107,19 +107,19 @@ icons and the licences are inside the one `.AppImage` file. An AppImage mounts r
 (overridable by setting `REGOLITH_DATA_DIR`) and `REGOLITH_PDFIUM` to the bundled library; the next launch
 recreates the fresh `Data/` skeleton if it was deleted.
 
-Build the portable release (the zip contains `Regolith-0.6.0-<arch>-AppImage/` with `Regolith.AppImage`, its
+Build the portable release (the zip contains `Regolith-0.6.1-<arch>-AppImage/` with `Regolith.AppImage`, its
 `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`):
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage_release.sh target/release 0.6.0
+    bash packaging/linux/appimage_release.sh target/release 0.6.1
 ```
 
 To build only the `Regolith.AppImage` file:
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.6.0
+    bash packaging/linux/appimage.sh target/release 0.6.1
 ```
 
 Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in `LICENSE.md`;
@@ -131,7 +131,7 @@ docs under `AppDir/usr/share/doc/regolith`, and `AppRun`; the 256-pixel PNG is a
 environment variable), or `appimagetool "$APPDIR" "$OUT"` when no runtime file is named; otherwise it prints how to
 obtain appimagetool and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
 removed on exit. `appimage.sh` output defaults to `./Regolith.AppImage`; the release script
-`appimage_release.sh` defaults to `releases/AppImage/0.6.0/Regolith-0.6.0-<arch>-AppImage.zip` and writes a
+`appimage_release.sh` defaults to `releases/AppImage/0.6.1/Regolith-0.6.1-<arch>-AppImage.zip` and writes a
 matching `.sha256`; set `APPIMAGE_RELEASE_KEEP=1` to keep the staging directory. AppImage files install by running them, so there is no system uninstall step; delete the
 file (and its `Data/` folder and any desktop integration made by your AppImage launcher).
 
@@ -139,14 +139,14 @@ file (and its `Data/` folder and any desktop integration made by your AppImage l
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.6.0
+    bash packaging/linux/tarball.sh target/release 0.6.1
 ```
 
-`tarball.sh` defaults to `releases/Tarball/0.6.0/Regolith-0.6.0-<arch>.tar.gz` and writes a matching
-`.sha256`. The archive holds one top-level directory, `Regolith-0.6.0-<arch>/`, with exactly six top-level items:
+`tarball.sh` defaults to `releases/Tarball/0.6.1/Regolith-0.6.1-<arch>.tar.gz` and writes a matching
+`.sha256`. The archive holds one top-level directory, `Regolith-0.6.1-<arch>/`, with exactly six top-level items:
 
 ```
-Regolith-0.6.0-x86_64/
+Regolith-0.6.1-x86_64/
 ├── Regolith              the application binary
 ├── README.md
 ├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
@@ -175,8 +175,8 @@ test vault / Close test vault rows, the temporary copy's deletion, the log under
 written outside `Data/`. With `--install DIR` it copies an extracted release install directory into that staging area
 instead of building one from `--app`/`--pdfium`. The tarball artifact test job runs it with `--install` on the
 extracted tarball (through `scripts/artifact_suite.py`), so the shipped files themselves are exercised, and then runs
-the full real-window XTEST suite against the shipped executable. The AppImage artifact test job does the same with
-`scripts/appimage_smoke.py --package` and the AppImage release zip.
+the full real-window XTEST suite against the shipped executable across five concurrent shard runners. The AppImage
+artifact test shards do the same with `scripts/appimage_smoke.py --package` and the AppImage release zip.
 
 The install directory is portable and self-contained: the application writes nothing outside `Data/`, keeps its log
 in `Data/Logs`, and loads `Bin/libpdfium.so` from beside the executable. `Regolith` takes the same arguments as the
@@ -185,7 +185,7 @@ level is exactly `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/
 the `Data/` folders, `settings.toml` and every icon are present, and that `LICENSE.md` carries the AGPL, PDFium,
 CommitMono and third-party notices before reporting success, and it writes `<archive>.sha256` beside it. The archive is
 reproducible (sorted members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output
-defaults to `./Regolith-0.6.0-<arch>.tar.gz`.
+defaults to `./Regolith-0.6.1-<arch>.tar.gz`.
 
 ## Nix
 

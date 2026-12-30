@@ -260,7 +260,9 @@ def main() -> int:
         "appimage_build",
         "appimage_tests",
         "windows_tests",
+        "five concurrent artifact-test shard jobs",
         "scripts/artifact_suite.py",
+        "--shards 5 --shard",
         "scripts/appimage_smoke.py",
         "scripts/windows_runtime_smoke.py",
     ):

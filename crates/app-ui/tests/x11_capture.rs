@@ -76,6 +76,8 @@ const SCENARIOS: &[&str] = &[
     "loose-file",
     "loose-file-picker",
     "menu-rows",
+    "new-files",
+    "save-as",
     "menu-rows-final",
     "menu-rows-more",
     "menu-edit-rest",
@@ -376,6 +378,16 @@ fn take_turn() -> MutexGuard<'static, ()> {
     CAPTURE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether this process is responsible for `scenario`. A Release artifact-test shard sets
+/// `REGOLITH_X11_SCENARIOS` to its disjoint scenario slice; the normal full run leaves it unset
+/// and every test runs. Each shard still runs the same assertions for its own scenarios.
+fn scenario_in_shard(scenario: &str) -> bool {
+    match std::env::var("REGOLITH_X11_SCENARIOS") {
+        Ok(list) if !list.trim().is_empty() => list.split(',').any(|name| name.trim() == scenario),
+        _ => true,
+    }
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -396,6 +408,9 @@ fn out_dir() -> PathBuf {
 
 #[test]
 fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
+    if !scenario_in_shard("appearance-all") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -485,6 +500,9 @@ fn xtest_clicks_open_the_appearance_bar_and_the_graph() {
 
 #[test]
 fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
+    if !scenario_in_shard("editing") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -544,6 +562,9 @@ fn a_notes_ctrl_c_copies_from_the_editor_not_from_the_pdf_view() {
 /// the dropdown painting above the panes: every menu row must be clickable.
 #[test]
 fn view_menu_splits_switches_and_closes_a_pane() {
+    if !scenario_in_shard("split") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -580,6 +601,9 @@ fn view_menu_splits_switches_and_closes_a_pane() {
 /// edge to a new width. The markers prove each press reached its handler and the commit recorded the width.
 #[test]
 fn side_panes_resize_collapse_and_keep_their_widths() {
+    if !scenario_in_shard("panes-resize") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "panes-resize",
@@ -609,6 +633,9 @@ fn side_panes_resize_collapse_and_keep_their_widths() {
 /// edited.
 #[test]
 fn properties_panel_edits_one_frontmatter_value() {
+    if !scenario_in_shard("properties") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -654,6 +681,9 @@ fn properties_panel_edits_one_frontmatter_value() {
 /// has an action, a menu item and a visible picker tab.
 #[test]
 fn template_picker_lists_and_inserts_a_template() {
+    if !scenario_in_shard("templates") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -688,6 +718,9 @@ fn template_picker_lists_and_inserts_a_template() {
 /// a tab of its own.
 #[test]
 fn navigation_panels_show_real_vault_data() {
+    if !scenario_in_shard("panels") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -721,6 +754,9 @@ fn navigation_panels_show_real_vault_data() {
 /// An attachment opens in its own tab instead of being treated as a note (item 4).
 #[test]
 fn an_attachment_opens_in_its_own_tab() {
+    if !scenario_in_shard("attachment") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -765,6 +801,9 @@ fn an_attachment_opens_in_its_own_tab() {
 /// (item 17). Set REGOLITH_PDFIUM to run it.
 #[test]
 fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
+    if !scenario_in_shard("pdf-edit") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -801,6 +840,9 @@ fn pdf_editing_rotates_a_page_and_saves_a_real_copy() {
 /// registry, no key binding and no environment variable are involved.
 #[test]
 fn cross_vault_links_open_a_note_from_another_vault() {
+    if !scenario_in_shard("crossvault") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -831,6 +873,9 @@ fn cross_vault_links_open_a_note_from_another_vault() {
 /// never creates a `.regolith` folder or a second vault session.
 #[test]
 fn loose_files_open_in_tabs_and_save_in_place() {
+    if !scenario_in_shard("loose-file") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -875,6 +920,9 @@ fn loose_files_open_in_tabs_and_save_in_place() {
 /// window must not force a vault choice before the file can be read or edited.
 #[test]
 fn loose_files_open_over_the_picker_without_a_vault() {
+    if !scenario_in_shard("loose-file-picker") {
+        return;
+    }
     let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -913,6 +961,9 @@ fn loose_files_open_over_the_picker_without_a_vault() {
 /// passes the model paths through `REGOLITH_OCR_DET` / `REGOLITH_OCR_REC`; set both to run this test.
 #[test]
 fn ocr_reads_a_text_fixture_into_a_visible_tab() {
+    if !scenario_in_shard("ocr") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -954,6 +1005,9 @@ fn ocr_reads_a_text_fixture_into_a_visible_tab() {
 /// `done.png` capture is the rendered note with both pictures drawn.
 #[test]
 fn note_images_draw_in_the_editor() {
+    if !scenario_in_shard("images") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_scenario(
@@ -967,6 +1021,9 @@ fn note_images_draw_in_the_editor() {
 /// a drawn annotation, and undo. The `line-drawn.png` capture shows the green line on the rotated swatch.
 #[test]
 fn image_editor_applies_real_pixel_operations() {
+    if !scenario_in_shard("image-editor") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1063,6 +1120,9 @@ fn image_editor_applies_real_pixel_operations() {
 /// A canvas whiteboard with free-positioned cards, dragging and arrows (item 12).
 #[test]
 fn canvas_cards_move_and_link_with_arrows() {
+    if !scenario_in_shard("canvas") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1107,6 +1167,9 @@ fn canvas_cards_move_and_link_with_arrows() {
 /// The frontmatter index lists every note with its frontmatter properties (item 13).
 #[test]
 fn frontmatter_index_view_lists_notes_and_their_properties() {
+    if !scenario_in_shard("frontmatter-index") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1145,6 +1208,9 @@ fn frontmatter_index_view_lists_notes_and_their_properties() {
 /// Daily and weekly notes open real, dated documents from the Note menu and keys (item 15).
 #[test]
 fn daily_and_weekly_notes_open_dated_documents() {
+    if !scenario_in_shard("daily") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1185,6 +1251,9 @@ fn daily_and_weekly_notes_open_dated_documents() {
 /// A Mermaid fence is drawn as a vector diagram card in the editor, not as source text (item 20).
 #[test]
 fn mermaid_fences_are_drawn_as_vector_cards() {
+    if !scenario_in_shard("diagram") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1218,6 +1287,9 @@ fn mermaid_fences_are_drawn_as_vector_cards() {
 /// Item 10: every formatting-bar control is clickable and announces its command in the app log.
 #[test]
 fn every_formatting_button_is_reachable_by_mouse() {
+    if !scenario_in_shard("formatting") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1282,6 +1354,9 @@ fn every_formatting_button_is_reachable_by_mouse() {
 /// and a row there runs its command like the bar's button.
 #[test]
 fn the_toolbar_overflow_menu_holds_the_groups_that_do_not_fit() {
+    if !scenario_in_shard("toolbar-overflow") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "toolbar-overflow",
@@ -1298,6 +1373,9 @@ fn the_toolbar_overflow_menu_holds_the_groups_that_do_not_fit() {
 /// D170: the form-field panel writes a real value through PDFium and the edited copy can be saved.
 #[test]
 fn pdf_form_fields_are_edited_and_saved() {
+    if !scenario_in_shard("pdf-form") {
+        return;
+    }
     let _turn = take_turn();
     let root = root();
     let _pdfium = std::env::var("REGOLITH_PDFIUM").expect("set REGOLITH_PDFIUM to libpdfium.so");
@@ -1334,6 +1412,9 @@ fn pdf_form_fields_are_edited_and_saved() {
 /// act on the open document and keeps the captured dialog frames for the other two.
 #[test]
 fn every_pdf_edit_button_is_reachable_by_mouse() {
+    if !scenario_in_shard("pdf-edit-all") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1402,6 +1483,9 @@ fn every_pdf_edit_button_is_reachable_by_mouse() {
 /// screenshot shows both; scrolling is not delivered to GPUI under this Xwayland harness.
 #[test]
 fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
+    if !scenario_in_shard("diagram-lower") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1432,6 +1516,9 @@ fn excalidraw_and_drawio_fences_are_drawn_as_cards() {
 /// The captured `find-results.png` shows the search count and the highlighted match.
 #[test]
 fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
+    if !scenario_in_shard("pdf-tools") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1474,6 +1561,9 @@ fn pdf_view_has_navigation_zoom_find_outline_and_highlight() {
 /// the capture: the click landed on the editor and was swallowed, and a queued action did not wake the window.
 #[test]
 fn query_rows_open_notes_and_toggle_tasks() {
+    if !scenario_in_shard("query-open") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1509,6 +1599,9 @@ fn query_rows_open_notes_and_toggle_tasks() {
 /// vault are exercised by `vault_menu_rows_open_and_create_a_vault_through_the_portal` below.
 #[test]
 fn closing_a_vault_shows_the_empty_state() {
+    if !scenario_in_shard("vault") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1543,6 +1636,9 @@ fn closing_a_vault_shows_the_empty_state() {
 /// (item 9, D140). The harness types a folder under the scenario's destination and confirms it.
 #[test]
 fn vault_menu_rows_open_and_create_a_vault_through_the_portal() {
+    if !scenario_in_shard("vault-portal") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "vault-portal",
@@ -1564,6 +1660,9 @@ fn vault_menu_rows_open_and_create_a_vault_through_the_portal() {
 /// and neither the formatting toolbar nor an Untitled editor is drawn.
 #[test]
 fn a_launch_without_a_vault_shows_the_picker_and_scans_nothing() {
+    if !scenario_in_shard("picker-empty") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "picker-empty",
@@ -1581,6 +1680,9 @@ fn a_launch_without_a_vault_shows_the_picker_and_scans_nothing() {
 /// is skipped and no picker is shown.
 #[test]
 fn a_launch_without_a_vault_reopens_the_newest_existing_recent_vault() {
+    if !scenario_in_shard("picker-recent") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario("picker-recent", &["vault    opened"], &["reopened.png"]);
     assert!(
@@ -1592,6 +1694,9 @@ fn a_launch_without_a_vault_reopens_the_newest_existing_recent_vault() {
 /// D251: a missing recent folder only says so when clicked; its Remove button takes it off the list.
 #[test]
 fn the_picker_says_a_missing_vault_is_gone_and_removes_it() {
+    if !scenario_in_shard("picker-choose") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "picker-choose",
@@ -1613,6 +1718,9 @@ fn the_picker_says_a_missing_vault_is_gone_and_removes_it() {
 /// D251: the picker's Open and Create buttons use the real folder chooser through the portal.
 #[test]
 fn the_picker_buttons_open_and_create_a_vault_through_the_portal() {
+    if !scenario_in_shard("picker-portal") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "picker-portal",
@@ -1638,6 +1746,9 @@ fn the_picker_buttons_open_and_create_a_vault_through_the_portal() {
 /// D251: the Vault menu lists the other recent vault with its date; its row opens it here.
 #[test]
 fn the_vault_menu_lists_recent_vaults_and_opens_one() {
+    if !scenario_in_shard("vault-recent-menu") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "vault-recent-menu",
@@ -1659,6 +1770,9 @@ fn the_vault_menu_lists_recent_vaults_and_opens_one() {
 /// D251: Switch vault shows the picker over the open vault; Back returns to it unchanged.
 #[test]
 fn switch_vault_shows_the_picker_and_back_restores_the_window() {
+    if !scenario_in_shard("vault-switch") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "vault-switch",
@@ -1685,6 +1799,9 @@ fn switch_vault_shows_the_picker_and_back_restores_the_window() {
 /// typed Custom family is applied with Apply. The chrome stays CommitMono (looked at in the PNGs).
 #[test]
 fn settings_note_font_choices_are_saved_and_applied() {
+    if !scenario_in_shard("settings-font") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings-font",
@@ -1707,6 +1824,9 @@ fn settings_note_font_choices_are_saved_and_applied() {
 /// vault, and the log folder with its own Reveal.
 #[test]
 fn settings_vault_actions_reveal_remove_and_switch() {
+    if !scenario_in_shard("settings-vault") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings-vault",
@@ -1731,6 +1851,9 @@ fn settings_vault_actions_reveal_remove_and_switch() {
 /// D250 / VAULT-6: a file argument opens the vault that holds it, with that note active.
 #[test]
 fn a_file_argument_opens_its_vault_with_the_note_active() {
+    if !scenario_in_shard("file-arg") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "file-arg",
@@ -1743,6 +1866,9 @@ fn a_file_argument_opens_its_vault_with_the_note_active() {
 /// opens the Trash tab, selects the entry and restores it.
 #[test]
 fn trash_moves_lists_and_restores_a_note() {
+    if !scenario_in_shard("trash") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1778,6 +1904,9 @@ fn trash_moves_lists_and_restores_a_note() {
 /// git repo with two versions, opens the history tab, selects a version and restores it.
 #[test]
 fn note_history_lists_previews_and_restores_versions() {
+    if !scenario_in_shard("history") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1829,6 +1958,9 @@ fn note_history_lists_previews_and_restores_versions() {
 /// creates the repository and the first version. The card is gone from the next frame.
 #[test]
 fn history_ask_card_turns_version_history_on() {
+    if !scenario_in_shard("history-ask") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "history-ask",
@@ -1851,6 +1983,9 @@ fn history_ask_card_turns_version_history_on() {
 /// version history on later.
 #[test]
 fn history_declined_vault_can_be_enabled_from_the_pane() {
+    if !scenario_in_shard("history-ask-decline") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "history-ask-decline",
@@ -1866,6 +2001,9 @@ fn history_declined_vault_can_be_enabled_from_the_pane() {
 /// presented as a successful empty history. The harness seeds a repository with a custom filter.
 #[test]
 fn req_off_1_history_refusal_is_visible_in_the_real_window() {
+    if !scenario_in_shard("history-refused") {
+        return;
+    }
     let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -1900,6 +2038,9 @@ fn req_off_1_history_refusal_is_visible_in_the_real_window() {
 /// backdrop both close it, and a second `ctrl-alt-s` keeps it up.
 #[test]
 fn settings_opens_as_a_popup_over_the_note() {
+    if !scenario_in_shard("settings") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings",
@@ -1922,6 +2063,9 @@ fn settings_opens_as_a_popup_over_the_note() {
 /// heading and then chooses "Copy note path"; the app must log both the menu opening and the action.
 #[test]
 fn outline_right_click_opens_a_menu_of_real_actions() {
+    if !scenario_in_shard("context-menu") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -1988,6 +2132,9 @@ fn outline_right_click_opens_a_menu_of_real_actions() {
 /// Collapsed; the app log must name both actions and the two renders must differ.
 #[test]
 fn callout_fold_keys_write_the_marker_into_the_note() {
+    if !scenario_in_shard("callouts") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -2033,6 +2180,9 @@ fn callout_fold_keys_write_the_marker_into_the_note() {
 /// there is no dialog to drive, so this scenario opts in to one (D140).
 #[test]
 fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
+    if !scenario_in_shard("print") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     let root = root();
@@ -2091,6 +2241,9 @@ fn a_print_dialog_writes_a_pdf_through_the_xdg_portal() {
 /// bytes" means; highlights live in a sidecar and are not part of it (D14).
 #[test]
 fn print_on_a_pdf_tab_writes_the_pdf_itself() {
+    if !scenario_in_shard("print-pdf") {
+        return;
+    }
     let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -2166,6 +2319,9 @@ fn run_diagram_capture(scenario: &str, expected_logs: &[&str], png: &str) {
 
 #[test]
 fn native_mermaid_editor_opens_and_edits_a_diagram() {
+    if !scenario_in_shard("mermaid-editor") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_diagram_capture(
@@ -2181,6 +2337,9 @@ fn native_mermaid_editor_opens_and_edits_a_diagram() {
 
 #[test]
 fn native_excalidraw_view_opens_and_exports() {
+    if !scenario_in_shard("excalidraw") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_diagram_capture(
@@ -2192,6 +2351,9 @@ fn native_excalidraw_view_opens_and_exports() {
 
 #[test]
 fn excalidraw_editor_draws_saves_and_exports_a_scene() {
+    if !scenario_in_shard("excalidraw-draw") {
+        return;
+    }
     // D161: the real gpui-excalidraw canvas, driven by its own tool and our save/export controls.
     let _turn = take_turn();
     run_diagram_capture(
@@ -2212,6 +2374,9 @@ fn excalidraw_editor_draws_saves_and_exports_a_scene() {
 
 #[test]
 fn native_drawio_view_opens_and_exports() {
+    if !scenario_in_shard("drawio") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_diagram_capture(
@@ -2225,6 +2390,9 @@ fn native_drawio_view_opens_and_exports() {
 /// save the drawing back to Flow.drawio, close, reopen and add a page.
 #[test]
 fn drawio_editor_edits_saves_reopens_and_exports() {
+    if !scenario_in_shard("drawio-edit") {
+        return;
+    }
     let _turn = take_turn();
     run_diagram_capture(
         "drawio-edit",
@@ -2247,6 +2415,9 @@ fn drawio_editor_edits_saves_reopens_and_exports() {
 /// grouping, z-order, waypoints, disconnect, layers, pages, export and zoom all reach their handlers.
 #[test]
 fn drawio_inspector_controls_are_clickable() {
+    if !scenario_in_shard("drawio-inspector") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "drawio-inspector",
@@ -2315,6 +2486,9 @@ fn drawio_inspector_controls_are_clickable() {
 
 #[test]
 fn base_view_embed_surface_and_routed_undo_are_clickable() {
+    if !scenario_in_shard("base-edit") {
+        return;
+    }
     let _turn = take_turn();
     run_diagram_capture(
         "base-edit",
@@ -2341,6 +2515,9 @@ fn base_view_embed_surface_and_routed_undo_are_clickable() {
 /// Every Base row-2 toolbar control reaches its action on the seeded Tools.base workspace.
 #[test]
 fn base_toolbar_controls_reach_their_actions() {
+    if !scenario_in_shard("base-toolbar") {
+        return;
+    }
     let _turn = take_turn();
     // The marker strings below are also the inventory assertions for the Base toolbar.
     let markers = [
@@ -2373,6 +2550,9 @@ fn base_toolbar_controls_reach_their_actions() {
 /// File -> New base and File -> Insert new base create the files and embed the new base in the note.
 #[test]
 fn base_create_and_insert_commands_create_base_files() {
+    if !scenario_in_shard("base-create") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "base-create",
@@ -2381,6 +2561,9 @@ fn base_create_and_insert_commands_create_base_files() {
             "created Untitled.base",
             "create command opened Untitled.base",
             "opened Untitled.base",
+            "menu item menu.base_open",
+            "overlay  opened Files(\"base\")",
+            "menu item menu.base_close",
             "menu item base.insert",
             "created Untitled 2.base",
             "inserted Untitled 2.base at the caret",
@@ -2394,6 +2577,9 @@ fn base_create_and_insert_commands_create_base_files() {
 /// appointments/tasks toggles, scope buttons, filters, row opening and task checkbox toggling.
 #[test]
 fn calendar_and_todo_views_open_and_drive_controls() {
+    if !scenario_in_shard("calendar-todo") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "calendar-todo",
@@ -2457,6 +2643,9 @@ fn run_feature_capture(scenario: &str, marker: &str, png: &str) {
 
 #[test]
 fn monthly_note_opens_a_dated_document() {
+    if !scenario_in_shard("monthly") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     // D241: the pinned capture clock names the note exactly (2026-12-04 is in December 2026).
@@ -2465,6 +2654,9 @@ fn monthly_note_opens_a_dated_document() {
 
 #[test]
 fn the_editor_reaches_the_read_only_mode_by_key() {
+    if !scenario_in_shard("reading-mode") {
+        return;
+    }
     // One compositor and one X seat: parallel captures click into each other's windows.
     let _turn = take_turn();
     run_feature_capture("reading-mode", "Reading", "reading-shown.png");
@@ -2770,6 +2962,9 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ),
     ];
     for (scenario, markers) in groups {
+        if !scenario_in_shard(scenario) {
+            continue;
+        }
         if *scenario == "ocr" && ocr_models().is_none() {
             println!(
                 "NOT RUN: the ocr control group — install the ocrs models with \
@@ -2790,6 +2985,9 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
 /// The File, Edit, Note and Settings dropdown rows perform their commands when clicked (GUI audit).
 #[test]
 fn menus_drive_file_edit_note_and_settings_rows() {
+    if !scenario_in_shard("menu-rows") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-rows",
@@ -2803,7 +3001,7 @@ fn menus_drive_file_edit_note_and_settings_rows() {
             "sidebar  tab properties",
             "menu item menu.settings_editor",
             "settings opened the settings page",
-            "menu Edit",
+            "menu View",
             "menu item menu.formatting",
             "menu item menu.open_test_vault",
             "opened a copy of the test vault",
@@ -2826,6 +3024,9 @@ fn menus_drive_file_edit_note_and_settings_rows() {
 /// Search, palette, quick switcher and slash menu are real overlays (GUI audit).
 #[test]
 fn overlay_screens_open_and_close_by_key() {
+    if !scenario_in_shard("overlays") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "overlays",
@@ -2843,6 +3044,9 @@ fn overlay_screens_open_and_close_by_key() {
 /// D121: a result row is a control. Mouse activation must use the same path as Enter and leave a log.
 #[test]
 fn overlay_result_rows_are_clickable() {
+    if !scenario_in_shard("overlay-click") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "overlay-click",
@@ -2864,6 +3068,9 @@ fn overlay_result_rows_are_clickable() {
 /// `notes/Meeting notes.md`; typing it must list that note as the hit and open it.
 #[test]
 fn whole_library_text_search_finds_a_body_only_word_in_another_note() {
+    if !scenario_in_shard("search-vault-text") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "search-vault-text",
@@ -2884,6 +3091,9 @@ fn whole_library_text_search_finds_a_body_only_word_in_another_note() {
 /// GUI audit: the remaining outline context rows must each fire their own logged action.
 #[test]
 fn remaining_context_menu_rows_are_clickable() {
+    if !scenario_in_shard("context-actions-more") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "context-actions-more",
@@ -2910,6 +3120,9 @@ fn remaining_context_menu_rows_are_clickable() {
 /// D358: the 14th Outline context action (Print) opens the folder portal and writes a note PDF.
 #[test]
 fn outline_context_print_writes_a_pdf_through_the_portal() {
+    if !scenario_in_shard("context-print") {
+        return;
+    }
     let _turn = take_turn();
     let root = root();
     let app = std::env::var_os("REGOLITH_APP_BIN")
@@ -2956,6 +3169,9 @@ fn outline_context_print_writes_a_pdf_through_the_portal() {
 /// GUI audit: the remaining top-menu rows and the two pane-related keys.
 #[test]
 fn remaining_menu_rows_and_keys_are_driven() {
+    if !scenario_in_shard("menu-rows-final") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-rows-final",
@@ -2979,6 +3195,9 @@ fn remaining_menu_rows_and_keys_are_driven() {
 
 #[test]
 fn repeated_open_commands_focus_existing_tabs() {
+    if !scenario_in_shard("tabs-dedupe") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tabs-dedupe",
@@ -2993,6 +3212,9 @@ fn repeated_open_commands_focus_existing_tabs() {
 
 #[test]
 fn tab_title_close_other_pane_and_tear_off_are_driven() {
+    if !scenario_in_shard("split") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tabs-controls",
@@ -3013,6 +3235,9 @@ fn tab_title_close_other_pane_and_tear_off_are_driven() {
 
 #[test]
 fn closing_the_last_tab_shows_the_start_surface_and_new_note_opens_one() {
+    if !scenario_in_shard("tab-close-last") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tab-close-last",
@@ -3043,6 +3268,9 @@ fn closing_the_last_tab_shows_the_start_surface_and_new_note_opens_one() {
 
 #[test]
 fn panel_rows_open_and_task_toggle_are_clickable() {
+    if !scenario_in_shard("panel-controls") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "panel-controls",
@@ -3064,6 +3292,9 @@ fn panel_rows_open_and_task_toggle_are_clickable() {
 
 #[test]
 fn tree_folders_and_outline_rows_are_clickable() {
+    if !scenario_in_shard("tree-outline-clicks") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tree-outline-clicks",
@@ -3074,6 +3305,9 @@ fn tree_folders_and_outline_rows_are_clickable() {
 
 #[test]
 fn reopen_split_down_and_local_graph_keys_work() {
+    if !scenario_in_shard("keys-more") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "keys-more",
@@ -3107,6 +3341,9 @@ fn reopen_split_down_and_local_graph_keys_work() {
 
 #[test]
 fn graph_list_rows_are_clickable() {
+    if !scenario_in_shard("graph-list-row") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "graph-list-row",
@@ -3137,6 +3374,9 @@ fn graph_list_rows_are_clickable() {
 
 #[test]
 fn settings_editor_and_lower_controls_are_reachable() {
+    if !scenario_in_shard("settings-controls") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings-controls",
@@ -3162,6 +3402,9 @@ fn settings_editor_and_lower_controls_are_reachable() {
 /// The Insert group: every button puts in what it names, and only the open note changes on disk.
 #[test]
 fn the_insert_buttons_put_files_and_diagrams_in_the_note() {
+    if !scenario_in_shard("insert-files") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "insert-files",
@@ -3183,6 +3426,9 @@ fn the_insert_buttons_put_files_and_diagrams_in_the_note() {
 /// The Settings menu has a row for each page, and each opens its own page.
 #[test]
 fn the_settings_menu_opens_each_page() {
+    if !scenario_in_shard("history") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings-menu",
@@ -3210,6 +3456,9 @@ fn the_settings_menu_opens_each_page() {
 /// The text thickness: 400 draws less ink than 500, and 500 less than 700, over the same note.
 #[test]
 fn the_text_weight_setting_changes_how_thick_text_is() {
+    if !scenario_in_shard("text-weight") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "text-weight",
@@ -3241,6 +3490,9 @@ fn the_text_weight_setting_changes_how_thick_text_is() {
 /// The vault switcher at the foot of the Files panel lists the vaults and opens the chosen one.
 #[test]
 fn the_vault_switcher_lists_vaults_and_opens_one() {
+    if !scenario_in_shard("vault-switcher") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "vault-switcher",
@@ -3265,6 +3517,9 @@ fn the_vault_switcher_lists_vaults_and_opens_one() {
 /// changes that note alone. The harness compares the whole vault (`changed:`) and fails the scenario.
 #[test]
 fn req_vlt_17_the_window_never_changes_a_vault_it_only_looks_at() {
+    if !scenario_in_shard("vault-safety") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "vault-safety",
@@ -3308,6 +3563,9 @@ fn req_vlt_17_the_window_never_changes_a_vault_it_only_looks_at() {
 /// because a scale change re-lays out the page and would move the other click's target.
 #[test]
 fn settings_scale_rows_apply_their_factor() {
+    if !scenario_in_shard("settings-scale-text") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "settings-scale-text",
@@ -3323,6 +3581,9 @@ fn settings_scale_rows_apply_their_factor() {
 
 #[test]
 fn mermaid_exports_and_rename_are_clickable() {
+    if !scenario_in_shard("mermaid-export-rename") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "mermaid-export-rename",
@@ -3333,6 +3594,9 @@ fn mermaid_exports_and_rename_are_clickable() {
 
 #[test]
 fn pdf_outline_items_jump_to_their_page() {
+    if !scenario_in_shard("pdf-outline-click") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "pdf-outline-click",
@@ -3361,6 +3625,9 @@ fn pdf_outline_items_jump_to_their_page() {
 
 #[test]
 fn graph_filter_boxes_and_split_divider_are_driven() {
+    if !scenario_in_shard("graph-filter-typing") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "graph-filter-typing",
@@ -3372,6 +3639,9 @@ fn graph_filter_boxes_and_split_divider_are_driven() {
 
 #[test]
 fn split_divider_is_dragged() {
+    if !scenario_in_shard("divider-drag") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "divider-drag",
@@ -3390,6 +3660,9 @@ fn split_divider_is_dragged() {
 /// Tab buttons, the unfocused pane and Close split are reachable by mouse (GUI audit).
 #[test]
 fn tab_and_pane_controls_are_clickable() {
+    if !scenario_in_shard("tabs-panes") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tabs-panes",
@@ -3409,6 +3682,9 @@ fn tab_and_pane_controls_are_clickable() {
 /// that differs). The picker shows two past-dated recent vaults and the pinned clock's "Today 12:00".
 #[test]
 fn reference_captures_match_the_committed_images() {
+    if !scenario_in_shard("reference-main") {
+        return;
+    }
     let _turn = take_turn();
     ensure_batch();
     for (scenario, png) in [
@@ -3448,6 +3724,9 @@ fn reference_captures_match_the_committed_images() {
 /// D260: the right sidebar's five tabs follow the active note, and say so on a tab that shows none.
 #[test]
 fn sidebar_tabs_follow_the_active_note() {
+    if !scenario_in_shard("sidebar") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "sidebar",
@@ -3483,6 +3762,9 @@ fn sidebar_tabs_follow_the_active_note() {
 /// click on the card reveals the YAML for editing. A link to a missing note is drawn as such and hovered.
 #[test]
 fn properties_card_opens_and_reveals_the_frontmatter() {
+    if !scenario_in_shard("properties-card") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "properties-card",
@@ -3499,6 +3781,9 @@ fn properties_card_opens_and_reveals_the_frontmatter() {
 /// More File/View/Note menu rows perform their commands when clicked (GUI audit).
 #[test]
 fn more_menu_rows_perform_their_commands() {
+    if !scenario_in_shard("menu-rows-more") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-rows-more",
@@ -3534,6 +3819,9 @@ fn more_menu_rows_perform_their_commands() {
 /// slash menu. Both are real rows, not only key bindings.
 #[test]
 fn edit_menu_rest_rows_open_the_rename_bar_and_slash_menu() {
+    if !scenario_in_shard("menu-edit-rest") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-edit-rest",
@@ -3547,55 +3835,84 @@ fn edit_menu_rest_rows_open_the_rename_bar_and_slash_menu() {
     );
 }
 
-/// MENU-3: the Insert menu's six groups are real submenus, and a row in each one runs the same
-/// command as its toolbar button (the `formatting` scenario clicks the other 49).
+/// MENU-3: the Insert menu's submenus are real menus, and a leaf in each one runs its
+/// command. Rows whose command id is a toolbar button are clicked by the toolbar scenarios; the
+/// unique new leaves (dates, image, new PDF, existing Mermaid/draw.io/Excalidraw, new canvas)
+/// are clicked here and their effects asserted.
 #[test]
 fn insert_menu_groups_open_and_run_the_toolbar_commands() {
+    if !scenario_in_shard("insert-menu") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "insert-menu",
         &[
-            "menu item menu.insert_history",
-            "menu item format.undo",
-            "menu item menu.insert_text",
-            "menu item format.bold",
             "menu item menu.insert_headings",
             "menu item format.paragraph",
             "menu item menu.insert_lists",
             "menu item format.bullet",
             "menu item menu.insert_blocks",
             "menu item format.fence",
+            "menu item menu.insert_dates",
+            "menu item insert.date_day",
+            "menu item insert.date_month",
+            "menu item insert.date_year",
+            "insert   date ",
+            "menu item menu.insert_image",
+            "menu item insert.image",
+            "overlay  opened InsertImage",
+            "menu item menu.insert_pdf",
+            "menu item insert.new_pdf",
+            "file     created blocks/Untitled.pdf (PDF)",
+            "insert   inserted new PDF blocks/Untitled.pdf at the caret",
+            "menu item menu.insert_mermaid",
+            "menu item insert.mermaid",
+            "menu item insert.existing_mermaid",
+            "overlay  opened InsertFile(\"mmd\")",
+            "menu item menu.insert_drawio",
+            "menu item insert.existing_drawio",
+            "overlay  opened InsertFile(\"drawio\")",
+            "menu item menu.insert_excalidraw",
+            "menu item insert.existing_excalidraw",
+            "overlay  opened InsertFile(\"excalidraw\")",
+            "menu item menu.insert_canvas",
+            "menu item insert.new_canvas",
+            "canvas   created blocks/Untitled.canvas",
+            "insert   inserted new canvas blocks/Untitled.canvas at the caret",
             "menu item menu.insert_table",
             "menu item format.table_row_above",
-            "menu item menu.insert_media",
-            "menu item insert.mermaid",
         ],
         &[
             "insert-open.png",
-            "insert-text-open.png",
+            "insert-headings-open.png",
             "insert-table-open.png",
         ],
     );
     // The submenu is a second column, so the menu-open frame and the submenu-open frame differ.
     let out = out_dir().with_file_name("x11-screenshots-insert-menu");
     let menu = std::fs::read(out.join("insert-open.png")).expect("the Insert menu shot");
-    let text = std::fs::read(out.join("insert-text-open.png")).expect("the Text submenu shot");
+    let submenu =
+        std::fs::read(out.join("insert-headings-open.png")).expect("the Headings submenu shot");
     assert_ne!(
-        menu, text,
+        menu, submenu,
         "opening a submenu must draw a second column beside the parent row"
     );
 }
 
-/// MENU-2: the View function submenus open, and the PDF, Graph and Canvas rows clicked here run
-/// their command. The other PDF rows call the same methods the PDF toolbar calls, which the PDF
-/// toolbar scenarios already drive.
+/// MENU-2: the top-level PDF, Graph and Canvas menus open, and the PDF, Graph and Canvas rows
+/// clicked here run their command. The other PDF rows call the same methods the PDF toolbar
+/// calls, which the PDF toolbar scenarios already drive.
 #[test]
 fn view_function_menus_open_every_group_and_run_their_rows() {
+    if !scenario_in_shard("view-function-menus") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "view-function-menus",
         &[
-            "menu item menu.pdf_menu",
+            "click    menu Pdf",
             "menu item menu.pdf_open",
             "menu item menu.find_pdf",
             "menu item menu.pdf_page_next",
@@ -3604,7 +3921,7 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
             "click    menu Graph",
             "menu item menu.graph_local",
             "menu item menu.graph_filters",
-            "menu item menu.canvas_menu",
+            "click    menu Canvas",
             "menu item menu.canvas",
             "menu item menu.canvas_add",
             "menu item menu.canvas_link",
@@ -3615,16 +3932,17 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
             "menu item menu.canvas_zoom_out",
             "menu item menu.canvas_zoom_fit",
         ],
-        &["view-fn-pdf-parent-shot.png", "fn-canvas-add.png"],
+        &[
+            "view-fn-start.png",
+            "view-fn-pdf-parent-shot.png",
+            "fn-canvas-add.png",
+        ],
     );
-    // The PDF submenu is a second column: opening the parent must change the frame.
+    // Opening the PDF menu draws its dropdown over the start screen.
     let out = out_dir().with_file_name("x11-screenshots-view-function-menus");
-    let menu = std::fs::read(out.join("view-fn-pdf-open.png")).expect("the View menu shot");
-    let pdf = std::fs::read(out.join("view-fn-pdf-parent-shot.png")).expect("the PDF submenu shot");
-    assert_ne!(
-        menu, pdf,
-        "the PDF parent must draw its submenu beside itself"
-    );
+    let start = std::fs::read(out.join("view-fn-start.png")).expect("the start shot");
+    let pdf = std::fs::read(out.join("view-fn-pdf-parent-shot.png")).expect("the PDF menu shot");
+    assert_ne!(start, pdf, "the PDF menu title must draw its dropdown");
     let logs = scenario_logs("view-function-menus");
     assert!(
         logs.contains("canvas   added card 1"),
@@ -3646,6 +3964,9 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
 /// surface's own log line, so a row that opens nothing fails here.
 #[test]
 fn view_menu_rest_rows_open_every_surface() {
+    if !scenario_in_shard("menu-views-rest") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-views-rest",
@@ -3656,18 +3977,18 @@ fn view_menu_rest_rows_open_every_surface() {
             "sidebar  tab tags",
             "menu item menu.tasks",
             "opened a Tasks tab",
-            "menu item menu.canvas_menu",
+            "click    menu Canvas",
             "menu item menu.canvas",
             // C4: the row asks for a name; the scenario's Enter creates and opens the board.
             "created Canvas.canvas",
-            "menu item menu.mermaid_menu",
+            "click    menu Mermaid",
             "menu item diagram.menu_mermaid",
             "opened the Mermaid editor",
-            "menu item menu.excalidraw_menu",
+            "click    menu Excalidraw",
             "menu item menu.excalidraw_open",
             "menu item diagram.menu_excalidraw",
             "opened the Excalidraw editor",
-            "menu item menu.drawio_menu",
+            "click    menu Drawio",
             "menu item menu.drawio_open",
             "menu item diagram.menu_drawio",
             "opened the draw.io editor",
@@ -3688,6 +4009,9 @@ fn view_menu_rest_rows_open_every_surface() {
 /// trashed path, Trash must open the bin, and the weekly row must open this week's dated note.
 #[test]
 fn note_menu_rest_rows_trash_and_open_the_week() {
+    if !scenario_in_shard("menu-note-rest") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-note-rest",
@@ -3706,6 +4030,9 @@ fn note_menu_rest_rows_trash_and_open_the_week() {
 /// All the Outline context actions besides "Copy note path" really run (owner item 7, GUI audit).
 #[test]
 fn outline_context_actions_beyond_copy_path() {
+    if !scenario_in_shard("context-actions") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "context-actions",
@@ -3726,6 +4053,9 @@ fn outline_context_actions_beyond_copy_path() {
 /// Every graph header control emits an app-log line and changes the view (GUI audit).
 #[test]
 fn graph_controls_are_clickable_and_logged() {
+    if !scenario_in_shard("graph-controls") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "graph-controls",
@@ -3750,12 +4080,18 @@ fn graph_controls_are_clickable_and_logged() {
 /// and one sway seat cannot be restarted twice inside a single capture process.
 #[test]
 fn graph_list_view_is_clickable() {
+    if !scenario_in_shard("graph-views") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario("graph-views", &["list view"], &["list-shown.png"]);
 }
 
 #[test]
 fn graph_local_scope_is_clickable() {
+    if !scenario_in_shard("graph-local") {
+        return;
+    }
     let _turn = take_turn();
     // The old marker was logged even when the toggle did nothing (the graph tab has no open note).
     run_scenario(
@@ -3768,6 +4104,9 @@ fn graph_local_scope_is_clickable() {
 /// REQ-GRPH-2: once Local really toggles, its depth, direction and pin controls must work too.
 #[test]
 fn graph_local_controls_are_clickable() {
+    if !scenario_in_shard("graph-local-controls") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "graph-local-controls",
@@ -3792,6 +4131,9 @@ fn graph_local_controls_are_clickable() {
 
 #[test]
 fn graph_close_is_clickable() {
+    if !scenario_in_shard("graph-close") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario("graph-close", &["closed the graph"], &["graph-closed.png"]);
 }
@@ -3801,6 +4143,9 @@ fn graph_close_is_clickable() {
 /// row's own two boxes. Each row logs its click id, so a row that reaches nothing fails here.
 #[test]
 fn graph_menu_rows_switch_the_scope_and_open_the_filter_boxes() {
+    if !scenario_in_shard("graph-menu") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "graph-menu",
@@ -3828,6 +4173,9 @@ fn graph_menu_rows_switch_the_scope_and_open_the_filter_boxes() {
 /// The appearance summary, its Settings shortcut and the theme reset are real clicks (GUI audit).
 #[test]
 fn appearance_and_settings_theme_controls_are_clickable() {
+    if !scenario_in_shard("appearance-all") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "appearance-all",
@@ -3843,6 +4191,9 @@ fn appearance_and_settings_theme_controls_are_clickable() {
 /// The merge-conflict bar's three choices are real buttons (REQ-VLT-5).
 #[test]
 fn conflict_bar_choices_resolve_the_note() {
+    if !scenario_in_shard("conflict") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "conflict",
@@ -3866,6 +4217,9 @@ fn conflict_bar_choices_resolve_the_note() {
 /// OCR scenario uses the button beneath it; this one proves the editor entry point itself.
 #[test]
 fn attachment_edit_button_opens_the_image_editor() {
+    if !scenario_in_shard("attachment-edit") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "attachment-edit",
@@ -3877,6 +4231,9 @@ fn attachment_edit_button_opens_the_image_editor() {
 /// Load theme file... drives the real system file chooser and applies a valid token file (D150).
 #[test]
 fn load_theme_file_button_opens_the_portal_and_loads_a_theme() {
+    if !scenario_in_shard("theme-portal") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "theme-portal",
@@ -3888,6 +4245,9 @@ fn load_theme_file_button_opens_the_portal_and_loads_a_theme() {
 /// Mermaid add-edge, delete-node, direction and properties were never clicked (GUI audit).
 #[test]
 fn mermaid_editor_remaining_controls_are_clickable() {
+    if !scenario_in_shard("mermaid-controls") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "mermaid-controls",
@@ -3904,6 +4264,9 @@ fn mermaid_editor_remaining_controls_are_clickable() {
 /// save toggles beside it (2026-12-10) take their exclusive states.
 #[test]
 fn save_button_writes_the_open_note() {
+    if !scenario_in_shard("save-button") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "save-button",
@@ -3923,6 +4286,9 @@ fn save_button_writes_the_open_note() {
 /// own buttons do the same work.
 #[test]
 fn note_find_searches_the_open_note() {
+    if !scenario_in_shard("note-find") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "note-find",
@@ -3955,6 +4321,9 @@ fn note_find_searches_the_open_note() {
 /// leaves it, and the menu itself closes two seconds after the pointer leaves everything.
 #[test]
 fn menus_close_after_the_pointer_leaves_them() {
+    if !scenario_in_shard("menu-hover") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-hover",
@@ -3977,6 +4346,9 @@ fn menus_close_after_the_pointer_leaves_them() {
 /// tree with the digest taken before the batch started, so a write into the fixture fails the gate.
 #[test]
 fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
+    if !scenario_in_shard("fixture-vault") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "fixture-vault",
@@ -4006,6 +4378,9 @@ fn req_vault_11_the_real_window_opens_the_fixture_vault_as_a_copy() {
 /// Canvas delete was an untested single click (the scenario promised it but never clicked it).
 #[test]
 fn canvas_delete_is_clickable() {
+    if !scenario_in_shard("canvas") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "canvas",
@@ -4031,6 +4406,9 @@ fn canvas_delete_is_clickable() {
 /// session save to disk in one chain.
 #[test]
 fn canvas_file_opens_as_a_drawn_board() {
+    if !scenario_in_shard("canvas-file") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-file");
     run_scenario(
@@ -4085,6 +4463,9 @@ fn canvas_file_opens_as_a_drawn_board() {
 /// the label and the edge endpoint reached disk (string-scan, the canvas-file pattern).
 #[test]
 fn canvas_group_creation_label_and_connect() {
+    if !scenario_in_shard("canvas-groups") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-groups");
     run_scenario(
@@ -4137,6 +4518,9 @@ fn canvas_group_creation_label_and_connect() {
 /// repeat, then cover once more so the saved asserts stand; every style log line is asserted.
 #[test]
 fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
+    if !scenario_in_shard("canvas-group-bg") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-group-bg");
     run_scenario(
@@ -4185,6 +4569,9 @@ fn canvas_group_backgrounds_draw_and_can_be_set_and_cleared() {
 /// the spawn). The saved board carries the link node verbatim — and no refused address.
 #[test]
 fn canvas_link_card_creation_and_open() {
+    if !scenario_in_shard("canvas-link") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-link");
     run_scenario(
@@ -4222,6 +4609,9 @@ fn canvas_link_card_creation_and_open() {
 /// order (c, b, a) — string-scan segments, the canvas-file pattern.
 #[test]
 fn canvas_node_colours_and_order_reach_disk() {
+    if !scenario_in_shard("canvas-colours") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-colours");
     run_scenario(
@@ -4276,6 +4666,9 @@ fn canvas_node_colours_and_order_reach_disk() {
 /// `req_canvas_13_*` unit tests against the rasteriser, not here.
 #[test]
 fn canvas_export_png_writes_a_real_png() {
+    if !scenario_in_shard("canvas-export") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-export");
     run_scenario(
@@ -4312,6 +4705,9 @@ fn canvas_export_png_writes_a_real_png() {
 /// copy carries both facts.
 #[test]
 fn canvas_broken_card_locates_its_file() {
+    if !scenario_in_shard("canvas-locate") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-locate");
     run_scenario(
@@ -4348,6 +4744,9 @@ fn canvas_broken_card_locates_its_file() {
 /// a drag pans — none of it edits or scrolls the note underneath.
 #[test]
 fn canvas_embed_draws_a_miniature_in_the_note() {
+    if !scenario_in_shard("canvas-embed") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "canvas-embed",
@@ -4380,6 +4779,9 @@ fn canvas_embed_draws_a_miniature_in_the_note() {
 /// illegible at fit), recorded in D345 — no pixel or disk assert.
 #[test]
 fn canvas_fitted_board_opens_below_full_zoom_in_tab_and_embed() {
+    if !scenario_in_shard("canvas-fitted") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "canvas-fitted",
@@ -4408,6 +4810,9 @@ fn canvas_fitted_board_opens_below_full_zoom_in_tab_and_embed() {
 /// screenshot frames, so a miss is a harness change, not an unmeasured estimate.
 #[test]
 fn canvas_pan_and_zoom_leave_the_document_unchanged() {
+    if !scenario_in_shard("canvas-wheel") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-wheel");
     run_scenario(
@@ -4510,6 +4915,9 @@ fn canvas_pan_and_zoom_leave_the_document_unchanged() {
 /// asserts the log markers and `card-selected.png` for a miss.
 #[test]
 fn canvas_zoomed_drag_and_resize_write_board_pixels() {
+    if !scenario_in_shard("canvas-viewport") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-viewport");
     run_scenario(
@@ -4590,6 +4998,9 @@ fn canvas_zoomed_drag_and_resize_write_board_pixels() {
 /// `scripts/x11_capture.py`; fix them from this run's screenshots before trusting a miss.
 #[test]
 fn canvas_face_is_interactive() {
+    if !scenario_in_shard("canvas-face") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-face");
     run_scenario(
@@ -4658,6 +5069,9 @@ fn canvas_face_is_interactive() {
 /// markers and screenshots (popover-open for the controls).
 #[test]
 fn canvas_edge_label_colour_sides_and_delete() {
+    if !scenario_in_shard("canvas-edges") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-edges");
     run_scenario(
@@ -4749,6 +5163,9 @@ fn canvas_edge_label_colour_sides_and_delete() {
 /// log markers and screenshots (create-prompt, created-board-open, file-card-added).
 #[test]
 fn canvas_creation_prompt_picker_drag_and_file_open() {
+    if !scenario_in_shard("canvas-create") {
+        return;
+    }
     let _turn = take_turn();
     let out = out_dir().with_file_name("x11-screenshots-canvas-create");
     run_scenario(
@@ -4833,12 +5250,18 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
 
 #[test]
 fn template_new_note_is_clickable() {
+    if !scenario_in_shard("templates") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario("templates", &["created a note from"], &["note-created.png"]);
 }
 
 #[test]
 fn trash_purge_is_clickable() {
+    if !scenario_in_shard("trash") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "trash",
@@ -4850,6 +5273,9 @@ fn trash_purge_is_clickable() {
 /// PDF highlight removal and the tab's Close button are reachable by mouse (GUI audit).
 #[test]
 fn pdf_highlight_removal_and_close_are_clickable() {
+    if !scenario_in_shard("pdf-tools") {
+        return;
+    }
     let _turn = take_turn();
     assert!(
         std::env::var_os("REGOLITH_PDFIUM").is_some(),
@@ -4862,9 +5288,66 @@ fn pdf_highlight_removal_and_close_are_clickable() {
     );
 }
 
+/// File -> New standalone files: every type creates a valid starter file and opens it in its own
+/// viewer or editor.
+#[test]
+fn file_new_standalone_rows_create_and_open_their_files() {
+    if !scenario_in_shard("new-files") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "new-files",
+        &[
+            "menu item menu.new_mermaid",
+            "Untitled.mmd (Mermaid diagram)",
+            "opened the Mermaid editor",
+            "menu item menu.new_drawio",
+            "Untitled.drawio (draw.io drawing)",
+            "opened the draw.io editor",
+            "menu item menu.new_excalidraw",
+            "Untitled.excalidraw (Excalidraw drawing)",
+            "opened the Excalidraw editor",
+            "menu item menu.new_pdf",
+            "Untitled.pdf (PDF)",
+            "menu item menu.new_json",
+            "Untitled.json (JSON file)",
+            "menu item menu.new_txt",
+            "Untitled.txt (text file)",
+        ],
+        &[
+            "new-pdf-opened.png",
+            "new-json-opened.png",
+            "new-txt-opened.png",
+        ],
+    );
+}
+
+/// File -> Save as: the inline bar cancels untouched, then saves a copy and follows it.
+#[test]
+fn file_save_as_bar_cancels_and_writes_a_copy() {
+    if !scenario_in_shard("save-as") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "save-as",
+        &[
+            "menu item menu.save_as",
+            "save     save as bar opened",
+            "save     save as cancelled",
+            "save     save as blocks/Rich blocks.md -> blocks/Copy.md",
+        ],
+        &["save-as-bar.png", "save-as-bar-2.png", "save-as-go.png"],
+    );
+}
+
 /// D360: every File and Edit row the other scenarios leave out, through the real menus.
 #[test]
 fn file_and_edit_menu_rows_run_their_commands() {
+    if !scenario_in_shard("menu-file-edit") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "menu-file-edit",
@@ -4902,6 +5385,9 @@ fn file_and_edit_menu_rows_run_their_commands() {
 /// question and the two buttons over the tree.
 #[test]
 fn tree_and_tab_menus_open_and_run_their_rows() {
+    if !scenario_in_shard("tree-menu") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "tree-menu",
@@ -4933,6 +5419,9 @@ fn tree_and_tab_menus_open_and_run_their_rows() {
 /// D360: links, headings and tags are offered while they are typed, and the choice is written.
 #[test]
 fn links_headings_and_tags_are_completed_while_typed() {
+    if !scenario_in_shard("autocomplete") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "autocomplete",
@@ -4951,6 +5440,9 @@ fn links_headings_and_tags_are_completed_while_typed() {
 /// used to take the keyboard from the note, so the words typed next were lost.
 #[test]
 fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
+    if !scenario_in_shard("note-clicks") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "note-clicks",
@@ -4967,6 +5459,9 @@ fn a_link_makes_its_note_and_a_click_below_the_text_writes() {
 /// LaTeX, and Cancel writes nothing.
 #[test]
 fn formulas_are_drawn_edited_and_made_in_the_formula_editor() {
+    if !scenario_in_shard("formula") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "formula",
@@ -4992,6 +5487,9 @@ fn formulas_are_drawn_edited_and_made_in_the_formula_editor() {
 /// D360: the caret is scrolled to in a long note, by Ctrl+End and by undo.
 #[test]
 fn the_end_of_a_note_and_an_undone_change_are_scrolled_into_view() {
+    if !scenario_in_shard("caret-follow") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "caret-follow",
@@ -5006,6 +5504,9 @@ fn the_end_of_a_note_and_an_undone_change_are_scrolled_into_view() {
 /// D360: fold all, unfold all, and the row Tab adds after the last cell of a table.
 #[test]
 fn headings_and_lists_fold_and_tab_adds_a_table_row() {
+    if !scenario_in_shard("folding") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "folding",
@@ -5022,6 +5523,9 @@ fn headings_and_lists_fold_and_tab_adds_a_table_row() {
 /// D360: the folders of a vault, and stepping between daily notes.
 #[test]
 fn vault_folders_are_checked_saved_and_used_at_once() {
+    if !scenario_in_shard("folders") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "folders",
@@ -5045,6 +5549,9 @@ fn vault_folders_are_checked_saved_and_used_at_once() {
 /// E23: the underline, the replacement, "Add to dictionary", the menu below the text and the setting.
 #[test]
 fn spelling_is_underlined_replaced_learnt_and_turned_off() {
+    if !scenario_in_shard("spelling") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "spelling",
@@ -5064,6 +5571,9 @@ fn spelling_is_underlined_replaced_learnt_and_turned_off() {
 /// the keyboard, and every shortcut was dead until the next click.
 #[test]
 fn keys_work_after_a_palette_command_that_opens_nothing() {
+    if !scenario_in_shard("keys-after-palette") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "keys-after-palette",
@@ -5078,6 +5588,9 @@ fn keys_work_after_a_palette_command_that_opens_nothing() {
 /// D360: a picture and a file on the system clipboard are copied into the vault and linked.
 #[test]
 fn a_pasted_picture_and_file_go_into_the_vault() {
+    if !scenario_in_shard("paste-files") {
+        return;
+    }
     let _turn = take_turn();
     run_scenario(
         "paste-files",

@@ -81,9 +81,9 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "settings-remove-recent": ("settings-vault", "click    settings remove from recents"),
     "settings-reveal-log": ("settings-vault", "click    settings reveal log"),
     # --- menus and the quick actions ---------------------------------------------------------
-    "menu": ("menu-rows", "menu Edit"),
+    "menu": ("menu-rows", "menu View"),
     "menu-item": ("menu-rows", "menu item menu.new_tab"),
-    "menu-submenu-item": ("insert-menu", "menu item format.bold"),
+    "menu-submenu-item": ("insert-menu", "menu item format.paragraph"),
     # D358: every Outline context row is mapped and clicked individually (all 14).
     "context-item-0": ("context-actions-more", "click    context Jump to this heading"),
     "context-item-1": ("context-actions", "click    context Fold or unfold this heading"),
@@ -375,13 +375,14 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "files-new-note": ("tree-menu", "click    files new note"),
     "folder-cancel": ("menu-file-edit", "folder   cancelled"),
     "folder-go": ("menu-file-edit", "folder   created Drafts"),
+    # File -> Save as inline bar.
+    "save-as-go": ("save-as", "save as blocks/Rich blocks.md -> blocks/Copy.md"),
+    "save-as-cancel": ("save-as", "save as cancelled"),
     "rename-cancel": ("tree-menu", "rename   cancelled"),
     "rename-go": ("tree-menu", "rename   README.md -> Read first.md"),
     "completion-row": ("autocomplete", "click    completion row"),
     "files-pane": ("tree-menu", "empty space menu"),
     "prompt-button": ("tree-menu", "prompt   chose "),
-    "format.undo": ("formatting", "click    formatting format.undo"),
-    "format.redo": ("formatting", "click    formatting format.redo"),
     "pdf-find": ("pdf-tools", "pdf      find toggled"),
     "pdf-find-previous": ("pdf-tools", "pdf      find previous"),
     "pdf-find-next": ("pdf-tools", "pdf      find next"),
@@ -603,8 +604,11 @@ def control_ids(root: pathlib.Path = ROOT) -> list[str]:
     # A tab takes its index first and its title id second: `self.tab_item(i, "tab-title", ..)`.
     for match in re.finditer(r'\.tab_item\(\s*\n?\s*[^,]+,\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))
-    # The image toolbar builds its buttons with `button("img-...", ..)`; read those call sites.
-    for match in re.finditer(r'button\(\s*\n?\s*"([^"]+)"', text):
+    # The image toolbar builds its buttons with `button("img-...", ..)` and local helpers such as
+    # `calendar_scope_button("calendar-open", ..)` carry the id as their first argument; read those
+    # call sites. The lookbehind keeps `run_format_button("insert.file", ..)`, which runs a command
+    # id rather than naming a control, from being read as one.
+    for match in re.finditer(r'(?<!run_format_)button\(\s*\n?\s*"([^"]+)"', text):
         found.add(match.group(1))
     # Settings actions are built by `kit_action_button("settings-...", ..)`, whose id is a parameter
     # in the helper (D232); read those call sites like the image toolbar's.
@@ -698,12 +702,17 @@ def control_problems(root: pathlib.Path = ROOT) -> list[str]:
     return problems
 
 
-def marker_missing(root: pathlib.Path, run: pathlib.Path, not_run: set[str] | None = None) -> list[str]:
+def marker_missing(
+    root: pathlib.Path,
+    run: pathlib.Path,
+    not_run: set[str] | None = None,
+    only: set[str] | None = None,
+) -> list[str]:
     """Check every mapping against a real run's per-scenario app logs (`--logs <run dir>`)."""
     missing: list[str] = []
     not_run = not_run or set()
     for control, (scenario, marker) in sorted(CONTROL_CLICKS.items()):
-        if scenario in not_run:
+        if scenario in not_run or (only is not None and scenario not in only):
             continue
         logs = list(run.glob(f"x11-screenshots-{scenario}/app-log/*.log"))
         text = "".join(path.read_text(encoding="utf-8", errors="replace") for path in logs)
@@ -731,7 +740,15 @@ def main(argv: list[str]) -> int:
             not_run = {name.strip() for name in argv[argv.index("--not-run") + 1].split(",") if name.strip()}
             for name in sorted(not_run):
                 print(f"NOT_RUN_SCENARIO {name}")
-        log_problems = marker_missing(root, run, not_run)
+        only: set[str] | None = None
+        if "--scenarios" in argv:
+            only = {
+                name.strip()
+                for name in argv[argv.index("--scenarios") + 1].split(",")
+                if name.strip()
+            }
+            print(f"ONLY_SCENARIOS {len(only)}")
+        log_problems = marker_missing(root, run, not_run, only)
         for problem in log_problems:
             print(problem)
     if log_problems or problems:

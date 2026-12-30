@@ -494,7 +494,7 @@ impl RootView {
                 cx.notify();
             }
             Err(message) => {
-                self.save_as_refuse(message, &format!("{}", target.display), cx);
+                self.save_as_refuse(message, &target.display, cx);
             }
         }
     }

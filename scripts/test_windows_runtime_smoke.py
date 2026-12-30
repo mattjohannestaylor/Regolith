@@ -42,7 +42,7 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
 
     def test_parse_start_fields_reads_windows_identity(self):
         line = (
-            "2026-12-29 12:00:00.000 start    regolith 0.6.0 pid 42 os windows "
+            "2026-12-29 12:00:00.000 start    regolith 0.6.1 pid 42 os windows "
             r'arch x86_64 exe C:\Users\me\portable\Regolith.exe cwd C:\Users\me\empty '
             'args ["--test-vault"]'
         )
@@ -199,6 +199,16 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
         (guards["home"] / ".cache" / "leak").write_text("x", encoding="utf-8")
         new = [entry for entry in smoke.guard_entries(guards) if entry not in baseline]
         self.assertEqual(new, ["home/.cache", "home/.cache/leak"])
+
+    def test_shard_phases_cover_the_five_release_runners(self):
+        self.assertEqual(
+            [smoke.shard_phase(5, index) for index in range(5)],
+            ["start", "window", "note", "vault", "full"],
+        )
+        self.assertEqual(smoke.shard_phase(1, 0), "full")
+        for shards, shard in ((0, 0), (3, 0), (5, 5), (5, -1)):
+            with self.assertRaises(ValueError):
+                smoke.shard_phase(shards, shard)
 
     def test_guard_creation_uses_exactly_its_named_roots(self):
         guards = smoke.make_guards(self.root / "g2")

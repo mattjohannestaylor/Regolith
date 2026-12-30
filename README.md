@@ -17,7 +17,7 @@ scripts/                     check_arch.py, check-licenses.sh, x11_capture.py, g
 assets/icon/                 regolith.svg, the logo: a boot print in lunar soil
 packaging/linux/             desktop entry, tarball and AppImage recipes, extra deb/rpm/Nix files, CI release script and their checker
 .github/workflows/ci.yml     manual Tests workflow: chunked checks, headless/window suites, Windows compile/runtime smoke and static gates (no release build)
-.github/workflows/release.yml manual Release workflow: per-channel build and compiled-artifact test jobs for tarball, AppImage and Windows, optional publish
+.github/workflows/release.yml manual Release workflow: per-channel build and five concurrent compiled-artifact test shards for tarball, AppImage and Windows (18 jobs), optional publish
 ```
 
 ## Build

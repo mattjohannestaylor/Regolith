@@ -23,6 +23,12 @@ either a portable release zip (`--zip`) or the debug executable built by the Tes
 `Bin/pdfium.dll` and writes only beside its own `Regolith.exe`. `--app` keeps any CI PDFium path
 and points `REGOLITH_DATA_DIR` at the test's sandbox `Data/`.
 
+For the Release workflow, the artifact test is split across five concurrent runners with
+`--shards 5 --shard 0..4`: shards 0-3 each launch the shipped executable and stop after the start
+contract, first frame, saved note, and vault-close/delete check respectively; shard 4 runs the full
+first and fresh-Data launches and checks clean quit, fresh Data skeleton, and no writes outside
+Data/. With the default `--shards 1` the full smoke runs unchanged (the Tests workflow on Windows).
+
 Both modes copy app logs and window screenshots under `--log-dir` for inspection. The pure
 helpers are tested on any platform by `scripts/test_windows_runtime_smoke.py`.
 """
@@ -61,6 +67,22 @@ DATA_ENTRIES = ("Cache", "Logs", "Models", "State", "settings.toml")
 DATA_DIRS = ("Cache", "Logs", "Models", "State")
 COPY_NAME = re.compile(r"^test-vault-[0-9a-f]{16}$")
 SENTINEL = "Windows runtime smoke"
+# What each of the five Release artifact-test shards verifies. "full" is the complete smoke
+# (both launches, clean quit, fresh Data and the outside-write/payload guards).
+SHARD_PHASES = ("start", "window", "note", "vault", "full")
+
+
+def shard_phase(shards: int, shard: int) -> str:
+    """The phase this shard runs (pure; validated by the CLI and the unit tests)."""
+    if shards < 1:
+        raise ValueError("--shards must be at least 1")
+    if not 0 <= shard < shards:
+        raise ValueError(f"--shard {shard} is outside 0..{shards - 1}")
+    if shards == 1:
+        return "full"
+    if shards != len(SHARD_PHASES):
+        raise ValueError(f"--shards must be 1 or {len(SHARD_PHASES)}")
+    return SHARD_PHASES[shard]
 
 # Developer environment variables removed so the artifact sees a clean user environment. PDFium
 # variables are restored only in `--app` mode, where the debug executable has no bundled library.
@@ -937,6 +959,7 @@ def run_session(
     scratch: pathlib.Path,
     evidence: pathlib.Path,
     fixtures: pathlib.Path,
+    until: str = "quit",
 ) -> None:
     log_dir = data_dir / "Logs"
     output = scratch / f"app-{label}.out"
@@ -977,6 +1000,8 @@ def run_session(
                 raise RuntimeError(f"the app log says args {start.get('args')!r} ({label})")
             copy = parse_copy_path(text, "opened a copy of the test vault at ", data_dir)
             rs.assert_same_fixture(copy, fixtures)
+            if until == "start":
+                return
 
             win = Win32()
             window = win.find_window(process.pid, 40, process, output)
@@ -996,6 +1021,8 @@ def run_session(
                 f"luma range {stats['luma_range']:.0f} -> {screenshot.name}",
                 flush=True,
             )
+            if until == "window":
+                return
 
             send_chord_until(
                 win,
@@ -1049,6 +1076,8 @@ def run_session(
                 raise RuntimeError(
                     f"the saved Untitled.md does not contain the typed text: {saved!r} ({label})"
                 )
+            if until == "note":
+                return
 
             send_chord_until(
                 win,
@@ -1087,6 +1116,8 @@ def run_session(
                 raise RuntimeError(
                     f"the closed test vault left {leftovers} under test-vaults ({label})"
                 )
+            if until == "vault":
+                return
 
             send_chord_until(
                 win,
@@ -1147,7 +1178,10 @@ def run_smoke(
     app: pathlib.Path | None,
     scratch: pathlib.Path,
     evidence: pathlib.Path,
+    shards: int = 1,
+    shard: int = 0,
 ) -> None:
+    phase = shard_phase(shards, shard)
     version = rs.workspace_version()
     fixtures = ROOT / "test_vaults" / "test_vault_primary"
     if not fixtures.is_dir():
@@ -1194,6 +1228,17 @@ def run_smoke(
             flush=True,
         )
 
+    if phase != "full":
+        run_session(
+            "first", exe, data_dir, guards, env, scratch, evidence, fixtures, until=phase
+        )
+        print(
+            f"windows runtime smoke: shard {shard + 1}/{shards} ({phase}) passed on the "
+            "compiled executable and real window",
+            flush=True,
+        )
+        return
+
     for label in ("first", "fresh-data"):
         if label == "fresh-data":
             shutil.rmtree(data_dir)
@@ -1229,10 +1274,21 @@ def main() -> int:
         default=None,
         help="folder for copied app logs and window screenshots (default: Logs/windows-runtime)",
     )
+    parser.add_argument(
+        "--shards",
+        type=int,
+        default=1,
+        help="number of cross-runner release test shards (1, or 5 for the Release workflow)",
+    )
+    parser.add_argument("--shard", type=int, default=0, help="which shard this runner is, 0-based")
     parser.add_argument("--keep", action="store_true", help="keep the scratch folder for inspection")
     args = parser.parse_args()
     if bool(args.zip) == bool(args.app):
         parser.error("give exactly one of --zip or --app")
+    try:
+        shard_phase(args.shards, args.shard)
+    except ValueError as error:
+        parser.error(str(error))
     if sys.platform != "win32":
         print("windows runtime smoke: this smoke runs on Windows only", file=sys.stderr)
         return 1
@@ -1250,7 +1306,7 @@ def main() -> int:
         if archive is not None and not archive.is_file():
             raise RuntimeError(f"the release zip is missing: {archive}")
         mode = "zip" if archive is not None else "app"
-        run_smoke(mode, archive, app, scratch, evidence)
+        run_smoke(mode, archive, app, scratch, evidence, args.shards, args.shard)
         return 0
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(f"windows runtime smoke: FAIL: {error}", file=sys.stderr)
