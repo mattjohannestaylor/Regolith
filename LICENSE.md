@@ -11143,4 +11143,4 @@ MIT License
 Copyright (c) zune-image developers
 ```
 
-<!-- Cargo.lock sha256: 118c6ad0738ad394c9701d60d86354507159ee3aadcd8ade27eea7738276c426 -->
+<!-- Cargo.lock sha256: 9490d4a7fada4fb3bd2d60820a750265f94381da29aa04450dd6d5f863048caf -->

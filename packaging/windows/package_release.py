@@ -10,12 +10,12 @@ Usage (from the repository root, on Windows):
 
     python scripts/gen_icons.py
     REGOLITH_PDFIUM_LIB=C:/path/to/pdfium.dll \
-        python packaging/windows/package_release.py target/release 0.6.1 [OUTPUT.zip]
+        python packaging/windows/package_release.py target/release 0.6.2 [OUTPUT.zip]
 
 Or verify an existing release archive and its `.sha256` without rebuilding:
 
     python packaging/windows/package_release.py --verify \
-        releases/Windows/0.6.1/Regolith-0.6.1-x86_64-Windows.zip --version 0.6.1
+        releases/Windows/0.6.2/Regolith-0.6.2-x86_64-Windows.zip --version 0.6.2
 
 The default output is `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` at the
 repository root (gitignored), with a matching `.sha256` beside it. Nothing is downloaded. Put

@@ -6266,16 +6266,26 @@ def run_capture_locked(args) -> dict:
                                     # a partial path would leave Return looking lost with no way to
                                     # recover. Re-focus and retype until the whole path is in the
                                     # entry.
+                                    def portal_entry_matches(contents: str) -> bool:
+                                        return (
+                                            contents.strip().rstrip("/")
+                                            == text.strip().rstrip("/")
+                                        )
+
                                     def read_portal_entry() -> str:
-                                        deadline = time.monotonic() + 1.0
+                                        deadline = time.monotonic() + 3.0
+                                        contents = ""
                                         while True:
                                             contents = run(
                                                 [xclip, "-o", "-selection", "clipboard"]
                                             ).stdout
-                                            if contents or time.monotonic() >= deadline:
+                                            if portal_entry_matches(contents):
+                                                return contents
+                                            if time.monotonic() >= deadline:
                                                 return contents
                                             time.sleep(0.1)
 
+                                    last_entry = ""
                                     for _ in range(4):
                                         focus_portal_window()
                                         move(*PORTAL_LOCATION_ENTRY_POINT)
@@ -6287,8 +6297,10 @@ def run_capture_locked(args) -> dict:
                                         if not xclip:
                                             break
                                         run([xdotool, "key", "ctrl+a"])
+                                        time.sleep(0.15 * PACE)
                                         run([xdotool, "key", "ctrl+c"])
-                                        if read_portal_entry() == text:
+                                        last_entry = read_portal_entry()
+                                        if portal_entry_matches(last_entry):
                                             # Collapse the verification selection so the entry is
                                             # left with the caret at the end as after typing.
                                             run([xdotool, "key", "End"])
@@ -6296,7 +6308,8 @@ def run_capture_locked(args) -> dict:
                                     else:
                                         raise RuntimeError(
                                             f"the portal destination {name!r} did not reach the "
-                                            f"chooser's location entry; see {out}"
+                                            f"chooser's location entry (clipboard read {last_entry!r}); "
+                                            f"see {out}"
                                         )
                                 else:
                                     run([xdotool, "type", "--delay", "60", "--", text])

@@ -17,10 +17,10 @@ Because the wrapper is `REGOLITH_APP_BIN`, every scenario launches the shipped e
 Usage:
 
     python3 scripts/artifact_suite.py --kind tarball \
-        --artifact dist/tarball/Regolith-0.6.1-x86_64.tar.gz \
+        --artifact dist/tarball/Regolith-0.6.2-x86_64.tar.gz \
         --ocr-models /path/to/models --shards 5 --shard 0
     python3 scripts/artifact_suite.py --kind appimage \
-        --artifact dist/appimage/Regolith-0.6.1-x86_64-AppImage.zip --shards 5 --shard 1
+        --artifact dist/appimage/Regolith-0.6.2-x86_64-AppImage.zip --shards 5 --shard 1
 
 The scenario screenshots and app logs stay under `--log-dir` (default
 `Logs/artifact-<kind>-shard-<shard>`), which the workflow uploads per shard. `--staging` names the

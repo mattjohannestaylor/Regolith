@@ -19,7 +19,7 @@
 %global pdfiumdir /usr/lib/regolith
 
 Name:           regolith
-Version:        0.6.1
+Version:        0.6.2
 Release:        1%{?dist}
 Summary:        A local-first Markdown notebook with live blocks
 
@@ -102,6 +102,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{pdfiumdir}/libpdfium.so
 
 %changelog
+* Wed Dec 30 2026 Blended Sigmoid - 0.6.2-1
+- Release 0.6.2: poll the clipboard readback for the portal destination and tolerate a normalized folder path so folder-chooser typing is verified without false failures; see docs/changelogs/0.6.2_changelog.md.
+
 * Wed Dec 30 2026 Blended Sigmoid - 0.6.1-1
 - Release 0.6.1: validation fixes, XTEST anchors/markers and refreshed reference captures, five-shard release artifact tests, clippy fixes and verified portal destination typing; see docs/changelogs/0.6.1_changelog.md.
 
