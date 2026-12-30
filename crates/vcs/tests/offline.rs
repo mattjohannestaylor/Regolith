@@ -1803,11 +1803,18 @@ fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
         let source = child_path("REGOLITH_TEST_SOURCE");
         let marker = child_path("REGOLITH_TEST_MARKER");
         let operation = std::env::var("REGOLITH_TEST_OPERATION").expect("operation");
-        if operation == "missing" {
+        if matches!(operation.as_str(), "empty-path" | "unset-path") {
             match detect(&source, &options()) {
-                Err(VcsError::GitBinaryMissing(_)) => {}
-                Err(error) => panic!("a missing local Git must remain GitBinaryMissing: {error:?}"),
-                Ok(_) => panic!("a missing local Git must remain GitBinaryMissing"),
+                Ok(Some(vcs)) => {
+                    let binary = vcs
+                        .info()
+                        .git_binary
+                        .expect("git installed in a standard directory is found without PATH");
+                    assert!(binary.is_absolute(), "the found git is an explicit path");
+                    assert!(binary.is_file(), "the found git binary exists: {binary:?}");
+                }
+                Err(error) => panic!("{operation}: installed git must still be found: {error:?}"),
+                Ok(None) => panic!("{operation} did not detect the repository"),
             }
             return;
         }
@@ -1877,7 +1884,8 @@ fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
         ("path", None, Some(path.as_str()), false),
         ("relative-path", None, Some(relative_path.as_str()), true),
         ("configured-relative", Some("bin/git"), None, true),
-        ("missing", None, Some(""), false),
+        ("empty-path", None, Some(""), false),
+        ("unset-path", None, None, false),
     ] {
         let mut vars = vec![
             ("REGOLITH_TEST_SOURCE", source_path.as_str()),
@@ -1890,7 +1898,13 @@ fn req_off_1_d186_git_binary_and_path_candidates_are_local() {
         if let Some(path) = path {
             vars.push(("PATH", path));
         }
-        let output = if isolated_cwd {
+        let output = if operation == "unset-path" {
+            run_child_without(
+                "req_off_1_d186_git_binary_and_path_candidates_are_local",
+                &vars,
+                &["PATH"],
+            )
+        } else if isolated_cwd {
             run_child_at(
                 "req_off_1_d186_git_binary_and_path_candidates_are_local",
                 &vars,

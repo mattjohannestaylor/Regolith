@@ -37,7 +37,7 @@ pub(super) enum Size {
     Md,
     Lg,
     Bar,
-    /// A button in the fixed two-row formatting bar (owner, 2026-12-29: 25 % shorter bar).
+    /// A button in the fixed-height, two-row formatting bar (owner, 2026-12-29: 25 % shorter bar).
     Format,
 }
 
@@ -330,8 +330,8 @@ impl RootView {
         }
     }
 
-    /// A button that fills its flex slot: used by the mode-specific row 2 so every control shares
-    /// the available width equally and the row fills the bar. The rest of [`Self::button`] is
+    /// A button that fills its flex slot: used by the dynamic per-mode controls so every control
+    /// shares the row width equally and the row fills the bar. The rest of [`Self::button`] is
     /// unchanged.
     #[allow(clippy::too_many_arguments)] // the same component API as `button`
     pub(super) fn fill_button(
@@ -668,8 +668,10 @@ impl RootView {
             )
     }
 
-    /// A group of the fixed formatting bar: the reduced label line, then its buttons with a fixed
-    /// width from the contract layout. `separator` draws the subtle line before the group.
+    /// A group of the wrapped formatting bar: the reduced label line, then its buttons with a fixed
+    /// width from the contract layout. `separator` draws the subtle line before the group; the row
+    /// renderer places group dividers itself so it can distinguish the strong universal/mode
+    /// divider. A split group repeats its label on both parts.
     pub(super) fn format_group(
         &self,
         label: &str,
@@ -696,8 +698,10 @@ impl RootView {
         }
     }
 
-    /// A mode-specific group of row 2. Its controls are stretched to fill their flex slots and the
-    /// group itself grows in proportion to `grow`, so the whole row fills the bar.
+    /// A dynamic per-mode group segment in the wrapped flow. Its controls stretch to fill their
+    /// flex slots and the group grows in proportion to `grow` (its control count), so every control
+    /// shares the row width alongside fixed-width universal controls and the row fills the bar. A
+    /// group split across the row break renders once per part with the same label.
     pub(super) fn format_group_stretched(
         &self,
         label: &str,

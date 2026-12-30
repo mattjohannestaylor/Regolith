@@ -20,7 +20,7 @@ VERSION = "1.2.3"
 def make_package(root: pathlib.Path, version: str = VERSION) -> tuple[pathlib.Path, pathlib.Path]:
     package = root / f"Regolith-{version}-x86_64-AppImage"
     package.mkdir(parents=True)
-    app = package / f"Regolith-{version}-x86_64.AppImage"
+    app = package / "Regolith.AppImage"
     app.write_bytes(b"fake appimage bytes")
     app.chmod(0o755)
     digest = hashlib.sha256(app.read_bytes()).hexdigest()
@@ -51,9 +51,16 @@ class AppImageSmokeTests(unittest.TestCase):
 
         wrong_name = package.rename(self.root / "wrong")
         found, problems = ais.package_layout_problems(wrong_name, VERSION)
-        self.assertEqual(found, wrong_name / f"Regolith-{VERSION}-x86_64.AppImage")
+        self.assertEqual(found, wrong_name / "Regolith.AppImage")
         self.assertTrue(any("package folder" in problem for problem in problems))
         package = wrong_name.rename(package)
+
+        old_inner = package / f"Regolith-{VERSION}-x86_64.AppImage"
+        app.rename(old_inner)
+        _, problems = ais.package_layout_problems(package, VERSION)
+        self.assertTrue(any("top level" in problem for problem in problems))
+        self.assertTrue(any("Regolith.AppImage is missing" in problem for problem in problems))
+        old_inner.rename(app)
 
         (package / "Data" / "settings.toml").write_text("theme = 'dark'\n", encoding="utf-8")
         _, problems = ais.package_layout_problems(package, VERSION)

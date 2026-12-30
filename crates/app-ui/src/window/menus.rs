@@ -37,10 +37,11 @@ macro_rules! insert_rows {
     };
 }
 
-/// The View submenus (MENU-2). Every row calls the same window method as the toolbar button or the
-/// key binding; the ids of the moved rows (`menu.canvas`, `diagram.menu_*`) are kept so the palette,
-/// the log lines and the existing tests survive the move. The graph rows have their own top-level
-/// menu (MENU-2 item 7) and live in `menu_definitions` with their ids unchanged.
+/// The format menus (MENU-2). Every row calls the same window method as the toolbar button or the
+/// key binding; the ids of the rows (`menu.canvas`, `diagram.menu_*`) are kept so the palette,
+/// the log lines and the existing tests survive the move to their own top-level menus right of
+/// Graph. The graph rows have their own top-level menu (MENU-2 item 7) and live in
+/// `menu_definitions` with their ids unchanged.
 static VIEW_PDF: &[MenuRow] = &[
     // MENU-2 item 1 (owner, A1 + B3): a filtered list of the PDFs already in the vault. Files
     // outside the vault stay out; the tree is the way in for those.
@@ -184,22 +185,112 @@ static VIEW_CANVAS: &[MenuRow] = &[
     ("menu.canvas_close", |t, w, c| t.canvas_close_tab(w, c)),
 ];
 
-/// The Insert submenus: the formatting toolbar's groups, in `FORMAT_BUTTONS` order. Every leaf is a
-/// button id, so the label, the hover tip and the handler are the toolbar's own.
-static INSERT_HISTORY: &[MenuRow] = insert_rows!("format.undo", "format.redo", "format.clear");
-static INSERT_TEXT: &[MenuRow] = insert_rows!(
-    "format.bold",
-    "format.italic",
-    "format.strike",
-    "format.underline",
-    "format.highlight",
-    "format.code",
-    "format.math",
-    "format.link",
-    "format.wikilink",
-    "format.image",
-    "format.footnote",
-);
+/// The Bases menu. Open, New and Insert work from every tab; every row that acts on the Base in
+/// front is guarded on `TabView::Base` in `menu_leaf_surface` and again in its handler through
+/// `surface_ready`, so the greyed row, the palette and the action agree. Every row calls the same
+/// method as the Base toolbar button.
+static BASE_ROWS: &[MenuRow] = &[
+    ("menu.base_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("base"), w, c)
+    }),
+    ("menu.base_new", |t, w, c| t.base_create(w, c)),
+    ("menu.base_insert", |t, _, c| t.base_insert(c)),
+    ("menu.base_save", |t, _, c| {
+        if t.surface_ready(TabView::Base, "save base") {
+            t.save_base(c);
+        }
+    }),
+    ("menu.base_mode", |t, _, c| {
+        if t.surface_ready(TabView::Base, "toggle base mode") {
+            t.base_toggle_mode(c);
+        }
+    }),
+    ("menu.base_search", |t, w, c| {
+        if t.surface_ready(TabView::Base, "search base") {
+            t.base_toggle_search(w, c);
+        }
+    }),
+    ("menu.base_filter", |t, _, c| {
+        if t.surface_ready(TabView::Base, "filter base") {
+            t.base_toggle_filter(c);
+        }
+    }),
+    ("menu.base_sort", |t, _, c| {
+        if t.surface_ready(TabView::Base, "sort base") {
+            t.base_toggle_sort(c);
+        }
+    }),
+    ("menu.base_group", |t, _, c| {
+        if t.surface_ready(TabView::Base, "group base") {
+            t.base_toggle_group(c);
+        }
+    }),
+    ("menu.base_summary", |t, _, c| {
+        if t.surface_ready(TabView::Base, "summarize base") {
+            t.base_toggle_summary(c);
+        }
+    }),
+    ("menu.base_view_type", |t, _, c| {
+        if t.surface_ready(TabView::Base, "cycle base view type") {
+            t.base_cycle_view_type(c);
+        }
+    }),
+    ("menu.base_add_view", |t, _, c| {
+        if t.surface_ready(TabView::Base, "add base view") {
+            t.base_add_view("table", c);
+        }
+    }),
+    ("menu.base_row_height", |t, _, c| {
+        if t.surface_ready(TabView::Base, "change base row height") {
+            t.base_toggle_row_height(c);
+        }
+    }),
+    ("menu.base_markers", |t, _, c| {
+        if t.surface_ready(TabView::Base, "change base markers") {
+            t.base_toggle_markers(c);
+        }
+    }),
+    ("menu.base_image_fit", |t, _, c| {
+        if t.surface_ready(TabView::Base, "change base image fit") {
+            t.base_toggle_image_fit(c);
+        }
+    }),
+    ("menu.base_copy", |t, _, c| {
+        if t.surface_ready(TabView::Base, "copy base table") {
+            t.base_copy_table(c);
+        }
+    }),
+    ("menu.base_export_csv", |t, _, c| {
+        if t.surface_ready(TabView::Base, "export base CSV") {
+            t.base_export_csv(c);
+        }
+    }),
+    ("menu.base_new_note", |t, w, c| {
+        if t.surface_ready(TabView::Base, "new note from base") {
+            t.base_new_note(w, c);
+        }
+    }),
+    ("menu.base_edit_cell", |t, w, c| {
+        if t.surface_ready(TabView::Base, "edit base cell") {
+            t.base_begin_cell_edit(w, c);
+        }
+    }),
+    ("menu.base_toggle_checkbox", |t, _, c| {
+        if t.surface_ready(TabView::Base, "toggle base checkbox") {
+            t.base_toggle_selected_checkbox(c);
+        }
+    }),
+    ("menu.base_move_card", |t, _, c| {
+        if t.surface_ready(TabView::Base, "move base card") {
+            t.base_kanban_move_to(None, c);
+        }
+    }),
+    ("menu.base_close", |t, w, c| t.base_close_tab(w, c)),
+];
+/// The Insert text-block submenus: the formatting toolbar's remaining groups, in
+/// `FORMAT_BUTTONS` order. Every leaf is a button id, so the label, the hover tip and the handler
+/// are the toolbar's own. Undo/redo stay in Edit and the text-formatting controls on row 1, not
+/// here. The filetype, image and date submenus sit beside these groups.
 static INSERT_HEADINGS: &[MenuRow] = insert_rows!(
     "format.paragraph",
     "format.h1",
@@ -228,16 +319,7 @@ static INSERT_BLOCKS: &[MenuRow] = insert_rows!(
     "block.query",
     "block.svg",
     "block.html",
-    "format.date",
     "format.formula",
-);
-static INSERT_MEDIA: &[MenuRow] = insert_rows!(
-    "insert.pdf",
-    "insert.mermaid",
-    "insert.excalidraw",
-    "insert.drawio",
-    "insert.canvas",
-    "insert.file",
 );
 static INSERT_TABLE: &[MenuRow] = insert_rows!(
     "format.table_row_above",
@@ -258,25 +340,50 @@ static INSERT_TABLE: &[MenuRow] = insert_rows!(
     "format.table_sort_desc",
     "format.table_format",
 );
+/// Insert → Dates: the current date in the app's ISO forms, Day `YYYY-MM-DD`, Month `YYYY-MM`
+/// and Year `YYYY`.
+static INSERT_DATES: &[MenuRow] =
+    insert_rows!("insert.date_day", "insert.date_month", "insert.date_year",);
+/// Insert → Image: an existing vault image embedded at the caret, and the toolbar's Markdown
+/// Image command.
+static INSERT_IMAGE: &[MenuRow] = insert_rows!("insert.image", "format.image");
+/// Insert → PDF: create a blank PDF in the vault and embed it, or embed an existing PDF.
+static INSERT_PDF: &[MenuRow] = insert_rows!("insert.new_pdf", "insert.pdf");
+/// Insert → Mermaid: inline starter fence, or an existing `.mmd` file.
+static INSERT_MERMAID: &[MenuRow] = insert_rows!("insert.mermaid", "insert.existing_mermaid");
+/// Insert → draw.io: inline starter fence, or an existing `.drawio` file.
+static INSERT_DRAWIO: &[MenuRow] = insert_rows!("insert.drawio", "insert.existing_drawio");
+/// Insert → Excalidraw: inline starter fence, or an existing `.excalidraw` scene.
+static INSERT_EXCALIDRAW: &[MenuRow] =
+    insert_rows!("insert.excalidraw", "insert.existing_excalidraw");
+/// Insert → Canvas: create a blank board and embed it, or embed an existing `.canvas` file.
+static INSERT_CANVAS: &[MenuRow] = insert_rows!("insert.new_canvas", "insert.canvas");
 
 impl RootView {
     /// The single definition of every top-level menu. Both the bar and its dropdown use this, so they cannot
     /// drift apart (A2). Every entry calls the same window method as the key binding and palette command.
-    pub(super) fn menu_definitions() -> [MenuDef; 9] {
+    pub(super) fn menu_definitions() -> [MenuDef; 15] {
         [
             (
                 MenuId::File,
                 "menu.file",
                 &[
+                    ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
                     ("menu.new_note", |t, w, c| t.new_note(w, c)),
+                    ("menu.new_mermaid", |t, w, c| t.new_mermaid_file(w, c)),
+                    ("menu.new_drawio", |t, w, c| t.new_drawio_file(w, c)),
+                    ("menu.new_excalidraw", |t, w, c| t.new_excalidraw_file(w, c)),
+                    ("menu.new_pdf", |t, w, c| t.new_pdf_file(w, c)),
+                    ("menu.new_json", |t, w, c| t.new_json_file(w, c)),
+                    ("menu.new_txt", |t, w, c| t.new_txt_file(w, c)),
                     ("base.create", |t, w, c| t.base_create(w, c)),
                     ("base.insert", |t, _, c| t.base_insert(c)),
                     ("menu.new_folder", |t, w, c| t.new_folder(w, c)),
-                    ("menu.new_tab", |t, w, c| t.new_tab(w, c)),
                     ("menu.quick_open", |t, w, c| {
                         t.open_overlay(OverlayKind::Switch, w, c)
                     }),
                     ("menu.save", |t, _, c| t.save(c)),
+                    ("menu.save_as", |t, w, c| t.begin_save_as(w, c)),
                     ("menu.print", |t, w, c| t.print_note(w, c)),
                     ("menu.close_tab", |t, w, c| t.close_active_tab(w, c)),
                     ("menu.reopen_tab", |t, w, c| t.reopen_closed_tab(w, c)),
@@ -310,10 +417,6 @@ impl RootView {
                         t.open_overlay(OverlayKind::Palette, w, c)
                     }),
                     ("menu.rename", |t, w, c| t.begin_rename(w, c)),
-                    ("menu.formatting", |t, _, c| {
-                        t.formatting_open = !t.formatting_open;
-                        c.notify();
-                    }),
                 ],
             ),
             // D357: Find sits directly right of Edit (owner order). The four option rows are
@@ -349,18 +452,12 @@ impl RootView {
             (
                 MenuId::Insert,
                 "menu.insert",
-                // MENU-3: the formatting row's groups as submenus, so 55 rows fit without a
-                // scrolling dropdown. Every leaf is a `format_buttons` id, so the menu row and the
-                // toolbar button share one command, one label and one handler.
+                // MENU-3: text-block groups, per-filetype new/existing submenus, image and date
+                // pieces as submenus, plus the generic existing-file row. Every Insert leaf runs
+                // through `run_format_button`; toolbar ids stay the same command.
                 &[
                     ("menu.insert_block", |t, w, c| {
                         t.open_overlay(OverlayKind::Slash, w, c)
-                    }),
-                    ("menu.insert_history", |t, _, c| {
-                        t.toggle_submenu("menu.insert_history", c)
-                    }),
-                    ("menu.insert_text", |t, _, c| {
-                        t.toggle_submenu("menu.insert_text", c)
                     }),
                     ("menu.insert_headings", |t, _, c| {
                         t.toggle_submenu("menu.insert_headings", c)
@@ -371,8 +468,29 @@ impl RootView {
                     ("menu.insert_blocks", |t, _, c| {
                         t.toggle_submenu("menu.insert_blocks", c)
                     }),
-                    ("menu.insert_media", |t, _, c| {
-                        t.toggle_submenu("menu.insert_media", c)
+                    ("menu.insert_dates", |t, _, c| {
+                        t.toggle_submenu("menu.insert_dates", c)
+                    }),
+                    ("menu.insert_image", |t, _, c| {
+                        t.toggle_submenu("menu.insert_image", c)
+                    }),
+                    ("menu.insert_pdf", |t, _, c| {
+                        t.toggle_submenu("menu.insert_pdf", c)
+                    }),
+                    ("menu.insert_mermaid", |t, _, c| {
+                        t.toggle_submenu("menu.insert_mermaid", c)
+                    }),
+                    ("menu.insert_drawio", |t, _, c| {
+                        t.toggle_submenu("menu.insert_drawio", c)
+                    }),
+                    ("menu.insert_excalidraw", |t, _, c| {
+                        t.toggle_submenu("menu.insert_excalidraw", c)
+                    }),
+                    ("menu.insert_canvas", |t, _, c| {
+                        t.toggle_submenu("menu.insert_canvas", c)
+                    }),
+                    ("insert.file", |t, _, c| {
+                        t.run_format_button("insert.file", c)
                     }),
                     ("menu.insert_table", |t, _, c| {
                         t.toggle_submenu("menu.insert_table", c)
@@ -382,25 +500,10 @@ impl RootView {
             (
                 MenuId::View,
                 "menu.view",
-                // MENU-1 grouping (plan §4.6): views, panels, splits, diagram editors.
-                // MENU-2: each function's options live in its own submenu, so the top level stays a
-                // short list of subjects rather than every toolbar button.
+                // MENU-1 grouping (plan §4.6): views, panels and splits. The format menus (PDF,
+                // Mermaid, Excalidraw, draw.io, Canvas and Bases) are their own top-level menus
+                // immediately right of Graph.
                 &[
-                    ("menu.pdf_menu", |t, _, c| {
-                        t.toggle_submenu("menu.pdf_menu", c)
-                    }),
-                    ("menu.mermaid_menu", |t, _, c| {
-                        t.toggle_submenu("menu.mermaid_menu", c)
-                    }),
-                    ("menu.excalidraw_menu", |t, _, c| {
-                        t.toggle_submenu("menu.excalidraw_menu", c)
-                    }),
-                    ("menu.drawio_menu", |t, _, c| {
-                        t.toggle_submenu("menu.drawio_menu", c)
-                    }),
-                    ("menu.canvas_menu", |t, _, c| {
-                        t.toggle_submenu("menu.canvas_menu", c)
-                    }),
                     ("menu.tasks", |t, w, c| {
                         t.open_panel_tab(TabView::Tasks, w, c)
                     }),
@@ -417,6 +520,10 @@ impl RootView {
                     }),
                     ("menu.tags", |t, _, c| {
                         t.set_sidebar_tab(super::sidebar::SidebarTab::Tags, c)
+                    }),
+                    ("menu.formatting", |t, _, c| {
+                        t.formatting_open = !t.formatting_open;
+                        c.notify();
                     }),
                     ("menu.split_right", |t, w, c| {
                         t.split_active(SplitDirection::Horizontal, None, w, c)
@@ -435,7 +542,7 @@ impl RootView {
                 MenuId::Graph,
                 "menu.graph",
                 // MENU-2 item 7 (D287): the graph has its own heading, like View and Edit. Its rows
-                // left the View submenu with their ids unchanged, so the palette, the log lines and
+                // left the old View menu with their ids unchanged, so the palette, the log lines and
                 // the existing tests survive the move; `menu.graph` is first and still toggles the
                 // tab open and closed.
                 // Item 4: one row for each direction of the scope switch and one for each filter
@@ -473,6 +580,15 @@ impl RootView {
                     ("menu.graph_close", |t, w, c| t.close_graph_tab(w, c)),
                 ],
             ),
+            // MENU-2: the format menus sit directly right of Graph, each with its rows at the top
+            // level of its own dropdown. Every leaf id is unchanged, so the palette, logs and
+            // menu_action dispatch survive the move out of View.
+            (MenuId::Pdf, "menu.pdf_menu", VIEW_PDF),
+            (MenuId::Mermaid, "menu.mermaid_menu", VIEW_MERMAID),
+            (MenuId::Excalidraw, "menu.excalidraw_menu", VIEW_EXCALIDRAW),
+            (MenuId::Drawio, "menu.drawio_menu", VIEW_DRAWIO),
+            (MenuId::Canvas, "menu.canvas_menu", VIEW_CANVAS),
+            (MenuId::Base, "menu.base_menu", BASE_ROWS),
             (
                 MenuId::Note,
                 "menu.note",
@@ -542,19 +658,19 @@ impl RootView {
 
     /// The submenus (MENU-3): each key is the id of the row in `menu_definitions` that opens it.
     /// The Insert groups follow the formatting toolbar's own groups, in `FORMAT_BUTTONS` order.
-    pub(super) fn submenu_definitions() -> [SubmenuDef; 12] {
+    /// The format menus are top-level dropdowns now, so they are not submenus.
+    pub(super) fn submenu_definitions() -> [SubmenuDef; 11] {
         [
-            ("menu.pdf_menu", VIEW_PDF),
-            ("menu.mermaid_menu", VIEW_MERMAID),
-            ("menu.excalidraw_menu", VIEW_EXCALIDRAW),
-            ("menu.drawio_menu", VIEW_DRAWIO),
-            ("menu.canvas_menu", VIEW_CANVAS),
-            ("menu.insert_history", INSERT_HISTORY),
-            ("menu.insert_text", INSERT_TEXT),
             ("menu.insert_headings", INSERT_HEADINGS),
             ("menu.insert_lists", INSERT_LISTS),
             ("menu.insert_blocks", INSERT_BLOCKS),
-            ("menu.insert_media", INSERT_MEDIA),
+            ("menu.insert_dates", INSERT_DATES),
+            ("menu.insert_image", INSERT_IMAGE),
+            ("menu.insert_pdf", INSERT_PDF),
+            ("menu.insert_mermaid", INSERT_MERMAID),
+            ("menu.insert_drawio", INSERT_DRAWIO),
+            ("menu.insert_excalidraw", INSERT_EXCALIDRAW),
+            ("menu.insert_canvas", INSERT_CANVAS),
             ("menu.insert_table", INSERT_TABLE),
         ]
     }
@@ -570,6 +686,26 @@ impl RootView {
                     .into_iter()
                     .flat_map(|(_, rows)| rows.iter()),
             )
+    }
+
+    /// The catalog key of the function menu a row belongs to, when the palette puts that menu's
+    /// name in front of the row (`Excalidraw: Export PNG`, `Bases: Save`). The Insert groups are
+    /// left unprefixed because each row already carries its toolbar button's own label.
+    pub(super) fn palette_menu_prefix(id: &str) -> Option<&'static str> {
+        Self::menu_definitions()
+            .into_iter()
+            .find_map(|(menu, title, rows)| {
+                let prefixed = matches!(
+                    menu,
+                    MenuId::Pdf
+                        | MenuId::Mermaid
+                        | MenuId::Excalidraw
+                        | MenuId::Drawio
+                        | MenuId::Canvas
+                        | MenuId::Base
+                ) && rows.iter().any(|(row, _)| *row == id);
+                prefixed.then_some(title)
+            })
     }
 
     /// Open or close a submenu under its parent row. Opening one closes the other; choosing a leaf
@@ -767,7 +903,8 @@ impl RootView {
                 | "menu.command_palette"
                 | "menu.search"
                 | "menu.find_previous"
-                | "menu.canvas_menu"
+                | "menu.base_insert"
+                | "menu.base_export_csv"
                 | "menu.canvas_link"
                 | "menu.canvas_delete"
                 | "menu.canvas_group_background_clear"
@@ -845,12 +982,21 @@ impl RootView {
             | "menu.select_all"
             | "menu.fold_all"
             | "menu.unfold_all"
+            | "insert.new_pdf"
             | "insert.pdf"
             | "insert.mermaid"
+            | "insert.existing_mermaid"
             | "insert.excalidraw"
+            | "insert.existing_excalidraw"
             | "insert.drawio"
+            | "insert.existing_drawio"
+            | "insert.new_canvas"
             | "insert.canvas"
+            | "insert.image"
             | "insert.file"
+            | "insert.date_day"
+            | "insert.date_month"
+            | "insert.date_year"
             | "menu.find_note"
             | "menu.find_next"
             | "menu.replace_note"
@@ -889,6 +1035,27 @@ impl RootView {
             | "menu.canvas_zoom_out"
             | "menu.canvas_zoom_fit"
             | "menu.canvas_close" => Some(TabView::Canvas),
+            // Bases: the active-Base toolbar rows need a Base in front; Open, New and Insert stay
+            // available from every tab.
+            "menu.base_save"
+            | "menu.base_mode"
+            | "menu.base_search"
+            | "menu.base_filter"
+            | "menu.base_sort"
+            | "menu.base_group"
+            | "menu.base_summary"
+            | "menu.base_view_type"
+            | "menu.base_add_view"
+            | "menu.base_row_height"
+            | "menu.base_markers"
+            | "menu.base_image_fit"
+            | "menu.base_copy"
+            | "menu.base_export_csv"
+            | "menu.base_new_note"
+            | "menu.base_edit_cell"
+            | "menu.base_toggle_checkbox"
+            | "menu.base_move_card"
+            | "menu.base_close" => Some(TabView::Base),
             _ => None,
         }
     }
@@ -922,6 +1089,7 @@ impl RootView {
             TabView::Drawio => "menu.reason.no_drawio",
             TabView::Graph => "menu.reason.no_graph",
             TabView::Canvas => "menu.reason.no_canvas",
+            TabView::Base => "menu.reason.no_base",
             // A surface with no guarded rows can never be reached, but no leaf may grey silently.
             _ => return None,
         })
@@ -940,7 +1108,7 @@ impl RootView {
         }
     }
 
-    /// Capability, selection and parse-state reasons for the View → Mermaid rows. The stable row ids
+    /// Capability, selection and parse-state reasons for the Mermaid menu rows. The stable row ids
     /// stay in `VIEW_MERMAID`; only the enabled state follows the active diagram.
     fn mermaid_row_reason(&self, id: &str) -> Option<&'static str> {
         if self.tab().view != TabView::MermaidEditor || !id.starts_with("menu.mermaid_") {

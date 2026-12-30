@@ -85,11 +85,12 @@ use crate::{
     FormatButton, ToolbarMode, format_groups,
 };
 
-/// One group of a mode-specific toolbar row 2 (built by the pane module that owns the mode).
+/// One group of a mode's per-mode toolbar section (built by the pane module that owns the mode).
 pub(super) struct ModeToolbarGroup {
     /// Catalog key of the group label above the controls.
     pub(super) label_key: &'static str,
-    /// Controls in drawing order; each carries its own flex sizing.
+    /// Controls in drawing order; each carries its own flex sizing. The wrapped layout may split
+    /// this list at a control boundary across the two rows, keeping order and repeating the label.
     pub(super) items: Vec<AnyElement>,
 }
 use gpui::{
@@ -704,6 +705,10 @@ struct RootView {
     /// only a real drag to outside the bar does (D180 audit).
     tab_drag_start: Option<gpui::Point<gpui::Pixels>>,
     rename: Option<RenameState>,
+    /// File → Save as: the target path prompt while it is open.
+    save_as: Option<SaveAsState>,
+    /// Focus returns to the active surface after a Save as prompt closes or saves.
+    save_as_refocus: bool,
     /// A saved layout is being restored: tab changes do not write the layout until it is whole.
     restoring: bool,
     /// How this window was launched, to open more windows like it (REQ-WIN-6).
@@ -1194,6 +1199,13 @@ impl RootView {
             || self.tab().view == TabView::Base
             || self.tab().loose.is_some()
             || self.open_ref().is_some()
+            || (matches!(
+                self.tab().view,
+                TabView::MermaidEditor | TabView::Excalidraw
+            ) && self
+                .diagram
+                .as_ref()
+                .is_some_and(|state| state.inline.is_some()))
     }
 
     fn is_dirty(&self) -> bool {
@@ -1226,6 +1238,16 @@ impl RootView {
                 _ => tab.base.as_ref(),
             };
             return state.is_some_and(crate::basetab::BaseTab::is_dirty);
+        }
+        if matches!(tab.view, TabView::MermaidEditor | TabView::Excalidraw) {
+            let state = match self.tabs.active() {
+                Some(active) if std::ptr::eq(&active.payload, tab) => self.diagram.as_ref(),
+                _ => tab.diagram.as_ref(),
+            };
+            // Standalone diagrams keep their source on the tab until an explicit save; an inline
+            // diagram's dirty state is its note fence's dirty state, so switching or closing it
+            // writes the edit back first.
+            return state.is_some_and(|state| state.inline.is_some() && state.unsaved());
         }
         // A loose file has no document: its own buffer holds the dirty flag (D279).
         if let Some(loose) = tab.loose.as_ref() {
@@ -2238,6 +2260,9 @@ impl RootView {
         if self.tab().view == TabView::Drawio {
             let _ = self.drawio_commit_editor(cx);
         }
+        if self.tab().view == TabView::Excalidraw {
+            self.sync_excalidraw_source(cx);
+        }
         if !self.is_dirty() {
             return true;
         }
@@ -2262,7 +2287,7 @@ impl RootView {
                 && self
                     .drawio
                     .as_ref()
-                    .is_some_and(|state| state.path.is_none())
+                    .is_some_and(|state| state.inline.is_none() && state.path.is_none())
             {
                 self.log.event(
                     "drawio",
@@ -2294,6 +2319,28 @@ impl RootView {
                         .as_ref()
                         .and_then(|state| state.path.as_ref())
                         .map(|path| path.file_name().to_string())
+                })
+                .or_else(|| {
+                    self.diagram
+                        .as_ref()
+                        .and_then(|state| state.inline.as_ref())
+                        .map(|target| {
+                            PathBuf::from(&target.note_path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        })
+                })
+                .or_else(|| {
+                    self.drawio
+                        .as_ref()
+                        .and_then(|state| state.inline.as_ref())
+                        .map(|target| {
+                            PathBuf::from(&target.note_path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        })
                 })
                 .unwrap_or_default();
             self.status = self.msgf("status.unsaved_kept", &[("name", &name)]);
@@ -3346,6 +3393,8 @@ impl RootView {
             tab_drag: None,
             tab_drag_start: None,
             rename: None,
+            save_as: None,
+            save_as_refocus: false,
             restoring: false,
             launch: options.clone(),
             windows: shared.windows.clone(),
@@ -3766,6 +3815,17 @@ impl RootView {
                 CardAction::Open(target) => self.open_target(&target, window, cx),
                 CardAction::Toggle(task) => {
                     self.toggle_block_task(&task, cx);
+                }
+                CardAction::EditDiagram { kind, source } => {
+                    if queued_action.from_face {
+                        self.log.event(
+                            "block",
+                            "diagram edit refused from a card face: no note to edit",
+                        );
+                        self.status = "A diagram on a canvas face has no note to edit".to_string();
+                        continue;
+                    }
+                    self.edit_inline_diagram(&kind, &source, window, cx);
                 }
             }
         }
@@ -4420,6 +4480,8 @@ impl RootView {
             let root = cx.weak_entity();
             let entity = cx.new(|_| BlockCard {
                 id: card_id,
+                kind: req.kind.clone(),
+                source: req.source.clone(),
                 state: state.clone(),
                 actions,
                 refreshing_label: refreshing_label.clone(),
@@ -4442,6 +4504,8 @@ impl RootView {
             if req.kind != TOC_KIND {
                 let face_entity = cx.new(|_| BlockCard {
                     id: SharedString::from(req_id.clone()),
+                    kind: req.kind.clone(),
+                    source: req.source.clone(),
                     state,
                     actions: Rc::clone(&self.block_actions),
                     refreshing_label: refreshing_label.clone(),
@@ -5221,6 +5285,15 @@ impl RootView {
             self.diagram_save_mermaid(cx);
             return;
         }
+        if self.tab().view == TabView::Excalidraw
+            && self
+                .diagram
+                .as_ref()
+                .is_some_and(|state| state.doc == DiagramDoc::Excalidraw)
+        {
+            self.diagram_save_scene(cx);
+            return;
+        }
         // A loose file is saved by the window's own buffer, not by a session (D279).
         if self.tab().loose.is_some() {
             self.save_loose_active(cx);
@@ -5617,6 +5690,8 @@ impl RootView {
             }
             let may_close = if !state.is_dirty() {
                 true
+            } else if state.inline.is_some() {
+                self.save_drawio_state(&mut state, cx)
             } else if state.path.is_none() {
                 self.log.event(
                     "drawio",
@@ -5628,6 +5703,32 @@ impl RootView {
             };
             if let Some(tab) = self.tabs.get_mut(id) {
                 tab.drawio = Some(state);
+            }
+            return may_close;
+        }
+        if self.tabs.get(id).is_some_and(|tab| {
+            matches!(tab.view, TabView::MermaidEditor | TabView::Excalidraw)
+                && tab
+                    .diagram
+                    .as_ref()
+                    .is_some_and(|state| state.inline.is_some())
+        }) {
+            let Some(mut state) = self.tabs.get_mut(id).and_then(|tab| tab.diagram.take()) else {
+                return true;
+            };
+            if state.doc == DiagramDoc::Excalidraw
+                && let Some(editor) = self.excalidraw_editors.get(&id).cloned()
+                && let Ok(json) = editor.read(cx).scene_json()
+            {
+                state.source = json;
+            }
+            let may_close = if !state.unsaved() {
+                true
+            } else {
+                self.save_inline_diagram_state(&mut state, cx)
+            };
+            if let Some(tab) = self.tabs.get_mut(id) {
+                tab.diagram = Some(state);
             }
             return may_close;
         }
@@ -5905,9 +6006,10 @@ impl RootView {
         self.msgf("rename.failed", &[("reason", &reason)])
     }
 
-    /// Take down the rename, new-board and link prompts: the tab they were opened on is gone from view.
+    /// Take down the rename, Save as, new-board and link prompts: the tab they were opened on is gone from view.
     fn close_tab_prompts(&mut self) {
         self.rename = None;
+        self.save_as = None;
         self.canvas_create = None;
         self.canvas_link_create = None;
         self.folder_create = None;
@@ -5919,14 +6021,68 @@ impl RootView {
             .all_tabs()
             .filter_map(|t| t.open.as_ref().map(|o| (o.view, o.doc)))
             .collect();
+        let mut renamed: Vec<(String, String)> = Vec::new();
         for (view, doc) in shown {
             let current = self
                 .with_session(|s| s.document(doc).map(|d| d.path))
                 .flatten();
-            if let (Some(path), Some(tab)) = (current, self.slot_mut(view))
-                && let Some(open) = tab.open.as_mut()
+            let Some(path) = current else {
+                continue;
+            };
+            let Some(tab) = self.slot_mut(view) else {
+                continue;
+            };
+            let Some(open) = tab.open.as_mut() else {
+                continue;
+            };
+            if open.path != path {
+                renamed.push((open.path.as_str().to_string(), path.as_str().to_string()));
+            }
+            open.path = path;
+        }
+        for (from, to) in renamed {
+            self.sync_inline_target_paths(&from, &to);
+        }
+    }
+
+    /// A renamed note's open inline diagram editors keep writing to the note's new path.
+    fn sync_inline_target_paths(&mut self, from: &str, to: &str) {
+        fn update_diagram(state: &mut DiagramState, from: &str, to: &str) {
+            if let Some(target) = state.inline.as_mut()
+                && target.note_path == from
             {
-                open.path = path;
+                target.note_path = to.to_string();
+            }
+        }
+        fn update_drawio(state: &mut crate::drawiotab::DrawioTab, from: &str, to: &str) {
+            if let Some(target) = state.inline.as_mut()
+                && target.note_path == from
+            {
+                target.note_path = to.to_string();
+            }
+        }
+        if let Some(state) = self.diagram.as_mut() {
+            update_diagram(state, from, to);
+        }
+        for tab in self.tabs.tabs_mut() {
+            if let Some(state) = tab.payload.diagram.as_mut() {
+                update_diagram(state, from, to);
+            }
+            if let Some(state) = tab.payload.drawio.as_mut() {
+                update_drawio(state, from, to);
+            }
+        }
+        if let Some(state) = self.drawio.as_mut() {
+            update_drawio(state, from, to);
+        }
+        if let Some(other) = self.other.as_mut() {
+            for tab in other.tabs.tabs_mut() {
+                if let Some(state) = tab.payload.diagram.as_mut() {
+                    update_diagram(state, from, to);
+                }
+                if let Some(state) = tab.payload.drawio.as_mut() {
+                    update_drawio(state, from, to);
+                }
             }
         }
     }
@@ -6395,6 +6551,7 @@ impl RootView {
             OverlayKind::Slash => "overlay.slash_placeholder",
             OverlayKind::Files(_)
             | OverlayKind::InsertFile(_)
+            | OverlayKind::InsertImage
             | OverlayKind::AllFiles
             | OverlayKind::GroupBackground
             | OverlayKind::LocateFile => "overlay.files_placeholder",
@@ -6463,13 +6620,15 @@ impl RootView {
             {
                 continue;
             }
-            // Only the function menus need their name: `Excalidraw: Export PNG` beside `Draw.io: ...`.
-            let label = match submenus
-                .iter()
-                .find(|(parent, rows)| {
-                    !parent.starts_with("menu.insert") && rows.iter().any(|(leaf, _)| *leaf == id)
-                })
-                .map(|(parent, _)| self.msg(parent))
+            // Only the function menus need their name: `Excalidraw: Export PNG` beside `draw.io: ...`.
+            // Dates leaves are short pieces, so the palette names their Dates submenu.
+            let date_submenu = submenus.iter().find_map(|(parent, rows)| {
+                (*parent == "menu.insert_dates" && rows.iter().any(|(leaf, _)| *leaf == id))
+                    .then_some(*parent)
+            });
+            let label = match Self::palette_menu_prefix(&id)
+                .or(date_submenu)
+                .map(|title| self.msg(title))
             {
                 Some(function) if !label.starts_with(&function) => format!("{function}: {label}"),
                 _ => label,
@@ -6582,6 +6741,16 @@ impl RootView {
                     .map(|path| OverlayRow::File { path })
                     .collect()
             }
+            // Insert → Image → Insert existing image: the same decodable rasters the canvas group
+            // background picker offers, embedded with `![[path]]` through the InsertFile drain.
+            OverlayKind::InsertImage => {
+                let files: Vec<String> =
+                    self.files.iter().map(|p| p.as_str().to_string()).collect();
+                group_background_files(&files, &query)
+                    .into_iter()
+                    .map(|path| OverlayRow::File { path })
+                    .collect()
+            }
             // C4: the same rows from every vault file. The kind rides on the overlay state, and
             // `activate_overlay_row` reads it back to choose the deferred outcome, so the two
             // pickers share this list code and differ only in the filter and the outcome.
@@ -6688,11 +6857,12 @@ impl RootView {
                         .is_some_and(|overlay| overlay.kind == OverlayKind::AllFiles)
                     {
                         self.deferred.push(Deferred::AddCanvasFile(path));
-                    } else if self
-                        .overlay
-                        .as_ref()
-                        .is_some_and(|overlay| matches!(overlay.kind, OverlayKind::InsertFile(_)))
-                    {
+                    } else if self.overlay.as_ref().is_some_and(|overlay| {
+                        matches!(
+                            overlay.kind,
+                            OverlayKind::InsertFile(_) | OverlayKind::InsertImage
+                        )
+                    }) {
                         self.deferred.push(Deferred::InsertFile(path));
                     } else if self
                         .overlay
@@ -6776,9 +6946,9 @@ impl RootView {
         }
     }
 
-    /// Runs one formatting or block button by id: the window's one path for the toolbar, the palette
-    /// and the Insert menu's rows (MENU-3). A menu row carries the button's own id, so the two cannot
-    /// word or run the same command differently.
+    /// Runs one formatting, block or insert command by id: the window's one path for the toolbar,
+    /// the palette and the Insert menu's rows (MENU-3). A row that shares a toolbar button's id
+    /// carries the button's own command, so the two cannot word or run it differently.
     fn run_format_button(&mut self, id: &str, cx: &mut Context<Self>) {
         // §2.3.2: with a card editor open there is no focus context for a menu or palette undo,
         // so it must not undo the board underneath uncommitted text. Commit the card first (one
@@ -6797,8 +6967,9 @@ impl RootView {
                 self.canvas_undo_redo(true, cx);
             }
             // Ticket §19 Q9: undo and redo on a canvas tab are the board's own history, not the note
-            // editor's. The Insert menu's History rows and the palette reach both through this one
-            // call, so the board gets the same rows a note does; a note is untouched.
+            // editor's. The Edit menu's Undo/Redo rows, the toolbar and the palette reach both
+            // through this one call, so the board gets the same history a note does; a note is
+            // untouched.
             "format.undo" if self.tab().view == TabView::Canvas => self.canvas_undo_redo(false, cx),
             "format.redo" if self.tab().view == TabView::Canvas => self.canvas_undo_redo(true, cx),
             "format.undo" if self.tab().view == TabView::Drawio => self.drawio_undo_redo(false, cx),
@@ -6841,11 +7012,17 @@ impl RootView {
                 }
                 cx.notify();
             }
-            "format.date" => {
-                let now = jiff::Zoned::now().datetime();
-                let text = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
-                self.insert_editor_text(&text, cx);
+            "format.date" => self.insert_date_part(InsertDatePart::Day, cx),
+            "insert.image" => {
+                self.deferred
+                    .push(Deferred::Overlay(OverlayKind::InsertImage));
+                cx.notify();
             }
+            "insert.new_pdf" => self.insert_new_pdf_embed(cx),
+            "insert.new_canvas" => self.insert_new_canvas_embed(cx),
+            "insert.date_day" => self.insert_date_part(InsertDatePart::Day, cx),
+            "insert.date_month" => self.insert_date_part(InsertDatePart::Month, cx),
+            "insert.date_year" => self.insert_date_part(InsertDatePart::Year, cx),
             other => {
                 if let Some(command) = crate::contract::format_button_command(other) {
                     self.apply_transform_command(&command, cx);
@@ -6854,6 +7031,32 @@ impl RootView {
                 }
             }
         }
+    }
+
+    /// Inserts one piece of today's date at the caret in the app's ISO conventions (Day
+    /// `YYYY-MM-DD`, Month `YYYY-MM`, Year `YYYY`), using the same clock as `format.date`, and
+    /// logs the insertion. Insert → Dates and the date toolbar button share this path.
+    pub(super) fn insert_date_part(&mut self, part: InsertDatePart, cx: &mut Context<Self>) {
+        if !matches!(self.tab().view, TabView::Note | TabView::Loose) {
+            self.log.event("insert", "date ignored: no note is open");
+            return;
+        }
+        if self.editor().read(cx).is_read_only() {
+            self.log
+                .event("insert", "date ignored: the note is read-only");
+            return;
+        }
+        let now = jiff::Zoned::now().datetime();
+        let text = match part {
+            InsertDatePart::Day => {
+                format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day())
+            }
+            InsertDatePart::Month => format!("{:04}-{:02}", now.year(), now.month()),
+            InsertDatePart::Year => format!("{:04}", now.year()),
+        };
+        self.insert_editor_text(&text, cx);
+        self.log
+            .event("insert", &format!("date {text} at the caret"));
     }
 
     /// Run a pure `md-transforms` command on the format target's selection (D192; the
@@ -7226,17 +7429,17 @@ impl RootView {
         )
     }
 
-    /// The fixed two-row formatting toolbar and the selection bubble share the same buttons
-    /// (REQ-CMD-2, REQ-CMD-3). The bubble shows while text is selected; the toolbar stays when it
-    /// is switched on.
+    /// The fixed-height, two-row formatting toolbar and the selection bubble share the same
+    /// buttons (REQ-CMD-2, REQ-CMD-3). The bubble shows while text is selected; the toolbar stays
+    /// when it is switched on.
     fn formatting_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         use regolith_markdown_editor_core::EditorMode;
-        // Modes with their own shared row 2 (PDF, Mermaid, Excalidraw, Base, draw.io) always show
-        // the bar, including Base source mode; Markdown keeps the note visibility rules.
+        // Modes with their own per-mode controls (PDF, Mermaid, Excalidraw, Base, draw.io) always
+        // show the bar, including Base source mode; Markdown keeps the note visibility rules.
         let mode = self.toolbar_mode()?;
         let visible = if mode.is_markdown() {
             formatting_bar_visible(
@@ -7251,11 +7454,42 @@ impl RootView {
         // button out.
         let unit = self.metrics.ui_scale;
         let room = f32::from(window.viewport_size().width) - 16.0 * unit - 1.0;
+        if !visible {
+            // Find/Replace stays usable when the Markdown formatting bar is toggled off or the
+            // note is in Reading mode: its row is drawn on its own full-width toolbar.
+            if mode.is_markdown() && self.note_find_open_here() {
+                return self.note_find_toolbar(cx);
+            }
+            return None;
+        }
         self.formatting_bar_for(&self.editor(), visible, room, false, cx)
     }
 
-    /// Which mode's row 2 the active tab uses. `None` for tabs whose toolbar did not become the
-    /// shared formatting bar (Graph, History, Canvas, ...).
+    /// The in-note Find/Replace toolbar when the Markdown formatting bar is hidden: the same
+    /// chrome as the formatting bar, with only the Find row.
+    fn note_find_toolbar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+        let row = self.note_find_toolbar_row(cx)?;
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        Some(
+            div()
+                .id("formatting-bar")
+                .role(Role::Toolbar)
+                .aria_label(self.msg("note_find.placeholder"))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .px(px(8. * unit))
+                .py(px(FORMAT_BAR_PADDING_Y * unit))
+                .bg(rgb(p.chrome))
+                .border_b_1()
+                .border_color(rgb(p.border_subtle))
+                .child(row),
+        )
+    }
+
+    /// Which mode's per-mode toolbar section the active tab uses. `None` for tabs whose toolbar did
+    /// not become the shared formatting bar (Graph, History, Canvas, ...).
     fn toolbar_mode(&self) -> Option<ToolbarMode> {
         match self.tab().view {
             TabView::Note | TabView::Loose => Some(ToolbarMode::Markdown),
@@ -7268,13 +7502,29 @@ impl RootView {
         }
     }
 
+    /// A vertical separator in the wrapped formatting bar: subtle between neighbouring groups and
+    /// strong (`muted`, full button height) for the universal/mode divider, both with the same
+    /// separator spacing the layout accounts for.
+    fn format_bar_divider(&self, strong: bool) -> Div {
+        let p = self.palette;
+        div()
+            .mx(self.metrics.space(2))
+            .w(px(1.))
+            .h(px(FORMAT_BAR_BUTTON_SIZE * self.metrics.ui_scale))
+            .bg(rgb(if strong { p.muted } else { p.border_subtle }))
+    }
+
     /// The formatting row for one editor (Canvas C2 slice 4): `target` supplies the toggle states,
     /// `visible` gates the row and `room` is the width it may take. The note's row (`card` false) is
-    /// the fixed two-row bar: row 1 is the shared/basic commands, row 2 is the Markdown groups or
-    /// the active mode's own controls. The Table group is greyed while the caret is outside a table.
-    /// The floating card editor (`window/diagram.rs`) passes its own editor and panel width with
-    /// `card` true: one line of small buttons, the Table group only in a table, and the rest in the
-    /// overflow menu, because its panel is 400 px wide. Every button still dispatches through
+    /// the fixed-height, two-row wrapped bar: one ordered flow of universal groups (`history`,
+    /// `text`), the strong divider and the active mode's groups (Markdown groups on notes, the
+    /// dynamic mode groups on PDF, Mermaid, Excalidraw, Base and draw.io), wrapped at a balanced
+    /// control boundary across both rows with one equal slot per control. While in-note Find/Replace
+    /// is open on a Markdown tab, the first wrapped row stays and the Find row replaces the second
+    /// wrapped row. The Table group is greyed while the caret is outside a table. The floating card
+    /// editor (`window/diagram.rs`) passes its own editor and panel width with `card` true: one line
+    /// of small buttons, the Table group only in a table, and the rest in the overflow menu, because
+    /// its panel is 400 px wide (unchanged). Every button still dispatches through
     /// `run_format_button`, which retargets via `format_target`: a card click edits the card, a note
     /// click the note.
     fn formatting_bar_for(
@@ -7320,7 +7570,61 @@ impl RootView {
                 (g.id, count)
             })
             .collect();
-        let layout = if card {
+        // D357/D360: an open in-note Find/Replace keeps the first wrapped row and replaces the
+        // second wrapped row on the active Markdown note or loose tab; the Find row spans the bar.
+        let find_row = if !card && mode.is_markdown() && self.note_find_open_here() {
+            self.note_find_toolbar_row(cx)
+        } else {
+            None
+        };
+        let mode_groups: Vec<ModeToolbarGroup> = if !card && !mode.is_markdown() {
+            match mode {
+                ToolbarMode::Pdf => self.pdf_toolbar_groups(cx),
+                ToolbarMode::Mermaid | ToolbarMode::Excalidraw => {
+                    self.diagram_toolbar_groups(mode, cx)
+                }
+                ToolbarMode::Base => self.base_toolbar_groups(cx),
+                ToolbarMode::Drawio => self.drawio_toolbar_groups(cx),
+                ToolbarMode::Markdown => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let (flow, universal_count) = if card {
+            (Vec::new(), 0)
+        } else if mode.is_markdown() {
+            let flow: Vec<crate::contract::ToolbarFlowGroup<'static>> =
+                crate::contract::format_flow(&groups);
+            let universal = flow
+                .iter()
+                .filter(|g| g.section == crate::contract::ToolbarSection::Universal)
+                .count();
+            (flow, universal)
+        } else {
+            let mut flow: Vec<crate::contract::ToolbarFlowGroup<'static>> = Vec::new();
+            for &(id, controls) in &groups {
+                if crate::contract::FORMAT_UNIVERSAL_GROUPS.contains(&id) {
+                    flow.push(crate::contract::ToolbarFlowGroup {
+                        id,
+                        controls,
+                        section: crate::contract::ToolbarSection::Universal,
+                    });
+                }
+            }
+            for group in &mode_groups {
+                flow.push(crate::contract::ToolbarFlowGroup {
+                    id: group.label_key,
+                    controls: group.items.len(),
+                    section: crate::contract::ToolbarSection::Mode,
+                });
+            }
+            let universal = flow
+                .iter()
+                .filter(|g| g.section == crate::contract::ToolbarSection::Universal)
+                .count();
+            (flow, universal)
+        };
+        let layout: crate::contract::ToolbarLines<'static> = if card {
             let widths: Vec<(&'static str, f32)> = groups
                 .iter()
                 .enumerate()
@@ -7331,27 +7635,36 @@ impl RootView {
                 })
                 .collect();
             let moved = crate::contract::overflow_groups(&widths, room);
-            let line = groups.iter().map(|(id, _)| *id);
+            let mut segments = Vec::new();
+            for (group_index, &(id, controls)) in groups.iter().enumerate() {
+                if moved.contains(&id) {
+                    continue;
+                }
+                segments.push(crate::contract::ToolbarSegment {
+                    group: group_index,
+                    id,
+                    section: if crate::contract::FORMAT_UNIVERSAL_GROUPS.contains(&id) {
+                        crate::contract::ToolbarSection::Universal
+                    } else {
+                        crate::contract::ToolbarSection::Mode
+                    },
+                    start: 0,
+                    end: controls,
+                    divider_before: false,
+                    continuation: false,
+                });
+            }
+            let controls = segments.iter().map(|s| s.end - s.start).sum();
             crate::contract::ToolbarLines {
-                lines: vec![line.filter(|id| !moved.contains(id)).collect()],
-                button: vec![CARD_FORMAT_BUTTON_SIZE * unit],
+                lines: vec![crate::contract::ToolbarRowLayout {
+                    segments,
+                    controls,
+                    button: CARD_FORMAT_BUTTON_SIZE * unit,
+                }],
                 moved,
             }
-        } else if mode.is_markdown() {
-            crate::contract::toolbar_lines(&groups, room, unit)
         } else {
-            // Row 1 is the same fixed shared/basic set in every mode and scales with the window.
-            let row_one_groups: Vec<(&'static str, usize)> = groups
-                .iter()
-                .copied()
-                .filter(|(id, _)| crate::contract::format_row_one_groups().contains(id))
-                .collect();
-            let row = crate::contract::toolbar_row(&row_one_groups, room, unit);
-            crate::contract::ToolbarLines {
-                lines: vec![row.groups],
-                button: vec![row.button],
-                moved: row.moved,
-            }
+            crate::contract::toolbar_lines(&flow, room, unit)
         };
         {
             let mut logged = self.toolbar_logged.borrow_mut();
@@ -7391,10 +7704,23 @@ impl RootView {
             .bg(rgb(p.chrome))
             .border_b_1()
             .border_color(rgb(p.border_subtle));
-        let last = layout.lines.len() - 1;
+        // Non-Markdown mode groups are built once above from the layout's counts and their items
+        // are pulled in order across the wrapped rows with iterators; a split group repeats its
+        // label on the continuation and keeps every control's id, action and log intact.
+        let mut dynamic_groups: Vec<(&'static str, std::vec::IntoIter<AnyElement>)> = mode_groups
+            .into_iter()
+            .map(|group| (group.label_key, group.items.into_iter()))
+            .collect();
+        let last_line = layout.lines.len().saturating_sub(1);
+        let render_lines = if find_row.is_some() {
+            layout.lines.len().min(1)
+        } else {
+            layout.lines.len()
+        };
         let mut rows: Vec<Div> = Vec::new();
-        for (k, (line, width)) in layout.lines.iter().zip(&layout.button).enumerate() {
-            // What whole pixels leave over goes between the groups.
+        for (k, line) in layout.lines.iter().take(render_lines).enumerate() {
+            // What whole pixels leave over goes between the groups; flexing mode groups fill
+            // whatever fixed-width universal slots leave.
             let mut row = div()
                 .w_full()
                 .flex()
@@ -7402,82 +7728,70 @@ impl RootView {
                 .items_end()
                 .when(!card, |r| r.min_h(px(FORMAT_BAR_ROW_HEIGHT * unit)))
                 .when(!card, |r| r.justify_between());
-            let shown = |id: &&str| format_groups().iter().find(|g| g.id == *id);
-            for (at, group) in line.iter().filter_map(shown).enumerate() {
-                let buttons: Vec<AnyElement> = format_buttons()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| b.group == group.id)
-                    .map(|(i, b)| {
-                        let off = group.id == "table" && !in_table;
-                        let unavailable = if !markdown_mode && k == 0 {
-                            mode.row_one_unavailable_reason(b.id)
-                        } else {
-                            None
-                        };
-                        let on = markdown_mode && state.is_on(b.id);
-                        self.format_button(i, b, on, off, unavailable, *width, card, cx)
-                    })
-                    .collect();
-                let title = self.msg(group.label_key);
-                row = if card {
-                    row.child(self.sized_group(
-                        &title,
-                        buttons,
-                        at > 0,
-                        CARD_FORMAT_BUTTON_SIZE,
-                        TypeRole::ToolbarLabel,
-                    ))
-                } else {
-                    row.child(self.format_group(&title, buttons, at > 0, FORMAT_BAR_BUTTON_SIZE))
-                };
+            for (at, seg) in line.segments.iter().enumerate() {
+                if !card && (at > 0 || seg.divider_before) {
+                    row = row.child(self.format_bar_divider(seg.divider_before));
+                }
+                let count = seg.end.saturating_sub(seg.start);
+                if card
+                    || seg.section == crate::contract::ToolbarSection::Universal
+                    || mode.is_markdown()
+                {
+                    let Some(group) = format_groups().iter().find(|g| g.id == seg.id) else {
+                        continue;
+                    };
+                    let buttons: Vec<AnyElement> = format_buttons()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| b.group == group.id)
+                        .skip(seg.start)
+                        .take(count)
+                        .map(|(i, b)| {
+                            let off = group.id == "table" && !in_table;
+                            let unavailable = if !markdown_mode
+                                && seg.section == crate::contract::ToolbarSection::Universal
+                            {
+                                mode.universal_unavailable_reason(b.id)
+                            } else {
+                                None
+                            };
+                            let on = markdown_mode && state.is_on(b.id);
+                            self.format_button(i, b, on, off, unavailable, line.button, card, cx)
+                        })
+                        .collect();
+                    let title = self.msg(group.label_key);
+                    row = if card {
+                        row.child(self.sized_group(
+                            &title,
+                            buttons,
+                            at > 0,
+                            CARD_FORMAT_BUTTON_SIZE,
+                            TypeRole::ToolbarLabel,
+                        ))
+                    } else {
+                        row.child(self.format_group(&title, buttons, false, FORMAT_BAR_BUTTON_SIZE))
+                    };
+                } else if let Some(gi) = seg.group.checked_sub(universal_count) {
+                    if let Some((label_key, items)) = dynamic_groups.get_mut(gi) {
+                        let key = *label_key;
+                        let items: Vec<AnyElement> = items.by_ref().take(count).collect();
+                        let grow = count.max(1) as f32;
+                        let label = self.msg(key);
+                        row = row.child(self.format_group_stretched(&label, items, grow));
+                    }
+                }
             }
-            if k == last && !layout.moved.is_empty() {
+            if k == last_line && !layout.moved.is_empty() {
                 row =
                     row.child(div().flex_1())
                         .child(self.format_overflow(&layout.moved, card, cx));
             }
             rows.push(row);
         }
-        if !card && !mode.is_markdown() {
-            rows.push(self.mode_toolbar_row(mode, cx));
+        if let Some(find_row) = find_row {
+            rows.push(find_row);
         }
         Some(bar.children(rows))
-    }
-
-    /// Row 2 of a non-Markdown mode: its own controls, moved from the old per-pane toolbars.
-    /// Groups grow in proportion to their control count and every control flexes inside its slot,
-    /// so the row fills the bar.
-    fn mode_toolbar_row(&self, mode: ToolbarMode, cx: &mut Context<Self>) -> Div {
-        let unit = self.metrics.ui_scale;
-        let groups = match mode {
-            ToolbarMode::Pdf => self.pdf_toolbar_groups(cx),
-            ToolbarMode::Mermaid | ToolbarMode::Excalidraw => self.diagram_toolbar_groups(mode, cx),
-            ToolbarMode::Base => self.base_toolbar_groups(cx),
-            ToolbarMode::Drawio => self.drawio_toolbar_groups(cx),
-            ToolbarMode::Markdown => Vec::new(),
-        };
-        let mut row = div()
-            .w_full()
-            .min_h(px(FORMAT_BAR_ROW_HEIGHT * unit))
-            .flex()
-            .flex_row()
-            .items_end();
-        for (index, group) in groups.into_iter().enumerate() {
-            if index > 0 {
-                row = row.child(
-                    div()
-                        .mx(self.metrics.space(2))
-                        .w(px(1.))
-                        .h(px(FORMAT_BAR_BUTTON_SIZE * unit))
-                        .bg(rgb(self.palette.border_subtle)),
-                );
-            }
-            let grow = group.items.len().max(1) as f32;
-            let label = self.msg(group.label_key);
-            row = row.child(self.format_group_stretched(&label, group.items, grow));
-        }
-        row
     }
 
     /// One formatting button (D256): a toggle with its icon, or B/I/S/U drawn in their own style, `width`
@@ -7521,8 +7835,9 @@ impl RootView {
             this.log.event("click", &format!("formatting {command}"));
             this.run_format_button(command, cx);
         });
-        // In draw.io and Base, row 1's undo/redo keeps the legacy control id of that mode's old
-        // pane button while running the same routed action; no duplicate row-2 control remains.
+        // In draw.io and Base, the universal section's undo/redo keeps the legacy control id of
+        // that mode's old pane button while running the same routed action; the per-mode controls
+        // contain no duplicate undo/redo buttons.
         let button = if !card && mode == ToolbarMode::Drawio && b.id == "format.undo" {
             self.button(
                 "drawio-undo",
@@ -10004,10 +10319,27 @@ impl RootView {
         }
         if self.tab().view == TabView::Drawio {
             let state = self.drawio.as_ref()?;
-            let path = state.path.as_ref()?;
-            return Some(match self.save_failures.get(path.as_str()) {
+            let key = state.path.as_ref().map(|path| path.as_str()).or_else(|| {
+                state
+                    .inline
+                    .as_ref()
+                    .map(|target| target.note_path.as_str())
+            })?;
+            return Some(match self.save_failures.get(key) {
                 Some(reason) => SaveState::Failed(reason.clone()),
                 None if state.is_dirty() => SaveState::Unsaved,
+                None => SaveState::Saved,
+            });
+        }
+        if matches!(
+            self.tab().view,
+            TabView::MermaidEditor | TabView::Excalidraw
+        ) {
+            let state = self.diagram.as_ref()?;
+            let target = state.inline.as_ref()?;
+            return Some(match self.save_failures.get(&target.note_path) {
+                Some(reason) => SaveState::Failed(reason.clone()),
+                None if state.unsaved() => SaveState::Unsaved,
                 None => SaveState::Saved,
             });
         }
@@ -11240,8 +11572,10 @@ mod loose;
 mod mathviews;
 mod media;
 mod menus;
+mod newfile;
 mod panels;
 mod pdf;
+mod saveas;
 use pdf::*;
 use safety::*;
 mod complete;

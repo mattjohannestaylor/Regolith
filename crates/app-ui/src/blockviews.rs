@@ -1096,6 +1096,8 @@ pub enum CardAction {
     Toggle(Box<IndexedTask>),
     /// Move the caret to this byte offset of the open note (a `[TOC]` entry).
     Jump(usize),
+    /// Open the native editor for an inline diagram card on the open note.
+    EditDiagram { kind: String, source: String },
 }
 
 /// One queued [`CardAction`] plus where it originated: the shared card queues

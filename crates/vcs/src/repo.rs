@@ -30,7 +30,8 @@ enum NetworkCommand {
 
 pub(crate) struct Repo {
     info: RepoInfo,
-    /// The git used for local work: the configured one, else any on `PATH`.
+    /// The git used for local work: the configured one, else any on `PATH` or in the standard local
+    /// install directories.
     local: PathBuf,
     device: String,
     git_dir: PathBuf,
@@ -145,6 +146,11 @@ fn binaries(options: &VcsOptions) -> Result<(Option<PathBuf>, Option<PathBuf>), 
         None => find_on_path(),
     };
     let local = info.clone().or_else(find_on_path);
+    if info.is_none() && local.is_none() {
+        regolith_markdown_vault_core::warn::emit(
+            "warning: the git program was not found on PATH or in the standard local install directories",
+        );
+    }
     Ok((info, local))
 }
 

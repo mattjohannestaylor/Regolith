@@ -482,7 +482,7 @@ impl RootView {
         }
     }
 
-    /// MENU-2: the map/list switch, callable from the View ▸ Graph submenu. The toolbar drew it in an
+    /// MENU-2: the map/list switch, callable from the Graph menu. The toolbar drew it in an
     /// inline closure, so the menu would otherwise need a second copy of the same four lines.
     pub(super) fn graph_set_list(&mut self, list: bool, cx: &mut Context<Self>) {
         self.log

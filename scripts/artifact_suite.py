@@ -15,10 +15,10 @@ is `REGOLITH_APP_BIN`, every scenario launches the shipped executable, not
 Usage:
 
     python3 scripts/artifact_suite.py --kind tarball \
-        --artifact dist/tarball/Regolith-0.5.12-x86_64.tar.gz \
+        --artifact dist/tarball/Regolith-0.6.0-x86_64.tar.gz \
         --ocr-models /path/to/models
     python3 scripts/artifact_suite.py --kind appimage \
-        --artifact dist/appimage/Regolith-0.5.12-x86_64-AppImage.zip
+        --artifact dist/appimage/Regolith-0.6.0-x86_64-AppImage.zip
 
 The scenario screenshots and app logs stay under `--log-dir` (default `Logs/artifact-<kind>`),
 which the workflow can inspect or upload. `--staging` names the scratch folder (default: a fresh

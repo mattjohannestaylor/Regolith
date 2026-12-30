@@ -205,10 +205,15 @@ def main() -> int:
         "APPIMAGETOOL_RUNTIME_FILE" in appimage and "--runtime-file" in appimage,
         "appimage.sh passes the pinned runtime file to appimagetool with --runtime-file",
     )
+    check(
+        'OUT="${3:-$PWD/Regolith.AppImage}"' in appimage,
+        "appimage.sh defaults to ./Regolith.AppImage",
+    )
     appimage_release = read(LINUX / "appimage_release.sh")
     check(
         "appimage.sh" in appimage_release
-        and '-AppImage"' in appimage_release
+        and 'PKG="Regolith-${VERSION}-${ARCH}-AppImage"' in appimage_release
+        and 'APPIMG="Regolith.AppImage"' in appimage_release
         and "$PKG/Data/Logs" in appimage_release
         and "settings.toml" in appimage_release,
         "appimage_release.sh packages the AppImage with Data/ and the docs beside it",

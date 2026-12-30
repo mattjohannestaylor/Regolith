@@ -15,6 +15,8 @@ use regolith_markdown_mermaid_editor::{
     parse, render_svg,
 };
 
+use crate::inline_diagram::InlineDiagramTarget;
+
 /// Which native diagram view a tab shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagramDoc {
@@ -173,6 +175,8 @@ pub struct DiagramState {
     /// The vault file this document was opened from, when there is one (D179 audit). Save writes back
     /// here instead of overwriting an unrelated file at a fixed name.
     pub path: Option<String>,
+    /// The inline note fence this tab edits, when it was opened from a diagram card.
+    pub inline: Option<InlineDiagramTarget>,
     /// The file's bytes when it was last read or written, to notice a change made outside (D7).
     pub on_disk: Option<Vec<u8>>,
     /// The source as it was opened or last saved, to know whether closing would lose work (D23).
@@ -236,6 +240,7 @@ impl DiagramState {
             kept: source.clone(),
             source,
             path: None,
+            inline: None,
             on_disk: None,
             message,
             selected: None,
@@ -517,7 +522,7 @@ impl DiagramState {
     }
 }
 
-/// The reason a View → Mermaid menu row is greyed for the active diagram, or `None` when it applies.
+/// The reason a Mermaid menu row is greyed for the active diagram, or `None` when it applies.
 /// Kept as a pure function so menu behaviour is testable without opening a window.
 pub fn mermaid_menu_reason(
     id: &str,

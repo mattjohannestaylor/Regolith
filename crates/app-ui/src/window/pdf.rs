@@ -147,7 +147,7 @@ pub(super) fn page_picture(page: &PageImage, dark: bool) -> Option<Arc<RenderIma
 }
 
 /// A PDF error in words.
-fn pdf_reason(error: &regolith_markdown_pdf_core::PdfError) -> String {
+pub(super) fn pdf_reason(error: &regolith_markdown_pdf_core::PdfError) -> String {
     use regolith_markdown_pdf_core::PdfError;
     match error {
         PdfError::PasswordRequired => "the file needs a password".to_string(),
@@ -588,7 +588,7 @@ impl RootView {
     /// tab behind, so the tab looked open with nothing in it.
     ///
     /// MENU-2 item 6: the row is drawn on every tab, so it checks the surface first. Before this,
-    /// View → PDF → Close on a note cleared the note's stashed pane and closed the note itself.
+    /// PDF → Close on a note cleared the note's stashed pane and closed the note itself.
     pub(super) fn pdf_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::Pdf, "close pdf") {
             return;
@@ -1163,9 +1163,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// Row 2 of the shared formatting bar for a PDF tab: the viewer controls (page, zoom,
-    /// document/close) and the grouped edit controls, moved from the two per-pane toolbars
-    /// (D171, D360). The page-number box is a direct control of the page group.
+    /// Per-mode groups of the shared wrapped formatting bar for a PDF tab: the viewer controls
+    /// (page, zoom, document/close) and the grouped edit controls, moved from the two per-pane
+    /// toolbars (D171, D360). The page-number box is a direct control of the page group. The
+    /// wrapped flow may split a group's items across the two rows, repeating its label.
     pub(super) fn pdf_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
         let p = self.palette;
         let unit = self.metrics.ui_scale;

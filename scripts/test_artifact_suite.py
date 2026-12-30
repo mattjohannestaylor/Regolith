@@ -59,7 +59,7 @@ def make_tarball(root: pathlib.Path, unsafe: bool = False) -> tuple[pathlib.Path
 
 def make_appimage_zip(root: pathlib.Path) -> pathlib.Path:
     package_name = f"{PACKAGE}-AppImage"
-    app_name = f"{PACKAGE}.AppImage"
+    app_name = "Regolith.AppImage"
     app_bytes = b"fake appimage"
     digest = hashlib.sha256(app_bytes).hexdigest()
     archive_path = root / f"{package_name}.zip"
@@ -178,7 +178,7 @@ class ArtifactSuiteTests(unittest.TestCase):
         archive_path = make_appimage_zip(self.root)
         staging = self.root / "appimage-staging"
         prepared = suite.prepare_artifact("appimage", archive_path, staging, VERSION)
-        self.assertEqual(prepared["executable"].name, f"{PACKAGE}.AppImage")
+        self.assertEqual(prepared["executable"].name, "Regolith.AppImage")
         self.assertEqual(prepared["pdfium_marker"], prepared["executable"])
         self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", prepared["wrapper"].read_text(encoding="utf-8"))
 

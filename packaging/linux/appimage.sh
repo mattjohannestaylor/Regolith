@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.5.12 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.6.0 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -34,8 +34,8 @@ usage() {
     cat >&2 <<'USAGE'
 Usage: appimage.sh BIN_DIR VERSION [OUTPUT.AppImage]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
-  VERSION   version used in the AppImage file name
-  OUTPUT    output .AppImage (default ./Regolith-VERSION-ARCH.AppImage)
+  VERSION   release version argument; the default output Regolith.AppImage is not versioned
+  OUTPUT    output .AppImage (default ./Regolith.AppImage)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, REGOLITH_PDFIUM_UNTESTED, APPIMAGE_KEEP
 USAGE
 }
@@ -53,7 +53,7 @@ case "$(uname -m)" in
     *) die "unsupported machine architecture '$(uname -m)' for an AppImage" ;;
 esac
 
-OUT="${3:-$PWD/Regolith-${VERSION}-${ARCH}.AppImage}"
+OUT="${3:-$PWD/Regolith.AppImage}"
 case "$OUT" in
     /*) ;;
     *) OUT="$PWD/$OUT" ;;

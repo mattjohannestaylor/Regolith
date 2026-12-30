@@ -28,32 +28,64 @@ impl Out {
     }
 }
 
-/// Look for `git` on `PATH`.
+/// Standard local install directories searched when `PATH` lacks `git` or is empty/unset, as
+/// happens for GUI and desktop launcher processes. Only used on Unix; Windows keeps its PATH-only
+/// lookup.
+#[cfg(unix)]
+const STANDARD_LOCAL_BIN_DIRS: &[&str] = &[
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/local/sbin",
+    "/usr/sbin",
+    "/sbin",
+];
+
+fn find_in_dir(dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    if !path_is_local(dir) {
+        return None;
+    }
+    for name in names {
+        let candidate = dir.join(name);
+        if path_is_local(&candidate) && candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Look for `git` on `PATH`, then (on Unix) in the standard local install directories. Every
+/// candidate is validated as a local path and returned as an explicit path so `Command` cannot
+/// search the unsanitized `PATH` again.
 pub(crate) fn find_on_path() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &["git.exe", "git.cmd"]
     } else {
         &["git"]
     };
-    let path = std::env::var_os("PATH")?;
-    let cwd = std::env::current_dir().ok()?;
-    for mut dir in std::env::split_paths(&path) {
-        if dir.as_os_str().is_empty() {
-            // An empty PATH component means the process cwd. Keep the executed path explicit so
-            // Command cannot search the unsanitized PATH again after this check.
-            dir = PathBuf::from(".");
-        }
-        if !dir.is_absolute() {
-            dir = cwd.join(dir);
-        }
-        if !path_is_local(&dir) {
-            continue;
-        }
-        for name in names {
-            let candidate = dir.join(name);
-            if path_is_local(&candidate) && candidate.is_file() {
-                return Some(candidate);
+    let cwd = std::env::current_dir().ok();
+    if let Some(path) = std::env::var_os("PATH") {
+        for mut dir in std::env::split_paths(&path) {
+            if dir.as_os_str().is_empty() {
+                // An empty PATH component means the process cwd. Keep the executed path explicit
+                // so Command cannot search the unsanitized PATH again after this check.
+                dir = PathBuf::from(".");
             }
+            if !dir.is_absolute() {
+                match &cwd {
+                    Some(cwd) => dir = cwd.join(dir),
+                    None => continue,
+                }
+            }
+            if let Some(found) = find_in_dir(&dir, names) {
+                return Some(found);
+            }
+        }
+    }
+    #[cfg(unix)]
+    for dir in STANDARD_LOCAL_BIN_DIRS {
+        if let Some(found) = find_in_dir(Path::new(dir), names) {
+            return Some(found);
         }
     }
     None
@@ -551,8 +583,8 @@ pub(crate) fn maintenance_gc_command(binary: &Path, root: &Path) -> Result<Comma
 
 /// What to tell a user whose machine has no `git`.
 pub(crate) fn missing_hint() -> String {
-    "The git program was not found. Install git (https://git-scm.com/downloads) to sync with a remote; \
-     everything else keeps working."
+    "The git program was not found. Install git (https://git-scm.com/downloads) or make sure it is \
+     on PATH to sync with a remote; everything else keeps working."
         .to_string()
 }
 

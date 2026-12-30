@@ -23,8 +23,9 @@ use regolith_markdown_transforms::{
 
 // ---- toolbar, bubble and slash menu (REQ-CMD-2) ----------------------------------------------------------
 
-/// One direct button in the fixed two-row, mode-aware formatting toolbar (D192, owner 2026-12-29).
-/// There are no submenus: every button is one click away and names a real markdown operation.
+/// One direct button in the fixed-height, two-row, mode-aware formatting toolbar (D192, owner
+/// 2026-12-29; wrapped flow 2026-12-30). There are no submenus: every button is one click away
+/// and names a real markdown operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormatButton {
     /// The command id, also what the window logs when the button is clicked.
@@ -37,9 +38,9 @@ pub struct FormatButton {
     pub group: &'static str,
 }
 
-/// One labelled run of buttons in a row of the fixed two-row, mode-aware formatting toolbar (D223).
-/// The label is a small, muted line above the run, so the row reads as categories without a nested
-/// menu.
+/// One labelled run of buttons in the two-row, mode-aware formatting toolbar (D223). The label
+/// is a small, muted line above the run, so the rows read as categories without a nested menu.
+/// A group split across the row break repeats its label on both parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormatGroup {
     /// The `group` value on its buttons.
@@ -48,9 +49,10 @@ pub struct FormatGroup {
     pub label_key: &'static str,
 }
 
-/// The Markdown formatting groups, in drawing order. Row 1 of the fixed two-row, mode-aware bar
-/// uses `history` and `text` in every mode; Markdown mode's row 2 uses the
-/// [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] subset, and every `FormatButton::group` must name one of these.
+/// The Markdown formatting groups, in drawing order. The universal groups [`FORMAT_UNIVERSAL_GROUPS`]
+/// (`history` and `text`) come first in every mode, followed by the divider and the mode's groups;
+/// Markdown's per-mode groups are [`FORMAT_MARKDOWN_GROUPS`]. Every `FormatButton::group` must name
+/// one of these.
 pub const FORMAT_GROUPS: &[FormatGroup] = &[
     FormatGroup {
         id: "history",
@@ -82,19 +84,19 @@ pub const FORMAT_GROUPS: &[FormatGroup] = &[
     },
 ];
 
-/// Row 1 of the fixed two-row, mode-aware formatting toolbar: shared/basic commands, the same
-/// controls in every mode. In Markdown they run on the note; in the other modes an equivalent is
-/// routed where one exists (undo/redo) and the rest are disabled with a catalog reason.
-pub const FORMAT_ROW_ONE_GROUPS: &[&str] = &["history", "text"];
-/// The Markdown-mode groups of row 2: headings, lists, blocks, insert and table. Non-Markdown
-/// modes replace row 2 with their own controls from [`mode_toolbar_groups`].
-pub const FORMAT_ROW_TWO_MARKDOWN_GROUPS: &[&str] =
-    &["headings", "lists", "blocks", "insert", "table"];
+/// The universal formatting-bar groups, in drawing order: shared/basic commands, the same controls
+/// in every mode and always the first section of the wrapped toolbar flow. In Markdown they run on
+/// the note; in the other modes an equivalent is routed where one exists (undo/redo) and the rest
+/// are disabled with a catalog reason.
+pub const FORMAT_UNIVERSAL_GROUPS: &[&str] = &["history", "text"];
+/// The Markdown-mode groups after the universal section and its divider: headings, lists, blocks,
+/// insert and table. Non-Markdown modes use their own groups from [`mode_toolbar_groups`].
+pub const FORMAT_MARKDOWN_GROUPS: &[&str] = &["headings", "lists", "blocks", "insert", "table"];
 
-/// Which mode's toolbar row 2 is showing.
+/// Which mode's per-mode toolbar section is showing after the universal groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarMode {
-    /// Note or loose Markdown editing: row 2 is the Markdown groups.
+    /// Note or loose Markdown editing: the per-mode section is the Markdown groups.
     Markdown,
     /// The PDF viewer and editor.
     Pdf,
@@ -109,7 +111,7 @@ pub enum ToolbarMode {
 }
 
 impl ToolbarMode {
-    /// Every mode with a shared two-row toolbar, in menu order.
+    /// Every mode with a shared two-row wrapped toolbar, in menu order.
     pub const ALL: [ToolbarMode; 6] = [
         Self::Markdown,
         Self::Pdf,
@@ -119,7 +121,7 @@ impl ToolbarMode {
         Self::Drawio,
     ];
 
-    /// Whether row 2 is the Markdown group set.
+    /// Whether the per-mode section is the Markdown group set.
     pub fn is_markdown(self) -> bool {
         matches!(self, Self::Markdown)
     }
@@ -132,9 +134,9 @@ impl ToolbarMode {
         )
     }
 
-    /// The catalog key explaining why a fixed row-1 button is disabled in this mode, or `None`
-    /// when the button runs (in Markdown or through the mode's equivalent).
-    pub fn row_one_unavailable_reason(self, id: &str) -> Option<&'static str> {
+    /// The catalog key explaining why a universal-section button is disabled in this mode, or
+    /// `None` when the button runs (in Markdown or through the mode's equivalent).
+    pub fn universal_unavailable_reason(self, id: &str) -> Option<&'static str> {
         if self.is_markdown() {
             return None;
         }
@@ -149,9 +151,9 @@ impl ToolbarMode {
     }
 }
 
-/// One group of a non-Markdown mode's row 2 in the fixed two-row, mode-aware formatting bar: its
-/// catalog label and the controls (id, catalog label key) it carries. Static controls only; dynamic
-/// page/tab entries are added by the pane builder.
+/// One group of a non-Markdown mode's per-mode toolbar section in the fixed-height, two-row
+/// formatting bar: its catalog label and the controls (id, catalog label key) it carries. Static
+/// controls only; dynamic page/tab entries are added by the pane builder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeToolbarGroupSpec {
     /// Stable group id for tests and row membership.
@@ -334,8 +336,9 @@ const DRAWIO_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[
     },
 ];
 
-/// The groups of a mode's mode-specific row 2, in drawing order. Markdown has none here (its
-/// row-2 groups are the Markdown `FORMAT_GROUPS` subset).
+/// The groups of a mode's per-mode toolbar section, in drawing order. These follow the universal
+/// groups and the divider in the wrapped flow. Markdown has none here (its per-mode groups are
+/// [`FORMAT_MARKDOWN_GROUPS`]).
 pub fn mode_toolbar_groups(mode: ToolbarMode) -> &'static [ModeToolbarGroupSpec] {
     match mode {
         ToolbarMode::Markdown => &[],
@@ -347,15 +350,16 @@ pub fn mode_toolbar_groups(mode: ToolbarMode) -> &'static [ModeToolbarGroupSpec]
     }
 }
 
-/// Row 1 group ids, in drawing order.
-pub fn format_row_one_groups() -> &'static [&'static str] {
-    FORMAT_ROW_ONE_GROUPS
+/// Universal-section group ids, in drawing order.
+pub fn format_universal_groups() -> &'static [&'static str] {
+    FORMAT_UNIVERSAL_GROUPS
 }
 
-/// Row 2 group ids for `mode`, in drawing order.
-pub fn format_row_two_groups(mode: ToolbarMode) -> Vec<&'static str> {
+/// Per-mode group ids for `mode`, in drawing order (after the universal section). Markdown returns
+/// [`FORMAT_MARKDOWN_GROUPS`]; the other modes return the ids of [`mode_toolbar_groups`].
+pub fn format_mode_groups(mode: ToolbarMode) -> Vec<&'static str> {
     if mode.is_markdown() {
-        FORMAT_ROW_TWO_MARKDOWN_GROUPS.to_vec()
+        FORMAT_MARKDOWN_GROUPS.to_vec()
     } else {
         mode_toolbar_groups(mode)
             .iter()
@@ -364,46 +368,48 @@ pub fn format_row_two_groups(mode: ToolbarMode) -> Vec<&'static str> {
     }
 }
 
-/// The button box in the fixed two-row, mode-aware formatting bar: a quarter over the 26 px it was
-/// (owner, 2026-12-25; D256 before). On the formatting rows a button is at least this wide and
-/// grows with the window.
+/// The button box in the fixed-height, two-row, mode-aware formatting bar: a quarter over the 26 px
+/// it was (owner, 2026-12-25; D256 before). On the formatting rows a button is at least this wide
+/// and grows with the window.
 pub const FORMAT_BUTTON_SIZE: f32 = 32.5;
 /// The vector icon inside [`FORMAT_BUTTON_SIZE`]: a quarter over 16 px.
 pub const FORMAT_ICON_SIZE: f32 = 20.0;
-/// How narrow a button of the formatting rows may get before a row-2 group leaves the row. Below
-/// this a button would no longer be a comfortable click target; row 1 never overflows.
+/// How narrow a control of the wrapped formatting bar may get before a whole per-mode group leaves
+/// the flow for the overflow menu. Below this a control would no longer be a comfortable click
+/// target. The universal groups (`history`, `text`) never overflow.
 pub const FORMAT_BUTTON_MIN: f32 = 20.0;
 /// The buttons of the canvas card editor's formatting row, whose panel is only 400 px wide.
 pub const CARD_FORMAT_BUTTON_SIZE: f32 = 26.0;
 /// The card editor's row: 4 px padding, a label line, 2 px, a 26 px button, 4 px padding (D256).
 pub const CARD_FORMAT_BAR_HEIGHT: f32 = 48.0;
-/// Between two buttons of a group, and what a separator takes between two groups.
+/// Between two controls of a group, and what a separator takes between two groups.
 pub const FORMAT_GAP: f32 = 2.0;
 pub const FORMAT_SEPARATOR: f32 = 17.0;
 
-/// Owner, 2026-12-29: the fixed two-row, mode-aware formatting toolbar is exactly 25 % shorter
-/// than the previous two-row bar (0.5.4 / D366). Every vertical measure is scaled by this ratio.
+/// Owner, 2026-12-29: the fixed-height, two-row, mode-aware formatting toolbar is exactly 25 %
+/// shorter than the previous two-row bar (0.5.4 / D366). Every vertical measure is scaled by this
+/// ratio.
 pub const FORMAT_BAR_SCALE: f32 = 0.75;
-/// The fixed row-2 / row-1 button height of the shared formatting bar (24.375 px at 100 %).
+/// The formatting-bar button height on both wrapped rows (24.375 px at 100 %).
 pub const FORMAT_BAR_BUTTON_SIZE: f32 = FORMAT_BUTTON_SIZE * FORMAT_BAR_SCALE;
 /// The vector icon inside a shared formatting-bar button (15 px at 100 %).
 pub const FORMAT_BAR_ICON_SIZE: f32 = FORMAT_ICON_SIZE * FORMAT_BAR_SCALE;
 /// The pre-reduction group-label line baseline: type_scale[0] (12.1) × the D366 ratio
-/// 1.25 / 1.1 = 13.75 px at 100 % and text scale 1. The current fixed two-row bar uses
+/// 1.25 / 1.1 = 13.75 px at 100 % and text scale 1. The current two-row bar uses
 /// [`FORMAT_BAR_LABEL_LINE`], scaled down by [`FORMAT_BAR_SCALE`].
 pub const FORMAT_LABEL_LINE: f32 = 13.75;
 /// The gap between a group's label line and its buttons before the 25 % reduction.
 pub const FORMAT_GROUP_GAP: f32 = 2.0;
 /// The vertical gap between the two rows, and the bar's top/bottom padding, before the reduction
-/// (the baseline `metrics.space(1)` and 4 px padding at scale 1). The current fixed two-row bar
-/// uses [`FORMAT_BAR_GAP`] and [`FORMAT_BAR_PADDING_Y`].
+/// (the baseline `metrics.space(1)` and 4 px padding at scale 1). The current bar uses
+/// [`FORMAT_BAR_GAP`] and [`FORMAT_BAR_PADDING_Y`].
 pub const FORMAT_BAR_GAP_BEFORE: f32 = 4.0;
 pub const FORMAT_BAR_PADDING_BEFORE: f32 = 4.0;
 /// The pre-reduction row height baseline: label line + group gap + button (48.25 px at scale 1).
 pub const FORMAT_BAR_BEFORE_ROW_HEIGHT: f32 =
     FORMAT_LABEL_LINE + FORMAT_GROUP_GAP + FORMAT_BUTTON_SIZE;
 /// The pre-reduction two-row bar height baseline: 48.25 × 2 + 4 gap + 4 + 4 padding = 108.5 px at
-/// scale 1. The current fixed two-row bar height is [`FORMAT_BAR_HEIGHT`].
+/// scale 1. The current bar height is [`FORMAT_BAR_HEIGHT`].
 pub const FORMAT_BAR_BEFORE_HEIGHT: f32 =
     2.0 * FORMAT_BAR_BEFORE_ROW_HEIGHT + FORMAT_BAR_GAP_BEFORE + 2.0 * FORMAT_BAR_PADDING_BEFORE;
 /// The reduced group-label line (10.3125 px at 100 %).
@@ -417,8 +423,8 @@ pub const FORMAT_BAR_PADDING_Y: f32 = FORMAT_BAR_PADDING_BEFORE * FORMAT_BAR_SCA
 /// One row's reduced height: 10.3125 + 1.5 + 24.375 = 36.1875 px at 100 %.
 pub const FORMAT_BAR_ROW_HEIGHT: f32 =
     FORMAT_BAR_LABEL_LINE + FORMAT_BAR_GROUP_GAP + FORMAT_BAR_BUTTON_SIZE;
-/// The fixed two-row, mode-aware bar height: 36.1875 × 2 + 3 + 3 + 3 = 81.375 px at 100 %, exactly
-/// 25 % below the 108.5 px pre-reduction two-row bar.
+/// The fixed-height, two-row, mode-aware bar height: 36.1875 × 2 + 3 + 3 + 3 = 81.375 px at
+/// 100 %, exactly 25 % below the 108.5 px pre-reduction two-row bar.
 pub const FORMAT_BAR_HEIGHT: f32 =
     2.0 * FORMAT_BAR_ROW_HEIGHT + FORMAT_BAR_GAP + 2.0 * FORMAT_BAR_PADDING_Y;
 
@@ -426,8 +432,8 @@ pub const FORMAT_BAR_HEIGHT: f32 =
 /// (D256, TB-4), whose panel is only 400 px wide. `widths` are the groups in drawing order with
 /// their drawn width (separators included); `bar` is the room for them. Whole groups move in the
 /// order blocks, lists, text, until the rest fits. History, headings and an active table group never
-/// move. The result is in the order moved. The main formatting bar stays fixed at two rows and
-/// scales its buttons instead.
+/// move. The result is in the order moved. The main formatting bar wraps its ordered flow across two
+/// rows and scales its controls instead; it never collapses to one row.
 pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> {
     let mut total: f32 = widths.iter().map(|(_, w)| w).sum();
     let mut moved = Vec::new();
@@ -443,88 +449,274 @@ pub fn overflow_groups<'a>(widths: &[(&'a str, f32)], bar: f32) -> Vec<&'a str> 
     moved
 }
 
-/// One row of the fixed two-row, mode-aware formatting bar.
+/// Which part of the ordered toolbar flow a group belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarSection {
+    /// Shared controls shown in every mode (`history`, `text`), always first in the flow.
+    Universal,
+    /// Controls of the active tab's mode, after the strong universal/mode divider.
+    Mode,
+}
+
+/// One group in the single ordered formatting-bar flow before it is wrapped across the two rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolbarFlowGroup<'a> {
+    /// Stable group id (the [`FormatGroup::id`], a mode group's catalog label key for dynamic
+    /// groups, or the pane builder's id).
+    pub id: &'a str,
+    /// Number of direct controls in the group.
+    pub controls: usize,
+    /// Universal section or per-mode section.
+    pub section: ToolbarSection,
+}
+
+/// One contiguous slice of a [`ToolbarFlowGroup`] on one row. A group split at the row break appears
+/// once on each row with the same group id and label shown on both parts; `start`/`end` select the
+/// group's controls in order without reordering or dropping any control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolbarSegment<'a> {
+    /// Index into the flow-groups slice passed to [`toolbar_lines`].
+    pub group: usize,
+    /// The group's stable id.
+    pub id: &'a str,
+    /// Universal section or per-mode section.
+    pub section: ToolbarSection,
+    /// First control of the group in this segment (inclusive, relative to the group).
+    pub start: usize,
+    /// One past the last control of the group in this segment (relative to the group).
+    pub end: usize,
+    /// Draw the strong universal/mode divider before this segment. It is true only on the first
+    /// segment of the first active mode group, and only when universal groups precede it.
+    pub divider_before: bool,
+    /// This segment continues a group whose earlier controls are on the previous row, so its label
+    /// is repeated on the continuation.
+    pub continuation: bool,
+}
+
+/// One row of the wrapped two-row formatting bar.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ToolbarRow<'a> {
-    /// The groups on the row, in drawing order.
-    pub groups: Vec<&'a str>,
-    /// The width every button on the row receives, so the row fills the bar.
+pub struct ToolbarRowLayout<'a> {
+    /// Group slices on the row, in drawing order.
+    pub segments: Vec<ToolbarSegment<'a>>,
+    /// Total controls on the row.
+    pub controls: usize,
+    /// The width every control on the row receives, in physical pixels. It is the row's available
+    /// width after fixed gaps/separators divided by `controls`, rounded down to whole pixels (the
+    /// row spreads the remainder between groups); every control on the row uses the same slot.
     pub button: f32,
-    /// Whole groups moved to the overflow menu, in the order moved.
+}
+
+/// How the single ordered formatting-bar flow is wrapped across the two toolbar rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolbarLines<'a> {
+    /// The two wrapped rows. Both are present for any non-empty flow and fill the bar width;
+    /// neither row has a fixed membership independent of the other.
+    pub lines: Vec<ToolbarRowLayout<'a>>,
+    /// Whole per-mode groups moved to the overflow menu, in the order moved (`blocks`, `insert`,
+    /// `lists`, `table`). Universal groups never move.
     pub moved: Vec<&'a str>,
 }
 
-/// Lays one row out so its buttons fill `bar`: available width is divided among all buttons after
-/// fixed gaps/separators. Only when a button would fall below [`FORMAT_BUTTON_MIN`] are whole
-/// groups moved (blocks, insert, lists, table) to the overflow menu; the row never wraps and there
-/// is no single-row collapse. Used for row 1 in every mode and for the Markdown two-row layout.
-pub fn toolbar_row<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarRow<'a> {
-    let fixed = |line: &[(&str, usize)], overflow: bool| {
-        let gaps: usize = line.iter().map(|(_, n)| n.saturating_sub(1)).sum();
-        let separators = line.len().saturating_sub(1) as f32 * FORMAT_SEPARATOR;
-        let more = if overflow {
-            FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR
-        } else {
-            0.0
-        };
-        (gaps as f32 * FORMAT_GAP + separators + more) * unit
-    };
-    let count = |line: &[(&str, usize)]| line.iter().map(|(_, n)| n).sum::<usize>().max(1) as f32;
-    let mut left = groups.to_vec();
-    let mut moved = Vec::new();
-    let mut candidates = ["blocks", "insert", "lists", "table"].into_iter();
-    loop {
-        let overflow = !moved.is_empty();
-        let room = bar - fixed(&left, overflow);
-        // Whole pixels: rounding every button up would run the row off the window.
-        let button = (room / count(&left)).floor();
-        let next = candidates.find(|id| left.iter().any(|(have, _)| have == id));
-        if button >= (FORMAT_BUTTON_MIN * unit).floor() || next.is_none() {
-            return ToolbarRow {
-                groups: left.iter().map(|(id, _)| *id).collect(),
-                button: button.max(1.0),
-                moved,
-            };
+/// Turns `(group id, control count)` pairs into the ordered flow: groups listed in
+/// [`FORMAT_UNIVERSAL_GROUPS`] are [`ToolbarSection::Universal`]; all other groups are
+/// [`ToolbarSection::Mode`]. Order is preserved.
+pub fn format_flow<'a>(groups: &[(&'a str, usize)]) -> Vec<ToolbarFlowGroup<'a>> {
+    groups
+        .iter()
+        .map(|&(id, controls)| ToolbarFlowGroup {
+            id,
+            controls,
+            section: if FORMAT_UNIVERSAL_GROUPS.contains(&id) {
+                ToolbarSection::Universal
+            } else {
+                ToolbarSection::Mode
+            },
+        })
+        .collect()
+}
+
+/// Builds one row from the controls in `from..to` of `active`. `overflow` reserves the `»` button
+/// and its separator on the last row when any group has moved to overflow.
+fn toolbar_row_layout<'a>(
+    groups: &[ToolbarFlowGroup<'a>],
+    active: &[usize],
+    from: usize,
+    to: usize,
+    first_mode: Option<usize>,
+    has_universal: bool,
+    overflow: bool,
+    bar: f32,
+    unit: f32,
+) -> ToolbarRowLayout<'a> {
+    let mut segments = Vec::new();
+    let mut cursor = 0usize;
+    for &index in active {
+        let group = &groups[index];
+        let start_global = cursor;
+        cursor += group.controls;
+        if group.controls == 0 {
+            continue;
         }
-        let id = next.expect("checked above");
-        left.retain(|(have, _)| *have != id);
-        moved.push(id);
+        let lo = from.max(start_global);
+        let hi = to.min(cursor);
+        if lo >= hi {
+            continue;
+        }
+        let start = lo - start_global;
+        let end = hi - start_global;
+        segments.push(ToolbarSegment {
+            group: index,
+            id: group.id,
+            section: group.section,
+            start,
+            end,
+            divider_before: group.section == ToolbarSection::Mode
+                && Some(index) == first_mode
+                && has_universal
+                && start == 0,
+            continuation: start > 0,
+        });
+    }
+    let controls: usize = segments.iter().map(|s| s.end - s.start).sum();
+    let gaps: usize = segments
+        .iter()
+        .map(|s| (s.end - s.start).saturating_sub(1))
+        .sum();
+    let separators: usize = segments.len().saturating_sub(1)
+        + usize::from(segments.first().is_some_and(|s| s.divider_before));
+    let extra = if overflow {
+        (FORMAT_BAR_BUTTON_SIZE + FORMAT_SEPARATOR) * unit
+    } else {
+        0.0
+    };
+    let fixed = (gaps as f32 * FORMAT_GAP + separators as f32 * FORMAT_SEPARATOR) * unit + extra;
+    let button = if controls == 0 {
+        0.0
+    } else {
+        // Whole pixels: rounding every control up would run the row past the window.
+        ((bar - fixed) / controls as f32).floor().max(1.0)
+    };
+    ToolbarRowLayout {
+        segments,
+        controls,
+        button,
     }
 }
 
-/// How the fixed two-row, mode-aware formatting bar is laid out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ToolbarLines<'a> {
-    /// The two rows: row 1 is always the shared/basic groups in every mode; row 2 is
-    /// [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] in Markdown mode (with any overflow groups moved out in
-    /// very narrow windows), while a non-Markdown mode appends its own row 2 built from
-    /// [`mode_toolbar_groups`].
-    pub lines: Vec<Vec<&'a str>>,
-    /// The width of every button on each row, so both rows fill the bar.
-    pub button: Vec<f32>,
-    /// Row-2 groups moved to the overflow menu, in the order moved.
-    pub moved: Vec<&'a str>,
+/// Lays one active flow out across two rows. Candidate cuts are the two balanced control counts
+/// (`total / 2` and `(total + 1) / 2`, which differ by at most one and may split a group at a
+/// control boundary); the candidate whose smaller-row slot is widest wins, with the lower cut on a
+/// tie. This keeps control counts near-equal while avoiding a fixed-cost imbalance between rows.
+fn wrapped_toolbar_layout<'a>(
+    groups: &[ToolbarFlowGroup<'a>],
+    active: &[usize],
+    total: usize,
+    overflow: bool,
+    bar: f32,
+    unit: f32,
+) -> Vec<ToolbarRowLayout<'a>> {
+    let first_mode = active
+        .iter()
+        .copied()
+        .find(|&i| groups[i].section == ToolbarSection::Mode && groups[i].controls > 0);
+    let has_universal = active
+        .iter()
+        .any(|&i| groups[i].section == ToolbarSection::Universal && groups[i].controls > 0);
+    let mut cuts = Vec::new();
+    for cut in [total / 2, (total + 1) / 2] {
+        if cut >= 1 && cut < total && !cuts.contains(&cut) {
+            cuts.push(cut);
+        }
+    }
+    if cuts.is_empty() {
+        cuts.push(total.max(1));
+    }
+    let mut best: Option<(f32, Vec<ToolbarRowLayout<'a>>)> = None;
+    for cut in cuts {
+        let first = toolbar_row_layout(
+            groups,
+            active,
+            0,
+            cut.min(total),
+            first_mode,
+            has_universal,
+            false,
+            bar,
+            unit,
+        );
+        let second = toolbar_row_layout(
+            groups,
+            active,
+            cut.min(total),
+            total,
+            first_mode,
+            has_universal,
+            overflow,
+            bar,
+            unit,
+        );
+        let worst = match (first.controls > 0, second.controls > 0) {
+            (true, true) => first.button.min(second.button),
+            (true, false) => first.button,
+            (false, true) => second.button,
+            (false, false) => 0.0,
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_worst, _)| worst > *best_worst)
+        {
+            best = Some((worst, vec![first, second]));
+        }
+    }
+    best.map_or_else(Vec::new, |(_, rows)| rows)
 }
 
-/// Lays the fixed two Markdown-mode rows out so both fill `bar`. For a non-Markdown mode the window
-/// lays row 1 out with [`toolbar_row`] and appends its own row 2 from [`mode_toolbar_groups`].
-/// Row membership is never recomputed from width: row 1 is always [`FORMAT_ROW_ONE_GROUPS`], row 2
-/// is always [`FORMAT_ROW_TWO_MARKDOWN_GROUPS`] except for whole groups moved to overflow when a
-/// button would fall below [`FORMAT_BUTTON_MIN`]. No one-line collapse exists.
-pub fn toolbar_lines<'a>(groups: &[(&'a str, usize)], bar: f32, unit: f32) -> ToolbarLines<'a> {
-    let pick = |ids: &[&str]| -> Vec<(&'a str, usize)> {
-        groups
+/// Wraps the single ordered formatting-bar flow across the two rows so both fill `bar`. Universal
+/// groups come first, then the per-mode groups; the divider is marked on the first mode segment.
+/// Controls are split in flow order at the balanced control boundary, splitting a group across the
+/// row break when needed (both segments repeat the label). Each row divides its available width
+/// after fixed gaps and separators among its controls, so universal and mode controls on a row get
+/// one equal slot and the two balanced rows have near-equal control density. When a row's slot
+/// would fall below [`FORMAT_BUTTON_MIN`] (scaled by `unit`), whole groups leave in the order
+/// `blocks`, `insert`, `lists`, `table` to the overflow menu and the remaining flow is rebalanced
+/// until both rows fit; `history`/`text` never leave. Two rows always remain; there is no
+/// one-line collapse.
+pub fn toolbar_lines<'a>(groups: &[ToolbarFlowGroup<'a>], bar: f32, unit: f32) -> ToolbarLines<'a> {
+    let mut active: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.controls > 0)
+        .map(|(index, _)| index)
+        .collect();
+    if active.is_empty() {
+        return ToolbarLines::default();
+    }
+    let mut moved = Vec::new();
+    let minimum = (FORMAT_BUTTON_MIN * unit).floor();
+    loop {
+        let total: usize = active.iter().map(|&i| groups[i].controls).sum();
+        let lines = wrapped_toolbar_layout(groups, &active, total, !moved.is_empty(), bar, unit);
+        let fits = lines
             .iter()
-            .copied()
-            .filter(|(id, _)| ids.contains(id))
-            .collect()
-    };
-    let first = toolbar_row(&pick(FORMAT_ROW_ONE_GROUPS), bar, unit);
-    let second = toolbar_row(&pick(FORMAT_ROW_TWO_MARKDOWN_GROUPS), bar, unit);
-    ToolbarLines {
-        lines: vec![first.groups, second.groups],
-        button: vec![first.button, second.button],
-        moved: second.moved,
+            .filter(|row| row.controls > 0)
+            .all(|row| row.button >= minimum);
+        if fits {
+            return ToolbarLines { lines, moved };
+        }
+        let next = ["blocks", "insert", "lists", "table"]
+            .into_iter()
+            .find_map(|candidate| {
+                active
+                    .iter()
+                    .copied()
+                    .find(|&i| groups[i].id == candidate)
+                    .map(|i| (i, groups[i].id))
+            });
+        let Some((index, id)) = next else {
+            return ToolbarLines { lines, moved };
+        };
+        active.retain(|&i| i != index);
+        moved.push(id);
     }
 }
 
@@ -533,10 +725,10 @@ pub fn format_groups() -> &'static [FormatGroup] {
     FORMAT_GROUPS
 }
 
-/// The Markdown formatting buttons in a fixed order: row 1 uses history/text in every mode,
-/// Markdown mode's row 2 uses the remaining [`FORMAT_GROUPS`], and a non-Markdown mode replaces row
-/// 2 with its own controls from [`mode_toolbar_groups`]; every button is one click away, never in a
-/// nested menu.
+/// The Markdown formatting buttons in a fixed order: the universal section uses history/text in
+/// every mode, Markdown's per-mode section uses the remaining [`FORMAT_GROUPS`], and a non-Markdown
+/// mode uses its own controls from [`mode_toolbar_groups`] after the divider; every button is one
+/// click away, never in a nested menu.
 pub const FORMAT_BUTTONS: &[FormatButton] = &[
     FormatButton {
         id: "format.undo",
@@ -1099,20 +1291,25 @@ fn fence(kind: &str, body: &str) -> String {
     format!("```{kind}\n{body}```\n")
 }
 
-/// The files an Insert button lists: an extension without its dot, `""` for every file. `None` for a
-/// button that does not pick a file.
+/// The files an existing-file Insert command lists: an extension without its dot, `""` for every
+/// file. `None` for a command that does not pick a file. The old `insert.pdf` and `insert.canvas`
+/// toolbar ids stay the existing-file leaves, so their buttons keep opening the filtered picker.
 pub fn insert_picker(command_id: &str) -> Option<&'static str> {
     match command_id {
         "insert.pdf" => Some("pdf"),
         "insert.canvas" => Some("canvas"),
         "insert.file" => Some(""),
+        "insert.existing_mermaid" => Some("mmd"),
+        "insert.existing_drawio" => Some("drawio"),
+        "insert.existing_excalidraw" => Some("excalidraw"),
         _ => None,
     }
 }
 
 /// The text an insert command puts at the caret: a fenced block holding a small valid starter, or
 /// `None` for a command that is not a block insert. The text is the same as the starters of the
-/// `blocks` crate, so what the menu inserts always renders.
+/// `blocks` crate, so what the menu inserts always renders. The Mermaid, Excalidraw and draw.io
+/// ids are the Insert → <kind> → Insert new leaves and stay the toolbar buttons' own ids too.
 pub fn block_insert_text(command_id: &str) -> Option<String> {
     let kind = match command_id {
         "block.chart" => "rg-chart",

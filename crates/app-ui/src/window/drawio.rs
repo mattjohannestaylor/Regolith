@@ -61,18 +61,16 @@ impl RootView {
             .tabs
             .tabs()
             .iter()
-            .find(|tab| tab.payload.view == TabView::Drawio)
+            .find(|tab| {
+                tab.payload.view == TabView::Drawio
+                    && self
+                        .drawio_of(&tab.payload)
+                        .is_some_and(|state| state.path.is_none() && state.inline.is_none())
+            })
             .map(|tab| tab.id);
         if let Some(existing) = existing {
-            let is_pathless = self
-                .tabs
-                .get(existing)
-                .and_then(|tab| self.drawio_of(tab))
-                .is_some_and(|state| state.path.is_none());
-            if is_pathless {
-                self.switch_tab(existing, window, cx);
-                return;
-            }
+            self.switch_tab(existing, window, cx);
+            return;
         }
         let doc = match DrawioDocument::parse(EXAMPLE_DRAWIO.as_bytes()) {
             Ok(doc) => doc,
@@ -160,7 +158,12 @@ impl RootView {
         );
     }
 
-    fn open_drawio_tab(&mut self, tab: DrawioTab, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_drawio_tab(
+        &mut self,
+        tab: DrawioTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.stash_active_tab();
         let editor = self.new_tab_editor(window, cx);
         self.tabs.open(NoteTab {
@@ -238,6 +241,44 @@ impl RootView {
                 return false;
             }
         };
+        if let Some(target) = state.inline.clone() {
+            if !state.is_dirty() {
+                self.log.event(
+                    "drawio",
+                    "the inline drawing has no changes; nothing written",
+                );
+                return true;
+            }
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    let reason = format!("the drawing is not UTF-8 text ({error})");
+                    self.log
+                        .event("drawio", &format!("inline save failed: {reason}"));
+                    self.status = format!("Could not save inline draw.io diagram: {reason}");
+                    state.mark_save_failed(reason);
+                    cx.notify();
+                    return false;
+                }
+            };
+            return match self.write_inline_diagram_source(&target, &text, "draw.io", cx) {
+                Ok(()) => {
+                    if let Some(bound) = state.inline.as_mut() {
+                        bound.fence_source = text.clone();
+                    }
+                    state.mark_saved(text.as_bytes());
+                    state.message =
+                        format!("saved inline draw.io diagram into {}", target.note_path);
+                    cx.notify();
+                    true
+                }
+                Err(reason) => {
+                    state.mark_save_failed(reason);
+                    cx.notify();
+                    false
+                }
+            };
+        }
         let Some(path) = state.path.clone() else {
             if self.save_is_automatic {
                 self.log
@@ -1994,9 +2035,11 @@ impl RootView {
 
     // ---- the pane ----------------------------------------------------------
 
-    /// Row 2 of the shared formatting bar for a draw.io tab: export/save, editing, zoom and pages
-    /// controls plus the page tabs, moved from the old per-pane toolbar. Undo/redo are the fixed
-    /// row-1 controls routed to `drawio_undo_redo`; no duplicate buttons remain.
+    /// Per-mode groups of the shared wrapped formatting bar for a draw.io tab: export/save,
+    /// editing, zoom and pages controls plus the page tabs, moved from the old per-pane toolbar.
+    /// Undo/redo are the universal controls routed to `drawio_undo_redo`; no duplicate buttons
+    /// remain. The wrapped flow may split a group's items across the two rows, repeating its
+    /// label.
     pub(super) fn drawio_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
         let Some(tab) = self.drawio.as_ref() else {
             return Vec::new();

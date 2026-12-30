@@ -62,6 +62,17 @@ const PROMPT_ITEMS: usize = 6;
 /// The first free `Untitled.md`, `Untitled 2.md`, ... in `folder` (empty for the vault's top level).
 /// File names are compared without case, as Windows does.
 pub(super) fn untitled_path(folder: &str, taken: &[VaultPath]) -> Option<VaultPath> {
+    untitled_path_with_extension(folder, "md", taken)
+}
+
+/// The first free `Untitled.<extension>`, `Untitled 2.<extension>`, ... in `folder` (empty for the
+/// vault's top level). File names are compared without case, as Windows does, so every new file
+/// type follows the same collision rule as a new note.
+pub(super) fn untitled_path_with_extension(
+    folder: &str,
+    extension: &str,
+    taken: &[VaultPath],
+) -> Option<VaultPath> {
     let taken: HashSet<String> = taken.iter().map(|p| p.as_str().to_lowercase()).collect();
     let prefix = match folder {
         "" => String::new(),
@@ -69,8 +80,8 @@ pub(super) fn untitled_path(folder: &str, taken: &[VaultPath]) -> Option<VaultPa
     };
     (1..=taken.len() + 1)
         .map(|n| match n {
-            1 => format!("{prefix}Untitled.md"),
-            n => format!("{prefix}Untitled {n}.md"),
+            1 => format!("{prefix}Untitled.{extension}"),
+            n => format!("{prefix}Untitled {n}.{extension}"),
         })
         .find(|name| !taken.contains(&name.to_lowercase()))
         .and_then(|name| VaultPath::new(&name).ok())
@@ -419,6 +430,7 @@ impl RootView {
         self.save_all_canvas(cx);
         self.save_all_drawio(cx);
         self.sync_all_excalidraw_sources(cx);
+        self.save_all_inline_diagrams(cx);
         self.remember_canvas_viewports();
         if leaving == Leaving::Window {
             self.save_layout(true);
@@ -561,7 +573,7 @@ impl RootView {
         let drawings: Vec<(Option<String>, &'static str, String)> = self
             .all_tabs()
             .filter_map(|t| self.diagram_of(t))
-            .filter(|d| d.unsaved())
+            .filter(|d| d.inline.is_none() && d.unsaved())
             .map(|d| (d.path.clone(), d.extension(), d.source.clone()))
             .collect();
         for (path, extension, source) in drawings {

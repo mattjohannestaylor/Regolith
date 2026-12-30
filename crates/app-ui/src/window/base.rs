@@ -65,7 +65,7 @@ impl RootView {
         })
     }
 
-    fn base_eval_now(&mut self) {
+    pub(super) fn base_eval_now(&mut self) {
         let Some(mut state) = self.base.take() else {
             return;
         };
@@ -239,6 +239,16 @@ impl RootView {
             self.save_layout_soon(cx);
         }
         cx.notify();
+    }
+
+    /// Closes the active Base tab (Bases → Close base). The command is reachable from the palette
+    /// on any tab, so the handler checks the surface first, as the PDF, diagram and canvas Close
+    /// rows do. The tab's Base state is stashed and dropped by the normal tab close path.
+    pub(super) fn base_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.surface_ready(TabView::Base, "close base") {
+            return;
+        }
+        self.close_active_tab(window, cx);
     }
 
     /// Edit-menu Copy/Paste on a base table: copy the selected row as TSV, or paste TSV cells
@@ -1721,9 +1731,11 @@ impl RootView {
 
     // ---- the pane ----------------------------------------------------------
 
-    /// Row 2 of the shared formatting bar for a Base tab (rendered and source modes alike): the
-    /// base's own controls, moved from the old per-pane toolbar. Undo/redo are the fixed row-1
-    /// controls routed to `base_undo_redo`; the view tabs stay in the pane strip below the bar.
+    /// Per-mode groups of the shared wrapped formatting bar for a Base tab (rendered and source
+    /// modes alike): the base's own controls, moved from the old per-pane toolbar. Undo/redo are
+    /// the universal controls routed to `base_undo_redo`; the view tabs stay in the pane strip
+    /// below the bar. The wrapped flow may split these items across the two rows with the label
+    /// repeated on the continuation.
     pub(super) fn base_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
         let Some(state) = self.base.as_ref() else {
             return Vec::new();

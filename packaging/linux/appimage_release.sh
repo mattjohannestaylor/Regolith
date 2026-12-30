@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Assemble the portable Regolith AppImage release (owner, 2026-12-28): one relocatable directory
-# `Regolith-<version>-<arch>-AppImage/` whose AppImage is self-contained (binary, PDFium, desktop
-# entry, icons and licences) and whose top level also holds `README.md`, `LICENSE.md`,
-# `DEPENDENCIES.md` and the writable `Data/` folder (`Logs/`, `Models/`, `Cache/`, `State/` and
-# `settings.toml`). The AppImage's AppRun points `REGOLITH_DATA_DIR` at that `Data/` folder beside
-# the AppImage. Deleting `Data/` leaves a valid release; the next launch recreates the skeleton.
+# `Regolith-<version>-<arch>-AppImage/` whose self-contained AppImage is named `Regolith.AppImage`
+# (binary, PDFium, desktop entry, icons and licences) and whose top level also holds `README.md`,
+# `LICENSE.md`, `DEPENDENCIES.md` and the writable `Data/` folder (`Logs/`, `Models/`, `Cache/`,
+# `State/` and `settings.toml`). The AppImage's AppRun points `REGOLITH_DATA_DIR` at that `Data/`
+# folder beside the AppImage. Deleting `Data/` leaves a valid release; the next launch recreates
+# the skeleton. The short inner name leaves room for deep launch paths under KDE KIO's systemd
+# transient-unit naming (systemd caps unit names at 255 characters).
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Blended Sigmoid
@@ -14,7 +16,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage_release.sh target/release 0.5.12 [output.zip]
+#         packaging/linux/appimage_release.sh target/release 0.6.0 [output.zip]
 #
 # The default output is `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` at
 # the repository root (gitignored).
@@ -33,7 +35,7 @@ usage() {
     cat >&2 <<'USAGE'
 Usage: appimage_release.sh BIN_DIR VERSION [OUTPUT.zip]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
-  VERSION   version used in the AppImage and archive names
+  VERSION   version used in the package folder and archive names
   OUTPUT    output archive (default releases/AppImage/VERSION/Regolith-VERSION-ARCH-AppImage.zip)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, REGOLITH_PDFIUM_UNTESTED,
              APPIMAGE_RELEASE_KEEP
@@ -53,7 +55,10 @@ case "$(uname -m)" in
 esac
 
 PKG="Regolith-${VERSION}-${ARCH}-AppImage"
-APPIMG="Regolith-${VERSION}-${ARCH}.AppImage"
+# KDE KIO names a launched AppImage's transient systemd unit after its full escaped path, and
+# systemd caps unit names at 255 bytes. Keeping the inner file's name short leaves room for a deep
+# home or sync folder; the outer folder and zip stay versioned.
+APPIMG="Regolith.AppImage"
 OUT="${3:-$ROOT/releases/AppImage/$VERSION/${PKG}.zip}"
 case "$OUT" in
     /*) ;;

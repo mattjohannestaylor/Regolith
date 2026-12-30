@@ -110,7 +110,7 @@ impl RootView {
 
     /// Read `path` and open it as its own editable tab. Returns `None` when the file cannot be read
     /// or is not UTF-8; the message says why.
-    fn open_loose_tab(
+    pub(super) fn open_loose_tab(
         &mut self,
         path: PathBuf,
         window: &mut Window,

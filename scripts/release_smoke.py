@@ -29,7 +29,7 @@ Run standalone against a built binary:
 Or against an extracted release install directory (the CI release script uses this so the smoke
 runs the shipped archive layout itself):
 
-    python3 scripts/release_smoke.py --install /path/to/Regolith-0.5.12-x86_64
+    python3 scripts/release_smoke.py --install /path/to/Regolith-0.6.0-x86_64
 
 It is also run by `cargo xtask verify --release` after the release binary is built.
 """

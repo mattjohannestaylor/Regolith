@@ -54,6 +54,11 @@ remote runner, so authentication remains git's own (REQ-GIT-9, REQ-OFF-1).
   snapshot index is the intentional `GIT_INDEX_FILE` exception, written under
   `VcsOptions.cache_dir/vcs` (`<Data>/Cache/vcs` in the application; owner, 2026-12-24). The Git
   binary, PATH candidates, repository root and temporary index directory are local-only too (D186).
+  When `PATH` is empty, unset or lacks `git` (common for GUI and desktop launcher processes), Unix
+  lookup falls back to the standard local install directories `/usr/local/bin`, `/usr/bin`, `/bin`,
+  `/usr/local/sbin`, `/usr/sbin` and `/sbin`, validating each candidate with `path_is_local` and
+  passing the resolved path to `Command` so the unsanitized `PATH` is never searched again. Windows
+  keeps its PATH-only lookup.
 - **Repository shape and reported paths**: gitfiles and `commondir` must name one local target.
   `objects/info/alternates` and `http-alternates` are refused rather than followed; hydrate a partial
   repository before reopening it. Git-reported absolute Git, pack and exclude paths are validated

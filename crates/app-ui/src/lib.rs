@@ -34,6 +34,7 @@ pub mod graphfilter;
 pub mod humandate;
 mod i18nscan;
 mod icons;
+pub mod inline_diagram;
 pub mod leftovers;
 #[cfg(feature = "window")]
 mod mathtext;

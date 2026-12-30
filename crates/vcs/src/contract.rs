@@ -42,7 +42,9 @@ pub struct VcsOptions {
     /// This device's name: the last part of the hidden ref (`refs/regolith/autosave/<device>`).
     pub device: String,
     /// The `git` binary to use for all work, including explicit fetch and push; `None` looks it up on
-    /// `PATH`. Local commands use the same binary under the offline policy (D185).
+    /// `PATH`, then (on Unix) in the standard local install directories (`/usr/local/bin`, `/usr/bin`,
+    /// `/bin`, `/usr/local/sbin`, `/usr/sbin`, `/sbin`) when `PATH` is empty, unset or lacks `git`.
+    /// Local commands use the same binary under the offline policy (D185).
     pub git_binary: Option<PathBuf>,
     /// Folder for the private temporary Git index files snapshots and checkpoints use. It lives in
     /// the application's cache folder (`<Data>/Cache/vcs`), so a snapshot writes nothing outside

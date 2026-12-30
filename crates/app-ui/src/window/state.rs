@@ -112,6 +112,14 @@ pub(super) enum DatedNote {
     Monthly,
 }
 
+/// Which piece of today's ISO date Insert → Dates writes at the caret.
+#[derive(Clone, Copy)]
+pub(super) enum InsertDatePart {
+    Day,
+    Month,
+    Year,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
     pub(super) background: u32,
@@ -584,6 +592,9 @@ pub(super) fn available_themes(custom: Option<&Theme>) -> Vec<Theme> {
 pub(super) struct BlockCard {
     /// The card's stable id: its element id and its key in the accessibility tree (REQ-QRY-14).
     pub(super) id: SharedString,
+    /// The block's kind and source, so a diagram card can open the native editor for its fence.
+    pub(super) kind: String,
+    pub(super) source: String,
     pub(super) state: CardState,
     /// The "refreshing" mark, from the message catalog (REQ-SET-4).
     pub(super) refreshing_label: String,
@@ -646,6 +657,8 @@ pub(super) enum BlockActionKind {
     Open,
     /// Toggle a task in its own note, by the verified edit.
     Toggle,
+    /// Open the native editor bound to an inline diagram fence.
+    EditDiagram,
 }
 
 /// Which arm `action` is.
@@ -654,6 +667,7 @@ pub(super) fn block_action_kind(action: &CardAction) -> BlockActionKind {
         CardAction::Jump(_) => BlockActionKind::Jump,
         CardAction::Open(_) => BlockActionKind::Open,
         CardAction::Toggle(_) => BlockActionKind::Toggle,
+        CardAction::EditDiagram { .. } => BlockActionKind::EditDiagram,
     }
 }
 
@@ -825,6 +839,29 @@ impl Render for BlockCard {
             .h(px(self.state.height))
             .text_color(rgb(self.ink))
             .overflow_hidden();
+        if self.interactive && crate::inline_diagram::editable_kind(&self.kind) {
+            let queue = Rc::clone(&self.actions);
+            let log = self.log.clone();
+            let root = self.root.clone();
+            let kind = self.kind.clone();
+            let source = self.source.clone();
+            let from_face = self.from_face;
+            card = card.on_mouse_down(MouseButton::Left, move |ev, _, cx| {
+                if ev.click_count == 2 {
+                    log.event("block", "diagram card double-clicked");
+                    queue.borrow_mut().push(QueuedBlockAction {
+                        action: CardAction::EditDiagram {
+                            kind: kind.clone(),
+                            source: source.clone(),
+                        },
+                        from_face,
+                    });
+                    if let Some(root) = root.upgrade() {
+                        root.update(cx, |_, cx| cx.notify());
+                    }
+                }
+            });
+        }
         // A picture is drawn as an image (SVG, 6.18.9); the text alternative stays for screen readers.
         match &self.state.picture {
             Some(svg) => {
@@ -1107,6 +1144,14 @@ impl ImageEditorState {
     }
 }
 
+/// File → Save as: the target path box, the last refusal and the one-frame refocus belt (the
+/// rename bar's shape).
+pub(super) struct SaveAsState {
+    pub(super) input: Entity<crate::textbox::TextBox>,
+    pub(super) error: Option<String>,
+    pub(super) focus_pending: bool,
+}
+
 /// The rename command's state (REQ-VLT-7, REQ-WIN-8): the path being typed, and the plan once it was shown.
 pub(super) struct RenameState {
     pub(super) from: VaultPath,
@@ -1158,12 +1203,17 @@ pub(super) enum OverlayKind {
     Switch,
     Palette,
     Slash,
-    /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`, then
-    /// `.excalidraw`/`.drawio`. The extension carries no dot and is matched case-insensitively.
+    /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`,
+    /// `.excalidraw`/`.drawio` and `.base`. The extension carries no dot and is matched
+    /// case-insensitively.
     Files(&'static str),
-    /// The vault's files of one kind (`""` is every kind), for the Insert buttons: a choice puts
-    /// `![[path]]` in the note. No file is copied, moved or changed.
+    /// The vault's files of one kind (`""` is every kind), for the Insert buttons and the Insert
+    /// filetype submenus' existing-file leaves: a choice puts `![[path]]` in the note. No file is
+    /// copied, moved or changed.
     InsertFile(&'static str),
+    /// The vault's drawable raster images (PNG, JPEG, JPEG XL, WebP), for Insert → Image → Insert
+    /// existing image: a choice puts `![[path]]` in the note like [`InsertFile`].
+    InsertImage,
     /// Every vault file, with no extension filter (C4, ticket §7): the Add-file-card picker. The
     /// model holds any vault-relative path and the tree's dispatch opens every kind, so the card
     /// picker refuses none of them; the three single-extension callers above are unchanged.
@@ -1279,7 +1329,7 @@ pub(super) struct NoteFind {
     pub(super) editor: Entity<EditorState>,
     pub(super) open: bool,
     pub(super) query: Option<Entity<TextBox>>,
-    /// The box of the replace row while that row is shown.
+    /// The Replace box while the Replace controls are shown in the Find row.
     pub(super) replace: Option<Entity<TextBox>>,
     pub(super) matches: Vec<std::ops::Range<usize>>,
     pub(super) current: Option<usize>,
@@ -4781,6 +4831,14 @@ pub(super) enum MenuId {
     View,
     /// MENU-2 item 7 (D287): the graph has its own heading, one row group, no nested submenu.
     Graph,
+    /// MENU-2: the format menus are top-level dropdowns directly right of Graph.
+    Pdf,
+    Mermaid,
+    Excalidraw,
+    Drawio,
+    Canvas,
+    /// Bases (`.base`) format menu, right of Canvas.
+    Base,
     Note,
     Vault,
     Settings,
@@ -5007,7 +5065,7 @@ pub(super) fn graph_registry() -> (Box<dyn Registry>, Arc<AtomicUsize>) {
     );
     let mut specs = vec![
         command("view.search", "Search in this vault", Some("Mod+Shift+F")),
-        command("view.quick_switch", "Go to note", Some("Mod+P")),
+        command("view.quick_switch", "Open", Some("Mod+P")),
         command(
             "view.command_palette",
             "Command palette",

@@ -1,10 +1,11 @@
-//! In-note Find (D357): the bar above the note editor and the Find menu's actions.
+//! In-note Find (D357): the second formatting-toolbar row while open, and the Find menu's actions.
 //!
 //! Matches come from the session document's own `Editor::find` — case, whole-word and regex are
 //! the editor-core query's (REQ-ED-12). A loose tab has no session, so its matches come from a
 //! throwaway editor over the view text. Ranges are converted to view offsets and painted by the
 //! engine's `set_search`; stepping selects the match and scrolls it to the top, `jump_to`'s
-//! shape. The second row replaces (D360): one match and on to the next, or every match as one undo step.
+//! shape. Replace (D360) shares the same toolbar row: one match and on to the next, or every match
+//! as one undo step.
 
 use super::*;
 
@@ -93,7 +94,7 @@ impl RootView {
     }
 
     /// Whether the bar is open on the focused pane's active editor.
-    fn note_find_open_here(&self) -> bool {
+    pub(super) fn note_find_open_here(&self) -> bool {
         let owner = self.editor().entity_id().as_u64();
         self.note_find
             .as_ref()
@@ -381,7 +382,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Open the bar with its replace row, or close that row again.
+    /// Open the bar with its Replace controls, or hide them again.
     pub(super) fn toggle_note_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.findable_tab() {
             self.log.event("find", "refused: no note is open");
@@ -393,7 +394,7 @@ impl RootView {
         } else if self.note_find.as_ref().is_some_and(|s| s.replace.is_some()) {
             if let Some(state) = &mut self.note_find {
                 state.replace = None;
-                // The row may have held the keyboard focus.
+                // The Replace box may have held the keyboard focus.
                 if let Some(query) = state.query.clone() {
                     query.update(cx, |bx, cx| bx.focus(window, cx));
                 }
@@ -604,15 +605,18 @@ impl RootView {
         self.note_find_refresh(false, cx);
     }
 
-    /// The Find bar above the note editor (D357): the query box, the match count, the four
-    /// option chips and the stepping buttons. Shown only while it is open on the focused
-    /// pane's active tab; the unfocused pane has no bars (the other strips are the same).
-    pub(super) fn note_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The second formatting-toolbar row while Find/Replace is open on the active note or loose
+    /// tab (D357, D360): the query box, match count, stepping and option buttons, the Replace box
+    /// and buttons while that option is shown, and the close button pinned to the far right. It
+    /// fills the bar's full width on one line and replaces the second wrapped row inside the same
+    /// bar chrome, leaving the first wrapped row unchanged (see `formatting_bar_for` and
+    /// `note_find_toolbar` in `window.rs`).
+    pub(super) fn note_find_toolbar_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         let state = self.note_find.as_ref()?;
         if !state.open || state.editor.entity_id().as_u64() != self.editor().entity_id().as_u64() {
             return None;
         }
-        let p = self.palette;
+        let unit = self.metrics.ui_scale;
         let find = state.query.clone()?;
         let summary = if find.read(cx).text(cx).is_empty() {
             String::new()
@@ -638,50 +642,22 @@ impl RootView {
         };
         // The chips are written out, not built by a helper closure, so each literal id is where
         // the control inventory reads it (`scripts/inventory_controls.py`) (D357 review).
-        let replace_row = state.replace.clone().map(|with| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px(px(12.))
-                .pb(px(4.))
-                .child(self.find_box(with, cx))
-                .child(self.button(
-                    "note-replace-one",
-                    Content::Label(self.msg("note_find.replace")),
-                    Variant::Secondary,
-                    Size::Sm,
-                    ButtonState::disabled(state.matches.is_empty()),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note replace one");
-                        this.replace_note_find(false, cx);
-                    }),
-                    cx,
-                ))
-                .child(self.button(
-                    "note-replace-all",
-                    Content::Label(self.msg("note_find.replace_all")),
-                    Variant::Secondary,
-                    Size::Sm,
-                    ButtonState::disabled(state.matches.is_empty()),
-                    act(|this, _window, cx| {
-                        this.log.event("click", "note replace all");
-                        this.replace_note_find(true, cx);
-                    }),
-                    cx,
-                ))
-        });
-        let find_row = div()
+        let mut row = div()
+            .w_full()
+            .min_h(px(FORMAT_BAR_ROW_HEIGHT * unit))
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
-            .gap_2()
-            .px(px(12.))
-            .py(px(4.))
+            .gap(self.metrics.space(1))
             .child(self.find_box(find, cx))
-            .child(div().flex_none().child(summary))
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(TypeRole::Row.size(&self.metrics))
+                    .text_color(rgb(self.palette.muted))
+                    .child(summary),
+            )
             .child(self.button(
                 "note-find-previous",
                 Content::Label(self.msg("pdf.find_previous")),
@@ -756,34 +732,56 @@ impl RootView {
                     this.toggle_note_find_option(NoteFindOption::Wrap, cx);
                 }),
                 cx,
-            ))
-            .child(self.button(
-                "note-find-close",
-                Content::Icon("close"),
-                Variant::Ghost,
-                Size::Sm,
-                ButtonState::default().tip(self.msg("note_find.close_tip")),
-                act(|this, _window, cx| {
-                    this.log.event("click", "note find close");
-                    this.close_note_find(cx);
-                }),
-                cx,
             ));
+        if let Some(with) = state.replace.clone() {
+            row = row
+                .child(self.find_box(with, cx))
+                .child(self.button(
+                    "note-replace-one",
+                    Content::Label(self.msg("note_find.replace")),
+                    Variant::Secondary,
+                    Size::Sm,
+                    ButtonState::disabled(state.matches.is_empty()),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note replace one");
+                        this.replace_note_find(false, cx);
+                    }),
+                    cx,
+                ))
+                .child(self.button(
+                    "note-replace-all",
+                    Content::Label(self.msg("note_find.replace_all")),
+                    Variant::Secondary,
+                    Size::Sm,
+                    ButtonState::disabled(state.matches.is_empty()),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note replace all");
+                        this.replace_note_find(true, cx);
+                    }),
+                    cx,
+                ));
+        }
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .bg(rgb(p.chrome))
-                .border_b_1()
-                .border_color(rgb(p.border_subtle))
-                .child(find_row)
-                .children(replace_row)
-                .into_any_element(),
+            row.child(
+                self.button(
+                    "note-find-close",
+                    Content::Icon("close"),
+                    Variant::Ghost,
+                    Size::Sm,
+                    ButtonState::default().tip(self.msg("note_find.close_tip")),
+                    act(|this, _window, cx| {
+                        this.log.event("click", "note find close");
+                        this.close_note_find(cx);
+                    }),
+                    cx,
+                )
+                .ml_auto(),
+            ),
         )
     }
 
-    /// A text box of the bar. It gives up width first: five option buttons plus the count must
-    /// still fit a 1280 px window at UI scale 110/125 %.
+    /// A text box of a find bar. It gives up width first so the option buttons and count fit one
+    /// line at 1280 px and UI scale 125 %, including when Replace is open.
     pub(super) fn find_box(&self, input: Entity<TextBox>, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         div()

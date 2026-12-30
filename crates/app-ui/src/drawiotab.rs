@@ -16,6 +16,8 @@ use regolith_markdown_drawio::{
 };
 use regolith_markdown_vault_core::VaultPath;
 
+use crate::inline_diagram::InlineDiagramTarget;
+
 /// Why a draw.io save cannot or can proceed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DrawioSavePlan {
@@ -223,6 +225,8 @@ pub struct DrawioEditor {
 #[derive(Clone, Debug)]
 pub struct DrawioTab {
     pub path: Option<VaultPath>,
+    /// The inline note fence this tab edits, when it was opened from a diagram card.
+    pub inline: Option<InlineDiagramTarget>,
     pub doc: DrawioDocument,
     /// Semantic fingerprint of the saved baseline, used for dirty/conflict checks.
     saved_fingerprint: String,
@@ -261,6 +265,7 @@ impl DrawioTab {
         };
         DrawioTab {
             path,
+            inline: None,
             doc,
             saved_fingerprint,
             on_disk,

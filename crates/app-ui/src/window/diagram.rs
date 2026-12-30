@@ -5,6 +5,7 @@
 
 use super::*;
 
+use crate::inline_diagram::InlineDiagramTarget;
 use regolith_markdown_diagram_view::canvas::{
     BackgroundStyle, CanvasDoc, CanvasNode, CanvasRect, EdgeEnd,
 };
@@ -607,24 +608,147 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_diagram_tab_with(doc, source, path, None, window, cx);
+    }
+
+    /// Open the native editor for an inline diagram fence, or focus the tab already bound to it.
+    pub(super) fn edit_inline_diagram(
+        &mut self,
+        kind: &str,
+        source: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = (match kind {
+            "mermaid" => Some(DiagramDoc::Mermaid),
+            "excalidraw" => Some(DiagramDoc::Excalidraw),
+            "drawio" => Some(DiagramDoc::Drawio),
+            _ => None,
+        }) else {
+            self.log.event(
+                "diagram",
+                &format!("inline edit refused: unknown kind {kind}"),
+            );
+            return;
+        };
+        let Some(note_path) = self.open_ref().map(|open| open.path.as_str().to_string()) else {
+            self.log
+                .event("diagram", "inline edit refused: no note is open");
+            self.status = "Open a note to edit its diagram".to_string();
+            cx.notify();
+            return;
+        };
+        let view = match doc {
+            DiagramDoc::Mermaid => TabView::MermaidEditor,
+            DiagramDoc::Excalidraw => TabView::Excalidraw,
+            DiagramDoc::Drawio => TabView::Drawio,
+        };
+        let target = InlineDiagramTarget::new(note_path, kind, source);
+        let active_id = self.tabs.active().map(|tab| tab.id);
+        let existing = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| {
+                if tab.payload.view != view {
+                    return false;
+                }
+                let inline = match view {
+                    TabView::Drawio if Some(tab.id) == active_id => {
+                        self.drawio.as_ref().and_then(|state| state.inline.as_ref())
+                    }
+                    TabView::Drawio => tab
+                        .payload
+                        .drawio
+                        .as_ref()
+                        .and_then(|state| state.inline.as_ref()),
+                    _ if Some(tab.id) == active_id => self
+                        .diagram
+                        .as_ref()
+                        .and_then(|state| state.inline.as_ref()),
+                    _ => tab
+                        .payload
+                        .diagram
+                        .as_ref()
+                        .and_then(|state| state.inline.as_ref()),
+                };
+                inline.is_some_and(|bound| bound.same_fence(&target))
+            })
+            .map(|tab| tab.id);
+        if let Some(id) = existing {
+            self.switch_tab(id, window, cx);
+            self.log.event(
+                "diagram",
+                &format!("focused the existing inline {} editor", doc.label()),
+            );
+            return;
+        }
+        match doc {
+            DiagramDoc::Mermaid | DiagramDoc::Excalidraw => {
+                self.open_diagram_tab_with(doc, source.to_string(), None, Some(target), window, cx);
+            }
+            DiagramDoc::Drawio => {
+                let parsed =
+                    match regolith_markdown_drawio::model::DrawioDocument::parse(source.as_bytes())
+                    {
+                        Ok(parsed) => parsed,
+                        Err(error) => {
+                            self.log.event(
+                                "diagram",
+                                &format!("could not open the inline draw.io diagram: {error}"),
+                            );
+                            self.status = format!("Could not open the draw.io diagram: {error}");
+                            cx.notify();
+                            return;
+                        }
+                    };
+                let mut tab = crate::drawiotab::DrawioTab::new(None, parsed);
+                tab.inline = Some(target);
+                self.open_drawio_tab(tab, window, cx);
+                self.log
+                    .event("diagram", "opened the inline draw.io editor");
+            }
+        }
+    }
+
+    fn open_diagram_tab_with(
+        &mut self,
+        doc: DiagramDoc,
+        source: String,
+        path: Option<VaultPath>,
+        inline: Option<InlineDiagramTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = match doc {
             DiagramDoc::Mermaid => TabView::MermaidEditor,
             DiagramDoc::Excalidraw => TabView::Excalidraw,
             DiagramDoc::Drawio => TabView::Drawio,
         };
         // D180 audit: opening the same diagram twice focuses the tab instead of stacking copies.
+        let active_id = self.tabs.active().map(|tab| tab.id);
         let existing = self
             .tabs
             .tabs()
             .iter()
             .find(|tab| {
-                tab.payload.view == view
-                    && tab
-                        .payload
-                        .diagram
-                        .as_ref()
-                        .and_then(|state| state.path.as_deref())
-                        == path.as_ref().map(|path| path.as_str())
+                if tab.payload.view != view {
+                    return false;
+                }
+                let state = if Some(tab.id) == active_id {
+                    self.diagram.as_ref()
+                } else {
+                    tab.payload.diagram.as_ref()
+                };
+                if let Some(target) = inline.as_ref() {
+                    state
+                        .and_then(|state| state.inline.as_ref())
+                        .is_some_and(|bound| bound.same_fence(target))
+                } else {
+                    state.and_then(|state| state.inline.as_ref()).is_none()
+                        && state.and_then(|state| state.path.as_deref())
+                            == path.as_ref().map(|path| path.as_str())
+                }
             })
             .map(|tab| tab.id);
         if let Some(id) = existing {
@@ -691,6 +815,7 @@ impl RootView {
         }
         state.on_disk = on_disk;
         state.path = path.map(|path| path.as_str().to_string());
+        state.inline = inline;
         self.diagram = Some(state);
         self.log
             .event("diagram", &format!("opened the {} editor", doc.label()));
@@ -733,7 +858,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Add a node with the next free id (MENU-2 item 3). The toolbar button and the View → Mermaid
+    /// Add a node with the next free id (MENU-2 item 3). The toolbar button and the Mermaid menu
     /// row both run this, so the two paths cannot drift; the row's greyed state is the same surface,
     /// so the guard and [`RootView::menu_leaf_surface`] agree.
     pub(super) fn diagram_add_node(&mut self, cx: &mut Context<Self>) {
@@ -1036,6 +1161,216 @@ impl RootView {
         self.close_active_tab(window, cx);
     }
 
+    /// Write one edited inline diagram back into its note fence through the session, then make
+    /// every open view of the note show the change. Returns the reason it failed; the note and the
+    /// diagram's dirty baseline are untouched on failure.
+    fn write_inline_note_fence(
+        &mut self,
+        target: &InlineDiagramTarget,
+        source: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(window_id) = self.window_id else {
+            return Err(self.msg("status.no_vault_open"));
+        };
+        let note_path = VaultPath::new(&target.note_path)
+            .map_err(|error| format!("the note path is invalid: {error:?}"))?;
+        let editors: Vec<Entity<EditorState>> = self
+            .all_tabs()
+            .filter(|tab| tab.open.as_ref().is_some_and(|open| open.path == note_path))
+            .map(|tab| tab.editor.clone())
+            .collect();
+        for editor in editors {
+            let _ = self.push_editor_edits(&editor, cx);
+        }
+        let attached =
+            self.with_session(|session| -> Result<(DocumentId, ViewId), WorkspaceError> {
+                let doc = session.open_document(&note_path)?;
+                let view = session.attach_view(window_id, doc)?;
+                Ok((doc, view))
+            });
+        let (doc, view) = match attached {
+            Some(Ok(opened)) => opened,
+            Some(Err(error)) => return Err(self.failure_text(&error)),
+            None => return Err(self.msg("status.no_vault_open")),
+        };
+        let old_text = self
+            .with_session(|session| session.editor(doc).map(|editor| editor.text()))
+            .flatten()
+            .unwrap_or_default();
+        let Some((range, replacement)) = crate::inline_diagram::replace_fence_source(
+            &old_text,
+            &target.kind,
+            &target.fence_source,
+            source,
+        ) else {
+            self.close_inline_view(view);
+            return Err(
+                "the diagram block changed in the note; refresh the note and try again".to_string(),
+            );
+        };
+        let transaction = regolith_markdown_editor_core::Transaction::single(
+            range,
+            &replacement,
+            Selection::caret(0),
+            regolith_markdown_editor_core::Origin::Command,
+        );
+        let applied = match self.with_session(|session| session.apply(view, transaction)) {
+            Some(Ok(applied)) => applied,
+            Some(Err(error)) => {
+                self.close_inline_view(view);
+                return Err(self.failure_text(&error));
+            }
+            None => {
+                self.close_inline_view(view);
+                return Err(self.msg("status.no_vault_open"));
+            }
+        };
+        let saved = self.with_session(|session| session.save(doc));
+        match saved {
+            Some(Ok(SaveResult::Saved | SaveResult::SavedAfterMerge | SaveResult::Unchanged)) => {
+                self.show_applied(doc, &applied, Some(view), cx);
+                self.close_inline_view(view);
+                Ok(())
+            }
+            Some(Ok(SaveResult::Conflict)) => {
+                self.show_applied(doc, &applied, Some(view), cx);
+                self.close_inline_view(view);
+                Err("the note changed on disk; the diagram was not written".to_string())
+            }
+            other => {
+                // Show the applied edit, then undo it so the note text and the diagram's dirty
+                // baseline stay untouched when the write failed.
+                self.show_applied(doc, &applied, Some(view), cx);
+                let undone = self.with_session(|session| session.undo(view));
+                if let Some(Ok(Some(undone))) = undone {
+                    self.show_applied(doc, &undone, Some(view), cx);
+                }
+                self.close_inline_view(view);
+                Err(format!(
+                    "could not save the note: {:?}",
+                    other.map(|result| result.map(|_| ()))
+                ))
+            }
+        }
+    }
+
+    /// Drop a temporary session view opened to write a note fence, without saving it again.
+    fn close_inline_view(&mut self, view: ViewId) {
+        let _ = self.with_session(|session| session.close_view(view, Some(UnsavedChoice::Discard)));
+    }
+
+    /// Write one inline diagram's source into its note fence and report the outcome in the log and
+    /// status line.
+    pub(super) fn write_inline_diagram_source(
+        &mut self,
+        target: &InlineDiagramTarget,
+        source: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match self.write_inline_note_fence(target, source, cx) {
+            Ok(()) => {
+                let message = format!("saved inline {label} diagram into {}", target.note_path);
+                self.log.event("diagram", &message);
+                self.status = format!("Saved inline {label} diagram");
+                self.sync_history_after_save(!self.save_is_automatic, cx);
+                if self.graph.is_some() {
+                    self.refresh_graph(cx);
+                }
+                cx.notify();
+                Ok(())
+            }
+            Err(reason) => {
+                self.log
+                    .event("diagram", &format!("inline {label} save failed: {reason}"));
+                self.status = format!("Could not save inline {label} diagram: {reason}");
+                cx.notify();
+                Err(reason)
+            }
+        }
+    }
+
+    /// Save one inline Mermaid or Excalidraw tab back to its note fence.
+    pub(super) fn save_inline_diagram_state(
+        &mut self,
+        state: &mut DiagramState,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(target) = state.inline.clone() else {
+            return false;
+        };
+        if !state.unsaved() {
+            state.message = "no changes to save".to_string();
+            cx.notify();
+            return true;
+        }
+        let source = state.source.clone();
+        let label = state.doc.label();
+        match self.write_inline_diagram_source(&target, &source, label, cx) {
+            Ok(()) => {
+                if let Some(bound) = state.inline.as_mut() {
+                    bound.fence_source = source.clone();
+                }
+                state.kept = state.source.clone();
+                state.message = format!("saved inline {label} diagram into {}", target.note_path);
+                cx.notify();
+                true
+            }
+            Err(reason) => {
+                state.message = format!("save failed: {reason}");
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Save every inline Mermaid and Excalidraw tab in both panes, for window close.
+    pub(super) fn save_all_inline_diagrams(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.tab().view,
+            TabView::MermaidEditor | TabView::Excalidraw
+        ) && self
+            .diagram
+            .as_ref()
+            .is_some_and(|state| state.inline.is_some())
+        {
+            if self.tab().view == TabView::Excalidraw {
+                self.sync_excalidraw_source(cx);
+            }
+            if let Some(mut state) = self.diagram.take() {
+                if state.unsaved() {
+                    let _ = self.save_inline_diagram_state(&mut state, cx);
+                }
+                self.diagram = Some(state);
+            }
+        }
+        for _ in 0..2 {
+            let ids: Vec<TabId> = self
+                .tabs
+                .tabs()
+                .iter()
+                .filter(|tab| {
+                    matches!(
+                        tab.payload.view,
+                        TabView::MermaidEditor | TabView::Excalidraw
+                    ) && tab
+                        .payload
+                        .diagram
+                        .as_ref()
+                        .is_some_and(|state| state.inline.is_some())
+                })
+                .map(|tab| tab.id)
+                .collect();
+            for id in ids {
+                let _ = self.save_tab(id, cx);
+            }
+            if let Some(other) = self.other.as_mut() {
+                std::mem::swap(&mut self.tabs, &mut other.tabs);
+            }
+        }
+    }
+
     pub(super) fn diagram_save_scene(&mut self, cx: &mut Context<Self>) {
         self.sync_excalidraw_source(cx);
         let Some(id) = self.tabs.active().map(|tab| tab.id) else {
@@ -1054,6 +1389,19 @@ impl RootView {
         let shapes = editor.read(cx).document.scene.non_deleted().count();
         self.log
             .event("diagram", &format!("the scene holds {shapes} shapes"));
+        if self
+            .diagram
+            .as_ref()
+            .is_some_and(|state| state.inline.is_some())
+        {
+            if let Some(mut state) = self.diagram.take() {
+                state.source = json;
+                let _ = self.save_inline_diagram_state(&mut state, cx);
+                self.diagram = Some(state);
+            }
+            cx.notify();
+            return;
+        }
         // D179 audit: save back to the file this scene was opened from; a new scene gets a fresh
         // name. When the file changed since it was read, both versions are kept (D7).
         let opened = self.diagram.as_ref().and_then(|state| {
@@ -1271,12 +1619,25 @@ impl RootView {
     /// Save a file-backed (or new) Mermaid tab as `.mmd` with the same D179 on-disk conflict/copy
     /// handling as the Excalidraw scene save.
     pub(super) fn diagram_save_mermaid(&mut self, cx: &mut Context<Self>) {
+        let doc = self.diagram.as_ref().map(|state| state.doc);
+        if doc != Some(DiagramDoc::Mermaid) {
+            return;
+        }
+        if self
+            .diagram
+            .as_ref()
+            .is_some_and(|state| state.inline.is_some())
+        {
+            if let Some(mut state) = self.diagram.take() {
+                let _ = self.save_inline_diagram_state(&mut state, cx);
+                self.diagram = Some(state);
+            }
+            cx.notify();
+            return;
+        }
         let Some(state) = self.diagram.as_ref() else {
             return;
         };
-        if state.doc != DiagramDoc::Mermaid {
-            return;
-        }
         let source = state.source.clone();
         let opened = state.path.as_deref().map(|path| {
             let disk_path = self.vault_root.join(path);
@@ -1332,7 +1693,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // MENU-2 item 3: the View → Mermaid row reaches this without the toolbar, so it is guarded
+        // MENU-2 item 3: the Mermaid menu row reaches this without the toolbar, so it is guarded
         // like every other row whose surface must be open.
         if !self.surface_ready(TabView::MermaidEditor, "edit source") {
             return;
@@ -1378,7 +1739,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // MENU-2 item 3: reached from the View → Mermaid row as well as the toolbar.
+        // MENU-2 item 3: reached from the Mermaid menu row as well as the toolbar.
         if !self.surface_ready(TabView::MermaidEditor, "node properties") {
             return;
         }
@@ -1440,9 +1801,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// Row 2 of the shared formatting bar for a diagram tab: the diagram's own export, edit and
-    /// source controls, moved from the old per-pane toolbar (D151, D163, D164). Mermaid's
-    /// kind-specific actions stay conditional on its capabilities exactly as before.
+    /// Per-mode groups of the shared wrapped formatting bar for a diagram tab: the diagram's own
+    /// export, edit and source controls, moved from the old per-pane toolbar (D151, D163, D164).
+    /// Mermaid's kind-specific actions stay conditional on its capabilities exactly as before; the
+    /// wrapped flow may split the group across the two rows, repeating its label.
     pub(super) fn diagram_toolbar_groups(
         &self,
         mode: ToolbarMode,
@@ -2106,7 +2468,7 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
-    /// Add a group centred on the visible board (C6 groups, slice 1a): the Canvas submenu row
+    /// Add a group centred on the visible board (C6 groups, slice 1a): the Canvas menu row
     /// `menu.canvas_add_group` and, through the one menu table, the same-named palette command.
     /// No toolbar button in this slice — the proven XTEST toolbar anchors must not move; a
     /// button can come later with re-measured anchors. Guarded and commit-first exactly like
@@ -2131,7 +2493,7 @@ impl RootView {
         self.canvas_changed(cx);
     }
 
-    /// Set the selected group's background (C6 groups, slice 1b): the Canvas submenu row
+    /// Set the selected group's background (C6 groups, slice 1b): the Canvas menu row
     /// `menu.canvas_group_background` and, through the one menu table, the same-named palette
     /// command. Guarded and commit-first exactly like `canvas_add_file_card` (an open card
     /// or group-label editor and an open edge popover commit as their own undo steps before
@@ -2320,7 +2682,7 @@ impl RootView {
         }
     }
 
-    /// Clear the selected group's background (C6 groups, slice 1b): the Canvas submenu row
+    /// Clear the selected group's background (C6 groups, slice 1b): the Canvas menu row
     /// `menu.canvas_group_background_clear` and the same-named palette command. Guarded and
     /// commit-first like the set, then `CanvasTab::clear_group_background` removes path and
     /// style as one undo step, saved through `canvas_changed`. With no group selected it
@@ -2359,7 +2721,7 @@ impl RootView {
         }
     }
 
-    /// Set the selected group's background style (C6 groups, D344): the three Canvas-submenu
+    /// Set the selected group's background style (C6 groups, D344): the three Canvas-menu
     /// rows `menu.canvas_group_background_cover` / `_ratio` / `_repeat` and their palette
     /// commands, one parameterized handler modelled on `canvas_clear_group_background`.
     /// Guarded and commit-first; with no group selected it refuses with `group background
@@ -2408,7 +2770,7 @@ impl RootView {
         }
     }
 
-    /// Add-file-card entry (C4, ticket §7): a toolbar button and a Canvas-submenu row. Guarded
+    /// Add-file-card entry (C4, ticket §7): a toolbar button and a Canvas-menu row. Guarded
     /// like `canvas_add_card`, commits any open card editor / edge popover first (so the picker
     /// opens over the board as the user last saw it, and the drain's commit is then a no-op),
     /// and opens the all-files picker (`OverlayKind::AllFiles`). The commits arm the root
@@ -3524,7 +3886,7 @@ impl RootView {
     }
 
     /// Export the visible board as a PNG beside the board file (C6 export, D339; ticket
-    /// §11): the Canvas submenu row `menu.canvas_export_png`. Guarded and commit-first
+    /// §11): the Canvas menu row `menu.canvas_export_png`. Guarded and commit-first
     /// like the other Canvas rows, so open editor/popover content is in the document
     /// before the raster is built. The rasteriser is the pure `canvas_export_raster`
     /// (state.rs) at the measured client size; the file lands beside the `.canvas` with

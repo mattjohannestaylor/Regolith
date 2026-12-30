@@ -20,7 +20,7 @@ Use the slash menu (`Ctrl+Alt+I`, or **Insert → Insert block**) to insert a wo
 
 ## Mermaid diagrams
 
-A `mermaid` fence draws its source as a vector card; the source stays plain text in the note and is never rewritten by the drawing. For visual editing open the native Mermaid editor from the View menu or with `Ctrl+Alt+Shift+V` (see [Views beyond notes](views.md#native-diagram-tabs)).
+A `mermaid` fence draws its source as a vector card; the source stays plain text in the note. Double-click the card to open the native Mermaid editor bound to that fence; saving or leaving the editor writes the edited source back into the fence (see [Views beyond notes](views.md#native-diagram-tabs)). The Mermaid, Excalidraw and draw.io menus in the top row and `Ctrl+Alt+Shift+V` also open standalone native diagram editors. The same double-click-to-edit flow applies to `excalidraw` and `drawio` fences.
 
 ## Bases blocks
 

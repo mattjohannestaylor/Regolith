@@ -69,6 +69,15 @@ impl Render for RootView {
                 self.focus.focus(window, cx);
             }
         }
+        if self.save_as_refocus {
+            self.save_as_refocus = false;
+            if matches!(self.tab().view, TabView::Note | TabView::Loose) {
+                let editor = self.editor();
+                editor.update(cx, |ed, cx| ed.focus(window, cx));
+            } else {
+                self.focus.focus(window, cx);
+            }
+        }
         // C4 (D307 belt): a just-opened creation prompt whose box did not keep the focus it was
         // given in the click that opened it (the menu-row unmount race) is refocused once here,
         // the first post-open frame. A box already focused is left alone.
@@ -118,6 +127,14 @@ impl Render for RootView {
             }
         }
         if let Some(state) = self.rename.as_mut()
+            && std::mem::take(&mut state.focus_pending)
+        {
+            let input = state.input.clone();
+            if !input.read(cx).is_focused(window, cx) {
+                input.update(cx, |b, cx| b.focus(window, cx));
+            }
+        }
+        if let Some(state) = self.save_as.as_mut()
             && std::mem::take(&mut state.focus_pending)
         {
             let input = state.input.clone();
@@ -829,13 +846,12 @@ impl Render for RootView {
                 .child(tab_bar)
                 .children(self.conflict_bar(cx))
                 .children(self.rename_bar(cx))
+                .children(self.save_as_bar(cx))
                 .children(self.folder_create_bar(cx))
                 // C4: the creation prompt bar, the rename bar's mount and error-slot shape.
                 .children(self.canvas_create_bar(cx))
                 // C6 link cards (D337): the address prompt bar, same mount and shape.
                 .children(self.canvas_link_create_bar(cx))
-                // D357: the in-note Find bar, same mount (focused pane only, like the others).
-                .children(self.note_find_bar(cx))
                 .child(page);
             // D254 (VIS-5): long unbreakable content (a graph list row, a wide image, a long path)
             // must not widen the centre column; without a zero minimum it grew and pushed the right

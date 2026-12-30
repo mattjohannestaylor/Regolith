@@ -2,7 +2,7 @@
 """Exercise the portable AppImage release package as a user runs it.
 
 The AppImage release zip unpacks to `Regolith-<version>-<arch>-AppImage/` with the self-contained
-`.AppImage`, its `.sha256`, the three documents and a fresh `Data/` folder. The AppImage mounts
+`Regolith.AppImage`, its `.sha256`, the three documents and a fresh `Data/` folder. The AppImage mounts
 read-only, so `AppRun` points the application's data root at that `Data/` folder beside it. This
 smoke checks that layout and checksum, stages a copy under a long path outside the repository, and
 runs the shipped AppImage under a private Xvfb with isolated HOME/XDG/TMPDIR guards:
@@ -17,7 +17,7 @@ runs the shipped AppImage under a private Xvfb with isolated HOME/XDG/TMPDIR gua
 
 Usage:
 
-    python3 scripts/appimage_smoke.py --package /path/to/Regolith-0.5.12-x86_64-AppImage
+    python3 scripts/appimage_smoke.py --package /path/to/Regolith-0.6.0-x86_64-AppImage
 
 The pure layout checks are tested by `scripts/test_appimage_smoke.py`.
 """
@@ -57,7 +57,7 @@ def package_layout_problems(
     """Return the expected AppImage path and every way the package differs from its layout."""
     arch = os.uname().machine if arch is None else arch
     expected_name = f"Regolith-{version}-{arch}-AppImage"
-    app = package / f"Regolith-{version}-{arch}.AppImage"
+    app = package / "Regolith.AppImage"
     problems: list[str] = []
     if package.name != expected_name:
         problems.append(f"package folder is {package.name}, expected {expected_name}")
@@ -104,7 +104,7 @@ def package_layout_problems(
 
 
 def verify_package(package: pathlib.Path, version: str, arch: str | None = None) -> pathlib.Path:
-    """Verify every fixed item of an AppImage package and return its `.AppImage` path."""
+    """Verify every fixed item of an AppImage package and return its `Regolith.AppImage` path."""
     app, problems = package_layout_problems(package, version, arch)
     if problems:
         raise RuntimeError("AppImage package layout is wrong: " + "; ".join(problems))
