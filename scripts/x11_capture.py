@@ -326,6 +326,7 @@ def sway_config() -> str:
     for Xwayland, both set by GPUI from the WindowOptions app id."""
     return (
         f"xwayland enable\noutput {OUTPUT} mode {SIZE.replace(' ', 'x')}\n"
+        f"output {OUTPUT} bg #000000 solid_color\n"
         "default_border normal\n"
         'for_window [title=".*Regolith.*"] border none\n'
         'for_window [app_id="regolith"] border none\n'
@@ -1117,14 +1118,14 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tab.note": (350, 171),  # tab strip under the toolbar on a note (D257)
     "graph.view.list": (345, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.row": (324, 318),  # first list row (Welcome)
-    "diagram.mermaid.select_start": (337, 180),  # the Start node
-    "diagram.mermaid.export.svg": (463, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.export.png": (574, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.properties": (1235, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.select_start": (337, 227),  # the Start node
+    "diagram.mermaid.export.svg": (128, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.export.png": (365, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.properties": (1792, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.label": (1300, 1048),  # the Label box, bottom row of the Mermaid pane (D260)
     "diagram.mermaid.rename": (1869, 1034),  # Rename, bottom row of the Mermaid pane (D260)
-    "pdf.outline.toggle": (701, 128),  # icon toolbar (D360)
-    "pdf.outline.item": (1784, 277),  # the Descendant bookmark (page 2) in the PDF outline
+    "pdf.outline.toggle": (938, 128),  # icon toolbar (D360)
+    "pdf.outline.item": (1784, 253),  # the Descendant bookmark (page 2) in the PDF outline
     "graph.filter.orphans": (495, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.attachments": (591, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "graph.filter.unresolved": (701, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
@@ -1144,22 +1145,22 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "graph.scope.whole": (406, 128),  # the Local toggle again: back to the whole vault
     "graph.close": (1877, 128),  # graph header: VIEW and FILTER groups in one row (D255, SURF-5)
     "settings.reset": (976, 291),  # the Appearance page (SET-6)
-    "pdf.select_text.from": (876, 292),  # just left of 'Goodbye, world!' on page 1
-    "pdf.select_text.to": (1010, 292),  # just right of it
-    "pdf.highlight.add": (671, 128),  # icon toolbar (D360)
-    "pdf.zoom.out": (459, 128),  # icon toolbar (D360)
-    "pdf.zoom.in": (536, 128),  # icon toolbar (D360)
-    "pdf.fit_width": (566, 128),  # icon toolbar (D360)
-    "pdf.fit_page": (596, 128),  # icon toolbar (D360)
-    "pdf.page.box": (382, 135),  # icon toolbar (D360)
-    "pdf.page.next": (414, 128),  # icon toolbar (D360)
-    "pdf.page.prev": (284, 128),  # icon toolbar (D360)
-    "ovl.find.toggle": (641, 128),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
-    "ovl.find.box": (404, 218),  # PDF find box under the edit row
-    "ovl.find.prev": (747, 221),  # PDF find Previous after the summary shows (D358 flexing find box)
-    "ovl.find.next": (825, 221),  # PDF find Next after the summary shows (D358 flexing find box)
-    "pdf.highlight.remove": (1778, 374),  # Remove highlight in the PDF side column
-    "pdf.close": (1896, 128),  # icon toolbar (D360)
+    "pdf.select_text.from": (775, 558),  # at the start of 'Goodbye, world!' on page 1
+    "pdf.select_text.to": (1000, 558),  # across 'Goodbye' so the drag selects text
+    "pdf.highlight.add": (854, 128),  # icon toolbar (D360)
+    "pdf.zoom.out": (325, 128),  # icon toolbar (D360)
+    "pdf.zoom.in": (500, 128),  # icon toolbar (D360)
+    "pdf.fit_width": (585, 128),  # icon toolbar (D360)
+    "pdf.fit_page": (670, 128),  # icon toolbar (D360)
+    "pdf.page.box": (138, 128),  # icon toolbar (D360)
+    "pdf.page.next": (226, 128),  # icon toolbar (D360)
+    "pdf.page.prev": (49, 128),  # icon toolbar (D360)
+    "ovl.find.toggle": (770, 128),  # PDF toolbar groups PAGE/ZOOM/DOCUMENT (D255, SURF-6)
+    "ovl.find.box": (404, 195),  # PDF find box under the edit row
+    "ovl.find.prev": (747, 195),  # PDF find Previous after the summary shows (D358 flexing find box)
+    "ovl.find.next": (825, 195),  # PDF find Next after the summary shows (D358 flexing find box)
+    "pdf.highlight.remove": (1778, 351),  # Remove highlight in the PDF side column
+    "pdf.close": (1202, 128),  # icon toolbar (D360)
     "menurow.vault.open": (556, 81),  # menu row under its title
     "portal.home": (467, 189),  # open-home (click 100,58)
     "portal.select": (1401, 927),  # open-select (click 1143,694)
@@ -1191,29 +1192,29 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "note.below.text": (804, 642),
     # The History pane's own turn-on button, under the empty-state line.
     "history.pane.enable": (455, 219),
-    "pdf.page.rotate": (731, 128),  # icon toolbar (D360)
-    "pdf.save_copy": (822, 128),  # icon toolbar (D360)
-    "pdf.page.delete": (325, 181),  # icon toolbar (D360)
-    "pdf.page.more": (397, 181),  # icon toolbar (D360)
-    "pdf.page.crop": (448, 212),  # icon toolbar (D360)
-    "pdf.markup.highlight": (491, 181),  # icon toolbar (D360)
-    "pdf.markup.more": (571, 181),  # icon toolbar (D360)
-    "pdf.markup.text": (622, 212),  # icon toolbar (D360)
-    "pdf.markup.ink": (622, 240),  # icon toolbar (D360)
-    "pdf.markup.square": (622, 268),  # icon toolbar (D360)
-    "pdf.markup.underline": (622, 296),  # icon toolbar (D360)
-    "pdf.markup.popup": (622, 324),  # icon toolbar (D360)
-    "pdf.objects.more": (697, 181),  # icon toolbar (D360)
-    "pdf.objects.delete": (748, 212),  # icon toolbar (D360)
-    "pdf.objects.flatten": (641, 181),  # icon toolbar (D360)
-    "pdf.objects.detach": (748, 268),  # icon toolbar (D360)
-    "pdf.objects.form_fields": (783, 181),  # icon toolbar (D360)
-    "pdf.objects.attach": (748, 240),  # icon toolbar (D360)
-    "pdf.page.copy": (448, 240),  # icon toolbar (D360)
-    "pdf.form.input": (601, 255),  # the form field's value box
-    "pdf.form.set": (732, 251),  # its Set button
+    "pdf.page.rotate": (1022, 128),  # icon toolbar (D360)
+    "pdf.save_copy": (1112, 128),  # icon toolbar (D360)
+    "pdf.page.delete": (1305, 128),  # icon toolbar (D360)
+    "pdf.page.more": (1365, 128),  # icon toolbar (D360)
+    "pdf.page.crop": (1457, 158),  # icon toolbar (D360)
+    "pdf.markup.highlight": (1494, 128),  # icon toolbar (D360)
+    "pdf.markup.more": (1554, 128),  # icon toolbar (D360)
+    "pdf.markup.text": (1646, 156),  # icon toolbar (D360)
+    "pdf.markup.ink": (1646, 184),  # icon toolbar (D360)
+    "pdf.markup.square": (1646, 212),  # icon toolbar (D360)
+    "pdf.markup.underline": (1646, 240),  # icon toolbar (D360)
+    "pdf.markup.popup": (1646, 268),  # icon toolbar (D360)
+    "pdf.objects.more": (1742, 128),  # icon toolbar (D360)
+    "pdf.objects.delete": (1812, 156),  # icon toolbar (D360)
+    "pdf.objects.flatten": (1682, 128),  # icon toolbar (D360)
+    "pdf.objects.detach": (1812, 212),  # icon toolbar (D360)
+    "pdf.objects.form_fields": (1867, 128),  # icon toolbar (D360)
+    "pdf.objects.attach": (1812, 184),  # icon toolbar (D360)
+    "pdf.page.copy": (1457, 186),  # icon toolbar (D360)
+    "pdf.form.input": (570, 225),  # the form field's value box
+    "pdf.form.set": (733, 225),  # its Set button
     "editor.crossvault.link": (606, 218),  # editor, note view (content starts 42 px higher, D257)
-    "attachment.extract_text": (958, 514),  # Extract text (OCR) on hello.png (D260)
+    "attachment.extract_text": (959, 540),  # Extract text (OCR) on hello.png (D260)
     "img.open.2": (959, 317),  # Edit image on swatch.png, under the Open with / Reveal row (D260)
     "img.rotate.right": (314, 128),  # icon toolbar (D360)
     "img.flip.h": (344, 128),  # icon toolbar (D360)
@@ -1279,19 +1280,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.select.second": (605, 228),  # canvas card, board 66 px higher (D257)
     "canvas.link.finish": (561, 115),  # canvas toolbar Connect button, measured span 525-595
     "canvas.delete": (658, 115),  # canvas toolbar Delete button, measured span 606-706
-    "diagram.mermaid.add_node": (677, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.source.edit": (1121, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.add_node": (603, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.source.edit": (1554, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
     "diagram.mermaid.source.apply": (1848, 1034),  # Apply source, at the bottom of the Mermaid pane (D260)
-    "diagram.mermaid.add_edge": (772, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.delete_node": (878, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.mermaid.direction": (1001, 112),  # Mermaid toolbar under the 32 px top row (D255/D257)
-    "diagram.excalidraw.export.svg": (491, 112),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.rectangle_tool": (969, 163),  # Excalidraw toolbar (D255/D257)
+    "diagram.mermaid.add_edge": (841, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.delete_node": (1079, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.mermaid.direction": (1316, 128),  # Mermaid toolbar under the 32 px top row (D255/D257)
+    "diagram.excalidraw.export.svg": (325, 128),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.rectangle_tool": (969, 216),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.draw.rectangle.from": (1020, 633),  # Excalidraw toolbar (D255/D257)
     "diagram.excalidraw.draw.rectangle.to": (1220, 743),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.save_scene": (737, 112),  # Excalidraw toolbar (D255/D257)
-    "diagram.excalidraw.open_scene": (80, 380),  # scene.excalidraw in the tree (row 9, non-note tab)
-    "diagram.excalidraw.export.png": (602, 112),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.save_scene": (1593, 128),  # Excalidraw toolbar (D255/D257)
+    "diagram.excalidraw.open_scene": (80, 462),  # scene.excalidraw in the tree (row 9, non-note tab)
+    "diagram.excalidraw.export.png": (959, 128),  # Excalidraw toolbar (D255/D257)
     "diagram.drawio.export.png": (155, 128),  # draw.io Export PNG, row 2 of the fixed two-row bar
     # Native draw.io editing toolbar (scenario drawio-edit). Measured from drawio-edit-board.png:
     # row 1 sits at y 77..100 (undo/redo at the left), row 2 at y 117..140. The four stretched
@@ -1438,8 +1439,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.context.copy_path": (1609, 503),  # under the sidebar tab row (D260)
     "editor.callout.header": (826, 208),  # the callout title line, first line of the note under the toolbar (D257)
     "frontmatter_index.sort.note": (300, 154),  # the frontmatter index's Note header, non-note tab (D260)
-    "attachment.open": (856, 190),  # Open with default app, under the attachment's caption (D260)
-    "attachment.reveal": (1059, 190),  # Reveal in file manager (D260)
+    "attachment.open": (856, 217),  # Open with default app, under the attachment's caption (D260)
+    "attachment.reveal": (1059, 217),  # Reveal in file manager (D260)
     "canvas.board.empty": (1220, 823),  # empty canvas space, bottom right of the board (D260)
     # Canvas C2 (slice 3): card `a` of the seeded Board.canvas (80,80, 200x90) and the floating
     # editor's Done button, both measured/confirmed from card-editor-open.png in the
@@ -1478,12 +1479,12 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.link_card_centre": (960, 594),  # centre of the created link card at the fitted view (D337, measured)
     "canvas.bg_cover_point": (670, 433),  # inside the cover group, off its card (D335, measure)
     # Canvas C5b (D333): anchors inside the fitted miniature in Embed.md, measured from the
-    # canvas-embed run's embed-open.png (box ~x285-765, y232-550; file card b centre).
-    "canvas.embed_file_card": (951, 400),  # centre of card b (Welcome.md) in the miniature
-    "canvas.embed_link_card": (951, 559),  # centre of link card d in the miniature, derived from card b (D337, measured)
-    "canvas.embed_tree_row": (70, 490),  # Embed.md tree row, to return after the card opens Welcome.md
+    # canvas-embed run's embed-open.png (box ~x566-1045, y301-584; file card b centre).
+    "canvas.embed_file_card": (946, 360),  # centre of card b (Welcome.md) in the miniature
+    "canvas.embed_link_card": (946, 505),  # centre of link card d in the miniature, derived from card b (D337, measured)
+    "canvas.embed_tree_row": (70, 462),  # Embed.md tree row, to return after the card opens Welcome.md
     "canvas.fitted_embed_row": (70, 380),  # Embed.md row in canvas-fitted (text band 361-370 of fitted-tab-shown.png, D345)
-    "canvas.embed_centre": (871, 483),  # centre of the miniature box (wheel-zoom point)
+    "canvas.embed_centre": (806, 426),  # centre of the miniature box (wheel-zoom point)
     "canvas.embed_pan_from": (789, 438),  # inside the miniature (drag-pan start)
     "canvas.embed_pan_to": (899, 493),  # inside the miniature (drag-pan end)
     "canvas.card_close": (754, 492),  # the card editor's Done button at the fitted pan

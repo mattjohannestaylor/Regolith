@@ -424,12 +424,22 @@ mod tests {
 
     #[test]
     fn a_path_with_quotes_and_backslashes_round_trips() {
-        let dir = root("escape");
         let path = "notes/a\"b\\c.md";
+        assert_eq!(unescape(&escape(path)), path);
+        let dir = root("escape");
         let entry = trash_file(&dir, path, b"x", 5).unwrap();
         assert_eq!(list(&dir).unwrap()[0].original, path);
-        assert_eq!(restore(&dir, &entry.id).unwrap(), path);
-        assert!(dir.join(path).is_file());
+        if cfg!(windows) {
+            // Windows file names cannot contain these characters. The metadata round trip above
+            // still covers them, and restore is exercised with a valid path on both platforms.
+            let valid = "notes/a b.md";
+            let entry = trash_file(&dir, valid, b"x", 6).unwrap();
+            assert_eq!(restore(&dir, &entry.id).unwrap(), valid);
+            assert!(dir.join(valid).is_file());
+        } else {
+            assert_eq!(restore(&dir, &entry.id).unwrap(), path);
+            assert!(dir.join(path).is_file());
+        }
     }
 
     #[test]
@@ -487,11 +497,21 @@ mod tests {
 
     #[test]
     fn a_name_with_a_newline_round_trips() {
-        let dir = root("newline");
         let path = "odd\nname\\n\".md";
+        assert_eq!(unescape(&escape(path)), path);
+        let dir = root("newline");
         let entry = trash_file(&dir, path, b"x", 5).unwrap();
         assert_eq!(list(&dir).unwrap()[0].original, path);
-        assert_eq!(restore(&dir, &entry.id).unwrap(), path);
+        if cfg!(windows) {
+            // Windows file names cannot contain a newline or quote; the metadata round trip above
+            // still covers them, and restore is exercised with a valid path on both platforms.
+            let valid = "odd name.md";
+            let entry = trash_file(&dir, valid, b"x", 6).unwrap();
+            assert_eq!(restore(&dir, &entry.id).unwrap(), valid);
+            assert!(dir.join(valid).is_file());
+        } else {
+            assert_eq!(restore(&dir, &entry.id).unwrap(), path);
+        }
     }
 
     #[test]

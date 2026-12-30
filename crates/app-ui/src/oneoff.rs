@@ -109,8 +109,13 @@ mod tests {
     fn req_win_12_a_loose_tab_title_is_the_full_path() {
         let short = Path::new("/tmp/one-off/note.md");
         assert_eq!(title(short), short.display().to_string());
-        let long = PathBuf::from(format!("/home/me/{}", "deep/".repeat(30)));
-        let long = long.join("note.md");
+        let mut long = PathBuf::from(std::path::MAIN_SEPARATOR.to_string());
+        long.push("home");
+        long.push("me");
+        for _ in 0..30 {
+            long.push("deep");
+        }
+        long.push("note.md");
         let shown = title(&long);
         assert!(shown.chars().count() <= TITLE_CHARS, "{shown}");
         assert!(shown.contains('…'), "a long path is elided: {shown}");

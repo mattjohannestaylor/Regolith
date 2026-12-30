@@ -1,7 +1,7 @@
 //! How the recent-vault list is shown (D251): the last-opened label and a path shortened in the
 //! middle. Pure, so the window and the tests share it without a window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use regolith_markdown_vault_core::CivilDateTime;
 
@@ -94,14 +94,23 @@ mod tests {
 
     #[test]
     fn long_paths_lose_their_middle_not_their_ends() {
-        let p = Path::new("/home/someone/Documents/very/deep/folder/My Vault");
-        assert_eq!(middle_ellipsis(p, 80), p.display().to_string());
-        let short = middle_ellipsis(p, 30);
-        assert!(
-            short.starts_with("/…/") || short.starts_with("/"),
-            "{short}"
-        );
-        assert!(short.ends_with("/My Vault"), "{short}");
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut p = PathBuf::from(sep.to_string());
+        for part in [
+            "home",
+            "someone",
+            "Documents",
+            "very",
+            "deep",
+            "folder",
+            "My Vault",
+        ] {
+            p.push(part);
+        }
+        assert_eq!(middle_ellipsis(&p, 80), p.display().to_string());
+        let short = middle_ellipsis(&p, 30);
+        assert!(short.starts_with(&format!("{sep}…{sep}")), "{short}");
+        assert!(short.ends_with(&format!("{sep}My Vault")), "{short}");
         assert!(short.contains('…'), "{short}");
         assert!(short.chars().count() <= 30, "{short}");
     }

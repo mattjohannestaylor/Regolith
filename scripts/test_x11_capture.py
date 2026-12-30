@@ -100,6 +100,7 @@ class X11CaptureTests(unittest.TestCase):
         config = x.sway_config()
         self.assertIn("xwayland enable", config)
         self.assertIn("output HEADLESS-1 mode 1920x1080", config)
+        self.assertIn("output HEADLESS-1 bg #000000 solid_color", config)
         self.assertIn('for_window [title=".*Regolith.*"] border none', config)
         self.assertIn('for_window [app_id="regolith"] border none', config)
         self.assertIn('for_window [class="regolith"] border none', config)

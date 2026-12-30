@@ -11448,7 +11448,6 @@ mod vault_management_tests {
 
         let real = TempDir::new("default-recent-real").expect("temp dir");
         let real_root = real.path().to_path_buf();
-        let real_anchored = std::fs::canonicalize(&real_root).expect("real vault canonicalizes");
 
         assert_eq!(
             first_existing_recent_from(std::slice::from_ref(&copy_root), &bases),
@@ -11467,10 +11466,10 @@ mod vault_management_tests {
         );
         assert_eq!(
             first_existing_recent_from(
-                &[copy_root, fixture_root, checkout_root, real_root],
+                &[copy_root, fixture_root, checkout_root, real_root.clone()],
                 &bases
             ),
-            Some(real_anchored),
+            Some(real_root),
             "the newest real recent wins behind the fixture entries"
         );
     }
