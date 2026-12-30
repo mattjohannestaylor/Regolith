@@ -193,15 +193,21 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
 
     def test_guard_entries_lists_anything_written_outside_data(self):
         guards = smoke.make_guards(self.root / "guards")
-        self.assertEqual(smoke.guard_entries(guards), [])
+        baseline = set(smoke.guard_entries(guards))
+        self.assertIn("userprofile/AppData/Local", baseline)
         (guards["home"] / ".cache").mkdir()
         (guards["home"] / ".cache" / "leak").write_text("x", encoding="utf-8")
-        self.assertIn("home/.cache/leak", smoke.guard_entries(guards))
+        new = [entry for entry in smoke.guard_entries(guards) if entry not in baseline]
+        self.assertEqual(new, ["home/.cache", "home/.cache/leak"])
 
     def test_guard_creation_uses_exactly_its_named_roots(self):
         guards = smoke.make_guards(self.root / "g2")
         self.assertEqual(sorted(guards), sorted(smoke.GUARD_NAMES))
-        self.assertEqual(smoke.guard_entries(guards), [])
+        self.assertEqual(
+            sorted(smoke.guard_entries(guards)),
+            ["userprofile/AppData", "userprofile/AppData/Local",
+             "userprofile/AppData/LocalLow", "userprofile/AppData/Roaming"],
+        )
 
 
 if __name__ == "__main__":

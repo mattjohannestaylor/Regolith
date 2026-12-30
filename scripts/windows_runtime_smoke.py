@@ -16,7 +16,8 @@ either a portable release zip (`--zip`) or the debug executable built by the Tes
   * deletes `Data/`, launches again and requires the fresh `Cache/`, `Logs/`, `Models/`, `State/`
     and empty `settings.toml` skeleton to be recreated;
   * checks that `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`/`TMP`/`TMPDIR` and the
-    working folder stay empty, and that the fixed install payload outside `Data/` is unchanged.
+    working folder gain nothing beyond the standard empty Windows profile skeleton under
+    `USERPROFILE`, and that the fixed install payload outside `Data/` is unchanged.
 
 `--zip` strips developer overrides so the extracted portable package loads its own
 `Bin/pdfium.dll` and writes only beside its own `Regolith.exe`. `--app` keeps any CI PDFium path
@@ -90,6 +91,9 @@ GUARD_NAMES = (
     "temp",
     "cwd",
 )
+# Every Windows user profile has these standard folders; shell and font APIs expect them to
+# exist. The guard starts with this empty layout and the smoke requires the app to add nothing.
+PROFILE_SKELETON = ("AppData/Local", "AppData/Roaming", "AppData/LocalLow")
 
 VK_CONTROL = 0x11
 VK_MENU = 0x12
@@ -248,6 +252,8 @@ def make_guards(root: pathlib.Path) -> dict[str, pathlib.Path]:
     guards = {name: root / name for name in GUARD_NAMES}
     for path in guards.values():
         path.mkdir(parents=True, exist_ok=True)
+    for relative in PROFILE_SKELETON:
+        (guards["userprofile"] / relative).mkdir(parents=True, exist_ok=True)
     return guards
 
 
@@ -1117,11 +1123,13 @@ def run_session(
 
 def check_outside(
     guards: dict[str, pathlib.Path],
+    guards_before: list[str],
     fixed_before: dict[str, str],
     fixed_after: dict[str, str],
     label: str,
 ) -> None:
-    outside = guard_entries(guards)
+    baseline = set(guards_before)
+    outside = [entry for entry in guard_entries(guards) if entry not in baseline]
     if outside:
         raise RuntimeError(f"{label}: the app wrote outside its Data folder: {outside[:20]}")
     if fixed_before != fixed_after:
@@ -1145,6 +1153,7 @@ def run_smoke(
     if not fixtures.is_dir():
         raise RuntimeError(f"the repository test vault is missing: {fixtures}")
     guards = make_guards(scratch / "outside")
+    guards_before = guard_entries(guards)
     scratch.mkdir(parents=True, exist_ok=True)
     if mode == "zip":
         assert archive is not None
@@ -1197,7 +1206,7 @@ def run_smoke(
         fixed_after = (
             snapshot_fixed(package) if package is not None else snapshot_files([exe])
         )
-        check_outside(guards, fixed_before, fixed_after, label)
+        check_outside(guards, guards_before, fixed_before, fixed_after, label)
         print(
             f"windows runtime smoke: {label} launch opened the embedded test vault, drew the "
             "window, created and saved Untitled.md, closed the copy and quit cleanly",

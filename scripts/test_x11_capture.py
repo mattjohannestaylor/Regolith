@@ -365,6 +365,20 @@ class X11CaptureTests(unittest.TestCase):
             after.write_bytes(b"P6 other")
             self.assertTrue(x.pixels_differ(before, after))
 
+    def test_portal_receipt_regions_use_grim_geometry(self):
+        for region, (width, height) in [
+            (x.PORTAL_BUTTON_REGION, (210, 52)),
+            (x.PORTAL_LOCATION_REGION, (900, 90)),
+            (x.PORTAL_LIST_REGION, (260, 80)),
+        ]:
+            left_top, size = region.split()
+            left, top = (int(value) for value in left_top.split(","))
+            self.assertEqual(size, f"{width}x{height}")
+            self.assertGreaterEqual(left, 0)
+            self.assertGreaterEqual(top, 0)
+            self.assertLessEqual(left + width, 1920)
+            self.assertLessEqual(top + height, 1080)
+
     def test_shards_split_every_scenario_exactly_once(self):
         names = [f"s{i}" for i in range(70)]
         for shards in (1, 2, 3, 4, 7):

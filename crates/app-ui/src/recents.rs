@@ -1,7 +1,7 @@
 //! How the recent-vault list is shown (D251): the last-opened label and a path shortened in the
 //! middle. Pure, so the window and the tests share it without a window.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regolith_markdown_vault_core::CivilDateTime;
 
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn long_paths_lose_their_middle_not_their_ends() {
         let sep = std::path::MAIN_SEPARATOR;
-        let mut p = PathBuf::from(sep.to_string());
+        let mut p = std::path::PathBuf::from(sep.to_string());
         for part in [
             "home",
             "someone",

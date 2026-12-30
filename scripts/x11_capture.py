@@ -59,6 +59,18 @@ TMP_ROOT = pathlib.Path(os.environ.get("REGOLITH_TMP") or tempfile.gettempdir())
 OUTPUT = "HEADLESS-1"
 # Owner, 2026-12-25: 1920x1080 is the size that counts, so it is the one to test and look at.
 SIZE = "1920 1080"
+# The portal chooser's bottom-right Select button. It is greyed in Recent view and enabled once a
+# real folder is open, so its pixels are the delivery receipt for Home/Return (D360). The region
+# includes the label for both the folder chooser ("Select"/"Choose a folder...") and file chooser
+# ("Select"), whose button sits a few pixels lower for the read-only checkbox.
+# All regions use grim's `X,Y WxH` geometry so `-g` captures them directly.
+PORTAL_BUTTON_REGION = "1295,912 210x52"
+# The top of the chooser where ctrl+l opens the location entry, away from the pointer over the
+# sidebar (whose tooltip changes pixels without any keyboard action taking effect).
+PORTAL_LOCATION_REGION = "600,135 900x90"
+# The folder listing under the Home folder (config and data). Navigating to the typed destination
+# (an empty folder in every portal scenario) clears these rows; the caret is above this region.
+PORTAL_LIST_REGION = "580,205 260x80"
 # Scenarios about a window with too little room. Their points are measured at this size.
 SMALL_SIZE = "1280 720"
 SMALL_WINDOW = frozenset({"toolbar-overflow"})
@@ -5707,22 +5719,63 @@ def run_capture_locked(args) -> dict:
                         timing("shot", time.perf_counter() - shot_started)
                         print(f"captured {name} ({entry['colours']} colours)", flush=True)
 
-                    def dialog_answered(name):
-                        """Wait until the chooser shows the last step: it has no log to read (D360).
+                    def portal_windows():
+                        if not gtk_portal_pid:
+                            return []
+                        found = run([xdotool, "search", "--onlyvisible",
+                                     "--pid", str(gtk_portal_pid)])
+                        return found.stdout.split()
 
-                        Its location box opens a moment after ctrl+l, and letters typed before that are lost.
-                        """
-                        path = out / ".dialog.png"
-                        deadline = time.monotonic() + 8.0
-                        while time.monotonic() < deadline:
-                            time.sleep(0.1)
-                            sway.capture(path)
-                            if path.read_bytes() != last_shot["data"]:
-                                time.sleep(0.3)
-                                path.unlink()
-                                return
+                    def focus_portal_window():
+                        windows = portal_windows()
+                        if windows:
+                            run([xdotool, "windowactivate", "--sync", windows[-1]])
+                            run([xdotool, "windowfocus", "--sync", windows[-1]])
+                        return windows
+
+                    def portal_region_state(region: str) -> bytes | None:
+                        path = out / ".portal-region.ppm"
+                        result = sway.run([wayland.GRIM, "-g", region, "-t", "ppm",
+                                           str(path)])
+                        data = path.read_bytes() if result.returncode == 0 and path.is_file() else None
                         path.unlink(missing_ok=True)
-                        print(f"warning: the chooser did not change after {name}", flush=True)
+                        return data
+
+                    def wait_portal_region_change(region: str, before: bytes | None,
+                                                  timeout: float = 3.0) -> bool:
+                        if before is None:
+                            return True
+                        deadline = time.monotonic() + timeout
+                        while time.monotonic() < deadline:
+                            check_deadline()
+                            current = portal_region_state(region)
+                            if current is not None and current != before:
+                                return True
+                            time.sleep(0.2 * PACE)
+                        return False
+
+                    def wait_portal_closed(timeout: float = 3.0) -> bool:
+                        deadline = time.monotonic() + timeout
+                        while time.monotonic() < deadline:
+                            check_deadline()
+                            if not portal_windows():
+                                return True
+                            time.sleep(0.2 * PACE)
+                        return False
+
+                    def wait_portal_return(before: bytes | None, timeout: float = 3.0) -> bool:
+                        """Return is delivered when the chooser closes (a file was chosen) or its
+                        folder listing changes (the typed folder opened)."""
+                        deadline = time.monotonic() + timeout
+                        while time.monotonic() < deadline:
+                            check_deadline()
+                            if not portal_windows():
+                                return True
+                            current = portal_region_state(PORTAL_LIST_REGION)
+                            if before is not None and current is not None and current != before:
+                                return True
+                            time.sleep(0.2 * PACE)
+                        return False
 
                     launch = LAUNCH_ARG.get(args.scenario, ".")
                     positional = (
@@ -5813,6 +5866,9 @@ def run_capture_locked(args) -> dict:
                                 # first click had been swallowed).
                                 ack = "pointer  down " + ("right" if button == "3" else "left")
                                 acked = log_count(app_log, ack)
+                                home_before = None
+                                if in_portal and (x, y) == ANCHORS.get("portal.home"):
+                                    home_before = portal_region_state(PORTAL_BUTTON_REGION)
                                 probe(probe_before)
                                 run([xdotool, "mousedown", button])
                                 time.sleep(0.1)
@@ -5824,7 +5880,65 @@ def run_capture_locked(args) -> dict:
                                 if in_portal or focus_only:
                                     settle_app(app_log)
                                     if in_portal and (x, y) == ANCHORS.get("portal.home"):
-                                        dialog_answered(name)
+                                        # The first press on a newly mapped GTK dialog can be
+                                        # swallowed (or only hover the row and show its tooltip,
+                                        # which fooled the old pixel-diff receipt in context-print).
+                                        # The Select button changing from greyed to dark is the
+                                        # real receipt; its region does not include the pointer.
+                                        def home_changed() -> bool:
+                                            if home_before is None:
+                                                return True
+                                            current = portal_region_state(PORTAL_BUTTON_REGION)
+                                            return current is not None and current != home_before
+
+                                        if not wait_portal_region_change(
+                                            PORTAL_BUTTON_REGION, home_before, 3.0
+                                        ):
+                                            for _ in range(2):
+                                                if home_changed():
+                                                    break
+                                                print("retrying lost portal click:", name, flush=True)
+                                                focus_portal_window()
+                                                move(x, y)
+                                                time.sleep(0.2 * PACE)
+                                                run([xdotool, "mousedown", button])
+                                                time.sleep(0.1)
+                                                run([xdotool, "mouseup", button])
+                                                settle_app(app_log)
+                                                if wait_portal_region_change(
+                                                    PORTAL_BUTTON_REGION, home_before, 3.0
+                                                ):
+                                                    break
+                                            else:
+                                                if not home_changed():
+                                                    raise RuntimeError(
+                                                        f"the portal Home click {name!r} did not "
+                                                        f"change the chooser's Select button; "
+                                                        f"see {out}"
+                                                    )
+                                    elif in_portal and (x, y) == ANCHORS.get("portal.select"):
+                                        # The chooser's Select button closes the portal dialog;
+                                        # retry a swallowed press until the window is gone.
+                                        def closed() -> bool:
+                                            return wait_portal_closed(4.0)
+
+                                        if not closed():
+                                            for _ in range(2):
+                                                print("retrying lost portal click:", name, flush=True)
+                                                focus_portal_window()
+                                                move(x, y)
+                                                time.sleep(0.2 * PACE)
+                                                run([xdotool, "mousedown", button])
+                                                time.sleep(0.1)
+                                                run([xdotool, "mouseup", button])
+                                                settle_app(app_log)
+                                                if closed():
+                                                    break
+                                            else:
+                                                raise RuntimeError(
+                                                    f"the portal Select click {name!r} did not "
+                                                    f"close the chooser; see {out}"
+                                                )
                                 else:
                                     # D234: a press that is merely late must not be repeated: a
                                     # second click toggles a menu shut, and that is how the
@@ -5929,12 +6043,75 @@ def run_capture_locked(args) -> dict:
                                 # bindings toggle a mode. Only a key the app never received is
                                 # sent again, after the focus is put back on the window.
                                 seen = log_count(app_log, "resolved ")
+                                portal_before = None
+                                if in_portal and chord == "ctrl+l":
+                                    portal_before = portal_region_state(PORTAL_LOCATION_REGION)
+                                elif in_portal and chord == "Return":
+                                    portal_before = portal_region_state(PORTAL_LIST_REGION)
                                 run([xdotool, "key", chord])
                                 if in_portal:
-                                    # This key went to the portal; it has no app receipt.
+                                    # This key went to the portal; it has no app receipt, so the
+                                    # chooser's own pixels are the receipt: the location entry
+                                    # opening after ctrl+l, and the listing changing or the dialog
+                                    # closing after Return (D360).
                                     settle_app(app_log, timeout=2.0)
                                     if chord == "ctrl+l":
-                                        dialog_answered(name)
+                                        def location_opened() -> bool:
+                                            if portal_before is None:
+                                                return True
+                                            current = portal_region_state(PORTAL_LOCATION_REGION)
+                                            return current is not None and current != portal_before
+
+                                        if not wait_portal_region_change(
+                                            PORTAL_LOCATION_REGION, portal_before, 5.0
+                                        ):
+                                            for _ in range(2):
+                                                if location_opened():
+                                                    break
+                                                print("retrying lost portal key:", name, flush=True)
+                                                focus_portal_window()
+                                                time.sleep(0.2 * PACE)
+                                                run([xdotool, "key", chord])
+                                                settle_app(app_log, timeout=2.0)
+                                                if wait_portal_region_change(
+                                                    PORTAL_LOCATION_REGION, portal_before, 5.0
+                                                ):
+                                                    break
+                                            else:
+                                                if not location_opened():
+                                                    raise RuntimeError(
+                                                        f"the portal key {name!r} did not open "
+                                                        f"the location entry; see {out}"
+                                                    )
+                                        # The entry is open; give GTK the moment to focus it so
+                                        # the first typed character is not lost.
+                                        time.sleep(0.3 * PACE)
+                                    elif chord == "Return":
+                                        def return_taken() -> bool:
+                                            if not portal_windows():
+                                                return True
+                                            if portal_before is None:
+                                                return True
+                                            current = portal_region_state(PORTAL_LIST_REGION)
+                                            return current is not None and current != portal_before
+
+                                        if not wait_portal_return(portal_before, 5.0):
+                                            for _ in range(2):
+                                                if return_taken():
+                                                    break
+                                                print("retrying lost portal key:", name, flush=True)
+                                                focus_portal_window()
+                                                time.sleep(0.2 * PACE)
+                                                run([xdotool, "key", chord])
+                                                settle_app(app_log, timeout=2.0)
+                                                if wait_portal_return(portal_before, 5.0):
+                                                    break
+                                            else:
+                                                if not return_taken():
+                                                    raise RuntimeError(
+                                                        f"the portal key {name!r} did not change "
+                                                        f"the chooser; see {out}"
+                                                    )
                                 else:
                                     if not wait_input(app_log, "resolved ", seen, 6.0):
                                         print("retrying lost key:", name, flush=True)
