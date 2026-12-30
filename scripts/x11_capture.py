@@ -68,9 +68,10 @@ PORTAL_BUTTON_REGION = "1295,912 210x52"
 # The top of the chooser where ctrl+l opens the location entry, away from the pointer over the
 # sidebar (whose tooltip changes pixels without any keyboard action taking effect).
 PORTAL_LOCATION_REGION = "600,135 900x90"
-# The folder listing under the Home folder (config and data). Navigating to the typed destination
-# (an empty folder in every portal scenario) clears these rows; the caret is above this region.
-PORTAL_LIST_REGION = "580,205 260x80"
+# The folder listing under the Home folder (config and data), to the right of the sidebar tooltip.
+# Navigating to the typed destination (an empty folder in every portal scenario) clears these rows;
+# the caret is above this region.
+PORTAL_LIST_REGION = "600,205 240x80"
 # Scenarios about a window with too little room. Their points are measured at this size.
 SMALL_SIZE = "1280 720"
 SMALL_WINDOW = frozenset({"toolbar-overflow"})
@@ -5763,16 +5764,26 @@ def run_capture_locked(args) -> dict:
                             time.sleep(0.2 * PACE)
                         return False
 
-                    def wait_portal_return(before: bytes | None, timeout: float = 3.0) -> bool:
-                        """Return is delivered when the chooser closes (a file was chosen) or its
-                        folder listing changes (the typed folder opened)."""
+                    def portal_return_state() -> tuple[bytes | None, bytes | None]:
+                        return (portal_region_state(PORTAL_BUTTON_REGION),
+                                portal_region_state(PORTAL_LIST_REGION))
+
+                    def portal_return_changed(before) -> bool:
+                        if before is None:
+                            return True
+                        current = portal_return_state()
+                        return (current[0] is not None and current[1] is not None
+                                and current != before)
+
+                    def wait_portal_return(before, timeout: float = 3.0) -> bool:
+                        """Return is delivered when the chooser closes (a file was chosen), the
+                        Select button enables for a typed folder, or the folder listing changes."""
                         deadline = time.monotonic() + timeout
                         while time.monotonic() < deadline:
                             check_deadline()
                             if not portal_windows():
                                 return True
-                            current = portal_region_state(PORTAL_LIST_REGION)
-                            if before is not None and current is not None and current != before:
+                            if portal_return_changed(before):
                                 return True
                             time.sleep(0.2 * PACE)
                         return False
@@ -6047,13 +6058,13 @@ def run_capture_locked(args) -> dict:
                                 if in_portal and chord == "ctrl+l":
                                     portal_before = portal_region_state(PORTAL_LOCATION_REGION)
                                 elif in_portal and chord == "Return":
-                                    portal_before = portal_region_state(PORTAL_LIST_REGION)
+                                    portal_before = portal_return_state()
                                 run([xdotool, "key", chord])
                                 if in_portal:
                                     # This key went to the portal; it has no app receipt, so the
                                     # chooser's own pixels are the receipt: the location entry
-                                    # opening after ctrl+l, and the listing changing or the dialog
-                                    # closing after Return (D360).
+                                    # opening after ctrl+l, and the Select button or listing
+                                    # changing or the dialog closing after Return (D360).
                                     settle_app(app_log, timeout=2.0)
                                     if chord == "ctrl+l":
                                         def location_opened() -> bool:
@@ -6090,10 +6101,7 @@ def run_capture_locked(args) -> dict:
                                         def return_taken() -> bool:
                                             if not portal_windows():
                                                 return True
-                                            if portal_before is None:
-                                                return True
-                                            current = portal_region_state(PORTAL_LIST_REGION)
-                                            return current is not None and current != portal_before
+                                            return portal_return_changed(portal_before)
 
                                         if not wait_portal_return(portal_before, 5.0):
                                             for _ in range(2):

@@ -369,7 +369,7 @@ class X11CaptureTests(unittest.TestCase):
         for region, (width, height) in [
             (x.PORTAL_BUTTON_REGION, (210, 52)),
             (x.PORTAL_LOCATION_REGION, (900, 90)),
-            (x.PORTAL_LIST_REGION, (260, 80)),
+            (x.PORTAL_LIST_REGION, (240, 80)),
         ]:
             left_top, size = region.split()
             left, top = (int(value) for value in left_top.split(","))
