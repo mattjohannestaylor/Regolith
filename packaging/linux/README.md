@@ -126,8 +126,10 @@ Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in 
 `REGOLITH_PDFIUM_UNTESTED=1` allows another library. `appimage.sh` builds `AppDir/usr/bin`,
 `AppDir/usr/share/applications`, `AppDir/usr/share/icons/hicolor`, `AppDir/usr/lib/regolith`, the licences and
 docs under `AppDir/usr/share/doc/regolith`, and `AppRun`; the 256-pixel PNG is also copied to `AppDir/regolith.png` because `appimagetool` requires the `Icon=` image at the AppDir root, and `.DirIcon` points at the 256-pixel PNG. It calls
-`appimagetool "$APPDIR" "$OUT"` when that tool is on `PATH`; otherwise it prints how to obtain it and exits 1
-without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
+`appimagetool --runtime-file "$APPIMAGETOOL_RUNTIME_FILE" "$APPDIR" "$OUT"` when both `appimagetool` and
+`APPIMAGETOOL_RUNTIME_FILE` are set (the explicit flag is required because appimagetool 1.9.1 does not read the
+environment variable), or `appimagetool "$APPDIR" "$OUT"` when no runtime file is named; otherwise it prints how to
+obtain appimagetool and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
 removed on exit. `appimage.sh` output defaults to `./Regolith-0.5.12-<arch>.AppImage`; the release script
 `appimage_release.sh` defaults to `releases/AppImage/0.5.12/Regolith-0.5.12-<arch>-AppImage.zip` and writes a
 matching `.sha256`; set `APPIMAGE_RELEASE_KEEP=1` to keep the staging directory. AppImage files install by running them, so there is no system uninstall step; delete the

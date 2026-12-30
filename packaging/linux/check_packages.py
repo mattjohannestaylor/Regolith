@@ -201,6 +201,10 @@ def main() -> int:
         "REGOLITH_DATA_DIR" in appimage and 'Data"' in appimage,
         "AppRun points REGOLITH_DATA_DIR at the Data folder beside the AppImage",
     )
+    check(
+        "APPIMAGETOOL_RUNTIME_FILE" in appimage and "--runtime-file" in appimage,
+        "appimage.sh passes the pinned runtime file to appimagetool with --runtime-file",
+    )
     appimage_release = read(LINUX / "appimage_release.sh")
     check(
         "appimage.sh" in appimage_release

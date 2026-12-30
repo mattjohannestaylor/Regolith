@@ -157,7 +157,15 @@ chmod 0755 "$APPDIR/AppRun"
 ln -s usr/share/icons/hicolor/256x256/apps/regolith.png "$APPDIR/.DirIcon"
 
 if command -v appimagetool >/dev/null 2>&1; then
-    appimagetool "$APPDIR" "$OUT"
+    # appimagetool 1.9.1 does not read APPIMAGETOOL_RUNTIME_FILE (newer builds do), so pass the
+    # pinned runtime explicitly; otherwise it downloads whatever `continuous` serves right now.
+    if [[ -n "${APPIMAGETOOL_RUNTIME_FILE:-}" ]]; then
+        [[ -f "$APPIMAGETOOL_RUNTIME_FILE" ]] \
+            || die "APPIMAGETOOL_RUNTIME_FILE '$APPIMAGETOOL_RUNTIME_FILE' does not exist"
+        appimagetool --runtime-file "$APPIMAGETOOL_RUNTIME_FILE" "$APPDIR" "$OUT"
+    else
+        appimagetool "$APPDIR" "$OUT"
+    fi
     printf 'wrote %s\n' "$OUT"
 else
     cat >&2 <<'NO_TOOL'
