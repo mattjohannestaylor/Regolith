@@ -4,7 +4,7 @@ Completed 0.6.0–0.6.5 implementation and the complete green Tests run `5300685
 
 ## Current handoff
 
-- [ ] Dispatch the manual Release workflow (`platforms=both`, `publish_release=false`) for 0.6.5, wait for all Linux tarball, AppImage and Windows build/artifact-test jobs, download the three archives, replace the old 0.6.4 entries in `/workspace/testthese` with `Regolith-0.6.5-x86_64-Tarball.tar.gz`, `Regolith-0.6.5-x86_64-AppImage.zip`, `Regolith-0.6.5-x86_64-Windows.zip` and their `.sha256` sidecars, verify with `(cd /workspace/testthese && sha256sum -c -- *.sha256)`, record the Release run/checksums in the changelog, remove `/workspace/tmp` scratch and tell the owner the complete test suite passed and the three archives are ready for testing.
+- [ ] Release run `53014731979` on `b304edab` (`platforms=both`, `publish_release=false`) is in progress (`Logs/github-actions-53014731979.log` when complete; watcher status in `/workspace/tmp/run53014731979.status`). On success: download the three archives (`tarball-0.6.5`, `appimage-0.6.5`, `windows-0.6.5`), replace the old 0.6.4 entries in `/workspace/testthese` with `Regolith-0.6.5-x86_64-Tarball.tar.gz`, `Regolith-0.6.5-x86_64-AppImage.zip`, `Regolith-0.6.5-x86_64-Windows.zip` and their `.sha256` sidecars, verify with `(cd /workspace/testthese && sha256sum -c -- *.sha256)`, record the Release run/checksums in `docs/changelogs/0.6.5_changelog.md`, clear this item from PROGRESS, delete the watchdog automation, remove `/workspace/tmp` scratch and tell the owner the complete test suite passed and the three archives are ready for testing.
 
 ## Open follow-ups
 
