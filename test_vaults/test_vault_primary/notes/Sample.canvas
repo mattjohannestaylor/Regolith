@@ -10,5 +10,15 @@
       "text": "Test vault canvas"
     }
   ],
-  "edges": []
+  "edges": [
+    {
+      "id": "e1",
+      "fromNode": "a",
+      "toNode": "a",
+      "fromSide": "right",
+      "toSide": "left",
+      "fromEnd": "none",
+      "toEnd": "arrow"
+    }
+  ]
 }

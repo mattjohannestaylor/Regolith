@@ -134,6 +134,13 @@ tests handed the repository fixture explicitly and never ran a shipped-layout bi
 (layout staging, long staging path, fixture comparison, log parsing, isolated environment) are tested
 by `scripts/test_release_smoke.py` in the `python tests` step.
 
+`scripts/ci_watch.py` dispatches a manual workflow or watches a run ID through the GitHub REST API.
+It prints and appends timestamped per-job step counts, active steps and completion progress to
+`Logs/github-actions-<run-id>.log`, downloads the job logs when the run finishes, and exits non-zero
+on failure. `python3 scripts/ci_watch.py dispatch ci.yml` starts a workflow;
+`python3 scripts/ci_watch.py watch <run-id>` follows one. It reads the token from
+`GITHUB_TOKEN`/`GH_TOKEN` or `.git/regolith_actions_token` and never prints it.
+
 The GitHub Actions **Release** workflow runs the compiled release artifacts themselves. Each Linux
 channel has its own build job and five concurrent artifact-test shard jobs on separate runners:
 `tarball_build` and `appimage_build` run `packaging/linux/ci_release.sh` with one `FORMAT` each in
