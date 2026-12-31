@@ -2316,6 +2316,7 @@ impl RootView {
         let mut shapes_dropdown = div().relative().flex_none().child(shapes_button);
         if self.drawio_palette_open {
             let mut menu = div()
+                .id("drawio-shapes-menu")
                 .w(px(220. * unit))
                 .max_h(px(360. * unit))
                 .overflow_y_scroll()
@@ -2881,6 +2882,7 @@ impl RootView {
             .child(section_header(self.msg("drawio.inspector")))
             .child(properties);
         let panel = div()
+            .id("drawio-right-panel")
             .flex_none()
             .w(px(300. * unit))
             .h_full()

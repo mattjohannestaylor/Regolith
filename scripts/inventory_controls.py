@@ -465,6 +465,9 @@ CONTROL_NOT_RUN: dict[str, str] = {
     "graph-canvas-area": "not a control: the graph map surface; its press starts map panning and "
     "its hover listener clears the node preview when the pointer leaves the map (no scenario "
     "drags the empty map yet)",
+    "diagram-board": "not a control: the Mermaid/diagram board surface; its mouse handlers track a "
+    "connection drag and finish a socket click or drop, exercised by the `mermaid-socket` scenario "
+    "through `diagram-socket-*`",
 }
 
 # The image toolbar builds its buttons with a helper, so their ids are mapped here rather than in

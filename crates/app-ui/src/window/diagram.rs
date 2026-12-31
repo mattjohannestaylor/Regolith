@@ -1266,7 +1266,9 @@ impl RootView {
             .and_then(|state| state.parsed())
             .and_then(|parsed| parsed.default_delete_edit(&selected));
         match edit {
-            Some(edit) => self.diagram_apply(edit, cx),
+            Some(edit) => {
+                self.diagram_apply(edit, cx);
+            }
             None => {
                 if let Some(state) = self.diagram.as_mut() {
                     state.message =
@@ -2671,9 +2673,6 @@ impl RootView {
                                 this.diagram_connect_press(&socket_source, ev, cx);
                             }),
                         )
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                        }))
                         .child(div().w(px(4.)).h(px(4.)).rounded_full().bg(rgb(p.accent))),
                 );
             }
