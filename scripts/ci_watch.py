@@ -61,26 +61,37 @@ def _request_json(
     url: str,
     token: str,
     body: dict | None = None,
+    not_found_attempts: int = 1,
 ) -> tuple[int, dict]:
     data = None
     headers = _headers(token)
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            raw = response.read().decode("utf-8")
-            return response.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        raise SystemExit(f"GitHub API {error.code} for {method} {url}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise SystemExit(f"GitHub API request failed for {method} {url}: {error}") from error
+    for attempt in range(not_found_attempts):
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                raw = response.read().decode("utf-8")
+                return response.status, (json.loads(raw) if raw else {})
+        except urllib.error.HTTPError as error:
+            if error.code == 404 and attempt + 1 < not_found_attempts:
+                error.close()
+                time.sleep(2)
+                continue
+            detail = error.read().decode("utf-8", errors="replace")
+            raise SystemExit(
+                f"GitHub API {error.code} for {method} {url}: {detail}"
+            ) from error
+        except urllib.error.URLError as error:
+            raise SystemExit(
+                f"GitHub API request failed for {method} {url}: {error}"
+            ) from error
+    raise SystemExit(f"GitHub API request failed for {method} {url}: not found")
 
 
 def _get_json(url: str, token: str) -> dict:
-    _, payload = _request_json("GET", url, token)
+    _, payload = _request_json("GET", url, token, not_found_attempts=15)
     return payload
 
 
