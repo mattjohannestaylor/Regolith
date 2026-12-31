@@ -52,12 +52,18 @@ impl OverlayRow {
 }
 
 /// The vault files an "Open…" picker lists (MENU-2 item 1, owner option A1): those whose extension
-/// is `extension` (no dot, case-insensitive), whose path contains `query` when that is not empty,
-/// sorted by path. The tree already holds this list; this only filters it.
+/// is one of `extension` (no dot, case-insensitive; comma-separated when a kind has a compatibility
+/// extension, such as `mermaid,mmd`), whose path contains `query` when that is not empty, sorted by
+/// path. The tree already holds this list; this only filters it.
 pub fn files_with_extension(files: &[String], extension: &str, query: &str) -> Vec<String> {
-    let needle = format!(".{}", extension.to_ascii_lowercase());
+    let needles: Vec<String> = extension
+        .split(',')
+        .filter(|part| !part.is_empty())
+        .map(|part| format!(".{}", part.trim().to_ascii_lowercase()))
+        .collect();
     files_matching(files, query, |path| {
-        path.to_ascii_lowercase().ends_with(&needle)
+        let lower = path.to_ascii_lowercase();
+        needles.iter().any(|needle| lower.ends_with(needle))
     })
 }
 
@@ -341,6 +347,28 @@ mod tests {
         );
         assert_eq!(files_with_extension(&files, "drawio", ""), vec!["a.DRAWIO"]);
         assert!(files_with_extension(&files, "excalidraw", "").is_empty());
+
+        // A kind with a compatibility extension lists both, case-insensitively, and still
+        // ignores near-misses. New Mermaid files use `.mermaid`; existing `.mmd` files stay listed.
+        let diagrams: Vec<String> = [
+            "notes/flow.mermaid",
+            "notes/legacy.mmd",
+            "notes/LEGACY.MMD",
+            "notes/flow.mermaid.bak",
+            "notes/drawio.drawio",
+            "notes/plain.md",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            files_with_extension(&diagrams, "mermaid,mmd", ""),
+            vec!["notes/LEGACY.MMD", "notes/flow.mermaid", "notes/legacy.mmd"]
+        );
+        assert_eq!(
+            files_with_extension(&diagrams, "mermaid,mmd", "LEGACY"),
+            vec!["notes/LEGACY.MMD", "notes/legacy.mmd"]
+        );
     }
 
     /// C4 (ticket §7, owner ruling 5): the file-card picker lists every vault file — notes,

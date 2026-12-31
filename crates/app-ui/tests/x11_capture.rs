@@ -76,6 +76,7 @@ const SCENARIOS: &[&str] = &[
     "loose-file",
     "loose-file-picker",
     "menu-rows",
+    "folder-new-menu",
     "new-files",
     "save-as",
     "menu-rows-final",
@@ -3869,7 +3870,7 @@ fn insert_menu_groups_open_and_run_the_toolbar_commands() {
             "menu item menu.insert_mermaid",
             "menu item insert.mermaid",
             "menu item insert.existing_mermaid",
-            "overlay  opened InsertFile(\"mmd\")",
+            "overlay  opened InsertFile(\"mermaid,mmd\")",
             "menu item menu.insert_drawio",
             "menu item insert.existing_drawio",
             "overlay  opened InsertFile(\"drawio\")",
@@ -3913,6 +3914,7 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
         "view-function-menus",
         &[
             "click    menu Pdf",
+            "menu item menu.pdf_new",
             "menu item menu.pdf_open",
             "menu item menu.find_pdf",
             "menu item menu.pdf_page_next",
@@ -3922,7 +3924,7 @@ fn view_function_menus_open_every_group_and_run_their_rows() {
             "menu item menu.graph_local",
             "menu item menu.graph_filters",
             "click    menu Canvas",
-            "menu item menu.canvas",
+            "menu item menu.canvas_new",
             "menu item menu.canvas_add",
             "menu item menu.canvas_link",
             "menu item menu.canvas_delete",
@@ -3978,18 +3980,25 @@ fn view_menu_rest_rows_open_every_surface() {
             "menu item menu.tasks",
             "opened a Tasks tab",
             "click    menu Canvas",
-            "menu item menu.canvas",
-            // C4: the row asks for a name; the scenario's Enter creates and opens the board.
+            "menu item menu.canvas_open",
+            "opened Files(\"canvas\")",
+            "menu item menu.canvas_new",
+            // C4: New canvas asks for a name; the scenario's Enter creates and opens the board.
             "created Canvas.canvas",
             "click    menu Mermaid",
+            "menu item menu.mermaid_open",
+            "opened Files(\"mermaid,mmd\")",
+            "menu item menu.mermaid_new",
             "menu item diagram.menu_mermaid",
             "opened the Mermaid editor",
             "click    menu Excalidraw",
             "menu item menu.excalidraw_open",
+            "menu item menu.excalidraw_new",
             "menu item diagram.menu_excalidraw",
             "opened the Excalidraw editor",
             "click    menu Drawio",
             "menu item menu.drawio_open",
+            "menu item menu.drawio_new",
             "menu item diagram.menu_drawio",
             "opened the draw.io editor",
         ],
@@ -5288,6 +5297,52 @@ fn pdf_highlight_removal_and_close_are_clickable() {
     );
 }
 
+/// Folder right-click -> New: every standalone filetype is created inside the clicked folder
+/// through the real flyout, not beside the active note, and opens in its own viewer or editor.
+#[test]
+fn folder_new_submenu_creates_every_filetype_in_the_clicked_folder() {
+    if !scenario_in_shard("folder-new-menu") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "folder-new-menu",
+        &[
+            "tree folder menu notes",
+            "click    file menu tree.menu.new",
+            "click    file menu tree.menu.new_base",
+            "base     created notes/Untitled.base",
+            "base     opened notes/Untitled.base",
+            "click    file menu menu.new_mermaid",
+            "file     created notes/Untitled.mermaid (Mermaid diagram)",
+            "opened the Mermaid editor",
+            "click    file menu menu.new_drawio",
+            "file     created notes/Untitled.drawio (draw.io drawing)",
+            "opened the draw.io editor",
+            "click    file menu menu.new_excalidraw",
+            "file     created notes/Untitled.excalidraw (Excalidraw drawing)",
+            "opened the Excalidraw editor",
+            "click    file menu menu.new_pdf",
+            "file     created notes/Untitled.pdf (PDF)",
+            "click    file menu menu.new_json",
+            "file     created notes/Untitled.json (JSON file)",
+            "notes/Untitled.json",
+            "click    file menu menu.new_txt",
+            "file     created notes/Untitled.txt (text file)",
+            "notes/Untitled.txt",
+            "click    file menu menu.canvas_new",
+            "canvas   created notes/Canvas.canvas",
+            "canvas   opened the board notes/Canvas.canvas",
+        ],
+        &[
+            "folder-parent-base-open.png",
+            "folder-new-base-done.png",
+            "folder-new-txt-opened.png",
+            "folder-new-canvas-opened.png",
+        ],
+    );
+}
+
 /// File -> New standalone files: every type creates a valid starter file and opens it in its own
 /// viewer or editor.
 #[test]
@@ -5300,7 +5355,7 @@ fn file_new_standalone_rows_create_and_open_their_files() {
         "new-files",
         &[
             "menu item menu.new_mermaid",
-            "Untitled.mmd (Mermaid diagram)",
+            "Untitled.mermaid (Mermaid diagram)",
             "opened the Mermaid editor",
             "menu item menu.new_drawio",
             "Untitled.drawio (draw.io drawing)",

@@ -14,9 +14,9 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.6.2 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.6.3 [output.tar.gz]
 #
-# The default output is `releases/Tarball/<version>/Regolith-<version>-<arch>.tar.gz` at the
+# The default output is `releases/Tarball/<version>/Regolith-<version>-<arch>-Tarball.tar.gz` at the
 # repository root (gitignored).
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
@@ -38,7 +38,7 @@ usage() {
 Usage: tarball.sh BIN_DIR VERSION [OUTPUT.tar.gz]
   BIN_DIR   directory holding the built `regolith` binary (and optionally libpdfium.so)
   VERSION   version used in the archive name
-  OUTPUT    output archive (default releases/Tarball/VERSION/Regolith-VERSION-ARCH.tar.gz)
+  OUTPUT    output archive (default releases/Tarball/VERSION/Regolith-VERSION-ARCH-Tarball.tar.gz)
 Environment: REGOLITH_PDFIUM_LIB, REGOLITH_PDFIUM_LICENSE, TARBALL_KEEP
 USAGE
 }
@@ -55,7 +55,7 @@ case "$(uname -m)" in
     *) die "unsupported machine architecture '$(uname -m)' for a tarball" ;;
 esac
 
-PKG="Regolith-${VERSION}-${ARCH}"
+PKG="Regolith-${VERSION}-${ARCH}-Tarball"
 OUT="${3:-$ROOT/releases/Tarball/$VERSION/${PKG}.tar.gz}"
 case "$OUT" in
     /*) ;;

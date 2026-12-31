@@ -32,7 +32,7 @@ surface: text 16.66:1, muted 10.76:1, link 11.53:1, error 8.64:1.
 
 ### Solid controls (D366, 0.5.4)
 
-The owner asked whether controls should be a solid colour so that they stand out from text on the same background. They now do. What a thing is can be read from its ground alone:
+The owner asked whether controls should be a solid colour so that they stand out from text on the same background. They now do, and every button keeps a hard visible outlined border at rest and on hover:
 
 | Ground | Colour | What stands on it |
 |---|---|---|
@@ -41,7 +41,7 @@ The owner asked whether controls should be a solid colour so that they stand out
 | Control | `#57383e` | A button at rest; `#6e555b` under the pointer |
 | Red fill | the accent's deep tint | "On", or the one main action. Nothing else is solid red |
 
-Measured: text on chrome 14.91:1, muted text on chrome 9.64:1, text on a button 8.75:1 and under the pointer 5.73:1. A button's fill against chrome is 1.71:1, so shape and spacing carry it as well as colour. Unit tests in `window.rs` hold these. This replaces the outlined buttons of the "terminal language" above; CommitMono, flat surfaces, small corners and the one accent stay.
+Measured: text on chrome 14.91:1, muted text on chrome 9.64:1, text on a button 8.75:1 and under the pointer 5.73:1. A button's fill against chrome is 1.71:1, so shape and spacing carry it as well as colour. Unit tests in `window/components.rs` pin the `look()` border tokens. Every plain button variant (`Secondary`, `Ghost`, `Toggle`, `Icon`) uses the 1 px `border_strong` outline at rest and on hover, and a closed menu-bar title uses the same `border_strong` outline; the primary, danger and on-toggle states use their own state colour (`accent`/`error`). The solid fills replace the earlier fill-less outlined buttons of the "terminal language" above; CommitMono, flat surfaces, small corners and the one accent stay.
 
 ## The size to look at
 

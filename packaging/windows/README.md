@@ -1,13 +1,13 @@
 # Windows portable release
 
-The Windows 11 x86_64 release is a portable zip whose staged folder mirrors the Linux tarball exactly, except that the executable is `Regolith.exe` and the bundled PDFium library is `Bin/pdfium.dll`. The archive name is `Regolith-<version>-x86_64-Windows.zip`, matching the Linux pattern `Regolith-<version>-<arch>.tar.gz` with a `-Windows` suffix like the AppImage's `-AppImage` suffix. Its default local output is `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` with a matching `.sha256` beside it (the gitignored local staging folder).
+The Windows 11 x86_64 release is a portable zip whose staged folder mirrors the Linux tarball exactly, except that the executable is `Regolith.exe` and the bundled PDFium library is `Bin/pdfium.dll`. The archive name is `Regolith-<version>-x86_64-Windows.zip`, matching the Linux pattern `Regolith-<version>-<arch>-Tarball.tar.gz` with a `-Windows` suffix like the AppImage's `-AppImage` suffix. Its default local output is `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` with a matching `.sha256` beside it (the gitignored local staging folder).
 
 ## Layout
 
-The archive contains one top-level folder, `Regolith-<version>-x86_64/`, with exactly six top-level items:
+The archive contains one top-level folder, `Regolith-<version>-x86_64-Windows/`, with exactly six top-level items:
 
 ```
-Regolith-<version>-x86_64/
+Regolith-<version>-x86_64-Windows/
 ├── Regolith.exe          the application binary
 ├── README.md
 ├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
@@ -42,8 +42,8 @@ Prerequisites are Rust 1.100.1 (the pinned toolchain in `rust-toolchain.toml`; `
 python scripts/gen_icons.py
 cargo build --release --bin regolith --features window --locked
 $env:REGOLITH_PDFIUM_LIB = "C:\path\to\pdfium.dll"
-python packaging/windows/package_release.py target/release 0.6.2
-python packaging/windows/package_release.py --verify releases/Windows/0.6.2/Regolith-0.6.2-x86_64-Windows.zip --version 0.6.2
+python packaging/windows/package_release.py target/release 0.6.3
+python packaging/windows/package_release.py --verify releases/Windows/0.6.3/Regolith-0.6.3-x86_64-Windows.zip --version 0.6.3
 ```
 
 `package_release.py` refuses a version that is not `MAJOR.MINOR.PATCH`, does not match the workspace version in `Cargo.toml`, or has no matching `Cargo.lock` stamp in `LICENSE.md` (staging runs these document checks). It also refuses missing icons, documents or licence sources, a DLL whose name or SHA-256 does not match `pdfium.sha256` (unless `REGOLITH_PDFIUM_UNTESTED=1`), and any layout with missing or extra members. `--verify` re-checks the checksum, archive member set/order/timestamps, extracted layout, document bytes against the current repository copies and the DLL pin, but does not run the `Cargo.lock` stamp or workspace-version checks.

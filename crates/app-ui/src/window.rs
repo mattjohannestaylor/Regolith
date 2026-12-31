@@ -2919,7 +2919,7 @@ impl RootView {
                         state
                             .and_then(|state| state.path.as_ref())
                             .map(|path| path.stem().to_string())
-                            .unwrap_or_else(|| self.msg("menu.canvas"))
+                            .unwrap_or_else(|| self.msg("tab.canvas"))
                     }
                     TabView::ImageEditor => self.msg("image.editor"),
                     TabView::Ocr => self.msg("ocr.title"),
@@ -3847,7 +3847,7 @@ impl RootView {
     /// because a drawing renamed to `.DRAWIO` must still open as a drawing.
     fn diagram_doc_for_path(path: &VaultPath) -> Option<DiagramDoc> {
         let lower = path.as_str().to_ascii_lowercase();
-        if lower.ends_with(".mmd") {
+        if lower.ends_with(".mermaid") || lower.ends_with(".mmd") {
             Some(DiagramDoc::Mermaid)
         } else if lower.ends_with(".excalidraw") {
             Some(DiagramDoc::Excalidraw)
@@ -3869,6 +3869,15 @@ impl RootView {
         }
         if crate::basetab::is_base_path(path.as_str()) {
             self.open_base(path, window, cx);
+            return;
+        }
+        // `.json` and `.txt` files open in the editable loose text tab, like the ones the File menu
+        // creates; an already-open tab for the path is focused instead of opened twice.
+        if is_loose_text_path(path.as_str()) {
+            let absolute = self.vault_root.join(path.as_str());
+            if self.focus_loose_path(&absolute, window, cx).is_none() {
+                self.open_loose_tab(absolute, window, cx);
+            }
             return;
         }
         if path.as_str().to_ascii_lowercase().ends_with(".pdf") {
@@ -8743,7 +8752,7 @@ impl RootView {
                 .as_ref()
                 .and_then(|c| c.path.as_ref())
                 .map(|path| path.stem().to_string())
-                .unwrap_or_else(|| self.msg("menu.canvas")),
+                .unwrap_or_else(|| self.msg("tab.canvas")),
             TabView::ImageEditor => self.msg("image.editor"),
             TabView::Ocr => self.msg("ocr.title"),
             TabView::CrossVault => self.msg("crossvault.title"),
@@ -10531,7 +10540,7 @@ impl RootView {
                     .as_ref()
                     .and_then(|state| state.path.as_ref())
                     .map(|path| path.stem().to_string())
-                    .unwrap_or_else(|| self.msg("menu.canvas")),
+                    .unwrap_or_else(|| self.msg("tab.canvas")),
             ),
             TabView::ImageEditor => Some(self.msg("image.editor")),
             TabView::Ocr => Some(self.msg("ocr.title")),
@@ -12008,8 +12017,17 @@ mod open_route_tests {
             Some(DiagramDoc::Excalidraw)
         );
         assert_eq!(
-            RootView::diagram_doc_for_path(&path("a/flow.mmd")),
+            RootView::diagram_doc_for_path(&path("a/flow.mermaid")),
             Some(DiagramDoc::Mermaid)
+        );
+        assert_eq!(
+            RootView::diagram_doc_for_path(&path("FLOW.MERMAID")),
+            Some(DiagramDoc::Mermaid)
+        );
+        assert_eq!(
+            RootView::diagram_doc_for_path(&path("a/flow.mmd")),
+            Some(DiagramDoc::Mermaid),
+            "legacy .mmd files stay readable"
         );
         assert_eq!(
             RootView::diagram_doc_for_path(&path("NOTES.MMD")),

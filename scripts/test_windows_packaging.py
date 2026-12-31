@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PACKAGE_SCRIPT = ROOT / "packaging" / "windows" / "package_release.py"
 GEN_ICONS_SCRIPT = ROOT / "scripts" / "gen_icons.py"
 VERSION = "1.2.3"
-PACKAGE_NAME = f"Regolith-{VERSION}-x86_64"
+PACKAGE_NAME = f"Regolith-{VERSION}-x86_64-Windows"
 
 
 def load_package_release():
@@ -50,7 +50,7 @@ class WindowsPackagingTests(unittest.TestCase):
             / "releases"
             / "Windows"
             / VERSION
-            / f"{PACKAGE_NAME}-Windows.zip"
+            / f"Regolith-{VERSION}-x86_64-Windows.zip"
         )
         self._write_fixture()
 

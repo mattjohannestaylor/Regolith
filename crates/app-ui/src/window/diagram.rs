@@ -106,6 +106,23 @@ impl RootView {
         if self.focus_existing_tab(TabView::Canvas, window, cx) {
             return;
         }
+        self.new_canvas_file(window, cx);
+    }
+
+    /// New canvas (Canvas → New canvas): ask for a board name at the vault root, even when a
+    /// canvas tab is already open, and refuse before the prompt when no vault is open.
+    pub(super) fn new_canvas_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_canvas_file_in("", window, cx);
+    }
+
+    /// New canvas in `folder` (the files pane's folder menu): the same prompt, creating the
+    /// board inside that folder instead of at the vault root.
+    pub(super) fn new_canvas_file_in(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.vault_root.as_os_str().is_empty() || self.session_id.is_none() {
             self.log
                 .event("canvas", "creation refused: no vault is open");
@@ -113,7 +130,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        self.canvas_open_create_prompt(window, cx);
+        self.canvas_open_create_prompt(folder, window, cx);
     }
 
     /// Open the creation prompt (C4, ruling 1): a one-line text box prefilled "Canvas", following
@@ -127,10 +144,12 @@ impl RootView {
     /// already taught the eye to look, with no board open to anchor a popover on.
     pub(super) fn canvas_open_create_prompt(
         &mut self,
+        folder: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(state) = self.canvas_create.as_mut() {
+            state.folder = folder.to_string();
             state.focus_pending = true;
             let input = state.input.clone();
             input.update(cx, |b, cx| b.focus(window, cx));
@@ -162,6 +181,7 @@ impl RootView {
         input.update(cx, |b, cx| b.focus(window, cx));
         self.canvas_create = Some(CanvasCreateState {
             input,
+            folder: folder.to_string(),
             error: None,
             focus_pending: true,
         });
@@ -196,8 +216,9 @@ impl RootView {
             return;
         };
         let raw = state.input.read(cx).text(cx);
+        let folder = state.folder.clone();
         let existing: Vec<String> = self.files.iter().map(|p| p.as_str().to_string()).collect();
-        let candidate = match new_canvas_name(&raw, &existing) {
+        let candidate = match new_canvas_name_in(&folder, &raw, &existing) {
             Ok(candidate) => candidate,
             Err(CanvasNewNameError::Empty) => {
                 let message = self.msg("canvas.new_empty");
@@ -272,7 +293,8 @@ impl RootView {
         let p = self.palette;
         let (hint, error) = match &state.error {
             Some(error) => (error.clone(), true),
-            None => (self.msg("canvas.new_hint"), false),
+            None if state.folder.is_empty() => (self.msg("canvas.new_hint"), false),
+            None => (self.msg("canvas.new_hint_folder"), false),
         };
         Some(
             div()
@@ -1616,8 +1638,9 @@ impl RootView {
         cx.notify();
     }
 
-    /// Save a file-backed (or new) Mermaid tab as `.mmd` with the same D179 on-disk conflict/copy
-    /// handling as the Excalidraw scene save.
+    /// Save a file-backed Mermaid tab back to its own path (`.mermaid` or legacy `.mmd`), or a new
+    /// Mermaid tab as `.mermaid`, with the same D179 on-disk conflict/copy handling as the
+    /// Excalidraw scene save.
     pub(super) fn diagram_save_mermaid(&mut self, cx: &mut Context<Self>) {
         let doc = self.diagram.as_ref().map(|state| state.doc);
         if doc != Some(DiagramDoc::Mermaid) {
@@ -1639,13 +1662,18 @@ impl RootView {
             return;
         };
         let source = state.source.clone();
+        let default_extension = state.extension().to_string();
         let opened = state.path.as_deref().map(|path| {
             let disk_path = self.vault_root.join(path);
-            (disk_path, state.on_disk.clone())
+            let extension = path
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_string())
+                .unwrap_or_else(|| default_extension.clone());
+            (disk_path, state.on_disk.clone(), extension)
         });
         let bytes = source.clone().into_bytes();
         let saved = match opened {
-            Some((path, seen)) => {
+            Some((path, seen, extension)) => {
                 let changed = match (std::fs::read(&path), seen) {
                     (Ok(now), Some(seen)) => now != seen,
                     _ => false,
@@ -1653,16 +1681,18 @@ impl RootView {
                 if changed {
                     let stem = format!("{} (my copy)", self.diagram_stem());
                     let dir = path.parent().unwrap_or(&self.vault_root).to_path_buf();
-                    self.log
-                        .event("diagram", "the .mmd file changed on disk; saving a copy");
-                    crate::durable::write_beside(&dir, &stem, "mmd", &bytes)
+                    self.log.event(
+                        "diagram",
+                        &format!("the .{extension} file changed on disk; saving a copy"),
+                    );
+                    crate::durable::write_beside(&dir, &stem, &extension, &bytes)
                 } else {
                     crate::durable::replace(&path, &bytes).map(|()| path)
                 }
             }
             None => {
                 let stem = self.diagram_stem();
-                crate::durable::write_beside(&self.vault_root, &stem, "mmd", &bytes)
+                crate::durable::write_beside(&self.vault_root, &stem, &default_extension, &bytes)
             }
         };
         match saved {

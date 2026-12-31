@@ -18,7 +18,7 @@ use regolith_markdown_diagram_view::canvas::CanvasDoc;
 
 /// One kind of standalone file the File menu can create.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NewFileKind {
+pub(super) enum NewFileKind {
     Mermaid,
     Drawio,
     Excalidraw,
@@ -28,11 +28,11 @@ enum NewFileKind {
 }
 
 impl NewFileKind {
-    /// The extension without a dot. Mermaid uses `.mmd`, the only Mermaid extension the vault
-    /// opener, Save handling and documentation already recognise (`diagram_doc_for_path`).
+    /// The extension without a dot. New Mermaid files use `.mermaid`; existing `.mmd` files stay
+    /// readable and save back to their own path (`diagram_doc_for_path` accepts both).
     fn extension(self) -> &'static str {
         match self {
-            NewFileKind::Mermaid => "mmd",
+            NewFileKind::Mermaid => "mermaid",
             NewFileKind::Drawio => "drawio",
             NewFileKind::Excalidraw => "excalidraw",
             NewFileKind::Pdf => "pdf",
@@ -55,8 +55,8 @@ impl NewFileKind {
 }
 
 impl RootView {
-    /// File → New Mermaid diagram: create a `.mmd` file with a valid starter drawing and open it
-    /// in the native Mermaid editor.
+    /// File → New Mermaid diagram: create a `.mermaid` file with a valid starter drawing and open
+    /// it in the native Mermaid editor.
     pub(super) fn new_mermaid_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_standalone_file(NewFileKind::Mermaid, window, cx);
     }
@@ -102,8 +102,9 @@ impl RootView {
                 return;
             }
         };
+        let folder = self.new_note_folder();
         let Some(path) =
-            self.write_untitled_standalone(kind.extension(), kind.log_name(), &bytes, cx)
+            self.write_untitled_standalone(&folder, kind.extension(), kind.log_name(), &bytes, cx)
         else {
             return;
         };
@@ -222,16 +223,16 @@ impl RootView {
     /// `None` after reporting the failure or when every untitled name is taken.
     fn write_untitled_standalone(
         &mut self,
+        folder: &str,
         extension: &str,
         what: &str,
         bytes: &[u8],
         cx: &mut Context<Self>,
     ) -> Option<VaultPath> {
-        let folder = self.new_note_folder();
         let mut taken = self.files.clone();
         let mut created = None;
         for _ in 0..100 {
-            let Some(path) = untitled_path_with_extension(&folder, extension, &taken) else {
+            let Some(path) = untitled_path_with_extension(folder, extension, &taken) else {
                 self.status = self.msg("status.no_free_name");
                 cx.notify();
                 return None;
@@ -277,6 +278,20 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = self.new_note_folder();
+        self.new_standalone_file_in(kind, &folder, window, cx);
+    }
+
+    /// Create a standalone file of `kind` inside `folder` (the folder right-click menu), or
+    /// beside the active note when the folder is the one the File menu targets. Refreshes the
+    /// tree and opens it in its matching viewer or editor.
+    pub(super) fn new_standalone_file_in(
+        &mut self,
+        kind: NewFileKind,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.window_id.is_none() || self.session_id.is_none() {
             self.log.event(
                 "file",
@@ -298,7 +313,7 @@ impl RootView {
             return;
         }
         let Some(path) =
-            self.write_untitled_standalone(kind.extension(), kind.log_name(), &bytes, cx)
+            self.write_untitled_standalone(folder, kind.extension(), kind.log_name(), &bytes, cx)
         else {
             return;
         };
@@ -315,5 +330,30 @@ impl RootView {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_file_kinds_name_their_extension_and_log_label() {
+        for (kind, extension, label) in [
+            (NewFileKind::Mermaid, "mermaid", "Mermaid diagram"),
+            (NewFileKind::Drawio, "drawio", "draw.io drawing"),
+            (NewFileKind::Excalidraw, "excalidraw", "Excalidraw drawing"),
+            (NewFileKind::Pdf, "pdf", "PDF"),
+            (NewFileKind::Json, "json", "JSON file"),
+            (NewFileKind::Txt, "txt", "text file"),
+        ] {
+            assert_eq!(kind.extension(), extension, "{kind:?}");
+            assert_eq!(kind.log_name(), label, "{kind:?}");
+        }
+        assert_ne!(
+            NewFileKind::Mermaid.extension(),
+            "mmd",
+            "new Mermaid files use .mermaid; .mmd stays a compatibility extension"
+        );
     }
 }

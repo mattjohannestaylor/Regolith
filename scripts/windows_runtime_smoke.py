@@ -170,7 +170,7 @@ def safe_member_target(root: pathlib.Path, name: str) -> pathlib.Path:
 
 
 def extract_zip(artifact: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
-    """Extract the release zip safely and return its single `Regolith-<version>-x86_64` folder."""
+    """Extract the release zip safely and return its single `Regolith-<version>-x86_64-Windows` folder."""
     if dest.exists():
         raise RuntimeError(f"the extraction folder already exists: {dest}")
     dest.mkdir(parents=True)
@@ -199,7 +199,7 @@ def extract_zip(artifact: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
 
 
 def package_name(version: str) -> str:
-    return f"Regolith-{version}-x86_64"
+    return f"Regolith-{version}-x86_64-Windows"
 
 
 def layout_problems(package: pathlib.Path, version: str) -> list[str]:

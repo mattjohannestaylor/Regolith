@@ -133,7 +133,7 @@ impl RootView {
                             .as_ref()
                             .map(|state| state.extension().to_string())
                     })
-                    .unwrap_or_else(|| "mmd".to_string()),
+                    .unwrap_or_else(|| "mermaid".to_string()),
             ),
             TabView::Pdf => Some(
                 self.pdf
@@ -189,7 +189,7 @@ impl RootView {
                         .diagram
                         .as_ref()
                         .map(|state| state.extension())
-                        .unwrap_or("mmd");
+                        .unwrap_or("mermaid");
                     format!("Untitled.{extension}")
                 }),
             TabView::Pdf => self
@@ -941,5 +941,72 @@ impl RootView {
                         .child(hint),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_save_name_gets_the_tabs_current_extension() {
+        assert_eq!(
+            normalise_save_name("Diagram", Some("mermaid")),
+            Ok("Diagram.mermaid".to_string()),
+            "a new Mermaid tab inherits .mermaid"
+        );
+        assert_eq!(
+            normalise_save_name("Legacy", Some("mmd")),
+            Ok("Legacy.mmd".to_string()),
+            "an existing legacy .mmd tab saves back with its own extension"
+        );
+        assert_eq!(
+            normalise_save_name("notes/Legacy", Some("mmd")),
+            Ok("notes/Legacy.mmd".to_string())
+        );
+        assert_eq!(
+            normalise_save_name("already.mmd", Some("mermaid")),
+            Ok("already.mmd".to_string()),
+            "an explicit extension is never rewritten"
+        );
+        assert_eq!(
+            normalise_save_name("  already.mmd  ", Some("mermaid")),
+            Ok("already.mmd".to_string())
+        );
+        assert_eq!(normalise_save_name("bare", None), Ok("bare".to_string()));
+        for (raw, expected) in [
+            ("", "save_as.empty"),
+            ("   ", "save_as.empty"),
+            ("folder/", "save_as.invalid"),
+            (".", "save_as.invalid"),
+            ("..", "save_as.invalid"),
+            ("name.", "save_as.invalid"),
+            (".hidden", "save_as.hidden"),
+        ] {
+            assert_eq!(
+                normalise_save_name(raw, Some("md")),
+                Err(expected),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extension_of_path_reads_only_the_final_component() {
+        assert_eq!(
+            extension_of_path("notes/flow.mermaid").as_deref(),
+            Some("mermaid")
+        );
+        assert_eq!(
+            extension_of_path("notes/legacy.mmd").as_deref(),
+            Some("mmd")
+        );
+        assert_eq!(
+            extension_of_path("C:\\notes\\a.txt").as_deref(),
+            Some("txt")
+        );
+        assert_eq!(extension_of_path("folder.with.dot/note").as_deref(), None);
+        assert_eq!(extension_of_path(".hidden"), None);
+        assert_eq!(extension_of_path("name."), None);
     }
 }

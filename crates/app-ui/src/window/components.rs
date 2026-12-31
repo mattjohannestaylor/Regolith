@@ -142,13 +142,13 @@ struct Look {
 
 fn look(p: &Palette, variant: Variant, state: &ButtonState) -> Look {
     let plain = Look {
-        // D366: a button is a solid block, so it has no outline of its own; the border keeps its pixel for
-        // the focus ring.
+        // D366: a button is a solid block, and its 1 px outline stays visible against both the fill
+        // and the surface behind it (border_strong is the control outline token, D254).
         fill: p.control_fill,
-        border: p.control_fill,
+        border: p.border_strong,
         text: if state.row_action { p.muted } else { p.text },
         hover: p.control_hover,
-        hover_border: p.control_hover,
+        hover_border: p.border_strong,
         pressed: p.control_pressed,
     };
     match variant {
@@ -998,8 +998,6 @@ impl RootView {
                     close,
                     cx,
                 )
-                .border_color(alpha(p.border, 0))
-                .bg(alpha(p.border, 0))
                 .opacity(if active && !dirty { 1.0 } else { 0.0 })
                 .group_hover(group.clone(), |s| s.opacity(1.0));
             let unit = self.metrics.ui_scale;
@@ -1064,5 +1062,48 @@ impl RootView {
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 on_click(this, ev, window, cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_button_keeps_a_visible_outlined_border_at_rest_and_on_hover() {
+        let theme = regolith_markdown_app_model::builtin_themes().remove(0);
+        let p = super::super::state::palette_of(&theme);
+        assert_ne!(
+            p.border_strong, p.control_fill,
+            "the control outline must read against the fill"
+        );
+        for variant in [
+            Variant::Secondary,
+            Variant::Ghost,
+            Variant::Icon,
+            Variant::Toggle,
+        ] {
+            let rest = look(&p, variant, &ButtonState::default());
+            assert_eq!(rest.border, p.border_strong, "{variant:?} rest border");
+            assert_eq!(
+                rest.hover_border, p.border_strong,
+                "{variant:?} hover border"
+            );
+        }
+        let selected = look(
+            &p,
+            Variant::Toggle,
+            &ButtonState {
+                on: true,
+                ..ButtonState::default()
+            },
+        );
+        assert_eq!(selected.border, p.accent);
+        assert_eq!(selected.hover_border, p.accent);
+        let primary = look(&p, Variant::Primary, &ButtonState::default());
+        assert_eq!(primary.border, p.accent);
+        let danger = look(&p, Variant::Danger, &ButtonState::default());
+        assert_eq!(danger.border, p.error);
+        assert_eq!(danger.hover_border, p.error);
     }
 }

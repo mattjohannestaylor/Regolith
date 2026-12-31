@@ -271,6 +271,71 @@ fn fixture_tree(root: &Path) -> (Vec<String>, BTreeMap<String, Vec<u8>>) {
 }
 
 #[test]
+fn req_vault_16_the_test_vault_contains_every_standalone_filetype() {
+    // The fixture is the manual QC vault and the source of the built-in copy; every standalone
+    // filetype the File menu and folder New submenu create has a sample here, in both copies.
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("test_vaults/test_vault_primary");
+    let (_, repo_files) = fixture_tree(&repo);
+    let base = TempDir::new("fixture-filetypes-base").expect("temp dir");
+    let copy = fixture::open_builtin_path(base.path()).expect("a built-in copy");
+    let (_, copy_files) = fixture_tree(&copy);
+
+    for extension in [
+        "md",
+        "mermaid",
+        "mmd",
+        "drawio",
+        "excalidraw",
+        "canvas",
+        "base",
+        "pdf",
+        "json",
+        "txt",
+    ] {
+        let suffix = format!(".{extension}");
+        assert!(
+            repo_files
+                .keys()
+                .any(|path| path.to_ascii_lowercase().ends_with(&suffix)),
+            "the committed test vault has no .{extension} sample"
+        );
+        assert!(
+            copy_files
+                .keys()
+                .any(|path| path.to_ascii_lowercase().ends_with(&suffix)),
+            "the built-in test vault copy has no .{extension} sample"
+        );
+    }
+    // The eight new samples live under notes/ so the top-level tree anchors stay unchanged.
+    for path in [
+        "notes/Sample.mermaid",
+        "notes/Legacy.mmd",
+        "notes/Sample.drawio",
+        "notes/Sample.excalidraw",
+        "notes/Sample.canvas",
+        "notes/Sample.base",
+        "notes/Sample.json",
+        "notes/Sample.txt",
+    ] {
+        assert!(
+            repo_files.contains_key(path),
+            "missing fixture sample {path}"
+        );
+        assert!(
+            copy_files.contains_key(path),
+            "the built-in copy is missing fixture sample {path}"
+        );
+    }
+    assert!(
+        fixture::remove_copy_at(&copy, base.path()).expect("delete the temporary copy"),
+        "the temporary copy is recognised for deletion"
+    );
+}
+
+#[test]
 fn req_vault_14_the_built_in_test_vault_opens_without_a_folder_beside_the_binary() {
     // Owner bug report, 2026-12-24: a shipped install has no source checkout and no fixture
     // folder beside the executable. The fixture embedded in the binary must produce the same

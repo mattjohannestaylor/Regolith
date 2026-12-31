@@ -38,9 +38,10 @@ macro_rules! insert_rows {
 }
 
 /// The format menus (MENU-2). Every row calls the same window method as the toolbar button or the
-/// key binding; the ids of the rows (`menu.canvas`, `diagram.menu_*`) are kept so the palette,
+/// key binding; the ids of the rows (`menu.canvas_*`, `diagram.menu_*`) are kept so the palette,
 /// the log lines and the existing tests survive the move to their own top-level menus right of
-/// Graph. The graph rows have their own top-level menu (MENU-2 item 7) and live in
+/// Graph. Each format starts with its Open and New rows; the legacy `diagram.menu_*` editor row
+/// stays below them. The graph rows have their own top-level menu (MENU-2 item 7) and live in
 /// `menu_definitions` with their ids unchanged.
 static VIEW_PDF: &[MenuRow] = &[
     // MENU-2 item 1 (owner, A1 + B3): a filtered list of the PDFs already in the vault. Files
@@ -48,6 +49,7 @@ static VIEW_PDF: &[MenuRow] = &[
     ("menu.pdf_open", |t, w, c| {
         t.open_overlay(OverlayKind::Files("pdf"), w, c)
     }),
+    ("menu.pdf_new", |t, w, c| t.new_pdf_file(w, c)),
     ("menu.find_pdf", |t, w, c| t.pdf_toggle_find(w, c)),
     ("menu.pdf_page_prev", |t, _, c| t.pdf_page_step(false, c)),
     ("menu.pdf_page_next", |t, _, c| t.pdf_page_step(true, c)),
@@ -66,6 +68,10 @@ static VIEW_PDF: &[MenuRow] = &[
 ];
 
 static VIEW_MERMAID: &[MenuRow] = &[
+    ("menu.mermaid_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("mermaid,mmd"), w, c)
+    }),
+    ("menu.mermaid_new", |t, w, c| t.new_mermaid_file(w, c)),
     ("diagram.menu_mermaid", |t, w, c| {
         t.open_diagram_tab(DiagramDoc::Mermaid, String::new(), None, w, c)
     }),
@@ -100,6 +106,7 @@ static VIEW_EXCALIDRAW: &[MenuRow] = &[
     ("menu.excalidraw_open", |t, w, c| {
         t.open_overlay(OverlayKind::Files("excalidraw"), w, c)
     }),
+    ("menu.excalidraw_new", |t, w, c| t.new_excalidraw_file(w, c)),
     ("diagram.menu_excalidraw", |t, w, c| {
         t.open_diagram_tab(
             DiagramDoc::Excalidraw,
@@ -127,6 +134,7 @@ static VIEW_DRAWIO: &[MenuRow] = &[
     ("menu.drawio_open", |t, w, c| {
         t.open_overlay(OverlayKind::Files("drawio"), w, c)
     }),
+    ("menu.drawio_new", |t, w, c| t.new_drawio_file(w, c)),
     ("diagram.menu_drawio", |t, w, c| t.open_drawio_example(w, c)),
     ("menu.drawio_export_svg", |t, _, c| {
         t.drawio_export_for(TabView::Drawio, false, c)
@@ -143,7 +151,10 @@ static VIEW_DRAWIO: &[MenuRow] = &[
 /// then the view and the file. Every leaf below the opener is in `menu_leaf_surface`'s canvas guard, and every
 /// handler guards itself again, so the palette refuses on another surface just as the greyed row does.
 static VIEW_CANVAS: &[MenuRow] = &[
-    ("menu.canvas", |t, w, c| t.open_canvas_tab(w, c)),
+    ("menu.canvas_open", |t, w, c| {
+        t.open_overlay(OverlayKind::Files("canvas"), w, c)
+    }),
+    ("menu.canvas_new", |t, w, c| t.new_canvas_file(w, c)),
     ("menu.canvas_add", |t, _, c| t.canvas_add_card(c)),
     ("menu.canvas_add_file", |t, w, c| {
         t.canvas_add_file_card(w, c)
@@ -349,7 +360,7 @@ static INSERT_DATES: &[MenuRow] =
 static INSERT_IMAGE: &[MenuRow] = insert_rows!("insert.image", "format.image");
 /// Insert → PDF: create a blank PDF in the vault and embed it, or embed an existing PDF.
 static INSERT_PDF: &[MenuRow] = insert_rows!("insert.new_pdf", "insert.pdf");
-/// Insert → Mermaid: inline starter fence, or an existing `.mmd` file.
+/// Insert → Mermaid: inline starter fence, or an existing `.mermaid`/`.mmd` file.
 static INSERT_MERMAID: &[MenuRow] = insert_rows!("insert.mermaid", "insert.existing_mermaid");
 /// Insert → draw.io: inline starter fence, or an existing `.drawio` file.
 static INSERT_DRAWIO: &[MenuRow] = insert_rows!("insert.drawio", "insert.existing_drawio");
@@ -1111,7 +1122,10 @@ impl RootView {
     /// Capability, selection and parse-state reasons for the Mermaid menu rows. The stable row ids
     /// stay in `VIEW_MERMAID`; only the enabled state follows the active diagram.
     fn mermaid_row_reason(&self, id: &str) -> Option<&'static str> {
-        if self.tab().view != TabView::MermaidEditor || !id.starts_with("menu.mermaid_") {
+        if self.tab().view != TabView::MermaidEditor
+            || !id.starts_with("menu.mermaid_")
+            || matches!(id, "menu.mermaid_open" | "menu.mermaid_new")
+        {
             return None;
         }
         let Some(state) = self.diagram.as_ref() else {
@@ -1222,7 +1236,7 @@ impl RootView {
                 })
                 .when(!open, |t| {
                     t.bg(rgb(p.control_fill))
-                        .border_color(rgb(p.control_fill))
+                        .border_color(rgb(p.border_strong))
                         .text_color(rgb(p.text))
                         .hover(move |h| h.bg(rgb(p.control_hover)))
                 })

@@ -1385,7 +1385,7 @@ impl Render for RootView {
                 this.set_sidebar_tab(sidebar::SidebarTab::Tags, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenCanvas, window, cx| {
-                this.open_canvas_tab(window, cx);
+                this.new_canvas_file(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenFrontmatterIndex, window, cx| {
                 this.open_panel_tab(TabView::FrontmatterIndex, window, cx);

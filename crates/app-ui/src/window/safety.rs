@@ -1018,6 +1018,35 @@ mod tests {
         assert_eq!(name(""), "Untitled 3.md", "case does not make a name free");
         assert_eq!(name("a"), "a/Untitled 2.md");
         assert_eq!(name("b"), "b/Untitled.md");
+
+        // Standalone creation uses its own extension, inside the folder menu's clicked folder
+        // when one was given (Mermaid new files are `.mermaid`, not the compatibility `.mmd`).
+        assert_eq!(
+            untitled_path_with_extension("", "mermaid", &[])
+                .unwrap()
+                .as_str(),
+            "Untitled.mermaid"
+        );
+        assert_eq!(
+            untitled_path_with_extension("notes", "mermaid", &[])
+                .unwrap()
+                .as_str(),
+            "notes/Untitled.mermaid"
+        );
+        assert_eq!(
+            untitled_path_with_extension("notes", "txt", &taken)
+                .unwrap()
+                .as_str(),
+            "notes/Untitled.txt",
+            "a folder target only collides with files in that folder"
+        );
+        let nested = [VaultPath::new("notes/Untitled.txt").unwrap()];
+        assert_eq!(
+            untitled_path_with_extension("notes", "txt", &nested)
+                .unwrap()
+                .as_str(),
+            "notes/Untitled 2.txt"
+        );
     }
 
     #[test]

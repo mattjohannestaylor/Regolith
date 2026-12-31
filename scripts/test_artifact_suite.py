@@ -18,7 +18,7 @@ import artifact_suite as suite  # noqa: E402
 
 SCRATCH = pathlib.Path(__file__).resolve().parents[2] / "tmp"
 VERSION = "1.2.3"
-PACKAGE = f"Regolith-{VERSION}-x86_64"
+PACKAGE = f"Regolith-{VERSION}-x86_64-Tarball"
 
 
 def add_tarball_entry(archive: tarfile.TarFile, name: str, data: bytes = b"", mode: int = 0o644):
@@ -58,7 +58,7 @@ def make_tarball(root: pathlib.Path, unsafe: bool = False) -> tuple[pathlib.Path
 
 
 def make_appimage_zip(root: pathlib.Path) -> pathlib.Path:
-    package_name = f"{PACKAGE}-AppImage"
+    package_name = f"Regolith-{VERSION}-x86_64-AppImage"
     app_name = "Regolith.AppImage"
     app_bytes = b"fake appimage"
     digest = hashlib.sha256(app_bytes).hexdigest()

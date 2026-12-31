@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble, verify and checksum the portable Windows release (Windows 11 x86_64).
 
-The staged folder is `Regolith-<version>-x86_64/` and mirrors `packaging/linux/tarball.sh` exactly,
+The staged folder is `Regolith-<version>-x86_64-Windows/` and mirrors `packaging/linux/tarball.sh` exactly,
 except that the application binary is `Regolith.exe` and the bundled PDFium library is
 `Bin/pdfium.dll` (the name `pdfium-render`'s `libloading` lookup uses on Windows). The top level is
 exactly `Regolith.exe`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/` and `Data/`.
@@ -10,12 +10,12 @@ Usage (from the repository root, on Windows):
 
     python scripts/gen_icons.py
     REGOLITH_PDFIUM_LIB=C:/path/to/pdfium.dll \
-        python packaging/windows/package_release.py target/release 0.6.2 [OUTPUT.zip]
+        python packaging/windows/package_release.py target/release 0.6.3 [OUTPUT.zip]
 
 Or verify an existing release archive and its `.sha256` without rebuilding:
 
     python packaging/windows/package_release.py --verify \
-        releases/Windows/0.6.2/Regolith-0.6.2-x86_64-Windows.zip --version 0.6.2
+        releases/Windows/0.6.3/Regolith-0.6.3-x86_64-Windows.zip --version 0.6.3
 
 The default output is `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` at the
 repository root (gitignored), with a matching `.sha256` beside it. Nothing is downloaded. Put
@@ -91,11 +91,11 @@ def sha256_file(path: Path) -> str:
 
 
 def package_name(version: str) -> str:
-    return f"Regolith-{version}-{ARCH}"
+    return f"Regolith-{version}-{ARCH}-Windows"
 
 
 def archive_name(version: str) -> str:
-    return f"{package_name(version)}-Windows.zip"
+    return f"Regolith-{version}-{ARCH}-Windows.zip"
 
 
 def default_output(version: str) -> Path:

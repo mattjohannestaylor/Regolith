@@ -42,7 +42,7 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
 
     def test_parse_start_fields_reads_windows_identity(self):
         line = (
-            "2026-12-29 12:00:00.000 start    regolith 0.6.2 pid 42 os windows "
+            "2026-12-29 12:00:00.000 start    regolith 0.6.3 pid 42 os windows "
             r'arch x86_64 exe C:\Users\me\portable\Regolith.exe cwd C:\Users\me\empty '
             'args ["--test-vault"]'
         )
@@ -116,7 +116,7 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
 
     def test_layout_problems_accepts_a_fresh_package_and_reports_drift(self):
         version = "1.2.3"
-        package = self.root / "Regolith-1.2.3-x86_64"
+        package = self.root / "Regolith-1.2.3-x86_64-Windows"
         (package / "Bin" / "share" / "icons" / "hicolor").mkdir(parents=True)
         for name in ("Cache", "Logs", "Models", "State"):
             (package / "Data" / name).mkdir(parents=True)
@@ -185,10 +185,10 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
             smoke.extract_zip(bad, self.root / "bad-out")
         good = self.root / "good.zip"
         with zipfile.ZipFile(good, "w") as archive:
-            archive.writestr("Regolith-1.2.3-x86_64/Data/settings.toml", b"")
-            archive.writestr("Regolith-1.2.3-x86_64/Regolith.exe", b"MZ")
+            archive.writestr("Regolith-1.2.3-x86_64-Windows/Data/settings.toml", b"")
+            archive.writestr("Regolith-1.2.3-x86_64-Windows/Regolith.exe", b"MZ")
         top = smoke.extract_zip(good, self.root / "good-out")
-        self.assertEqual(top.name, "Regolith-1.2.3-x86_64")
+        self.assertEqual(top.name, "Regolith-1.2.3-x86_64-Windows")
         self.assertTrue((top / "Regolith.exe").is_file())
 
     def test_guard_entries_lists_anything_written_outside_data(self):

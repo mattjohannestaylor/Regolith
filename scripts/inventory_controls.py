@@ -370,6 +370,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "start-search": ("tab-close-last", "start    search button"),
     "start-today": ("tab-close-last", "start    today's note button"),
     "file-menu-item": ("tree-menu", "click    file menu "),
+    "file-submenu-item": ("folder-new-menu", "click    file menu menu.new_txt"),
     "files-new-folder": ("tree-menu", "click    files new folder"),
     "files-sort": ("tree-menu", "click    files sort"),
     "files-new-note": ("tree-menu", "click    files new note"),

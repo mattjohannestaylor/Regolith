@@ -34,7 +34,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("tree.menu.open", "Open"),
     ("tree.menu.open_tab", "Open in new tab"),
     ("tree.menu.open_split", "Open to the right"),
-    ("tree.menu.new_note", "New note here"),
+    ("tree.menu.new_note", "New note"),
+    ("tree.menu.new", "New"),
     ("tree.menu.new_folder", "New folder here"),
     ("tree.menu.collapse_all", "Close all folders"),
     ("tree.menu.sort_name", "Sort A to Z"),
@@ -236,7 +237,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("status.no_earlier_daily", "There is no earlier daily note"),
     ("status.no_later_daily", "There is no later daily note"),
     ("menu.frontmatter_index", "Frontmatter Index"),
-    ("menu.canvas", "Canvas"),
+    ("tab.canvas", "Canvas"),
     // MENU-2: the format menu titles and their leaves. The leaves are new menu ids; their labels
     // say what the command does, while the toolbar's own labels stay on the toolbar.
     ("menu.pdf_menu", "PDF"),
@@ -281,8 +282,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("menu.pdf_close", "Close the PDF"),
     // MENU-2 item 1: the filtered in-vault pickers and their placeholder.
     ("menu.pdf_open", "Open PDF…"),
+    ("menu.pdf_new", "New PDF"),
+    ("menu.mermaid_open", "Open Mermaid diagram…"),
+    ("menu.mermaid_new", "New Mermaid diagram"),
     ("menu.excalidraw_open", "Open Excalidraw drawing…"),
+    ("menu.excalidraw_new", "New Excalidraw drawing"),
     ("menu.drawio_open", "Open Draw.io drawing…"),
+    ("menu.drawio_new", "New draw.io drawing"),
+    ("menu.canvas_open", "Open canvas…"),
+    ("menu.canvas_new", "New canvas"),
     ("overlay.files_placeholder", "Filter by name…"),
     // MENU-2 item 3: the six Mermaid rows; Apply source and Rename stay on the toolbar.
     ("menu.mermaid_add_node", "Add node"),
@@ -1044,6 +1052,10 @@ const MESSAGES: &[(&str, &str)] = &[
         "canvas.new_hint",
         "Enter creates the board at the vault root \u{b7} Esc cancels",
     ),
+    (
+        "canvas.new_hint_folder",
+        "Enter creates the board in this folder \u{b7} Esc cancels",
+    ),
     ("canvas.new_empty", "Give the canvas a name first"),
     (
         "canvas.new_invalid",
@@ -1491,7 +1503,7 @@ const MESSAGES: &[(&str, &str)] = &[
     // ---- Bases (`.base`) ----
     ("base.create", "New base"),
     ("base.insert", "Insert new base"),
-    ("tree.menu.new_base", "New base here"),
+    ("tree.menu.new_base", "New base"),
     ("base.add_view", "Add view"),
     ("base.card_moved", "Moved the card"),
     ("base.cell_edited", "Edited the note property"),

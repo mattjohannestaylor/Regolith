@@ -1,0 +1,14 @@
+{
+  "nodes": [
+    {
+      "id": "a",
+      "type": "text",
+      "x": 0,
+      "y": 0,
+      "width": 220,
+      "height": 100,
+      "text": "Test vault canvas"
+    }
+  ],
+  "edges": []
+}

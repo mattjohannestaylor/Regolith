@@ -209,7 +209,7 @@ impl DiagramState {
     /// The file extension of the source.
     pub fn extension(&self) -> &'static str {
         match self.doc {
-            DiagramDoc::Mermaid => "mmd",
+            DiagramDoc::Mermaid => "mermaid",
             DiagramDoc::Excalidraw => "excalidraw",
             DiagramDoc::Drawio => "drawio",
         }
@@ -533,7 +533,10 @@ pub fn mermaid_menu_reason(
     if !id.starts_with("menu.mermaid_") {
         return None;
     }
-    if matches!(id, "menu.mermaid_source" | "menu.mermaid_close") {
+    if matches!(
+        id,
+        "menu.mermaid_open" | "menu.mermaid_new" | "menu.mermaid_source" | "menu.mermaid_close"
+    ) {
         return None;
     }
     if source_invalid {
@@ -689,6 +692,23 @@ mod tests {
         assert!(state.redo().is_some());
         assert_eq!(state.source, after_first);
         let _ = after_typing;
+    }
+
+    #[test]
+    fn new_diagrams_name_their_extension() {
+        assert_eq!(
+            DiagramState::new(DiagramDoc::Mermaid, String::new()).extension(),
+            "mermaid",
+            "new Mermaid files use .mermaid; existing .mmd files save back to their path"
+        );
+        assert_eq!(
+            DiagramState::new(DiagramDoc::Drawio, String::new()).extension(),
+            "drawio"
+        );
+        assert_eq!(
+            DiagramState::new(DiagramDoc::Excalidraw, String::new()).extension(),
+            "excalidraw"
+        );
     }
 
     #[test]

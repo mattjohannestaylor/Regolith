@@ -4674,7 +4674,14 @@ fn req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired() {
     let window_head =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window.rs"))
             .expect("window.rs");
-    assert!(window_head.contains("ends_with(\".mmd\")"));
+    assert!(
+        window_head.contains("ends_with(\".mermaid\")"),
+        "new Mermaid files are .mermaid"
+    );
+    assert!(
+        window_head.contains("ends_with(\".mmd\")"),
+        "existing .mmd files stay readable"
+    );
     assert!(window_head.contains("DiagramDoc::Mermaid"));
     let diagramtab =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/diagramtab.rs"))
@@ -4704,7 +4711,14 @@ fn req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/views.md"),
     )
     .expect("views docs");
-    assert!(docs.contains(".mmd"));
+    assert!(
+        docs.contains(".mermaid"),
+        "docs name the new Mermaid extension"
+    );
+    assert!(
+        docs.contains(".mmd"),
+        "docs name the legacy Mermaid compatibility extension"
+    );
     assert!(docs.contains("C4 and block diagrams remain source-edited"));
 }
 
@@ -5623,4 +5637,222 @@ fn req_img_5_a_changed_file_replaces_its_thumbnail() {
     model.invalidate("img/photo.png");
     assert_eq!(model.ready_for("img/photo.png", 48), None);
     assert_eq!(model.want(&after), WantOutcome::Start);
+}
+
+#[test]
+fn req_vault_17_every_test_vault_filetype_has_a_reader_and_a_route() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("test_vaults/test_vault_primary");
+    let read_bytes = |relative: &str| {
+        std::fs::read(root.join(relative)).unwrap_or_else(|e| panic!("read {relative}: {e}"))
+    };
+    let read_text = |relative: &str| {
+        String::from_utf8(read_bytes(relative)).unwrap_or_else(|e| panic!("utf-8 {relative}: {e}"))
+    };
+
+    // Mermaid: both the new `.mermaid` sample and the legacy `.mmd` compatibility sample parse.
+    for relative in ["notes/Sample.mermaid", "notes/Legacy.mmd"] {
+        let source = read_text(relative);
+        regolith_markdown_mermaid_editor::parse(&source)
+            .unwrap_or_else(|e| panic!("{relative} must parse as Mermaid: {e:?}"));
+    }
+
+    // draw.io: the sample parses into a native document and renders its labelled page.
+    let drawio = read_bytes("notes/Sample.drawio");
+    assert_eq!(
+        regolith_markdown_diagram_view::drawio_page_count(&drawio).expect("page count"),
+        1
+    );
+    let drawio_svg =
+        regolith_markdown_diagram_view::drawio_page_svg(&drawio, 0).expect("draw.io page SVG");
+    assert!(
+        drawio_svg.contains("Start") && drawio_svg.contains("Finish"),
+        "the draw.io sample draws both labelled nodes: {drawio_svg}"
+    );
+
+    // Excalidraw: the sample detects as a scene, draws as SVG, and loads in the real editor when
+    // the window feature is built.
+    let excalidraw = read_bytes("notes/Sample.excalidraw");
+    let detected = regolith_markdown_diagram_view::detect("Sample.excalidraw", &excalidraw)
+        .expect("the Excalidraw sample is detected");
+    assert!(matches!(
+        detected,
+        regolith_markdown_diagram_view::Diagram::Excalidraw { .. }
+    ));
+    let excalidraw_svg = regolith_markdown_diagram_view::to_svg(&detected).expect("Excalidraw SVG");
+    assert!(
+        excalidraw_svg.contains("<svg") && excalidraw_svg.contains("Test vault drawing"),
+        "the Excalidraw sample draws its label: {excalidraw_svg}"
+    );
+    #[cfg(feature = "window")]
+    {
+        let source = read_text("notes/Sample.excalidraw");
+        let mut editor = gpui_excalidraw::Editor::new();
+        editor
+            .load_scene_json(&source)
+            .expect("the real editor reads the fixture scene");
+        let written = editor.scene_json().expect("the editor writes the scene");
+        assert!(
+            written.contains("rectangle") && written.contains("Test vault drawing"),
+            "the real editor round-trips the fixture scene: {written}"
+        );
+    }
+
+    // Canvas: the sample parses into a board document with its text node.
+    let canvas = read_text("notes/Sample.canvas");
+    let board = regolith_markdown_diagram_view::canvas::CanvasDoc::parse(&canvas)
+        .expect("the canvas sample parses");
+    assert_eq!(board.nodes.len(), 1);
+    assert!(
+        !board.edges.is_empty(),
+        "the canvas sample carries its edge"
+    );
+
+    // Base: the sample parses without diagnostics and opens as a tab.
+    let base = read_text("notes/Sample.base");
+    let parsed = regolith_markdown_base::parse_base_doc(&base);
+    assert!(!parsed.fatal, "base sample parse is not fatal");
+    assert!(
+        !parsed.has_errors(),
+        "base sample parse has no errors: {:?}",
+        parsed.diagnostics
+    );
+    assert!(!parsed.views.is_empty(), "the base sample defines a view");
+    let base_path = regolith_markdown_vault_core::VaultPath::new("notes/Sample.base").unwrap();
+    assert!(regolith_markdown_app_ui::basetab::is_base_path(
+        base_path.as_str()
+    ));
+    let tab = regolith_markdown_app_ui::basetab::BaseTab::open(base_path.clone(), &base);
+    assert_eq!(tab.path.as_ref(), Some(&base_path));
+    assert!(
+        tab.error.is_none(),
+        "base tab opens cleanly: {:?}",
+        tab.error
+    );
+
+    // PDF: the committed sample is a real PDF envelope. Rendering it through the PDFium backend is
+    // driven by the real-window x11 `pdf` scenario; default web-independent builds keep no PDFium
+    // dependency in this test binary.
+    let pdf = read_bytes("attachments/sample.pdf");
+    assert!(pdf.starts_with(b"%PDF-"), "the sample has a PDF header");
+    assert!(
+        pdf.windows(5).any(|window| window == b"%%EOF"),
+        "the sample has a PDF end marker"
+    );
+    assert!(pdf.len() > 100, "the sample is not an empty placeholder");
+
+    // JSON and TXT: valid UTF-8 text files; JSON is also a valid JSON object and the loose text
+    // route handles both extensions.
+    let json = read_text("notes/Sample.json");
+    let json_doc = regolith_markdown_diagram_view::canvas::CanvasDoc::parse(&json)
+        .expect("the JSON sample is a valid JSON object");
+    assert!(json_doc.nodes.is_empty() && json_doc.edges.is_empty());
+    let txt = read_text("notes/Sample.txt");
+    assert!(txt.contains("plain text sample"));
+    assert!(!txt.is_empty());
+
+    // Source routes: every fixture type reaches its matching reader/editor from the one tree
+    // dispatch (`open_attachment`), and the loose text test names both `.json` and `.txt`.
+    let source = window_source();
+    let attachment = fn_body(&source, "open_attachment");
+    for needle in [
+        "is_canvas_path",
+        "open_canvas_file",
+        "is_base_path",
+        "open_base",
+        "is_loose_text_path",
+        "focus_loose_path",
+        "open_loose_tab",
+        "open_pdf",
+        "open_drawio_file",
+        "diagram_doc_for_path",
+        "open_diagram_tab",
+    ] {
+        assert!(
+            attachment.contains(needle),
+            "open_attachment is missing the {needle} route"
+        );
+    }
+    let loose = fn_body(&source, "is_loose_text_path");
+    assert!(
+        loose.contains("\".json\"") && loose.contains("\".txt\""),
+        "loose text routing must cover both JSON and TXT"
+    );
+    let diagram = fn_body(&source, "diagram_doc_for_path");
+    assert!(
+        diagram.contains("\".mermaid\"") && diagram.contains("\".mmd\""),
+        "diagram routing accepts new .mermaid and legacy .mmd files"
+    );
+
+    // Menus and catalog: the new format Open/New rows, the folder New note + New submenu, and the
+    // visible button/menu-title borders are all pinned in source and in the English catalog.
+    let catalog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/catalog.rs"))
+            .expect("catalog source");
+    for entry in [
+        "(\"menu.new_mermaid\", \"New Mermaid diagram\")",
+        "(\"menu.new_drawio\", \"New draw.io drawing\")",
+        "(\"menu.new_excalidraw\", \"New Excalidraw drawing\")",
+        "(\"menu.new_pdf\", \"New PDF\")",
+        "(\"menu.new_json\", \"New JSON file\")",
+        "(\"menu.new_txt\", \"New text file\")",
+        "(\"menu.canvas_open\", \"Open canvas…\")",
+        "(\"menu.canvas_new\", \"New canvas\")",
+        "(\"menu.mermaid_open\", \"Open Mermaid diagram…\")",
+        "(\"menu.mermaid_new\", \"New Mermaid diagram\")",
+        "(\"tree.menu.new_note\", \"New note\")",
+        "(\"tree.menu.new\", \"New\")",
+        "(\"tree.menu.new_base\", \"New base\")",
+    ] {
+        assert!(catalog.contains(entry), "catalog is missing {entry}");
+    }
+    let definitions = fn_body(&source, "menu_definitions");
+    for row in [
+        "menu.canvas_open",
+        "menu.canvas_new",
+        "menu.mermaid_open",
+        "menu.mermaid_new",
+        "menu.drawio_new",
+        "menu.excalidraw_new",
+        "menu.pdf_new",
+        "menu.new_json",
+        "menu.new_txt",
+    ] {
+        assert!(definitions.contains(row), "menu_definitions misses {row}");
+    }
+    let folder_new = fn_body(&source, "folder_new_rows");
+    for kind in [
+        "NewFileKind::Mermaid",
+        "NewFileKind::Drawio",
+        "NewFileKind::Excalidraw",
+        "NewFileKind::Pdf",
+        "NewFileKind::Json",
+        "NewFileKind::Txt",
+        "FileAction::NewCanvas",
+        "FileAction::NewBase",
+    ] {
+        assert!(
+            folder_new.contains(kind),
+            "folder New submenu misses {kind}"
+        );
+    }
+    let folder_rows = fn_body(&source, "folder_rows");
+    assert!(
+        folder_rows.contains("tree.menu.new_note")
+            && folder_rows.contains("tree.menu.new")
+            && folder_rows.contains("FileAction::NewSubmenu"),
+        "folder menu has New note and the New submenu"
+    );
+    let menu_bar = fn_body(&source, "menu_bar");
+    assert!(
+        menu_bar.contains(".when(!open, |t| {")
+            && menu_bar.contains("border_color(rgb(p.border_strong))"),
+        "a closed menu-bar title keeps its hard border"
+    );
+    let look = fn_body(&source, "look");
+    assert!(
+        look.contains("border: p.border_strong") && look.contains("hover_border: p.border_strong"),
+        "plain buttons use border_strong at rest and on hover"
+    );
 }

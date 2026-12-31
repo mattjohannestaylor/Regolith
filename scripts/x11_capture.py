@@ -863,7 +863,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.insert.image.existing": (529, 235),  # Insert -> Image -> existing image
     "menurow.insert.pdf.new": (529, 263),  # Insert -> PDF -> New PDF
     "menurow.insert.mermaid.new": (529, 291),  # Insert -> Mermaid -> new starter fence
-    "menurow.insert.mermaid.existing": (529, 319),  # Insert -> Mermaid -> existing .mmd
+    "menurow.insert.mermaid.existing": (529, 319),  # Insert -> Mermaid -> existing Mermaid file
     "menurow.insert.drawio.existing": (529, 347),  # Insert -> draw.io -> existing .drawio
     "menurow.insert.excalidraw.existing": (529, 375),  # Insert -> Excalidraw -> existing scene
     "menurow.insert.canvas.new": (529, 403),  # Insert -> Canvas -> New canvas
@@ -1009,16 +1009,21 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # MENU-2 item 1 put the "Open PDF…" picker at the top of the submenu, so every leaf below it
     # moved down by one 26 px row.
     "menurow.view.pdf.open": (501, 81),  # the filtered in-vault picker; D357: +55, the View dropdown moved right with Find inserted
+    "menurow.view.pdf.new": (501, 109),  # "New PDF" beside the picker
     "menurow.view.pdf.find": (501, 109),  # 26 px rows
     "menurow.view.pdf.page_next": (501, 193),  # 26 px rows
     "menurow.view.pdf.zoom_in": (501, 249),  # 26 px rows
     "menurow.view.pdf.close": (501, 417),  # 26 px rows
-    "menurow.view.mermaid_open": (553, 81),  # the Mermaid submenu's first leaf
-    # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row moved down one row.
+    "menurow.view.mermaid_open": (553, 81),  # the Mermaid submenu's first leaf: "Open Mermaid diagram…"
+    "menurow.view.mermaid_new": (553, 109),  # "New Mermaid diagram"
+    "menurow.view.mermaid_editor": (553, 137),  # the existing Mermaid editor row
+    # MENU-2 item 1: the in-vault picker is the first leaf, and the editor row follows Open and New.
     "menurow.view.excalidraw_pick": (642, 81),  # "Open Excalidraw drawing…"
-    "menurow.view.excalidraw_editor": (642, 109),  # the "new drawing" row
+    "menurow.view.excalidraw_new": (642, 109),  # "New Excalidraw drawing"
+    "menurow.view.excalidraw_editor": (642, 137),  # the "new example drawing" row
     "menurow.view.drawio_pick": (759, 81),  # "Open Draw.io drawing…"
-    "menurow.view.drawio_editor": (759, 109),  # the "new drawing" row
+    "menurow.view.drawio_new": (759, 109),  # "New draw.io drawing"
+    "menurow.view.drawio_editor": (759, 137),  # the "new example drawing" row
     # MENU-2 item 7: the Graph menu has its own title and its rows hang under it, not beside View.
     # Its title is the old Note title's slot (+55 px for the "Graph" title); the rows are title + 45,
     # the first at y 70, one 26 px row each, with a separator after the filter toggles.
@@ -1029,7 +1034,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "menurow.graph_filters": (422, 165),  # 26 px rows
     "menurow.graph_filter_name": (422, 193),  # 26 px rows
     "menurow.graph_filter_tag": (422, 221),  # 26 px rows
-    "menurow.view.canvas_open": (848, 198),  # the Canvas submenu's first leaf
+    "menurow.view.canvas_open": (848, 198),  # the Canvas submenu's first leaf: "Open canvas…"
+    "menurow.view.canvas_new": (848, 226),  # "New canvas"
     "menurow.view.canvas_add": (848, 226),  # 26 px rows
     # Canvas C4: "Add file card…" joins the submenu second, pushing every leaf below it down
     # one 26 px row; the zoom rows (reserved catalog keys) follow Delete. D247 anchor, derived
@@ -1056,6 +1062,18 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "treemenu.file.copy_link": (130, 721),
     "treemenu.folder.collapse": (130, 401),
     "treemenu.folder.trash": (130, 517),  # from the click on the notes folder
+    # The folder menu's New parent row and its filetype submenu, derived from the 238 px menu
+    # width and 28 px rows: parent row 1 centre y 312 + 4 + 28 + 14 = 358; the flyout starts at
+    # the menu's right edge (x 294) with 4 px padding and the same 28 px rows, first centre y 362.
+    "treemenu.folder.new": (130, 358),
+    "treemenu.new.base": (410, 362),
+    "treemenu.new.mermaid": (410, 390),
+    "treemenu.new.drawio": (410, 418),
+    "treemenu.new.excalidraw": (410, 446),
+    "treemenu.new.canvas": (410, 474),
+    "treemenu.new.pdf": (410, 502),
+    "treemenu.new.json": (410, 530),
+    "treemenu.new.txt": (410, 558),
     "files.sort": (161, 160),
     "sortmenu.down": (227, 207),  # rows of the order menu, from the click on files.sort
     "sortmenu.newest": (227, 235),
@@ -1763,14 +1781,19 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.note.trash": "menu.trash",
     "menurow.note.weekly": "menu.weekly_note",
     "menurow.view.pdf.open": "menu.pdf_open",
+    "menurow.view.pdf.new": "menu.pdf_new",
     "menurow.view.pdf.find": "menu.find_pdf",
     "menurow.view.pdf.page_next": "menu.pdf_page_next",
     "menurow.view.pdf.zoom_in": "menu.pdf_zoom_in",
     "menurow.view.pdf.close": "menu.pdf_close",
-    "menurow.view.mermaid_open": "diagram.menu_mermaid",
+    "menurow.view.mermaid_open": "menu.mermaid_open",
+    "menurow.view.mermaid_new": "menu.mermaid_new",
+    "menurow.view.mermaid_editor": "diagram.menu_mermaid",
     "menurow.view.excalidraw_pick": "menu.excalidraw_open",
+    "menurow.view.excalidraw_new": "menu.excalidraw_new",
     "menurow.view.excalidraw_editor": "diagram.menu_excalidraw",
     "menurow.view.drawio_pick": "menu.drawio_open",
+    "menurow.view.drawio_new": "menu.drawio_new",
     "menurow.view.drawio_editor": "diagram.menu_drawio",
     "menurow.graph": "menu.graph",
     "menurow.graph_local": "menu.graph_local",
@@ -1778,7 +1801,8 @@ MENU_ROW_IDS: dict[str, str] = {
     "menurow.graph_filters": "menu.graph_filters",
     "menurow.graph_filter_name": "menu.graph_filter_name",
     "menurow.graph_filter_tag": "menu.graph_filter_tag",
-    "menurow.view.canvas_open": "menu.canvas",
+    "menurow.view.canvas_open": "menu.canvas_open",
+    "menurow.view.canvas_new": "menu.canvas_new",
     "menurow.view.canvas_add": "menu.canvas_add",
     "menurow.view.canvas_add_file": "menu.canvas_add_file",
     "menurow.view.canvas_link": "menu.canvas_link",
@@ -2269,6 +2293,10 @@ SCENARIOS: dict[str, list[str]] = {
     # after a leaf, so each row reopens its top-level menu.
     "view-function-menus": [
         "wait:1=view-fn-start",
+        # New PDF creates a blank document beside the open note and opens it.
+        "click:@menu.pdf=view-fn-pdf-new-open",
+        "click:@menurow.view.pdf.new=fn-pdf-new",
+        "wait:1=fn-pdf-new-done",
         # MENU-2 item 1: the filtered in-vault PDF picker, opened, filtered and chosen.
         "click:@menu.pdf=view-fn-pdf-pick-open",
         "click:@menurow.view.pdf.open=fn-pdf-open",
@@ -2295,9 +2323,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menurow.graph_filters=fn-graph-filters",
         "wait:1=fn-graph-filters-done",
         "click:@menu.canvas=view-fn-canvas-open",
-        "click:@menurow.view.canvas_open=fn-canvas-open",
+        "click:@menurow.view.canvas_new=fn-canvas-open",
         "wait:1=fn-canvas-open-done",
-        # C4: the menu's Canvas row asks for a name when no board is open; Enter creates
+        # C4: the menu's New canvas row asks for a name when no board is open; Enter creates
         # Canvas.canvas (the fn-canvas-open-done shot is the prompt — measure from it).
         "key:Return=fn-canvas-created",
         "wait:1=fn-canvas-created-done",
@@ -2342,23 +2370,40 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@menu.view=view-menu-tasks",
         "click:@menurow.view.tasks=view-tasks",
         "wait:1=tasks-menu-open",
+        "click:@menu.canvas=view-menu-canvas-pick",
+        "click:@menurow.view.canvas_open=view-canvas-pick",
+        "wait:1=canvas-picker-open",
+        "key:Escape=view-canvas-pick-closed",
         "click:@menu.canvas=view-menu-canvas",
-        "click:@menurow.view.canvas_open=view-canvas",
-        # C4: no board is open, so the row asks for a name; Enter creates Canvas.canvas.
+        "click:@menurow.view.canvas_new=view-canvas",
+        # C4: no board is open, so New canvas asks for a name; Enter creates Canvas.canvas.
         "key:Return=view-canvas-created",
         "wait:1=canvas-menu-open",
-        "click:@menu.mermaid=view-menu-mermaid",
-        "click:@menurow.view.mermaid_open=view-mermaid",
+        "click:@menu.mermaid=view-menu-mermaid-pick",
+        "click:@menurow.view.mermaid_open=view-mermaid-pick",
+        "wait:1=mermaid-picker-open",
+        "key:Escape=view-mermaid-pick-closed",
+        "click:@menu.mermaid=view-menu-mermaid-new",
+        "click:@menurow.view.mermaid_new=view-mermaid-new",
+        "wait:1=mermaid-new-open",
+        "click:@menu.mermaid=view-menu-mermaid-editor",
+        "click:@menurow.view.mermaid_editor=view-mermaid",
         "wait:2=mermaid-menu-open",
-        "click:@menu.excalidraw=view-menu-excalidraw",
+        "click:@menu.excalidraw=view-menu-excalidraw-pick",
         "click:@menurow.view.excalidraw_pick=view-excalidraw-pick",
         "key:Escape=view-excalidraw-pick-closed",
+        "click:@menu.excalidraw=view-menu-excalidraw-new",
+        "click:@menurow.view.excalidraw_new=view-excalidraw-new",
+        "wait:1=excalidraw-new-open",
         "click:@menu.excalidraw=view-menu-excalidraw-editor",
         "click:@menurow.view.excalidraw_editor=view-excalidraw",
         "wait:2=excalidraw-menu-open",
-        "click:@menu.drawio=view-menu-drawio",
+        "click:@menu.drawio=view-menu-drawio-pick",
         "click:@menurow.view.drawio_pick=view-drawio-pick",
         "key:Escape=view-drawio-pick-closed",
+        "click:@menu.drawio=view-menu-drawio-new",
+        "click:@menurow.view.drawio_new=view-drawio-new",
+        "wait:1=drawio-new-open",
         "click:@menu.drawio=view-menu-drawio-editor",
         "click:@menurow.view.drawio_editor=view-drawio",
         "wait:2=drawio-menu-open",
@@ -2750,12 +2795,76 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@row.save=save-clicked",
         "wait:1=saved",
     ],
+    # Folder right-click -> New submenu: every standalone filetype is created inside the clicked
+    # folder (notes/), not beside the active note, and opens in its matching viewer/editor. Canvas
+    # goes last because its board has no formatting bar, which moves the tree up.
+    "folder-new-menu": [
+        "click:@tree.welcome=open-welcome",
+        "wait:1=welcome-open",
+        "clickright:@tree.folder.notes=folder-menu-base",
+        "wait:1=folder-menu-base-open",
+        "click:@treemenu.folder.new=folder-parent-base",
+        "wait:1=folder-parent-base-open",
+        "click:@treemenu.new.base=folder-item-base",
+        "waitlog:opened notes/Untitled.base|10=folder-new-base-done",
+        "clickright:@tree.folder.notes=folder-menu-mermaid",
+        "wait:1=folder-menu-mermaid-open",
+        "click:@treemenu.folder.new=folder-parent-mermaid",
+        "wait:1=folder-parent-mermaid-open",
+        "click:@treemenu.new.mermaid=folder-item-mermaid",
+        "waitlog:Untitled.mermaid (Mermaid diagram)|10=folder-new-mermaid-created",
+        "waitlog:opened the Mermaid editor|5=folder-new-mermaid-opened",
+        "clickright:@tree.folder.notes=folder-menu-drawio",
+        "wait:1=folder-menu-drawio-open",
+        "click:@treemenu.folder.new=folder-parent-drawio",
+        "wait:1=folder-parent-drawio-open",
+        "click:@treemenu.new.drawio=folder-item-drawio",
+        "waitlog:Untitled.drawio (draw.io drawing)|10=folder-new-drawio-created",
+        "waitlog:opened the draw.io editor|5=folder-new-drawio-opened",
+        "clickright:@tree.folder.notes=folder-menu-excalidraw",
+        "wait:1=folder-menu-excalidraw-open",
+        "click:@treemenu.folder.new=folder-parent-excalidraw",
+        "wait:1=folder-parent-excalidraw-open",
+        "click:@treemenu.new.excalidraw=folder-item-excalidraw",
+        "waitlog:Untitled.excalidraw (Excalidraw drawing)|10=folder-new-excalidraw-created",
+        "waitlog:opened the Excalidraw editor|5=folder-new-excalidraw-opened",
+        "clickright:@tree.folder.notes=folder-menu-pdf",
+        "wait:1=folder-menu-pdf-open",
+        "click:@treemenu.folder.new=folder-parent-pdf",
+        "wait:1=folder-parent-pdf-open",
+        "click:@treemenu.new.pdf=folder-item-pdf",
+        "waitlog:Untitled.pdf (PDF)|10=folder-new-pdf-created",
+        "wait:1=folder-new-pdf-opened",
+        "clickright:@tree.folder.notes=folder-menu-json",
+        "wait:1=folder-menu-json-open",
+        "click:@treemenu.folder.new=folder-parent-json",
+        "wait:1=folder-parent-json-open",
+        "click:@treemenu.new.json=folder-item-json",
+        "waitlog:Untitled.json (JSON file)|10=folder-new-json-created",
+        "waitlog:notes/Untitled.json|10=folder-new-json-opened",
+        "clickright:@tree.folder.notes=folder-menu-txt",
+        "wait:1=folder-menu-txt-open",
+        "click:@treemenu.folder.new=folder-parent-txt",
+        "wait:1=folder-parent-txt-open",
+        "click:@treemenu.new.txt=folder-item-txt",
+        "waitlog:Untitled.txt (text file)|10=folder-new-txt-created",
+        "waitlog:notes/Untitled.txt|10=folder-new-txt-opened",
+        "clickright:@tree.folder.notes=folder-menu-canvas",
+        "wait:1=folder-menu-canvas-open",
+        "click:@treemenu.folder.new=folder-parent-canvas",
+        "wait:1=folder-parent-canvas-open",
+        "click:@treemenu.new.canvas=folder-item-canvas",
+        "wait:1=folder-new-canvas-prompt",
+        "key:Return=folder-new-canvas-submit",
+        "waitlog:canvas   created notes/Canvas.canvas|10=folder-new-canvas-created",
+        "waitlog:opened the board notes/Canvas.canvas|10=folder-new-canvas-opened",
+    ],
     # File -> New standalone files: every type creates a valid Untitled file and opens it in
     # its own viewer/editor; the last two leave a loose text tab that Ctrl+S can save.
     "new-files": [
         "click:@menu.file=new-mermaid-title",
         "click:@menurow.file.new_mermaid=file-new-mermaid",
-        "waitlog:Untitled.mmd (Mermaid diagram)|10=new-mermaid-created",
+        "waitlog:Untitled.mermaid (Mermaid diagram)|10=new-mermaid-created",
         "waitlog:diagram  opened the Mermaid editor|5=new-mermaid-opened",
         "click:@menu.file=new-drawio-title",
         "click:@menurow.file.new_drawio=file-new-drawio",

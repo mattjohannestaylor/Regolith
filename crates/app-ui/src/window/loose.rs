@@ -80,7 +80,7 @@ impl RootView {
     }
 
     /// Focus the tab that already shows `path`, in either pane (D279). Returns its id.
-    fn focus_loose_path(
+    pub(super) fn focus_loose_path(
         &mut self,
         path: &std::path::Path,
         window: &mut Window,

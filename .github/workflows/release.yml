@@ -109,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           arch="$(uname -m)"
-          (cd "releases/Tarball/$VERSION" && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
+          (cd "releases/Tarball/$VERSION" && sha256sum -c -- "Regolith-${VERSION}-${arch}-Tarball.tar.gz.sha256")
 
       - name: Upload tarball artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/artifact_suite.py --kind tarball \
-            --artifact "dist/tarball/Regolith-${VERSION}-x86_64.tar.gz" \
+            --artifact "dist/tarball/Regolith-${VERSION}-x86_64-Tarball.tar.gz" \
             --log-dir "Logs/artifact-tarball-${SHARD}" \
             --ocr-models "$RUNNER_TEMP/ocr-models" \
             --shards 5 --shard "$SHARD"
@@ -572,7 +572,7 @@ jobs:
           set -euo pipefail
           arch="$(uname -m)"
           if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "appimage" ]; then
-            (cd dist/tarball && sha256sum -c -- "Regolith-${VERSION}-${arch}.tar.gz.sha256")
+            (cd dist/tarball && sha256sum -c -- "Regolith-${VERSION}-${arch}-Tarball.tar.gz.sha256")
           fi
           if [ "$PLATFORMS" != "windows" ] && [ "$PLATFORMS" != "tarball" ]; then
             (cd dist/appimage && sha256sum -c -- "Regolith-${VERSION}-${arch}-AppImage.zip.sha256")

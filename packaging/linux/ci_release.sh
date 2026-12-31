@@ -165,8 +165,8 @@ python3 scripts/gen_icons.py
 made=""
 if [[ "$FORMAT" == "tarball" ]]; then
     bash packaging/linux/tarball.sh target/release "$RELEASE_VERSION"
-    tarball="releases/Tarball/$RELEASE_VERSION/Regolith-${RELEASE_VERSION}-${ARCH}.tar.gz"
-    (cd "releases/Tarball/$RELEASE_VERSION" && sha256sum -c -- "Regolith-${RELEASE_VERSION}-${ARCH}.tar.gz.sha256")
+    tarball="releases/Tarball/$RELEASE_VERSION/Regolith-${RELEASE_VERSION}-${ARCH}-Tarball.tar.gz"
+    (cd "releases/Tarball/$RELEASE_VERSION" && sha256sum -c -- "Regolith-${RELEASE_VERSION}-${ARCH}-Tarball.tar.gz.sha256")
     made="$tarball"
 else
     bash packaging/linux/appimage_release.sh target/release "$RELEASE_VERSION"

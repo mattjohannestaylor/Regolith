@@ -21,7 +21,7 @@ This directory holds:
 
 **The shipped formats are the binary tarball and the AppImage release** (owner, 2026-12-28; D201 originally made the tarball the only one), plus the Windows 11 portable zip built by the Windows release job from `packaging/windows/` (`Regolith-<version>-x86_64-Windows.zip`, with `Regolith.exe` and `Bin/pdfium.dll` in place of the Linux binary and library; see `packaging/windows/README.md`). All bundle PDFium and keep everything inside one portable directory with a writable `Data/` folder (`Logs/`, `Models/`, `Cache/`, `State/`, `settings.toml`); deleting `Data/` leaves a valid install whose next launch recreates the fresh skeleton. The binary tarball's top level is `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/` (`libpdfium.so` and the icons under `share/icons/hicolor`) and `Data/`. The AppImage release has `Regolith.AppImage` (self-contained: binary, PDFium, desktop entry, icons, licences), its `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/` inside `Regolith-<version>-<arch>-AppImage/`. The short inner name leaves room for deep launch paths when KDE KIO names the transient systemd unit after the executable path; the outer folder and zip stay versioned. The deb, rpm and Nix files stay as extra recipes and are still checked, but they are not built for a release. Flatpak is optional in spec 11.2 and is not started.
 
-Local release builds stage their output under the repository's gitignored `releases/` folder, one subfolder per format and version: `releases/Tarball/<version>/Regolith-<version>-<arch>.tar.gz` (with `.sha256`), `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` (with `.sha256`) and, on Windows, `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` (with `.sha256`). This folder is optional staging only, is not committed, and is recreated automatically by `tarball.sh`, `appimage_release.sh` or `packaging/windows/package_release.py` when you run a local build. CI release builds run on GitHub Actions and upload their archives and checksums as workflow artifacts; enabling `publish_release` also creates a GitHub Release tagged `v<version>` from those artifacts. Local `releases/` output is not uploaded automatically.
+Local release builds stage their output under the repository's gitignored `releases/` folder, one subfolder per format and version: `releases/Tarball/<version>/Regolith-<version>-<arch>-Tarball.tar.gz` (with `.sha256`), `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` (with `.sha256`) and, on Windows, `releases/Windows/<version>/Regolith-<version>-x86_64-Windows.zip` (with `.sha256`). This folder is optional staging only, is not committed, and is recreated automatically by `tarball.sh`, `appimage_release.sh` or `packaging/windows/package_release.py` when you run a local build. CI release builds run on GitHub Actions and upload their archives and checksums as workflow artifacts; enabling `publish_release` also creates a GitHub Release tagged `v<version>` from those artifacts. Local `releases/` output is not uploaded automatically.
 
 ## Release builds
 
@@ -62,8 +62,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.6.2 /tmp/regolith_0.6.2_amd64.deb
-sudo dpkg -i /tmp/regolith_0.6.2_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.6.3 /tmp/regolith_0.6.3_amd64.deb
+sudo dpkg -i /tmp/regolith_0.6.3_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -84,12 +84,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.2.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.3.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.6.2/,' .
+    --transform='s,^,regolith-0.6.3/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.2-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.3-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -107,19 +107,19 @@ icons and the licences are inside the one `.AppImage` file. An AppImage mounts r
 (overridable by setting `REGOLITH_DATA_DIR`) and `REGOLITH_PDFIUM` to the bundled library; the next launch
 recreates the fresh `Data/` skeleton if it was deleted.
 
-Build the portable release (the zip contains `Regolith-0.6.2-<arch>-AppImage/` with `Regolith.AppImage`, its
+Build the portable release (the zip contains `Regolith-0.6.3-<arch>-AppImage/` with `Regolith.AppImage`, its
 `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`):
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage_release.sh target/release 0.6.2
+    bash packaging/linux/appimage_release.sh target/release 0.6.3
 ```
 
 To build only the `Regolith.AppImage` file:
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.6.2
+    bash packaging/linux/appimage.sh target/release 0.6.3
 ```
 
 Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in `LICENSE.md`;
@@ -131,7 +131,7 @@ docs under `AppDir/usr/share/doc/regolith`, and `AppRun`; the 256-pixel PNG is a
 environment variable), or `appimagetool "$APPDIR" "$OUT"` when no runtime file is named; otherwise it prints how to
 obtain appimagetool and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
 removed on exit. `appimage.sh` output defaults to `./Regolith.AppImage`; the release script
-`appimage_release.sh` defaults to `releases/AppImage/0.6.2/Regolith-0.6.2-<arch>-AppImage.zip` and writes a
+`appimage_release.sh` defaults to `releases/AppImage/0.6.3/Regolith-0.6.3-<arch>-AppImage.zip` and writes a
 matching `.sha256`; set `APPIMAGE_RELEASE_KEEP=1` to keep the staging directory. AppImage files install by running them, so there is no system uninstall step; delete the
 file (and its `Data/` folder and any desktop integration made by your AppImage launcher).
 
@@ -139,14 +139,14 @@ file (and its `Data/` folder and any desktop integration made by your AppImage l
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.6.2
+    bash packaging/linux/tarball.sh target/release 0.6.3
 ```
 
-`tarball.sh` defaults to `releases/Tarball/0.6.2/Regolith-0.6.2-<arch>.tar.gz` and writes a matching
-`.sha256`. The archive holds one top-level directory, `Regolith-0.6.2-<arch>/`, with exactly six top-level items:
+`tarball.sh` defaults to `releases/Tarball/0.6.3/Regolith-0.6.3-<arch>-Tarball.tar.gz` and writes a matching
+`.sha256`. The archive holds one top-level directory, `Regolith-0.6.3-<arch>-Tarball/`, with exactly six top-level items:
 
 ```
-Regolith-0.6.2-x86_64/
+Regolith-0.6.3-x86_64-Tarball/
 ├── Regolith              the application binary
 ├── README.md
 ├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
@@ -185,7 +185,7 @@ level is exactly `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/
 the `Data/` folders, `settings.toml` and every icon are present, and that `LICENSE.md` carries the AGPL, PDFium,
 CommitMono and third-party notices before reporting success, and it writes `<archive>.sha256` beside it. The archive is
 reproducible (sorted members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output
-defaults to `./Regolith-0.6.2-<arch>.tar.gz`.
+defaults to `./Regolith-0.6.3-<arch>-Tarball.tar.gz`.
 
 ## Nix
 

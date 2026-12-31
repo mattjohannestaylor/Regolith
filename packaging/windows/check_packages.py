@@ -214,8 +214,8 @@ def check_package_script(sizes: set[int]) -> None:
     version_match = re.search(r'^version = "([^"]+)"', read_text(ROOT / "Cargo.toml"), re.MULTILINE)
     version = version_match.group(1) if version_match else "0.0.0"
     check(
-        package.package_name(version) == f"Regolith-{version}-x86_64",
-        "the staged folder is Regolith-<version>-x86_64/",
+        package.package_name(version) == f"Regolith-{version}-x86_64-Windows",
+        "the staged folder is Regolith-<version>-x86_64-Windows/",
     )
     check(
         package.archive_name(version) == f"Regolith-{version}-x86_64-Windows.zip",
@@ -456,7 +456,7 @@ def check_release_workflow() -> None:
             "the tarball build runs ci_release.sh",
         )
         check(
-            "Regolith-${VERSION}-${arch}.tar.gz.sha256" in tarball_build,
+            "Regolith-${VERSION}-${arch}-Tarball.tar.gz.sha256" in tarball_build,
             "the tarball build verifies the tarball checksum",
         )
         check(
@@ -500,7 +500,7 @@ def check_release_workflow() -> None:
             "name: tarball-${{ needs.tarball_build.outputs.version }}",
             "path: dist/tarball",
             "python3 scripts/artifact_suite.py --kind tarball",
-            "--artifact \"dist/tarball/Regolith-${VERSION}-x86_64.tar.gz\"",
+            "--artifact \"dist/tarball/Regolith-${VERSION}-x86_64-Tarball.tar.gz\"",
             "--log-dir \"Logs/artifact-tarball-${SHARD}\"",
             "--ocr-models \"$RUNNER_TEMP/ocr-models\"",
             "--shards 5 --shard \"$SHARD\"",
@@ -763,7 +763,7 @@ def check_release_workflow() -> None:
             "path: dist/appimage",
             "name: windows-${{ needs.windows_build.outputs.version }}",
             "path: dist/windows",
-            "Regolith-${VERSION}-${arch}.tar.gz.sha256",
+            "Regolith-${VERSION}-${arch}-Tarball.tar.gz.sha256",
             "Regolith-${VERSION}-${arch}-AppImage.zip.sha256",
             "Regolith-${VERSION}-x86_64-Windows.zip.sha256",
             "dist/release/*",

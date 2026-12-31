@@ -1,6 +1,7 @@
 //! Work on files from the tree and the tabs (D360): their right-click menus, new folders, copies of
 //! a file, and moving any file to the trash, not only the open note.
 
+use super::newfile::NewFileKind;
 use super::*;
 
 /// What a row of a tree or tab menu does.
@@ -11,6 +12,9 @@ pub(super) enum FileAction {
     OpenSplitRight(String),
     NewNote(String),
     NewBase(String),
+    NewSubmenu(String),
+    NewCanvas(String),
+    NewStandalone(NewFileKind, String),
     NewFolder(String),
     Rename(String),
     Duplicate(String),
@@ -43,6 +47,8 @@ pub(super) struct FileMenuState {
     x: f32,
     y: f32,
     rows: Vec<FileRow>,
+    /// The folder menu's **New** submenu is open.
+    new_submenu_open: bool,
 }
 
 /// The new-folder bar: the folder it goes in, and the box for its name.
@@ -143,7 +149,7 @@ fn folder_rows(folder: &str) -> Vec<FileRow> {
     let f = || folder.to_string();
     let mut rows = vec![
         ("tree.menu.new_note", FileAction::NewNote(f()), false),
-        ("tree.menu.new_base", FileAction::NewBase(f()), false),
+        ("tree.menu.new", FileAction::NewSubmenu(f()), false),
         ("tree.menu.new_folder", FileAction::NewFolder(f()), false),
         ("tree.menu.collapse_all", FileAction::CollapseAll, false),
     ];
@@ -158,6 +164,45 @@ fn folder_rows(folder: &str) -> Vec<FileRow> {
         ));
     }
     rows
+}
+
+/// The **New** submenu of a folder menu: every standalone filetype, created in that folder.
+fn folder_new_rows(folder: &str) -> Vec<FileRow> {
+    let f = || folder.to_string();
+    vec![
+        ("tree.menu.new_base", FileAction::NewBase(f()), false),
+        (
+            "menu.new_mermaid",
+            FileAction::NewStandalone(NewFileKind::Mermaid, f()),
+            false,
+        ),
+        (
+            "menu.new_drawio",
+            FileAction::NewStandalone(NewFileKind::Drawio, f()),
+            false,
+        ),
+        (
+            "menu.new_excalidraw",
+            FileAction::NewStandalone(NewFileKind::Excalidraw, f()),
+            false,
+        ),
+        ("menu.canvas_new", FileAction::NewCanvas(f()), false),
+        (
+            "menu.new_pdf",
+            FileAction::NewStandalone(NewFileKind::Pdf, f()),
+            false,
+        ),
+        (
+            "menu.new_json",
+            FileAction::NewStandalone(NewFileKind::Json, f()),
+            false,
+        ),
+        (
+            "menu.new_txt",
+            FileAction::NewStandalone(NewFileKind::Txt, f()),
+            false,
+        ),
+    ]
 }
 
 /// `Name copy.ext`, `Name copy 2.ext`, ... beside `path`, the first one not in `taken`.
@@ -416,6 +461,7 @@ impl RootView {
             x: at.x.into(),
             y: at.y.into(),
             rows,
+            new_submenu_open: false,
         });
         cx.notify();
     }
@@ -461,16 +507,103 @@ impl RootView {
         for (i, (label, action, line)) in menu.rows.iter().enumerate() {
             let label: &'static str = label;
             let action = action.clone();
+            let new_folder = match &action {
+                FileAction::NewSubmenu(folder) => Some(folder.clone()),
+                _ => None,
+            };
+            if let Some(folder) = new_folder {
+                let open = menu.new_submenu_open;
+                let row = self
+                    .menu_row(
+                        ("file-menu-item", i),
+                        self.msg(label),
+                        None,
+                        false,
+                        false,
+                        None,
+                        act(move |this, _window, cx| {
+                            this.log.event("click", &format!("file menu {label}"));
+                            if let Some(menu) = this.file_menu.as_mut() {
+                                menu.new_submenu_open = true;
+                            }
+                            cx.notify();
+                        }),
+                        cx,
+                    )
+                    .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                        if *inside
+                            && let Some(menu) = this.file_menu.as_mut()
+                            && !menu.new_submenu_open
+                        {
+                            menu.new_submenu_open = true;
+                            cx.notify();
+                        }
+                    }))
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                    .child(icon_element("chevron-right", p.muted, 12.0));
+                let mut cell = div().relative().child(row);
+                if open {
+                    cell = cell.child(self.file_new_submenu_column(&folder, cx));
+                }
+                column = column.child(cell);
+            } else {
+                column = column.child(self.menu_row(
+                    ("file-menu-item", i),
+                    self.msg(label),
+                    None,
+                    matches!(action, FileAction::Trash(_) | FileAction::TrashFolder(_)),
+                    false,
+                    match action {
+                        FileAction::Sort(sort) => Some(self.tree.sort == sort),
+                        _ => None,
+                    },
+                    act(move |this, window, cx| {
+                        this.log.event("click", &format!("file menu {label}"));
+                        this.file_menu = None;
+                        this.run_file_action(action.clone(), window, cx);
+                    }),
+                    cx,
+                ));
+            }
+            if *line {
+                column = column.child(self.menu_separator());
+            }
+        }
+        Some(column.into_any_element())
+    }
+
+    /// The folder menu's **New** flyout, hung beside its parent row.
+    fn file_new_submenu_column(&self, folder: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let unit = self.metrics.ui_scale;
+        let mut column = div()
+            .id("file-new-submenu")
+            .role(Role::Menu)
+            .absolute()
+            .left_full()
+            .top(px(0.))
+            .min_w(px(220. * unit))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .occlude()
+            .capture_any_mouse_down(
+                cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
+            )
+            .border_1()
+            .rounded(self.metrics.radius())
+            .border_color(rgb(p.border_strong))
+            .bg(rgb(p.surface));
+        for (i, (label, action, line)) in folder_new_rows(folder).iter().enumerate() {
+            let label: &'static str = label;
+            let action = action.clone();
             column = column.child(self.menu_row(
-                ("file-menu-item", i),
+                ("file-submenu-item", i),
                 self.msg(label),
                 None,
                 matches!(action, FileAction::Trash(_) | FileAction::TrashFolder(_)),
                 false,
-                match action {
-                    FileAction::Sort(sort) => Some(self.tree.sort == sort),
-                    _ => None,
-                },
+                None,
                 act(move |this, window, cx| {
                     this.log.event("click", &format!("file menu {label}"));
                     this.file_menu = None;
@@ -482,7 +615,7 @@ impl RootView {
                 column = column.child(self.menu_separator());
             }
         }
-        Some(column.into_any_element())
+        column.into_any_element()
     }
 
     fn run_file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -504,10 +637,26 @@ impl RootView {
                 self.new_note_in(&folder, window, cx);
             }
             FileAction::NewBase(folder) => {
+                if !folder.is_empty() {
+                    self.tree.expanded.insert(folder.clone());
+                }
                 let Some(path) = self.create_base_file(&folder, cx) else {
                     return;
                 };
                 self.open_base(&path, window, cx);
+            }
+            FileAction::NewSubmenu(_) => {}
+            FileAction::NewCanvas(folder) => {
+                if !folder.is_empty() {
+                    self.tree.expanded.insert(folder.clone());
+                }
+                self.new_canvas_file_in(&folder, window, cx);
+            }
+            FileAction::NewStandalone(kind, folder) => {
+                if !folder.is_empty() {
+                    self.tree.expanded.insert(folder.clone());
+                }
+                self.new_standalone_file_in(kind, &folder, window, cx);
             }
             FileAction::NewFolder(parent) => self.open_folder_prompt(&parent, window, cx),
             FileAction::Sort(sort) => self.sort_tree(sort),
@@ -1011,11 +1160,58 @@ mod tests {
             ids,
             [
                 "tree.menu.new_note",
-                "tree.menu.new_base",
+                "tree.menu.new",
                 "tree.menu.new_folder",
                 "tree.menu.collapse_all"
             ],
             "the empty part of the tree has no folder to rename"
+        );
+        let new_ids: Vec<&str> = folder_new_rows("notes").iter().map(|r| r.0).collect();
+        assert_eq!(
+            new_ids,
+            [
+                "tree.menu.new_base",
+                "menu.new_mermaid",
+                "menu.new_drawio",
+                "menu.new_excalidraw",
+                "menu.canvas_new",
+                "menu.new_pdf",
+                "menu.new_json",
+                "menu.new_txt",
+            ],
+            "the New submenu holds every standalone filetype, including base"
+        );
+        assert!(
+            !ids.contains(&"tree.menu.new_base"),
+            "base stays in the New submenu"
+        );
+
+        // Every folder-menu action carries the clicked folder, and the New submenu's rows do too,
+        // so creation never falls back to the active note's folder.
+        let rows = folder_rows("notes");
+        assert_eq!(rows[0].1, FileAction::NewNote("notes".to_string()));
+        assert_eq!(rows[1].1, FileAction::NewSubmenu("notes".to_string()));
+        assert_eq!(rows[2].1, FileAction::NewFolder("notes".to_string()));
+        let new_rows = folder_new_rows("notes");
+        assert_eq!(new_rows[0].1, FileAction::NewBase("notes".to_string()));
+        for (kind, action) in [
+            (NewFileKind::Mermaid, &new_rows[1].1),
+            (NewFileKind::Drawio, &new_rows[2].1),
+            (NewFileKind::Excalidraw, &new_rows[3].1),
+            (NewFileKind::Pdf, &new_rows[5].1),
+            (NewFileKind::Json, &new_rows[6].1),
+            (NewFileKind::Txt, &new_rows[7].1),
+        ] {
+            assert_eq!(
+                *action,
+                FileAction::NewStandalone(kind, "notes".to_string()),
+                "{kind:?} creates in the clicked folder"
+            );
+        }
+        assert_eq!(
+            new_rows[4].1,
+            FileAction::NewCanvas("notes".to_string()),
+            "New canvas creates in the clicked folder"
         );
     }
 }

@@ -1178,6 +1178,8 @@ pub(super) struct RenameState {
 pub(super) struct CanvasCreateState {
     /// The one-line name box.
     pub(super) input: Entity<crate::textbox::TextBox>,
+    /// The folder the board is created in; empty at the vault root.
+    pub(super) folder: String,
     /// Why the last Enter was refused, already resolved through the catalog.
     pub(super) error: Option<String>,
     /// Refocus the box on the next render if it did not keep focus.
@@ -1204,8 +1206,9 @@ pub(super) enum OverlayKind {
     Palette,
     Slash,
     /// A filtered list of the vault's files of one kind (MENU-2 item 1): `.pdf`,
-    /// `.excalidraw`/`.drawio` and `.base`. The extension carries no dot and is matched
-    /// case-insensitively.
+    /// `.excalidraw`/`.drawio`, `.base`, `.canvas`, or Mermaid's `mermaid,mmd`. The extension
+    /// carries no dot and is matched case-insensitively; comma-separated values match any one of
+    /// the listed extensions.
     Files(&'static str),
     /// The vault's files of one kind (`""` is every kind), for the Insert buttons and the Insert
     /// filetype submenus' existing-file leaves: a choice puts `![[path]]` in the note. No file is
@@ -1693,6 +1696,14 @@ pub(super) fn is_note_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".md")
 }
 
+/// Whether a vault path is a loose text file (`.json`, `.txt`): it opens in the editable text tab
+/// instead of the read-only attachment preview, matching File → New JSON file / New text file.
+/// Compared case-insensitively, like the canvas and note extension tests.
+pub(super) fn is_loose_text_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".json") || lower.ends_with(".txt")
+}
+
 /// Why the creation prompt refused a name (C4, ticket §6): the window resolves each variant
 /// through the catalog (`canvas.new_*`) into the prompt's error slot, keeping the prompt open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1728,6 +1739,16 @@ pub(super) fn new_canvas_name(
     input: &str,
     existing: &[String],
 ) -> Result<String, CanvasNewNameError> {
+    new_canvas_name_in("", input, existing)
+}
+
+/// [`new_canvas_name`] for a board created inside `folder` (empty at the vault root). The typed
+/// name is still one file name; the returned vault path carries the folder.
+pub(super) fn new_canvas_name_in(
+    folder: &str,
+    input: &str,
+    existing: &[String],
+) -> Result<String, CanvasNewNameError> {
     let name = input.trim();
     if name.is_empty() {
         return Err(CanvasNewNameError::Empty);
@@ -1739,10 +1760,15 @@ pub(super) fn new_canvas_name(
     {
         return Err(CanvasNewNameError::Invalid);
     }
-    let candidate = if name.to_ascii_lowercase().ends_with(".canvas") {
+    let file_name = if name.to_ascii_lowercase().ends_with(".canvas") {
         name.to_string()
     } else {
         format!("{name}.canvas")
+    };
+    let candidate = if folder.is_empty() {
+        file_name
+    } else {
+        format!("{folder}/{file_name}")
     };
     if VaultPath::new(&candidate).is_err() {
         return Err(CanvasNewNameError::Invalid);
@@ -5333,6 +5359,25 @@ mod tests {
         ] {
             assert!(!is_note_path(other), "{other}");
         }
+        // `.json` and `.txt` open as editable loose text tabs, never as the generic attachment.
+        for path in [
+            "notes/Sample.json",
+            "NOTES/SAMPLE.JSON",
+            "notes/Sample.txt",
+            "notes/Sample.TXT",
+        ] {
+            assert!(is_loose_text_path(path), "{path}");
+        }
+        for other in [
+            "Plan.md",
+            "Plan.canvas",
+            "a.pdf",
+            "a.json.bak",
+            "json",
+            "a.txt.md",
+        ] {
+            assert!(!is_loose_text_path(other), "{other}");
+        }
     }
 
     /// The board's file as it was read: the document `open_canvas_file` parsed, written out again. The
@@ -7151,6 +7196,34 @@ mod tests {
             new_canvas_name("Plan", &existing),
             Ok("Plan.canvas".to_string()),
             "boards/Plan.canvas at the root is a different path"
+        );
+        // Folder-targeted creation (the folder right-click New submenu): the typed name is still
+        // one file name, and the folder prefixes the candidate for validation and collision.
+        assert_eq!(
+            new_canvas_name_in("notes", "Board", &free),
+            Ok("notes/Board.canvas".to_string())
+        );
+        assert_eq!(
+            new_canvas_name_in("notes", "Board.canvas", &free),
+            Ok("notes/Board.canvas".to_string()),
+            "a typed suffix is not doubled inside a folder"
+        );
+        assert_eq!(
+            new_canvas_name_in("boards", "Plan", &existing),
+            Err(CanvasNewNameError::AlreadyExists(
+                "boards/Plan.canvas".to_string()
+            )),
+            "collision is against the folder-qualified candidate"
+        );
+        assert_eq!(
+            new_canvas_name_in("notes", "Plan", &existing),
+            Ok("notes/Plan.canvas".to_string()),
+            "the same name in another folder is free"
+        );
+        assert_eq!(
+            new_canvas_name_in("notes", "a/b", &free),
+            Err(CanvasNewNameError::Invalid),
+            "a folder target does not allow a nested path in the typed name"
         );
     }
 

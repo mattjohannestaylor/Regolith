@@ -1277,7 +1277,7 @@ pub fn insert_picker(command_id: &str) -> Option<&'static str> {
         "insert.pdf" => Some("pdf"),
         "insert.canvas" => Some("canvas"),
         "insert.file" => Some(""),
-        "insert.existing_mermaid" => Some("mmd"),
+        "insert.existing_mermaid" => Some("mermaid,mmd"),
         "insert.existing_drawio" => Some("drawio"),
         "insert.existing_excalidraw" => Some("excalidraw"),
         _ => None,

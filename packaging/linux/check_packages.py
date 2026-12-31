@@ -222,9 +222,11 @@ def main() -> int:
         'releases/AppImage/$VERSION' in appimage_release and '.zip}"' in appimage_release,
         "appimage_release.sh defaults to releases/AppImage/<version>/ and a .zip archive",
     )
+    tarball = read(LINUX / "tarball.sh")
     check(
-        'releases/Tarball/$VERSION' in read(LINUX / "tarball.sh"),
-        "tarball.sh defaults to releases/Tarball/<version>/",
+        'PKG="Regolith-${VERSION}-${ARCH}-Tarball"' in tarball
+        and 'releases/Tarball/$VERSION' in tarball,
+        "tarball.sh defaults to releases/Tarball/<version>/ and names the folder and archive -Tarball",
     )
     ci_release = read(LINUX / "ci_release.sh")
     for needle in (
