@@ -1735,15 +1735,8 @@ pub(super) enum CanvasNewNameError {
 /// filesystem `Canvas.canvas` and `canvas.canvas` could coexist, but two boards differing only
 /// by case would confuse the tree and any case-insensitive filesystem the vault moves to; the
 /// atomic create in [`create_canvas_file_atomic`] is the backstop for a file the list missed.
-pub(super) fn new_canvas_name(
-    input: &str,
-    existing: &[String],
-) -> Result<String, CanvasNewNameError> {
-    new_canvas_name_in("", input, existing)
-}
-
-/// [`new_canvas_name`] for a board created inside `folder` (empty at the vault root). The typed
-/// name is still one file name; the returned vault path carries the folder.
+/// The typed name is still one file name; the returned vault path carries `folder` (empty at
+/// the vault root).
 pub(super) fn new_canvas_name_in(
     folder: &str,
     input: &str,
@@ -1831,7 +1824,7 @@ pub(super) enum CanvasCreateError {
 /// rename, sync the folder), and the temp is then hard-linked to the target, which fails rather
 /// than replaces when the target appeared since the prompt's collision check. The temp is removed
 /// either way, so no half board and no leftover temp survive a refusal. `path` is caller-validated
-/// (`new_canvas_name` ran `VaultPath::new`); the file appears in the tree because the caller
+/// (`new_canvas_name_in` ran `VaultPath::new`); the file appears in the tree because the caller
 /// refreshes the vault list, whose `list()` walks the disk fresh.
 ///
 /// P2: this writes a document the window built (`CanvasDoc::default()`), never a parsed note
@@ -7139,49 +7132,49 @@ mod tests {
         let free: Vec<String> = Vec::new();
         // Appended when missing, typed case preserved, never doubled.
         assert_eq!(
-            new_canvas_name("My board", &free),
+            new_canvas_name_in("", "My board", &free),
             Ok("My board.canvas".to_string())
         );
         assert_eq!(
-            new_canvas_name("  My board  ", &free),
+            new_canvas_name_in("", "  My board  ", &free),
             Ok("My board.canvas".to_string()),
             "the name is trimmed"
         );
         assert_eq!(
-            new_canvas_name("My board.canvas", &free),
+            new_canvas_name_in("", "My board.canvas", &free),
             Ok("My board.canvas".to_string()),
             "a typed suffix is not doubled"
         );
         assert_eq!(
-            new_canvas_name("My board.CANVAS", &free),
+            new_canvas_name_in("", "My board.CANVAS", &free),
             Ok("My board.CANVAS".to_string()),
             "the suffix test is case-insensitive and the typed case is kept"
         );
         // Empty and whitespace refuse.
-        assert_eq!(new_canvas_name("", &free), Err(CanvasNewNameError::Empty));
+        assert_eq!(new_canvas_name_in("", "", &free), Err(CanvasNewNameError::Empty));
         assert_eq!(
-            new_canvas_name("   ", &free),
+            new_canvas_name_in("", "   ", &free),
             Err(CanvasNewNameError::Empty)
         );
-        // Separators, traversal and dot names refuse: creation is at the root, one file name.
+        // Separators, traversal and dot names refuse: the typed name is one file name.
         for bad in [
             "a/b", "a\\b", "..", "../x", ".", ".hidden", ".canvas", "x\ty",
         ] {
             assert_eq!(
-                new_canvas_name(bad, &free),
+                new_canvas_name_in("", bad, &free),
                 Err(CanvasNewNameError::Invalid),
                 "{bad:?} is not one usable file name"
             );
         }
         // Collision is case-insensitive against the vault list, and names the candidate.
         assert_eq!(
-            new_canvas_name("Canvas", &existing),
+            new_canvas_name_in("", "Canvas", &existing),
             Err(CanvasNewNameError::AlreadyExists(
                 "Canvas.canvas".to_string()
             ))
         );
         assert_eq!(
-            new_canvas_name("canvas.CANVAS", &existing),
+            new_canvas_name_in("", "canvas.CANVAS", &existing),
             Err(CanvasNewNameError::AlreadyExists(
                 "canvas.CANVAS".to_string()
             )),
@@ -7189,11 +7182,11 @@ mod tests {
         );
         // A merely similar name is free, and a board in a subfolder does not block the root name.
         assert_eq!(
-            new_canvas_name("Canvas 2", &existing),
+            new_canvas_name_in("", "Canvas 2", &existing),
             Ok("Canvas 2.canvas".to_string())
         );
         assert_eq!(
-            new_canvas_name("Plan", &existing),
+            new_canvas_name_in("", "Plan", &existing),
             Ok("Plan.canvas".to_string()),
             "boards/Plan.canvas at the root is a different path"
         );

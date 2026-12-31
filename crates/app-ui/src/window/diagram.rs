@@ -90,7 +90,8 @@ pub(super) fn group_background_elements(
 }
 
 impl RootView {
-    /// Open-or-focus the canvas (item 12, ticket §6/§11, C4 owner rulings 1/2/10). A canvas tab
+    /// Open-or-focus the canvas for the headless screenshot surface (item 12, ticket §6/§11, C4
+    /// owner rulings 1/2/10). A canvas tab
     /// already open — in this pane, which is all `focus_existing_tab` searches, as before — is
     /// focused, pathless restored board included, and never replaced by the prompt. With no
     /// canvas tab open the command asks for a name (prefilled "Canvas", [`Self::canvas_open_create_prompt`]):
@@ -99,6 +100,7 @@ impl RootView {
     /// nowhere to create the file, so the command refuses with a status reason and creates no
     /// pathless board (the pre-C4 fallback is gone from the command path; the model keeps the
     /// capability for direct construction in tests — see `req_canvas_2_an_unsaved_board_refuses_to_save`).
+    #[cfg(feature = "screenshots")]
     pub(super) fn open_canvas_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().view == TabView::Canvas {
             return;
