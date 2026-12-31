@@ -543,9 +543,15 @@ const MESSAGES: &[(&str, &str)] = &[
     ("diagram.save_scene", "Save .excalidraw"),
     ("diagram.add_node", "Add node"),
     ("diagram.new_node", "New node"),
-    ("diagram.connect_target", "click a target node to connect from {id}"),
+    (
+        "diagram.connect_target",
+        "click a target node to connect from {id}",
+    ),
     ("diagram.connect_source", "click a source node to connect"),
-    ("diagram.connect_other_target", "choose a different target node"),
+    (
+        "diagram.connect_other_target",
+        "choose a different target node",
+    ),
     ("diagram.file_path", "File: {path}"),
     ("diagram.add_edge", "Add edge"),
     ("diagram.add_relation", "Add relation"),
