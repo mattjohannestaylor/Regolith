@@ -1,10 +1,7 @@
 # PROGRESS — open work
 
-## Overnight 2026-12-31 instructions (owner)
+Completed 0.6.0–0.6.3 work and validation, and the 0.6.4 implementation, CI-fix commits, validation and release-artifact record, are in `docs/changelogs/` (current version: `docs/changelogs/0.6.4_changelog.md`).
 
-- [ ] Get every test suite passing on GitHub Actions.
-- [ ] Update documentation.
-- [ ] Version bump the last number when the compiles pass.
-- [ ] Put all three latest release archive candidates in `/workspace/testthese` (delete the old 0.6.2 entries); owner checks them in the morning.
-- [ ] Record final Tests and Release run IDs, job results, artifact names and SHA-256 checksums in `docs/changelogs/0.6.4_changelog.md`; move finished work out of this file.
-- [ ] Keep `publish_release=false`; do not publish a GitHub Release.
+## Owner manual fresh-window QC (still open)
+
+Still open for the owner in a fresh window: inline diagram insertion/editing, File → New filetypes, AppImage deep-path launch and `Regolith.AppImage` naming, git detection with an empty/unset `PATH`, File/Insert/View menus and Save As, wrapped two-row toolbar, and the toolbar one-row viewport/scale check with launch log and screenshot evidence.
