@@ -453,6 +453,13 @@ jobs:
       - name: UI control runtime
         run: python3 scripts/inventory_controls.py --logs Logs/ci
 
+      - name: Upload XTEST captures on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x11-captures
+          path: Logs/ci
+
   wayland-capture:
     name: Wayland real-window capture
     runs-on: ubuntu-24.04

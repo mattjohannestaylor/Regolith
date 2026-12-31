@@ -1003,7 +1003,8 @@ fn req_toc_4_the_outline_shows_only_headings_up_to_the_chosen_level() {
     assert_eq!(rows3[2].path, vec![0, 0, 0]);
     assert_eq!(rows3[1].jump_to, note.find("## Two").expect("Two"));
     assert!(rows3[0].has_children, "Two and Seven are visible children");
-    assert!(!rows3[1].has_children, "Three's child Four is hidden at H3");
+    assert!(rows3[1].has_children, "Two's child Three is visible at H3");
+    assert!(!rows3[2].has_children, "Three's child Four is hidden at H3");
     let rows1 = outline_rows_up_to(&o, &collapsed, caret, 1);
     assert!(
         rows1.iter().all(|r| !r.has_children && !r.collapsed),

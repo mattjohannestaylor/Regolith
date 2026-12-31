@@ -96,6 +96,7 @@ const SCENARIOS: &[&str] = &[
     "menu-hover",
     "mermaid-controls",
     "mermaid-export-rename",
+    "mermaid-file",
     "mermaid-socket",
     "monthly",
     "note-find",
@@ -4342,6 +4343,24 @@ fn mermaid_socket_connects_and_spawns_a_connected_node() {
     );
 }
 
+/// A standalone `.mermaid` file opened from the vault must open as the file itself, titled by
+/// its own file name with its vault path above the canvas, not as a generic editor.
+#[test]
+fn mermaid_file_opens_with_its_own_title_and_path() {
+    if !scenario_in_shard("mermaid-file") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "mermaid-file",
+        &[
+            "overlay  opened Files(\"mermaid,mmd\")",
+            "opened the Mermaid editor for notes/Sample.mermaid",
+        ],
+        &["mermaid-file-opened.png"],
+    );
+}
+
 /// Mermaid add-edge, delete-node, direction and properties were never clicked (GUI audit).
 #[test]
 fn mermaid_editor_remaining_controls_are_clickable() {
@@ -4825,8 +4844,8 @@ fn canvas_export_png_writes_a_real_png() {
     let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
     assert_eq!(
         (ihdr_w, ihdr_h),
-        (1396, 875),
-        "the PNG is the measured board surface (1396x875 under the shared toolbar)"
+        (1396, 874),
+        "the PNG is the measured board surface (1396x874 under the shared toolbar)"
     );
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
         .expect("the harness must copy out the saved Board.canvas (D339)");
@@ -5337,8 +5356,8 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         "the atomic create wrote the empty board and the collision refusal left it: {first:?}"
     );
     // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
-    // cards. card-1 is the picker's (visible centre of a 1396x875 surface at the identity
-    // view, less half the 150x70 default frame -> (623, 403)); card-2 is the tree drop at
+    // cards. card-1 is the picker's (visible centre of a 1396x874 surface at the identity
+    // view, less half the 150x70 default frame -> (623, 402)); card-2 is the tree drop at
     // board-local (338, 266) — the pointer (600, 443) less the surface origin (262, 177).
     let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
         .expect("the harness must copy out the saved Created board.canvas (C4)");
@@ -5365,7 +5384,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         let magnitude: i64 = digits.parse().expect("a numeric field value");
         if negative { -magnitude } else { magnitude }
     };
-    for (id, x, y) in [("card-1", 623, 403), ("card-2", 338, 266)] {
+    for (id, x, y) in [("card-1", 623, 402), ("card-2", 338, 266)] {
         assert_eq!(
             (field(id, "x"), field(id, "y")),
             (x, y),

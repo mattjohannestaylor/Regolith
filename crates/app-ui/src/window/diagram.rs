@@ -1015,16 +1015,18 @@ impl RootView {
         match selected {
             Some(id) => {
                 self.diagram_connect = Some(DiagramConnectMode::From(id.clone()));
+                let message = self.msgf("diagram.connect_target", &[("id", &id)]);
                 if let Some(state) = self.diagram.as_mut() {
-                    state.message = format!("click a target node to connect from {id}");
+                    state.message = message;
                 }
                 self.log
                     .event("diagram", &format!("connect armed from {id}"));
             }
             None => {
                 self.diagram_connect = Some(DiagramConnectMode::PickSource);
+                let message = self.msg("diagram.connect_source");
                 if let Some(state) = self.diagram.as_mut() {
-                    state.message = "click a source node to connect".to_string();
+                    state.message = message;
                 }
                 self.log
                     .event("diagram", "connect armed: choose a source node");
@@ -1040,9 +1042,10 @@ impl RootView {
             match mode {
                 DiagramConnectMode::PickSource => {
                     self.diagram_connect = Some(DiagramConnectMode::From(id.clone()));
+                    let message = self.msgf("diagram.connect_target", &[("id", &id)]);
                     if let Some(state) = self.diagram.as_mut() {
                         state.set_selection(Some(id.clone()));
-                        state.message = format!("click a target node to connect from {id}");
+                        state.message = message;
                     }
                     self.log
                         .event("diagram", &format!("connect source selected {id}"));
@@ -1051,8 +1054,9 @@ impl RootView {
                 }
                 DiagramConnectMode::From(from) => {
                     if from == id {
+                        let message = self.msg("diagram.connect_other_target");
                         if let Some(state) = self.diagram.as_mut() {
-                            state.message = "choose a different target node".to_string();
+                            state.message = message;
                         }
                         self.log
                             .event("diagram", "connect refused: target is the source node");
@@ -2698,7 +2702,7 @@ impl RootView {
                     .border_color(rgb(p.success))
                     .bg(rgb(p.surface))
                     .text_color(rgb(p.success))
-                    .child("New node"),
+                    .child(self.msg("diagram.new_node")),
             );
         }
 
@@ -2721,6 +2725,8 @@ impl RootView {
         }
         let mut column = div().flex_1().h_full().min_h(px(0.)).flex().flex_col();
         if is_mermaid && let Some(path) = file_path.as_ref() {
+            let path = path.to_string();
+            let label = self.msgf("diagram.file_path", &[("path", &path)]);
             column = column.child(
                 div()
                     .id("diagram-file-path")
@@ -2730,7 +2736,7 @@ impl RootView {
                     .border_b_1()
                     .border_color(rgb(p.border))
                     .text_color(rgb(p.muted))
-                    .child(format!("File: {path}")),
+                    .child(label),
             );
         }
         column = column.child(

@@ -933,8 +933,8 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "tb.in_table.sort_asc": (1761, 128),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
     "tb.in_table.sort_desc": (1821, 128),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
     "tb.in_table.format": (1881, 128),  # fixed two-row formatting bar, row 2 (clickable at 1920x1080)
-    "tb.overflow": (873, 236),  # fixed two-row bar overflow button, 900x720 at ui_scale 1.25
-    "tb.overflow.date": (780, 620),  # Insert today's date row of BLOCKS in the overflow menu, 900x720 at ui_scale 1.25
+    "tb.overflow": (873, 203),  # fixed two-row bar overflow button, 900x720 at ui_scale 1.25 (0.6.5 top row wraps to 2 lines: 33 px shorter than 0.6.4's 3-line row)
+    "tb.overflow.date": (780, 586),  # Insert today's date row of BLOCKS in the overflow menu, 900x720 at ui_scale 1.25 (old 620 shifted -34 with the 2-line top row)
     # 2026-12-31: the brand mark is gone, so the menus (and every dropdown anchored under them)
     # start 18 px further left. The right-hand group is four square Content::Icon buttons at
     # Size::Bar (32.5 px each, 8 px gap), anchored on the same right edge as the vault folder
@@ -1435,19 +1435,19 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "drawio.inspect.prop_font_size": (1760, 695),
     "drawio.inspect.prop_font_color": (1760, 721),
     # Edge property buttons (edge inspector section, after the summary/bounds/source/target lines).
-    "drawio.inspect.prop_edge_style": (1760, 475),
-    "drawio.inspect.prop_start_arrow": (1760, 501),
-    "drawio.inspect.prop_end_arrow": (1760, 527),
-    "drawio.inspect.prop_exit_x": (1760, 553),
-    "drawio.inspect.prop_exit_y": (1760, 579),
-    "drawio.inspect.prop_entry_x": (1760, 605),
-    "drawio.inspect.prop_entry_y": (1760, 631),
-    "drawio.inspect.dashed": (1760, 657),
-    "drawio.inspect.waypoint_add": (1760, 683),
-    "drawio.inspect.waypoint_delete": (1760, 709),
-    "drawio.inspect.waypoint_clear": (1760, 735),
-    "drawio.inspect.disconnect_source": (1760, 761),
-    "drawio.inspect.disconnect_target": (1760, 787),
+    "drawio.inspect.prop_edge_style": (1760, 578),  # edge inspector: summary, bounds, geometry, source, target lines, then properties
+    "drawio.inspect.prop_start_arrow": (1760, 604),
+    "drawio.inspect.prop_end_arrow": (1760, 630),
+    "drawio.inspect.prop_exit_x": (1760, 656),
+    "drawio.inspect.prop_exit_y": (1760, 682),
+    "drawio.inspect.prop_entry_x": (1760, 708),
+    "drawio.inspect.prop_entry_y": (1760, 734),
+    "drawio.inspect.dashed": (1760, 760),
+    "drawio.inspect.waypoint_add": (1760, 786),
+    "drawio.inspect.waypoint_delete": (1760, 812),
+    "drawio.inspect.waypoint_clear": (1760, 838),
+    "drawio.inspect.disconnect_source": (1760, 864),
+    "drawio.inspect.disconnect_target": (1760, 890),
     "drawio.palette.rectangle": (380, 225),  # first row of the opened Shapes dropdown
     "drawio.layer.tab0": (1760, 213),
     "drawio.layer.rename": (1760, 265),
@@ -1544,7 +1544,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # canvas-file run that first proved the editor (double-click opened it, Done closed it).
     # Pan/zoom slice 1 (proven by the D304 XTEST run): first open now fits Board.canvas
     # (bbox 80,80..560,330 = 480x250) into the board surface — under the shared two-row
-    # toolbar it is origin (262,177), size 1396x875 — at scale 1.0 (capped), pan (378,232.5).
+    # toolbar it is origin (262,177), size 1396x874 — at scale 1.0 (capped), pan (378,232.5).
     # Every board-space anchor below shifts by that pan; the panel anchors shift with
     # card a (panel size stays at its 400x200 floor at scale 1.0). The shared bar moves
     # the fitted board +20 px from the old pane-bar geometry, so all tuples below carry that.
@@ -1597,10 +1597,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # history+heading groups plus toggle drawing ~360 px wide, spilling the toggle outside
     # a 320 px panel where the click hit H6 instead.
     "canvas.card_overflow": (1096, 565),  # the panel's `»` overflow toggle at the fitted pan
-    "canvas.card_bold": (927, 615),  # Bold row in the panel's overflow menu (measured band 228-237)
+    "canvas.card_bold": (927, 597),  # Bold row in the panel's overflow menu; the menu snaps to the window bottom
     # Pan/zoom slice 2 (derived at build time; all five anchors proven by the first canvas-wheel
     # run's screenshots and log markers — derivations in the slice-2 report). Fitted geometry as in slice 1: board surface origin
-    # (262,177), size 1396x875, card a board rect (80,80,200x90) at scale 1.0 pan (378,232.5).
+    # (262,177), size 1396x874, card a board rect (80,80,200x90) at scale 1.0 pan (378,232.5).
     # Panel wheel: panel top-left = origin + pan + card a origin = (400,286), 400x200, so its
     # editor body (below header + formatting bar) covers ~(600,430).
     "canvas.panel_wheel": (920, 634),
@@ -1621,7 +1621,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # bbox (derived bottom edge ~y271 board-local in the slice-2 report).
     "canvas.wheel_empty": (1270, 853),
     # Pan/zoom slice 3 (D247 anchor, derived at build time from the fitted geometry above —
-    # surface origin (262,177), size 1396x875, fitted pan (378,232.5) at scale 1.0 — plus one
+    # surface origin (262,177), size 1396x874, fitted pan (378,232.5) at scale 1.0 — plus one
     # ctrl+equal step (x1.25 about the client centre (378,282.5) board-local), which makes the
     # pan (-22,26.25) at scale 1.25. The main session measures each from the named screenshots
     # (viewport-zoomed/card-selected for the handle, file-dragged for b's handle) before
@@ -1642,7 +1642,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # canvas-face run's face-board-open.png glyph bands (task band y 277-288, wiki band
     # 299-308, Welcome word x 380-431; tree rows pitched 30px from the Café row):
     # Pan/zoom slice 1 (proven by the D304 XTEST run): FaceProof.canvas fits at scale 1.0
-    # (bbox 80,80..720,330 = 640x250 into the same 1396x875 surface at origin (262,177)),
+    # (bbox 80,80..720,330 = 640x250 into the same 1396x874 surface at origin (262,177)),
     # pan (298, 232.5) — every face anchor shifts by that pan, glyphs keep their size.
     "canvas.face.text": (718, 541),  # bold line of the `face` card at the fitted pan
     "canvas.face.checkbox": (655, 562),  # task checkbox glyph centre at the fitted pan
@@ -1651,7 +1651,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.face.tall": (780, 693),  # centre of the tall (30-line) card at the fitted pan
     "tree.face": (77, 432),  # FaceProof.canvas row in the tree
     # Canvas C3 (canvas-edges): fixed D247 anchors derived from the proven canvas-file fitted
-    # geometry (surface origin (262,177), size 1396x875, fit pan (378,232.5) at scale 1.0; the
+    # geometry (surface origin (262,177), size 1396x874, fit pan (378,232.5) at scale 1.0; the
     # seed's bbox is the same 80,80..560,330, so the fit is the same). The created a->b edge
     # carries derived sides (a's right midpoint board (280,125), b's left (360,140)), so its
     # midpoint is board (320,132.5) -> window (640,339); e1 (a->c centres) midpoints at
@@ -1669,7 +1669,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "canvas.edge_to_end": (965, 570),
     "canvas.edge_done": (1066, 600),
     # Canvas C4 (canvas-create): fixed D247 anchors derived from proven geometry. The board
-    # surface is the canvas-file one (origin (262,177), size 1396x875); the created board is
+    # surface is the canvas-file one (origin (262,177), size 1396x874); the created board is
     # empty, so its view is the identity (scale 1, pan 0) and board points are surface-local.
     # The tree drag starts on Welcome.md's row, shifted +81 by the shared bar.
     # The drop (600,443) is board-local
@@ -1677,7 +1677,7 @@ ANCHORS: dict[str, tuple[int, int]] = {
     # (640,417)) but overlapping it, and the dragged card's own centre is (675,478) -- the
     # double-click that must open Welcome.md through click_file. Measure all three from the
     # canvas-create screenshots (created-board-open, file-card-added, welcome-opened).
-    "tree.drag_welcome": (70, 469),  # Welcome.md tree row after two creations, measured
+    "tree.drag_welcome": (70, 551),  # Welcome.md tree row after two creations, shifted +81 by the shared bar
     "canvas.drop_create": (600, 443),  # D247 anchor: board drop, picker-card overlap allowed
     "canvas.file_card_centre": (675, 478),  # D247 anchor: dragged card's centre (double-click)
     "menurow.vault.switch.after_two": (1038, 260),  # Switch vault… below two recent rows (D262); x re-measured (D357): Find's title moved Vault's dropdown to x 411-789, so the old 413 landed in its padding and never clicked
@@ -4336,6 +4336,16 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@diagram.mermaid.socket_start=socket-spawn-click",
         "wait:1=socket-node-spawned",
     ],
+    # A standalone `.mermaid` file opened from the vault opens as the file itself: the tab strip
+    # and pane title carry its own name and the pane shows its vault path above the canvas.
+    "mermaid-file": [
+        "click:@menu.mermaid=mermaid-file-menu",
+        "click:@menurow.view.mermaid_open=mermaid-file-open",
+        "wait:1=mermaid-file-picker",
+        "type:Sample=mermaid-file-filter",
+        "key:Return=mermaid-file-chosen",
+        "waitlog:opened the Mermaid editor for notes/Sample.mermaid|10=mermaid-file-opened",
+    ],
     # D161/D165: the standalone Excalidraw view.
     "excalidraw": [
         "key:ctrl+alt+shift+e=excalidraw-open",
@@ -5133,6 +5143,9 @@ SCENARIOS: dict[str, list[str]] = {
         "click:@editor.callout.header=refocus",
         "key:ctrl+alt+c=collapsed",
         "wait:1=settle-collapsed",
+        # Move off the callout so the rendered alert (not the raw editing source) draws and reports.
+        "key:ctrl+End=callout-end",
+        "waitlog:editor   callout rendered note|10=callout-rendered",
     ],
     "editing": [
         "click:@editor.body=focus-editor",

@@ -45,7 +45,7 @@ Measured: text on chrome 14.91:1, muted text on chrome 9.64:1, text on a button 
 
 ## The size to look at
 
-1920x1080 is the size that counts (owner, 2026-12-25, D368). Test and judge every surface there first. The XTEST and Wayland harnesses open their window at 1920x1080, and their click positions and the reference images are measured at that size. The one exception is `toolbar-overflow`, which is about a window with too little room and runs at 1280x720 (`SMALL_WINDOW` in `scripts/x11_capture.py`). Check a narrower window as a second step, when a change can run out of room.
+1920x1080 is the size that counts (owner, 2026-12-25, D368). Test and judge every surface there first. The XTEST and Wayland harnesses open their window at 1920x1080, and their click positions and the reference images are measured at that size. The one exception is `toolbar-overflow`, which is about a window with too little room and runs at 900x720 with UI scale 1.25 (`SMALL_SIZE`/`SMALL_WINDOW` in `scripts/x11_capture.py`). Check a narrower window as a second step, when a change can run out of room.
 
 ## Surfaces and verdicts
 

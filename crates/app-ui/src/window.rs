@@ -7844,9 +7844,7 @@ impl RootView {
                 .items_end()
                 .when(!card, |r| r.min_h(px(FORMAT_BAR_ROW_HEIGHT * unit)))
                 .when(!card && !drawio_mode, |r| r.justify_between())
-                .when(drawio_mode, |r| {
-                    r.justify_start().flex_wrap().gap_y(px(FORMAT_GAP * unit))
-                });
+                .when(drawio_mode, |r| r.justify_start());
             for (at, seg) in line.segments.iter().enumerate() {
                 if !card && (at > 0 || seg.divider_before) {
                     row = row.child(self.format_bar_divider(seg.divider_before));

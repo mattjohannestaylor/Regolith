@@ -586,7 +586,7 @@ pub fn mermaid_menu_reason(
 /// loose file) when the tab is backed by a vault file, else the generic editor title supplied by
 /// the caller (a new or inline diagram). Pure so the naming is testable without a window.
 pub fn diagram_tab_title(path: Option<&str>, fallback: &str) -> String {
-    path.and_then(|path| path.rsplit(|ch| ch == '/' || ch == '\\').next())
+    path.and_then(|path| path.rsplit(['/', '\\']).next())
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| fallback.to_string())

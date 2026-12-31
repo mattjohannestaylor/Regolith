@@ -1320,7 +1320,7 @@ impl RootView {
                 .gap(self.metrics.space(2))
                 // 2026-12-10: the two mutually exclusive save toggles, beside Save. The toolbar is
                 // shared by every tab, so each shows its state through the Toggle variant's fill.
-                // All four right-hand controls are square Content::Icon buttons at Size::Bar.
+                // All four right-hand controls are square Content::Icon buttons at bar size.
                 .child(self.button(
                     "autosave-toggle",
                     Content::Icon("autosave"),
