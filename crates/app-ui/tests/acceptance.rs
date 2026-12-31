@@ -4212,6 +4212,85 @@ fn fn_body(source: &str, name: &str) -> String {
     panic!("unclosed function {name}");
 }
 
+/// The declaration of a `static NAME: ... = ...;` item in `source`, including array elements and
+/// comments, by balancing delimiters outside strings and comments until the terminating semicolon.
+fn static_body(source: &str, name: &str) -> Option<String> {
+    let needle = format!("static {name}:");
+    let at = source.find(&needle)?;
+    let rest = &source[at..];
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    let mut seen_eq = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if c == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        match c {
+            b'=' if !seen_eq && depth == 0 => seen_eq = true,
+            b'[' | b'{' | b'(' => depth += 1,
+            b']' | b'}' | b')' => depth = depth.saturating_sub(1),
+            b';' if seen_eq && depth == 0 => return Some(rest[..=i].to_string()),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `menu_definitions` plus every static row table it names, because the format menus keep their
+/// rows in `static VIEW_*`/`BASE_ROWS` slices referenced from the function.
+fn menu_definitions_source(source: &str) -> String {
+    let body = fn_body(source, "menu_definitions");
+    let mut all = body.clone();
+    let mut tokens: Vec<String> = body
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut processed = BTreeSet::new();
+    while let Some(token) = tokens.pop() {
+        if !processed.insert(token.clone()) {
+            continue;
+        }
+        if let Some(decl) = static_body(source, &token) {
+            all.push_str(&decl);
+            tokens.extend(
+                decl.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    all
+}
+
 #[test]
 fn req_win_5_every_key_has_one_action_and_the_split_has_a_shortcut() {
     use regolith_markdown_app_ui::shortcuts::{
@@ -5807,7 +5886,7 @@ fn req_vault_17_every_test_vault_filetype_has_a_reader_and_a_route() {
     ] {
         assert!(catalog.contains(entry), "catalog is missing {entry}");
     }
-    let definitions = fn_body(&source, "menu_definitions");
+    let definitions = menu_definitions_source(&source);
     for row in [
         "menu.canvas_open",
         "menu.canvas_new",

@@ -1088,7 +1088,10 @@ ANCHORS: dict[str, tuple[int, int]] = {
     "saveas.go": (1545, 194),
     "saveas.cancel": (1616, 194),
     "completion.last": (630, 989),  # the row over the caret line at the end of Welcome
-    "prompt.second": (1103, 662),
+    # The folder trash prompt's danger button, measured from tree-menu's folder-asked capture with
+    # the 11-file notes folder (six named rows plus "and 5 more" in the list): x 1004..1186,
+    # y 711..738.
+    "prompt.second": (1095, 725),
     "menurow.file.new_note": (130, 81),
     "menurow.file.new_mermaid": (102, 109),
     "menurow.file.new_drawio": (102, 137),

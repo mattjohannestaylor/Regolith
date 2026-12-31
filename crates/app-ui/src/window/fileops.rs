@@ -478,13 +478,39 @@ impl RootView {
         let width = 238.0 * unit;
         let lines = menu.rows.iter().filter(|(_, _, line)| *line).count();
         let height = (menu.rows.len() as f32 * MENU_ITEM_PX + lines as f32 * 9.0 + 10.0) * unit;
+        // The folder New flyout is a child outside this column's own bounds. The layer around both
+        // columns owns the click-outside handler, so a press on the flyout is not "outside" and
+        // cannot close the menu before its row's click runs.
+        let (flyout_width, flyout_height) = if menu.new_submenu_open {
+            menu.rows
+                .iter()
+                .enumerate()
+                .find_map(|(i, (_, action, _))| match action {
+                    FileAction::NewSubmenu(folder) => {
+                        let rows = folder_new_rows(folder);
+                        let sub_lines = rows.iter().filter(|(_, _, line)| *line).count();
+                        let before_lines =
+                            menu.rows[..i].iter().filter(|(_, _, line)| *line).count();
+                        let top =
+                            (5.0 + i as f32 * MENU_ITEM_PX + before_lines as f32 * 9.0) * unit;
+                        let sub_height =
+                            (rows.len() as f32 * MENU_ITEM_PX + sub_lines as f32 * 9.0 + 10.0)
+                                * unit;
+                        Some((220.0 * unit, top + sub_height))
+                    }
+                    _ => None,
+                })
+                .unwrap_or((0.0, 0.0))
+        } else {
+            (0.0, 0.0)
+        };
+        let layer_width = width + flyout_width;
+        let layer_height = height.max(flyout_height);
         // Keep the whole menu on screen near the right and bottom edges.
-        let x = menu.x.min(f32::from(size.width) - width).max(0.0);
-        let y = menu.y.min(f32::from(size.height) - height).max(0.0);
-        let mut column = div()
-            .id("file-menu")
-            .role(Role::Menu)
-            .absolute()
+        let x = menu.x.min(f32::from(size.width) - layer_width).max(0.0);
+        let y = menu.y.min(f32::from(size.height) - layer_height).max(0.0);
+        let layer = div()
+            .id("file-menu-layer")
             .occlude()
             .capture_any_mouse_down(
                 cx.listener(|this, ev: &MouseDownEvent, _, _| this.note_press(ev)),
@@ -494,8 +520,17 @@ impl RootView {
                     cx.notify();
                 }
             }))
+            .absolute()
             .left(px(x))
             .top(px(y))
+            .w(px(layer_width))
+            .h(px(layer_height))
+            .flex()
+            .flex_row()
+            .items_start();
+        let mut column = div()
+            .id("file-menu")
+            .role(Role::Menu)
             .w(px(width))
             .p(px(4.))
             .flex()
@@ -569,7 +604,7 @@ impl RootView {
                 column = column.child(self.menu_separator());
             }
         }
-        Some(column.into_any_element())
+        Some(layer.child(column).into_any_element())
     }
 
     /// The folder menu's **New** flyout, hung beside its parent row.
