@@ -2350,7 +2350,16 @@ impl RootView {
                         gpui::anchored()
                             .offset(gpui::point(px(0.), px(2.)))
                             .snap_to_window()
-                            .child(div().occlude().child(menu)),
+                            // D234: a floating menu takes the pointer, so the root never sees
+                            // the press; log it here or the harness treats the click as lost.
+                            .child(
+                                div()
+                                    .occlude()
+                                    .capture_any_mouse_down(cx.listener(
+                                        |this, ev: &MouseDownEvent, _, _| this.note_press(ev),
+                                    ))
+                                    .child(menu),
+                            ),
                     )
                     .with_priority(1),
                 ),

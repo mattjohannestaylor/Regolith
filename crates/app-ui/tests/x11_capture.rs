@@ -5358,7 +5358,8 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
     // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
     // cards. card-1 is the picker's (visible centre of a 1396x874 surface at the identity
     // view, less half the 150x70 default frame -> (623, 402)); card-2 is the tree drop at
-    // board-local (338, 266) — the pointer (600, 443) less the surface origin (262, 177).
+    // board-local (338, 265) — the pointer (600, 443) less the surface origin (262, 177.375),
+    // rounded down by the board's integer placement.
     let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
         .expect("the harness must copy out the saved Created board.canvas (C4)");
     let field = |id: &str, key: &str| -> i64 {
@@ -5384,7 +5385,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         let magnitude: i64 = digits.parse().expect("a numeric field value");
         if negative { -magnitude } else { magnitude }
     };
-    for (id, x, y) in [("card-1", 623, 402), ("card-2", 338, 266)] {
+    for (id, x, y) in [("card-1", 623, 402), ("card-2", 338, 265)] {
         assert_eq!(
             (field(id, "x"), field(id, "y")),
             (x, y),
