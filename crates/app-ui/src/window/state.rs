@@ -7151,7 +7151,10 @@ mod tests {
             "the suffix test is case-insensitive and the typed case is kept"
         );
         // Empty and whitespace refuse.
-        assert_eq!(new_canvas_name_in("", "", &free), Err(CanvasNewNameError::Empty));
+        assert_eq!(
+            new_canvas_name_in("", "", &free),
+            Err(CanvasNewNameError::Empty)
+        );
         assert_eq!(
             new_canvas_name_in("", "   ", &free),
             Err(CanvasNewNameError::Empty)
