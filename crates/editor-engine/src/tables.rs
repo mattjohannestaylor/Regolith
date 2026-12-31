@@ -172,9 +172,9 @@ impl EditorState {
             .find_map(|&(rect, row, col)| rect.contains(&position).then_some((row, col)))
     }
 
-    /// Source offset at the start of `cell`'s content in table `row` (last paint).
+    /// Source offset at the start of `cell`'s content in table `row`.
     pub(crate) fn cell_start_offset(&self, row: usize, cell: usize) -> Option<usize> {
-        let t = self.table_rows.get(row).and_then(Option::as_ref)?;
+        let t = self.table_row_meta(row)?;
         Some(self.line_starts()[row] + t.cell_ranges.get(cell)?.start)
     }
 
@@ -272,13 +272,43 @@ impl EditorState {
         at(&scan.fence_odd) || at(&scan.fence_marks)
     }
 
+    /// Source-derived table row metadata for `row`, falling back to the painted
+    /// grid rows. While the caret or selection is inside a table, the table
+    /// reveals its raw Markdown source (no grid is painted), so commands and
+    /// navigation still resolve cells and rows from the source text.
+    pub(crate) fn table_row_meta(&self, row: usize) -> Option<TableRow> {
+        if let Some(t) = self.table_rows.get(row).and_then(Option::as_ref) {
+            return Some(t.clone());
+        }
+        let scan = self.scan_data();
+        let r = scan.tables.iter().find(|r| r.lines.contains(&row))?;
+        let starts = self.line_starts();
+        let &start = starts.get(row)?;
+        let line = &self.content[start..self.line_end(row)];
+        Some(TableRow {
+            cells: markdown_syntax::table_cells(line)
+                .into_iter()
+                .map(|c| SharedString::from(c.to_string()))
+                .collect(),
+            cell_ranges: markdown_syntax::table_cell_ranges(line),
+            aligns: r.aligns.clone(),
+            col_widths: Vec::new(),
+            is_header: row == r.lines.start,
+            is_separator: row == r.lines.start + 1,
+            is_last: row + 1 == r.lines.end,
+            body_index: row.checked_sub(r.lines.start + 2),
+            style: r.style,
+            border: Hsla::default(),
+            shade: Hsla::default(),
+            rtl: r.rtl,
+        })
+    }
+
     /// Whether the caret is currently inside an editable table cell (not the
     /// separator) — so Tab navigates cells instead of indenting.
     pub fn caret_in_table(&self) -> bool {
         let (row, _) = self.row_col(self.cursor_offset());
-        self.table_rows
-            .get(row)
-            .and_then(Option::as_ref)
+        self.table_row_meta(row)
             .is_some_and(|t| !t.is_separator)
     }
 
@@ -288,31 +318,35 @@ impl EditorState {
     /// leave the table — the caller then does a normal vertical move (exiting it).
     pub(crate) fn table_move_vertical(&self, dir: i32) -> Option<usize> {
         let (row, col) = self.row_col(self.cursor_offset());
-        let t = self.table_rows.get(row).and_then(Option::as_ref)?;
+        let t = self.table_row_meta(row)?;
         if t.is_separator || t.cell_ranges.is_empty() {
             return None;
         }
-        let cell = table_cell_at(t, col);
+        let cell = table_cell_at(&t, col);
         let intra = col.saturating_sub(t.cell_ranges[cell].start);
         let starts = self.line_starts();
+        let n_rows = starts.len();
         let mut r = row as isize + dir as isize;
         loop {
             if r < 0 {
                 return None;
             }
             let ru = r as usize;
-            match self.table_rows.get(ru) {
-                Some(Some(nt)) if !nt.is_separator && !nt.cell_ranges.is_empty() => {
+            if ru >= n_rows {
+                return None;
+            }
+            match self.table_row_meta(ru) {
+                Some(nt) if !nt.is_separator && !nt.cell_ranges.is_empty() => {
                     let tc = cell.min(nt.cell_ranges.len() - 1);
                     let cr = &nt.cell_ranges[tc];
                     return Some(starts[ru] + cr.start + intra.min(cr.end - cr.start));
                 }
-                Some(Some(_)) => r += dir as isize, // separator — skip past it
+                Some(_) => r += dir as isize, // separator — skip past it
                 // A non-table row next to the table: exit onto it at the same byte
                 // column (clamped to a char boundary). Done here rather than via
                 // `move_vertical`, whose handling of the table's top gutter would
                 // otherwise trap an upward exit back onto the header row.
-                Some(None) => {
+                None => {
                     let end = self.line_end(ru);
                     // Skip the table's own `<!-- table:STYLE -->` style-marker line
                     // (a hidden directive) so an upward exit lands on real content,
@@ -328,7 +362,6 @@ impl EditorState {
                     }
                     return Some(target);
                 }
-                None => return None, // past the document edge — let move_vertical exit
             }
         }
     }
@@ -339,11 +372,11 @@ impl EditorState {
     /// `None` when the caret isn't in a table cell or the move would leave it.
     pub(crate) fn table_move_horizontal(&self, dir: i32) -> Option<usize> {
         let (row, col) = self.row_col(self.cursor_offset());
-        let t = self.table_rows.get(row).and_then(Option::as_ref)?;
+        let t = self.table_row_meta(row)?;
         if t.is_separator || t.cell_ranges.is_empty() {
             return None;
         }
-        let cell = table_cell_at(t, col);
+        let cell = table_cell_at(&t, col);
         let starts = self.line_starts();
         let cur = self.cursor_offset();
         let cell_start = starts[row] + t.cell_ranges[cell].start;
@@ -356,10 +389,10 @@ impl EditorState {
                 return Some(starts[row] + t.cell_ranges[cell + 1].start);
             }
             // Last cell of the row → first cell of the next table row, else exit.
-            for (r, slot) in self.table_rows.iter().enumerate().skip(row + 1) {
-                match slot.as_ref() {
+            for (r, &start) in starts.iter().enumerate().skip(row + 1) {
+                match self.table_row_meta(r) {
                     Some(nt) if !nt.is_separator && !nt.cell_ranges.is_empty() => {
-                        return Some(starts[r] + nt.cell_ranges[0].start);
+                        return Some(start + nt.cell_ranges[0].start);
                     }
                     Some(_) => continue,
                     None => break,
@@ -374,10 +407,10 @@ impl EditorState {
                 return Some(starts[row] + t.cell_ranges[cell - 1].end);
             }
             // First cell of the row → last cell of the previous table row, else exit.
-            for (r, slot) in self.table_rows.iter().enumerate().take(row).rev() {
-                match slot.as_ref() {
+            for (r, &start) in starts.iter().enumerate().take(row).rev() {
+                match self.table_row_meta(r) {
                     Some(pt) if !pt.is_separator && !pt.cell_ranges.is_empty() => {
-                        return Some(starts[r] + pt.cell_ranges[pt.cell_ranges.len() - 1].end);
+                        return Some(start + pt.cell_ranges[pt.cell_ranges.len() - 1].end);
                     }
                     Some(_) => continue,
                     None => break,
@@ -392,20 +425,20 @@ impl EditorState {
     /// final/first cell. `None` when the caret isn't in a table cell.
     pub(crate) fn table_cell_nav(&self, forward: bool) -> Option<usize> {
         let (row, col) = self.row_col(self.cursor_offset());
-        let t = self.table_rows.get(row).and_then(Option::as_ref)?;
+        let t = self.table_row_meta(row)?;
         if t.is_separator {
             return None;
         }
-        let cell = table_cell_at(t, col);
+        let cell = table_cell_at(&t, col);
         let starts = self.line_starts();
         let usable = |tr: &TableRow| !tr.is_separator && !tr.cell_ranges.is_empty();
         if forward {
             if cell + 1 < t.cell_ranges.len() {
                 return Some(starts[row] + t.cell_ranges[cell + 1].start);
             }
-            for (r, slot) in self.table_rows.iter().enumerate().skip(row + 1) {
-                match slot.as_ref() {
-                    Some(nt) if usable(nt) => return Some(starts[r] + nt.cell_ranges[0].start),
+            for (r, &start) in starts.iter().enumerate().skip(row + 1) {
+                match self.table_row_meta(r) {
+                    Some(nt) if usable(&nt) => return Some(start + nt.cell_ranges[0].start),
                     Some(_) => continue,
                     None => break,
                 }
@@ -414,10 +447,10 @@ impl EditorState {
             if cell > 0 {
                 return Some(starts[row] + t.cell_ranges[cell - 1].start);
             }
-            for (r, slot) in self.table_rows.iter().enumerate().take(row).rev() {
-                match slot.as_ref() {
-                    Some(pt) if usable(pt) => {
-                        return Some(starts[r] + pt.cell_ranges[pt.cell_ranges.len() - 1].start);
+            for (r, &start) in starts.iter().enumerate().take(row).rev() {
+                match self.table_row_meta(r) {
+                    Some(pt) if usable(&pt) => {
+                        return Some(start + pt.cell_ranges[pt.cell_ranges.len() - 1].start);
                     }
                     Some(_) => continue,
                     None => break,
@@ -435,11 +468,11 @@ impl EditorState {
     pub fn caret_table_align(&self) -> Option<CellAlign> {
         let (row, col) = self.row_col(self.cursor_offset());
         // Fast-reject via the paint: only a header row gets the toolbar.
-        let t = self.table_rows.get(row).and_then(Option::as_ref)?;
+        let t = self.table_row_meta(row)?;
         if !t.is_header {
             return None;
         }
-        let cell = table_cell_at(t, col);
+        let cell = table_cell_at(&t, col);
         let scan = self.scan_data();
         let region = scan.tables.iter().find(|r| r.lines.contains(&row))?;
         Some(match region.aligns.get(cell) {
@@ -456,13 +489,13 @@ impl EditorState {
             return;
         }
         let (row, col) = self.row_col(self.cursor_offset());
-        let Some(t) = self.table_rows.get(row).and_then(Option::as_ref) else {
+        let Some(t) = self.table_row_meta(row) else {
             return;
         };
         if t.is_separator {
             return;
         }
-        let cell = table_cell_at(t, col);
+        let cell = table_cell_at(&t, col);
         // Read the table's columns from the current content (fresh), so repeated
         // clicks build on the latest alignment, not a stale painted snapshot.
         let scan = self.scan_data();

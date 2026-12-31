@@ -192,6 +192,7 @@ impl RootView {
         });
         self.drawio_input = None;
         self.drawio_gesture = None;
+        self.drawio_palette_open = false;
         self.drawio = Some(tab);
         self.status = self.msg("drawio.ready");
         self.focus.focus(window, cx);
@@ -2036,44 +2037,34 @@ impl RootView {
     // ---- the pane ----------------------------------------------------------
 
     /// Per-mode groups of the shared wrapped formatting bar for a draw.io tab: export/save,
-    /// editing, zoom and pages controls plus the page tabs, moved from the old per-pane toolbar.
-    /// Undo/redo are the universal controls routed to `drawio_undo_redo`; no duplicate buttons
-    /// remain. The wrapped flow may split a group's items across the two rows, repeating its
-    /// label.
+    /// editing, zoom and pages controls in compact, label-sized buttons. Undo/redo are the
+    /// universal controls routed to `drawio_undo_redo`; no duplicate buttons remain. Page tabs
+    /// live in the compact page strip above the board, not in the shared toolbar. The wrapped
+    /// flow may split a group's items across the two rows, repeating its label.
     pub(super) fn drawio_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
-        let Some(tab) = self.drawio.as_ref() else {
+        if self.drawio.is_none() {
             return Vec::new();
-        };
+        }
         let unit = self.metrics.ui_scale;
-        let page_index = tab.page;
-        let pages: Vec<String> = tab
-            .doc
-            .pages
-            .iter()
-            .enumerate()
-            .map(|(i, page)| {
-                let name = page.name();
-                if name.is_empty() {
-                    format!("Page-{}", i + 1)
-                } else {
-                    name.to_string()
-                }
-            })
-            .collect();
         let button = |this: &Self,
                       id: &'static str,
                       label_key: &'static str,
                       action: OnClick,
                       cx: &mut Context<Self>| {
-            this.fill_button(
+            let label = this.msg(label_key);
+            let width = crate::contract::drawio_button_width(&label) * unit;
+            this.button(
                 id,
-                Content::Label(this.msg(label_key)),
+                Content::Label(label),
                 Variant::Secondary,
                 Size::Sm,
                 ButtonState::default(),
                 action,
                 cx,
             )
+            .w(px(width))
+            .overflow_hidden()
+            .into_any_element()
         };
         let file = vec![
             button(
@@ -2182,7 +2173,7 @@ impl RootView {
                 cx,
             ),
         ];
-        let mut pages_group = vec![
+        let pages_group = vec![
             button(
                 self,
                 "drawio-page-add",
@@ -2212,45 +2203,6 @@ impl RootView {
                 cx,
             ),
         ];
-        for (index, name) in pages.iter().enumerate() {
-            let page_name = name.clone();
-            let active = index == page_index;
-            pages_group.push(
-                self.clickable(
-                    SharedString::from(format!("drawio-page-tab-{index}")),
-                    act(move |this, _window, cx| this.drawio_select_page(index, cx)),
-                    cx,
-                )
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .role(Role::Tab)
-                .aria_label(format!("{} {index}", self.msg("drawio.page")))
-                .aria_selected(active)
-                .px(px(4. * unit))
-                .py(px(2. * unit))
-                .rounded(self.metrics.radius())
-                .border_1()
-                .border_color(rgb(if active {
-                    self.palette.accent
-                } else {
-                    self.palette.border_subtle
-                }))
-                .bg(rgb(if active {
-                    self.palette.selection
-                } else {
-                    self.palette.control_fill
-                }))
-                .text_color(rgb(self.palette.text))
-                .text_size(TypeRole::Caption.size(&self.metrics))
-                .cursor_pointer()
-                .child(page_name)
-                .into_any_element(),
-            );
-        }
         vec![
             ModeToolbarGroup {
                 label_key: "toolbar.group.file",
@@ -2277,6 +2229,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
+        let unit = self.metrics.ui_scale;
         if self.drawio.is_none() {
             return div()
                 .flex_1()
@@ -2301,6 +2254,20 @@ impl RootView {
         let warnings = tab.render_page().map(|r| r.warnings).unwrap_or_default();
         let page_index = tab.page;
         let page_count = tab.page_count();
+        let pages: Vec<String> = tab
+            .doc
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(i, page)| {
+                let name = page.name();
+                if name.is_empty() {
+                    format!("Page-{}", i + 1)
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect();
         let selected_ids = tab.selection.ids.clone();
         let selection_bounds = tab.selection_bounds();
         let render = tab.render_page().ok();
@@ -2321,61 +2288,132 @@ impl RootView {
         let editor_kind = tab.open_editor.as_ref().map(|editor| editor.kind.clone());
         let input = self.drawio_input.clone();
         let gesture = self.drawio_gesture.clone();
-        // Shape palette row.
-        let mut palette = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(self.metrics.space(1))
-            .px(px(12.))
-            .py(px(3.))
-            .bg(rgb(p.surface))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .child(
-                div()
-                    .text_size(TypeRole::Caption.size(&self.metrics))
-                    .text_color(rgb(p.muted))
-                    .child(self.msg("drawio.shapes")),
-            );
-        for shape in PALETTE {
-            let name = shape.name;
-            let label = shape.label;
-            palette = palette.child(
-                self.clickable(
-                    SharedString::from(format!("drawio-shape-{name}")),
-                    act(move |this, _window, cx| this.drawio_add_shape_named(name, cx)),
-                    cx,
-                )
-                .role(Role::ListItem)
-                .aria_label(label)
-                .px(px(6.))
-                .py(px(2.))
-                .rounded(self.metrics.radius())
+        // One compact strip above the board: the shape palette dropdown, the page tabs and the
+        // selection/page summary. The shape buttons and layers/inspector controls live in compact
+        // menus and a right-hand panel instead of wrapping into rows of full-width buttons.
+        let shapes_button = self
+            .button(
+                "drawio-shapes-toggle",
+                Content::IconLabel("chevron-down", self.msg("drawio.shapes")),
+                Variant::Toggle,
+                Size::Sm,
+                ButtonState::on(self.drawio_palette_open).tip(self.msg("drawio.shapes")),
+                act(|this, _window, cx| {
+                    this.drawio_palette_open = !this.drawio_palette_open;
+                    this.log.event(
+                        "click",
+                        if this.drawio_palette_open {
+                            "opened the shape palette"
+                        } else {
+                            "closed the shape palette"
+                        },
+                    );
+                    cx.notify();
+                }),
+                cx,
+            )
+            .w(px(112. * unit));
+        let mut shapes_dropdown = div().relative().flex_none().child(shapes_button);
+        if self.drawio_palette_open {
+            let mut menu = div()
+                .w(px(220. * unit))
+                .max_h(px(360. * unit))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .flex()
+                .flex_col()
                 .border_1()
-                .border_color(rgb(p.border_subtle))
-                .bg(rgb(p.control_fill))
-                .cursor_pointer()
-                .child(label),
+                .rounded(self.metrics.radius())
+                .border_color(rgb(p.border_strong))
+                .bg(rgb(p.surface));
+            for shape in PALETTE {
+                let name = shape.name;
+                let label = shape.label;
+                menu = menu.child(self.menu_row(
+                    SharedString::from(format!("drawio-shape-{name}")),
+                    label.to_string(),
+                    None,
+                    false,
+                    false,
+                    None,
+                    act(move |this, _window, cx| {
+                        this.drawio_palette_open = false;
+                        this.drawio_add_shape_named(name, cx);
+                    }),
+                    cx,
+                ));
+            }
+            shapes_dropdown = shapes_dropdown.child(
+                div().absolute().left_0().top_full().child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .offset(gpui::point(px(0.), px(2.)))
+                            .snap_to_window()
+                            .child(div().occlude().child(menu)),
+                    )
+                    .with_priority(1),
+                ),
             );
         }
 
         let page_label = (page_index + 1).to_string();
         let pages_label = page_count.to_string();
-        let info_bar = div()
+        let mut page_strip = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(self.metrics.space(2))
-            .px(px(12.))
-            .py(px(3.))
-            .bg(rgb(p.chrome))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
-            .text_size(TypeRole::Caption.size(&self.metrics))
-            .text_color(rgb(p.muted))
+            .gap(self.metrics.space(1))
+            .child(self.msg("toolbar.group.pages"));
+        for (index, name) in pages.iter().enumerate() {
+            let page_name = name.clone();
+            let active = index == page_index;
+            page_strip = page_strip.child(
+                self.clickable(
+                    SharedString::from(format!("drawio-page-tab-{index}")),
+                    act(move |this, _window, cx| this.drawio_select_page(index, cx)),
+                    cx,
+                )
+                .flex_none()
+                .max_w(px(160. * unit))
+                .h(px(24. * unit))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .role(Role::Tab)
+                .aria_label(format!("{} {index}", self.msg("drawio.page")))
+                .aria_selected(active)
+                .px(px(8. * unit))
+                .rounded(self.metrics.radius())
+                .border_1()
+                .border_color(rgb(if active {
+                    p.accent
+                } else {
+                    p.border_subtle
+                }))
+                .bg(rgb(if active {
+                    p.selection
+                } else {
+                    p.control_fill
+                }))
+                .text_color(rgb(p.text))
+                .cursor_pointer()
+                .child(page_name),
+            );
+        }
+        let info_strip = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(self.metrics.space(1))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
             .child(if let Some(id) = &selected_cell {
                 self.msgf("drawio.selected", &[("id", id)])
             } else {
@@ -2393,23 +2431,91 @@ impl RootView {
             .when(!warnings.is_empty(), |d| {
                 d.child(self.msgf("drawio.warnings", &[("count", &warnings.len().to_string())]))
             });
-
-        // Layers panel: rows choose the active layer for new cells and edits; the buttons manage
-        // the active layer and move the selection to it.
-        let mut layer_panel = div()
+        let strip = div()
+            .flex_none()
+            .min_h(px(32. * unit))
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
-            .gap(self.metrics.space(1))
-            .px(px(12.))
-            .py(px(3.))
-            .bg(rgb(p.chrome))
+            .gap(self.metrics.space(2))
+            .px(px(12. * unit))
+            .bg(rgb(p.surface))
             .border_b_1()
             .border_color(rgb(p.border_subtle))
             .text_size(TypeRole::Caption.size(&self.metrics))
             .text_color(rgb(p.muted))
-            .child(self.msg("drawio.layers"));
+            .child(shapes_dropdown)
+            .child(page_strip)
+            .child(info_strip);
+
+        let section_header = |text: String| {
+            div()
+                .flex_none()
+                .h(px(20. * unit))
+                .flex()
+                .items_center()
+                .px(px(8. * unit))
+                .text_size(TypeRole::Caption.size(&self.metrics))
+                .font_weight(TypeRole::PanelTitle.weight(&self.metrics))
+                .text_color(rgb(p.muted))
+                .child(text.to_uppercase())
+                .into_any_element()
+        };
+        let panel_line = |text: String| {
+            div()
+                .flex_none()
+                .h(px(18. * unit))
+                .flex()
+                .items_center()
+                .px(px(8. * unit))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(TypeRole::Caption.size(&self.metrics))
+                .text_color(rgb(p.muted))
+                .child(text)
+                .into_any_element()
+        };
+        let button = |this: &Self,
+                      id: &'static str,
+                      label: String,
+                      action: OnClick,
+                      cx: &mut Context<Self>| {
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .child(
+                    this.button(
+                        id,
+                        Content::Label(label),
+                        Variant::Secondary,
+                        Size::Sm,
+                        ButtonState::default(),
+                        action,
+                        cx,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .px(px(8. * unit))
+                    .overflow_hidden()
+                    .into_any_element(),
+                )
+                .into_any_element()
+        };
+
+        // Layers: compact rows choose the active layer for new cells and edits; the buttons
+        // manage the active layer and move the selection to it.
+        let mut layer_panel = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_stretch()
+            .gap(px(2. * unit))
+            .px(px(8. * unit))
+            .py(px(4. * unit))
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .text_color(rgb(p.text));
         for layer in &layers {
             let row_id = layer.id.clone();
             let click_id = row_id.clone();
@@ -2428,8 +2534,13 @@ impl RootView {
                 .role(Role::Tab)
                 .aria_label(label.clone())
                 .aria_selected(active)
-                .px(px(8.))
-                .py(px(3.))
+                .w_full()
+                .h(px(24. * unit))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_start()
+                .px(px(8. * unit))
                 .rounded(self.metrics.radius())
                 .border_1()
                 .border_color(rgb(if active { p.accent } else { p.border_subtle }))
@@ -2440,69 +2551,61 @@ impl RootView {
             );
         }
         layer_panel = layer_panel
-            .child(self.button(
+            .child(button(
+                self,
                 "drawio-layer-add",
-                Content::Label(self.msg("drawio.layer_add")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
+                self.msg("drawio.layer_add"),
                 act(|this, _window, cx| this.drawio_add_layer(cx)),
                 cx,
             ))
-            .child(self.button(
+            .child(button(
+                self,
                 "drawio-layer-rename",
-                Content::Label(self.msg("drawio.layer_rename")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
+                self.msg("drawio.layer_rename"),
                 act(|this, window, cx| this.drawio_open_layer_rename_editor(window, cx)),
                 cx,
             ))
-            .child(self.button(
+            .child(button(
+                self,
                 "drawio-layer-delete",
-                Content::Label(self.msg("drawio.layer_delete")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
+                self.msg("drawio.layer_delete"),
                 act(|this, _window, cx| this.drawio_delete_layer(cx)),
                 cx,
             ))
-            .child(self.button(
+            .child(button(
+                self,
                 "drawio-layer-toggle",
-                Content::Label(self.msg("drawio.layer_toggle")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
+                self.msg("drawio.layer_toggle"),
                 act(|this, _window, cx| this.drawio_toggle_layer(cx)),
                 cx,
             ))
-            .child(self.button(
+            .child(button(
+                self,
                 "drawio-layer-move",
-                Content::Label(self.msg("drawio.layer_move")),
-                Variant::Secondary,
-                Size::Md,
-                ButtonState::default(),
+                self.msg("drawio.layer_move"),
                 act(|this, _window, cx| this.drawio_move_selection_to_layer(cx)),
                 cx,
             ));
+        let layers_section = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(section_header(self.msg("drawio.layers")))
+            .child(layer_panel);
 
         // Structured inspector: geometry, style properties, edge route/ports and waypoints.
         let geom_value =
             |value: f64| regolith_markdown_drawio::format_number(value).unwrap_or_default();
         let mut properties = div()
+            .flex_none()
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(self.metrics.space(1))
-            .px(px(12.))
-            .py(px(3.))
-            .bg(rgb(p.surface))
-            .border_b_1()
-            .border_color(rgb(p.border_subtle))
+            .flex_col()
+            .items_stretch()
+            .gap(px(2. * unit))
+            .px(px(8. * unit))
+            .py(px(4. * unit))
             .text_size(TypeRole::Caption.size(&self.metrics))
-            .text_color(rgb(p.muted))
-            .child(self.msg("drawio.inspector"));
+            .text_color(rgb(p.muted));
         if let Some(inspector) = inspector_data.as_ref() {
             let kind_label = self.msg(inspector.kind.label_key());
             let layer_label = inspector
@@ -2513,11 +2616,12 @@ impl RootView {
                 "drawio.inspect_summary",
                 &[("kind", &kind_label), ("layer", &layer_label)],
             );
-            properties = properties.child(summary);
+            properties = properties.child(panel_line(summary));
             if !inspector.metadata.is_empty() {
                 let count = inspector.metadata.len().to_string();
-                properties =
-                    properties.child(self.msgf("drawio.metadata_count", &[("count", &count)]));
+                properties = properties.child(panel_line(
+                    self.msgf("drawio.metadata_count", &[("count", &count)]),
+                ));
             }
             if let Some(bounds) = inspector.absolute {
                 let bx = geom_value(bounds.x);
@@ -2529,10 +2633,10 @@ impl RootView {
                     &[("x", &bx), ("y", &by), ("width", &bw), ("height", &bh)],
                 );
                 let field = self.msg("drawio.bounds");
-                properties = properties.child(self.msgf(
+                properties = properties.child(panel_line(self.msgf(
                     "drawio.field_value",
                     &[("field", &field), ("value", &bounds_text)],
-                ));
+                )));
             }
             let geometry = &inspector.geometry;
             let x_field = self.msg("drawio.geom_x");
@@ -2560,45 +2664,37 @@ impl RootView {
                 &[("field", &h_field), ("value", &h_value)],
             );
             properties = properties
-                .child(self.button(
+                .child(button(
+                    self,
                     "drawio-geom-x",
-                    Content::Label(x_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    x_label,
                     act(|this, window, cx| {
                         this.drawio_open_geometry_editor(DrawioGeometryField::X, window, cx)
                     }),
                     cx,
                 ))
-                .child(self.button(
+                .child(button(
+                    self,
                     "drawio-geom-y",
-                    Content::Label(y_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    y_label,
                     act(|this, window, cx| {
                         this.drawio_open_geometry_editor(DrawioGeometryField::Y, window, cx)
                     }),
                     cx,
                 ))
-                .child(self.button(
+                .child(button(
+                    self,
                     "drawio-geom-width",
-                    Content::Label(w_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    w_label,
                     act(|this, window, cx| {
                         this.drawio_open_geometry_editor(DrawioGeometryField::Width, window, cx)
                     }),
                     cx,
                 ))
-                .child(self.button(
+                .child(button(
+                    self,
                     "drawio-geom-height",
-                    Content::Label(h_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    h_label,
                     act(|this, window, cx| {
                         this.drawio_open_geometry_editor(DrawioGeometryField::Height, window, cx)
                     }),
@@ -2628,14 +2724,14 @@ impl RootView {
                 let source_field = self.msg("drawio.source");
                 let target_field = self.msg("drawio.target");
                 properties = properties
-                    .child(self.msgf(
+                    .child(panel_line(self.msgf(
                         "drawio.field_value",
                         &[("field", &source_field), ("value", &source_label)],
-                    ))
-                    .child(self.msgf(
+                    )))
+                    .child(panel_line(self.msgf(
                         "drawio.field_value",
                         &[("field", &target_field), ("value", &target_label)],
-                    ));
+                    )));
                 for (id, key, catalog) in [
                     ("drawio-prop-edge-style", "edgeStyle", "drawio.edge_style"),
                     (
@@ -2654,12 +2750,10 @@ impl RootView {
                         "drawio.field_value",
                         &[("field", &field), ("value", &value)],
                     );
-                    properties = properties.child(self.button(
+                    properties = properties.child(button(
+                        self,
                         id,
-                        Content::Label(label),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        label,
                         act(move |this, window, cx| {
                             this.drawio_open_style_property_editor(key, window, cx)
                         }),
@@ -2676,12 +2770,10 @@ impl RootView {
                     "drawio.field_value",
                     &[("field", &dashed_field), ("value", &dashed)],
                 );
-                properties = properties.child(self.button(
+                properties = properties.child(button(
+                    self,
                     "drawio-prop-dashed",
-                    Content::Label(dashed_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    dashed_label,
                     act(|this, _window, cx| this.drawio_toggle_style_property("dashed", cx)),
                     cx,
                 ));
@@ -2692,52 +2784,42 @@ impl RootView {
                     &[("field", &waypoint_field), ("value", &waypoint_count)],
                 );
                 properties = properties
-                    .child(self.button(
+                    .child(button(
+                        self,
                         "drawio-waypoint-add",
-                        Content::Label(self.msg("drawio.waypoint_add")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        self.msg("drawio.waypoint_add"),
                         act(|this, _window, cx| this.drawio_waypoint_add(cx)),
                         cx,
                     ))
-                    .child(self.button(
+                    .child(button(
+                        self,
                         "drawio-waypoint-delete",
-                        Content::Label(self.msg("drawio.waypoint_delete")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        self.msg("drawio.waypoint_delete"),
                         act(|this, _window, cx| this.drawio_waypoint_delete(cx)),
                         cx,
                     ))
-                    .child(self.button(
+                    .child(button(
+                        self,
                         "drawio-waypoint-clear",
-                        Content::Label(self.msg("drawio.waypoint_clear")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        self.msg("drawio.waypoint_clear"),
                         act(|this, _window, cx| this.drawio_waypoint_clear(cx)),
                         cx,
                     ))
-                    .child(self.button(
+                    .child(button(
+                        self,
                         "drawio-edge-disconnect-source",
-                        Content::Label(self.msg("drawio.disconnect_source")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        self.msg("drawio.disconnect_source"),
                         act(|this, _window, cx| this.drawio_disconnect_edge(true, cx)),
                         cx,
                     ))
-                    .child(self.button(
+                    .child(button(
+                        self,
                         "drawio-edge-disconnect-target",
-                        Content::Label(self.msg("drawio.disconnect_target")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        self.msg("drawio.disconnect_target"),
                         act(|this, _window, cx| this.drawio_disconnect_edge(false, cx)),
                         cx,
                     ))
-                    .child(waypoint_label);
+                    .child(panel_line(waypoint_label));
             } else {
                 let label_value = inspector.label.clone();
                 let label_field = self.msg("drawio.label");
@@ -2745,12 +2827,10 @@ impl RootView {
                     "drawio.field_value",
                     &[("field", &label_field), ("value", &label_value)],
                 );
-                properties = properties.child(self.button(
+                properties = properties.child(button(
+                    self,
                     "drawio-prop-label",
-                    Content::Label(label_text),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    label_text,
                     act(|this, window, cx| this.drawio_edit_selected_label(window, cx)),
                     cx,
                 ));
@@ -2772,12 +2852,10 @@ impl RootView {
                         "drawio.field_value",
                         &[("field", &field), ("value", &value)],
                     );
-                    properties = properties.child(self.button(
+                    properties = properties.child(button(
+                        self,
                         id,
-                        Content::Label(label),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
+                        label,
                         act(move |this, window, cx| {
                             this.drawio_open_style_property_editor(key, window, cx)
                         }),
@@ -2794,28 +2872,42 @@ impl RootView {
                     "drawio.field_value",
                     &[("field", &rounded_field), ("value", &rounded)],
                 );
-                properties = properties.child(self.button(
+                properties = properties.child(button(
+                    self,
                     "drawio-prop-rounded",
-                    Content::Label(rounded_label),
-                    Variant::Secondary,
-                    Size::Md,
-                    ButtonState::default(),
+                    rounded_label,
                     act(|this, _window, cx| this.drawio_toggle_style_property("rounded", cx)),
                     cx,
                 ));
             }
         }
 
+        let inspector_section = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(section_header(self.msg("drawio.inspector")))
+            .child(properties);
+        let panel = div()
+            .flex_none()
+            .w(px(300. * unit))
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(rgb(p.border_subtle))
+            .bg(rgb(p.surface))
+            .child(layers_section)
+            .child(inspector_section);
         let mut column = div()
             .flex_1()
             .h_full()
+            .min_w(px(0.))
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .child(palette)
-            .child(layer_panel)
-            .child(info_bar)
-            .child(properties);
+            .child(strip);
 
         if let (Some(kind), Some(input)) = (editor_kind, input) {
             let label = match kind {
@@ -3178,7 +3270,16 @@ impl RootView {
                 .child(status),
         );
         let _ = window;
-        column.into_any_element()
+        div()
+            .flex_1()
+            .h_full()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .flex()
+            .flex_row()
+            .child(column)
+            .child(panel)
+            .into_any_element()
     }
 }
 

@@ -239,8 +239,12 @@ impl Render for RootView {
                 .as_ref()
                 .expect("the outline was just built")
                 .1;
-            outline_rows(outline, &self.collapsed, caret)
+            outline_rows_up_to(outline, &self.collapsed, caret, self.outline_max_level)
         };
+        let outline_has_headings = self
+            .outline_cache
+            .as_ref()
+            .is_some_and(|(_, outline)| !outline.nodes.is_empty());
         let tree_rows = self.cached_tree_rows();
         // D188: build elements only for the rows in the sidebar viewport. A 66k-file vault used to
         // create 66k GPUI elements every frame, which stalled maximize for seconds. Exact-height
@@ -591,15 +595,37 @@ impl Render for RootView {
         // Only the rows in view are built, as in the file tree: a note with thousands of headings took half a
         // second for each key.
         let outline_row_h = 28. * self.metrics.ui_scale;
+        let outline_unit = self.metrics.ui_scale;
+        let outline_levels_h = if outline_has_headings {
+            OUTLINE_LEVELS_PX * outline_unit
+        } else {
+            0.
+        };
         let outline_total = outline_rows.len();
-        self.outline_follow(
-            outline_rows.iter().position(|row| row.current),
-            outline_row_h,
-        );
+        let outline_current_row = outline_rows.iter().position(|row| row.current);
+        let outline_was_current = self.outline_current;
+        self.outline_follow(outline_current_row, outline_row_h);
+        // `outline_follow` measures rows from the top of the scroll body; the level controls sit
+        // above the rows, so re-centre a row it moved with that fixed header included.
+        if outline_levels_h > 0.
+            && self.outline_current != outline_was_current
+            && let Some(row) = outline_current_row
+        {
+            let shown = f32::from(self.outline_scroll.bounds().size.height);
+            if shown > 0. {
+                let at = outline_levels_h + row as f32 * outline_row_h;
+                let mut offset = self.outline_scroll.offset();
+                let top = f32::from(-offset.y);
+                if at < top || at + outline_row_h > top + shown {
+                    offset.y = px(-(at - (shown - outline_row_h) / 2.).max(0.));
+                    self.outline_scroll.set_offset(offset);
+                }
+            }
+        }
         let outline_view = {
             let shown = f32::from(self.outline_scroll.bounds().size.height);
             rows_in_view(
-                f32::from(-self.outline_scroll.offset().y),
+                (f32::from(-self.outline_scroll.offset().y) - outline_levels_h).max(0.),
                 // Not laid out yet: the window's height covers it.
                 if shown > 0. {
                     shown
@@ -616,7 +642,49 @@ impl Render for RootView {
                 .h(px(rows as f32 * outline_row_h))
                 .into_any_element()
         };
-        let mut outline_children: Vec<AnyElement> = if outline_rows.is_empty() {
+        // H1..H6: choose the deepest heading level the Outline lists. H6 (every heading) is the
+        // default, so a note reads the same before any click; the active level is drawn as a toggle.
+        let outline_levels: Option<AnyElement> = outline_has_headings.then(|| {
+            let buttons: Vec<AnyElement> = (1..=6usize)
+                .map(|level| {
+                    let level_u8 = level as u8;
+                    let active = self.outline_max_level == level_u8;
+                    let level_text = level.to_string();
+                    let hint = self.msgf("outline.max_level_hint", &[("level", &level_text)]);
+                    self.button(
+                        ("outline-level", level - 1),
+                        Content::Label(format!("H{level}")),
+                        Variant::Toggle,
+                        Size::Sm,
+                        ButtonState::on(active).tip(hint),
+                        act(move |this, _window, cx| {
+                            this.choose_outline_max_level(level_u8, cx)
+                        }),
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w(px(0.))
+                    .px(px(2. * outline_unit))
+                    .overflow_hidden()
+                    .aria_toggled(gpui::Toggled::from(active))
+                    .into_any_element()
+                })
+                .collect();
+            div()
+                .id("outline-levels")
+                .h(px(outline_levels_h))
+                .flex_none()
+                .px(px(6. * outline_unit))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(self.metrics.space(0))
+                .border_b_1()
+                .border_color(rgb(p.border_subtle))
+                .children(buttons)
+                .into_any_element()
+        });
+        let outline_row_elements: Vec<AnyElement> = if outline_rows.is_empty() {
             Vec::new()
         } else {
             outline_rows
@@ -728,8 +796,25 @@ impl Render for RootView {
                 })
                 .collect()
         };
-        if outline_total > 0 {
-            outline_children.insert(0, spacer(outline_view.start));
+        let mut outline_children: Vec<AnyElement> = Vec::new();
+        if let Some(levels) = outline_levels {
+            outline_children.push(levels);
+        }
+        if outline_has_headings && outline_total == 0 {
+            let level_text = self.outline_max_level.to_string();
+            let text = self.msgf("outline.empty_filtered", &[("level", &level_text)]);
+            outline_children.push(
+                div()
+                    .px(px(10. * outline_unit))
+                    .py(px(6. * outline_unit))
+                    .text_size(TypeRole::Caption.size(&self.metrics))
+                    .text_color(rgb(p.muted))
+                    .child(text)
+                    .into_any_element(),
+            );
+        } else if outline_total > 0 {
+            outline_children.push(spacer(outline_view.start));
+            outline_children.extend(outline_row_elements);
             outline_children.push(spacer(outline_total - outline_view.end));
         }
         // Owner, 2026-12-22 (D360): a page that has no note has no panel about one (D260 left it there, empty).

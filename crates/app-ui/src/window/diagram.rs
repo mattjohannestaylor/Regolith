@@ -840,9 +840,14 @@ impl RootView {
         state.on_disk = on_disk;
         state.path = path.map(|path| path.as_str().to_string());
         state.inline = inline;
+        let opened = match (doc, state.path.as_deref()) {
+            (DiagramDoc::Mermaid, Some(path)) => {
+                format!("opened the Mermaid editor for {path}")
+            }
+            _ => format!("opened the {} editor", doc.label()),
+        };
         self.diagram = Some(state);
-        self.log
-            .event("diagram", &format!("opened the {} editor", doc.label()));
+        self.log.event("diagram", &opened);
         if doc == DiagramDoc::Excalidraw {
             self.log.event("diagram", "gpui-excalidraw editor is live");
         }
@@ -851,23 +856,26 @@ impl RootView {
     }
 
     /// Apply a visual edit to the open Mermaid source (the view side of two-way sync, D164).
+    /// Returns whether the edit landed so callers can select a newly created node.
     pub(super) fn diagram_apply(
         &mut self,
         edit: regolith_markdown_mermaid_editor::Edit,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(state) = self.diagram.as_mut() else {
-            return;
+            return false;
         };
-        match state.apply(&edit) {
+        let applied = match state.apply(&edit) {
             Ok(description) => {
                 self.log.event("diagram", &description);
+                true
             }
             Err(error) => {
                 state.message = error.to_string();
                 self.log.event("diagram", &format!("edit refused: {error}"));
+                false
             }
-        }
+        };
         if let Some(input) = self.diagram_source_input.as_ref() {
             let source = self
                 .diagram
@@ -880,23 +888,87 @@ impl RootView {
             }
         }
         cx.notify();
+        applied
     }
 
-    /// Add a node with the next free id (MENU-2 item 3). The toolbar button and the Mermaid menu
-    /// row both run this, so the two paths cannot drift; the row's greyed state is the same surface,
-    /// so the guard and [`RootView::menu_leaf_surface`] agree.
+    /// Select a diagram item and keep an open property box in step with it, without overwriting
+    /// the status message that the edit just set.
+    pub(super) fn diagram_select_node(&mut self, key: String, cx: &mut Context<Self>) {
+        let form = {
+            let Some(state) = self.diagram.as_mut() else {
+                return;
+            };
+            state.set_selection(Some(key.clone()));
+            state.selection_form(&key)
+        };
+        if self.diagram_property_input.is_some()
+            && let Some(form) = form
+        {
+            let chosen = form
+                .fields
+                .iter()
+                .find(|field| field.key == "label")
+                .or_else(|| form.fields.first());
+            let field_key = chosen
+                .map(|field| field.key.clone())
+                .unwrap_or_else(|| "label".to_string());
+            let value = chosen.map(|field| field.value.clone()).unwrap_or_default();
+            let values = form
+                .fields
+                .iter()
+                .map(|field| (field.key.clone(), field.value.clone()))
+                .collect();
+            if let Some(state) = self.diagram.as_mut() {
+                state.form = Some(crate::diagramtab::FormState {
+                    target: Some(key),
+                    values,
+                    field_key: Some(field_key),
+                });
+            }
+            if let Some(input) = self.diagram_property_input.as_ref() {
+                input.update(cx, |box_, cx| box_.set_text(&value, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Add a node with the next free id (MENU-2 item 3). When a node is selected on a kind that
+    /// supports relations, the new node is created connected from it; otherwise it is a standalone
+    /// node that the canvas socket can connect afterwards. The new node becomes the selection.
+    /// The toolbar button and the Mermaid menu row both run this, so the two paths cannot drift;
+    /// the row's greyed state is the same surface, so the guard and
+    /// [`RootView::menu_leaf_surface`] agree.
     pub(super) fn diagram_add_node(&mut self, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::MermaidEditor, "add node") {
             return;
         }
-        let selected = self.diagram.as_ref().and_then(|s| s.selected.clone());
-        let edit = self
-            .diagram
-            .as_ref()
-            .and_then(|state| state.parsed())
-            .and_then(|parsed| parsed.default_add_edit(selected.as_deref()));
+        let edit = {
+            let Some(state) = self.diagram.as_ref() else {
+                return;
+            };
+            let Some(parsed) = state.parsed() else {
+                return;
+            };
+            let selected = state.selected.as_deref();
+            selected
+                .and_then(|from| parsed.default_connected_add_edit(Some(from)))
+                .or_else(|| parsed.default_add_edit(selected))
+        };
         match edit {
-            Some(edit) => self.diagram_apply(edit, cx),
+            Some(edit) => {
+                let new_id = match &edit {
+                    regolith_markdown_mermaid_editor::Edit::AddConnectedNode { id, .. }
+                    | regolith_markdown_mermaid_editor::Edit::AddNode { id, .. } => {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                };
+                if self.diagram_apply(edit, cx)
+                    && let Some(id) = new_id
+                {
+                    self.diagram_select_node(id, cx);
+                }
+            }
             None => {
                 if let Some(state) = self.diagram.as_mut() {
                     state.message =
@@ -911,29 +983,265 @@ impl RootView {
         }
     }
 
-    /// Link the first node to the last, as the toolbar's Add edge button does (MENU-2 item 3).
+    /// Arm the click-to-connect flow for the toolbar's Add edge action (MENU-2 item 3): with a
+    /// node selected, the next clicked node is the target; otherwise the next two clicks choose
+    /// the source and target. No edge is created between arbitrary nodes.
     pub(super) fn diagram_add_edge(&mut self, cx: &mut Context<Self>) {
         if !self.surface_ready(TabView::MermaidEditor, "add edge") {
             return;
         }
-        let selected = self.diagram.as_ref().and_then(|s| s.selected.clone());
-        let edit = self
+        let Some(state) = self.diagram.as_ref() else {
+            return;
+        };
+        let Some(parsed) = state.parsed() else {
+            return;
+        };
+        if !parsed.capabilities().add_relation {
+            if let Some(state) = self.diagram.as_mut() {
+                state.message =
+                    "this diagram kind has no add-relationship action; edit the source".to_string();
+            }
+            self.log.event(
+                "diagram",
+                "add relation refused: no relationship action for this diagram kind",
+            );
+            cx.notify();
+            return;
+        }
+        let selected = state
+            .selected
+            .clone()
+            .filter(|key| parsed.node(key).is_some());
+        match selected {
+            Some(id) => {
+                self.diagram_connect = Some(DiagramConnectMode::From(id.clone()));
+                if let Some(state) = self.diagram.as_mut() {
+                    state.message = format!("click a target node to connect from {id}");
+                }
+                self.log
+                    .event("diagram", &format!("connect armed from {id}"));
+            }
+            None => {
+                self.diagram_connect = Some(DiagramConnectMode::PickSource);
+                if let Some(state) = self.diagram.as_mut() {
+                    state.message = "click a source node to connect".to_string();
+                }
+                self.log
+                    .event("diagram", "connect armed: choose a source node");
+            }
+        }
+        cx.notify();
+    }
+
+    /// A canvas node click: in the armed Add edge flow it chooses the source or completes the
+    /// source→target edge; otherwise it selects the node as before.
+    pub(super) fn diagram_node_clicked(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(mode) = self.diagram_connect.clone() {
+            match mode {
+                DiagramConnectMode::PickSource => {
+                    self.diagram_connect = Some(DiagramConnectMode::From(id.clone()));
+                    if let Some(state) = self.diagram.as_mut() {
+                        state.set_selection(Some(id.clone()));
+                        state.message = format!("click a target node to connect from {id}");
+                    }
+                    self.log
+                        .event("diagram", &format!("connect source selected {id}"));
+                    cx.notify();
+                    return;
+                }
+                DiagramConnectMode::From(from) => {
+                    if from == id {
+                        if let Some(state) = self.diagram.as_mut() {
+                            state.message = "choose a different target node".to_string();
+                        }
+                        self.log
+                            .event("diagram", "connect refused: target is the source node");
+                        cx.notify();
+                        return;
+                    }
+                    self.diagram_connect = None;
+                    self.diagram_apply(
+                        regolith_markdown_mermaid_editor::Edit::AddEdge {
+                            from,
+                            to: id,
+                            label: None,
+                        },
+                        cx,
+                    );
+                    return;
+                }
+            }
+        }
+        if let Some(state) = self.diagram.as_mut() {
+            state.set_selection(Some(id.clone()));
+            state.message = format!("selected node {id}");
+        }
+        self.log.event("diagram", &format!("selected node {id}"));
+        cx.notify();
+    }
+
+    fn diagram_pointer_local(&self, window: (f32, f32)) -> (f32, f32) {
+        let (origin_x, origin_y, _, _) = self.diagram_board.get();
+        (window.0 - origin_x, window.1 - origin_y)
+    }
+
+    fn diagram_can_connect(&self, source: &str) -> bool {
+        self.diagram.as_ref().is_some_and(|state| {
+            state.doc == DiagramDoc::Mermaid
+                && !state.source_invalid()
+                && state.parsed().is_some_and(|parsed| {
+                    parsed.node(source).is_some()
+                        && parsed.capabilities().add_relation
+                        && parsed.capabilities().add_item.is_some()
+                })
+        })
+    }
+
+    /// Press on a node's connection socket: begin a connection drag from that real node id.
+    pub(super) fn diagram_connect_press(
+        &mut self,
+        source: &str,
+        ev: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.diagram_can_connect(source) {
+            return;
+        }
+        let pointer = self.diagram_pointer_local(window_point(ev.position));
+        self.diagram_drag = Some(DiagramConnectDrag::new(source, pointer));
+        if let Some(state) = self.diagram.as_mut() {
+            state.set_selection(Some(source.to_string()));
+            state.message = format!("drag from {source} to a node or empty space");
+        }
+        self.log
+            .event("diagram", &format!("started connecting from {source}"));
+        cx.notify();
+    }
+
+    /// Track the pointer during a connection drag and highlight the node under it, if any.
+    pub(super) fn diagram_connect_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.diagram_drag.is_none() {
+            return;
+        }
+        let pointer = self.diagram_pointer_local(window_point(ev.position));
+        let hover = {
+            let Some(drag) = self.diagram_drag.as_ref() else {
+                return;
+            };
+            self.diagram
+                .as_ref()
+                .and_then(|state| state.parsed())
+                .and_then(|parsed| {
+                    crate::diagramtab::diagram_connect_target_at(
+                        parsed,
+                        &drag.from,
+                        regolith_markdown_mermaid_editor::Point {
+                            x: pointer.0,
+                            y: pointer.1,
+                        },
+                    )
+                })
+        };
+        let changed = self
+            .diagram_drag
+            .as_mut()
+            .is_some_and(|drag| drag.update(pointer, hover));
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Release a connection drag: another node links source→target with the real ids; empty
+    /// canvas (or a click that stayed on the socket) spawns and selects a new connected node.
+    pub(super) fn diagram_connect_finish(
+        &mut self,
+        up: (f32, f32),
+        cancelled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.diagram_drag.take() else {
+            return;
+        };
+        let pointer = self.diagram_pointer_local(up);
+        let moved = drag.moved
+            || (pointer.0 - drag.start.0).hypot(pointer.1 - drag.start.1)
+                > DIAGRAM_CONNECT_DRAG_THRESHOLD_PX;
+        if cancelled {
+            self.log.event("diagram", "connect cancelled outside the canvas");
+            if let Some(state) = self.diagram.as_mut() {
+                state.message = "connect cancelled".to_string();
+            }
+            cx.notify();
+            return;
+        }
+        let drop = self
             .diagram
             .as_ref()
             .and_then(|state| state.parsed())
-            .and_then(|parsed| parsed.default_add_relation_edit(selected.as_deref()));
-        match edit {
-            Some(edit) => self.diagram_apply(edit, cx),
+            .and_then(|parsed| {
+                crate::diagramtab::diagram_connect_drop(
+                    parsed,
+                    &drag.from,
+                    regolith_markdown_mermaid_editor::Point {
+                        x: pointer.0,
+                        y: pointer.1,
+                    },
+                    moved,
+                )
+            });
+        match drop {
+            Some(crate::diagramtab::DiagramConnectDrop::Edge { from, to }) => {
+                self.log
+                    .event("diagram", &format!("connect dropped on {to}"));
+                self.diagram_apply(
+                    regolith_markdown_mermaid_editor::Edit::AddEdge {
+                        from,
+                        to,
+                        label: None,
+                    },
+                    cx,
+                );
+            }
+            Some(crate::diagramtab::DiagramConnectDrop::NewNode { from }) => {
+                let edit = self
+                    .diagram
+                    .as_ref()
+                    .and_then(|state| state.parsed())
+                    .and_then(|parsed| parsed.default_connected_add_edit(Some(&from)));
+                match edit {
+                    Some(edit) => {
+                        let new_id = match &edit {
+                            regolith_markdown_mermaid_editor::Edit::AddConnectedNode {
+                                id, ..
+                            } => Some(id.clone()),
+                            _ => None,
+                        };
+                        if self.diagram_apply(edit, cx)
+                            && let Some(id) = new_id
+                        {
+                            self.diagram_select_node(id, cx);
+                            self.diagram_open_property_input(window, cx);
+                        }
+                    }
+                    None => {
+                        if let Some(state) = self.diagram.as_mut() {
+                            state.message =
+                                "this diagram kind cannot create a connected node; edit the source"
+                                    .to_string();
+                        }
+                        self.log
+                            .event("diagram", "connect spawn refused: no connected-node action");
+                        cx.notify();
+                    }
+                }
+            }
             None => {
                 if let Some(state) = self.diagram.as_mut() {
-                    state.message =
-                        "this diagram kind has no add-relationship action; edit the source"
-                            .to_string();
+                    state.message = "connect cancelled: released on the source node".to_string();
                 }
-                self.log.event(
-                    "diagram",
-                    "add relation refused: no relationship action for this diagram kind",
-                );
+                self.log
+                    .event("diagram", "connect cancelled: released on the source node");
                 cx.notify();
             }
         }
@@ -2035,6 +2343,8 @@ impl RootView {
                 .into_any_element();
         };
         let doc = state.doc;
+        let is_mermaid = doc == DiagramDoc::Mermaid;
+        let file_path = state.path.clone();
         let status = state.message.clone();
         let source_invalid = state.source_invalid();
         let parse_error_text = state
@@ -2149,7 +2459,6 @@ impl RootView {
             .map(|d| d.height + 40.0)
             .unwrap_or(540.0)
             .max(420.0);
-        let is_mermaid = doc == DiagramDoc::Mermaid;
         // Excalidraw and draw.io have no Mermaid node model: draw their SVG directly, as the attachment
         // tab does. Mermaid uses the hit-testable node/edge canvas below.
         let preview: Option<Arc<Image>> = if is_mermaid {
@@ -2162,6 +2471,26 @@ impl RootView {
         };
         let source_input = self.diagram_source_input.clone();
         let property_input = self.diagram_property_input.clone();
+        let can_connect = is_mermaid
+            && parsed.as_ref().is_some_and(|diagram| {
+                diagram.capabilities().add_relation && diagram.capabilities().add_item.is_some()
+            });
+        let drag_preview = self.diagram_drag.as_ref().map(|drag| {
+            let (from_x, from_y) = parsed
+                .as_ref()
+                .and_then(|diagram| diagram.node(&drag.from))
+                .map(|node| (node.rect.x + node.rect.width / 2.0, node.rect.y + node.rect.height))
+                .unwrap_or(drag.start);
+            (
+                from_x,
+                from_y,
+                drag.pointer.0,
+                drag.pointer.1,
+                drag.hover_target.clone(),
+            )
+        });
+        let board_surface = Rc::clone(&self.diagram_board);
+        let drag_paint = drag_preview.clone();
 
         // SURF-8 (D260): the board fills the pane, never smaller than the diagram needs.
         let mut board = div()
@@ -2175,9 +2504,33 @@ impl RootView {
             })
             .overflow_hidden()
             .bg(rgb(p.surface))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                this.diagram_connect_move(ev, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    this.diagram_connect_finish(window_point(ev.position), false, window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    if this.diagram_drag.is_some() {
+                        this.diagram_connect_finish(window_point(ev.position), true, window, cx);
+                    }
+                }),
+            )
             .child(
                 canvas(
-                    |_bounds, _window, _cx| (),
+                    move |bounds, _window, _cx| {
+                        board_surface.set((
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.origin.y),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                        ));
+                    },
                     move |bounds, _state, window, _cx| {
                         for (x1, y1, x2, y2, last) in edges.clone() {
                             let mut path = PathBuilder::stroke(px(2.));
@@ -2204,6 +2557,30 @@ impl RootView {
                                 }
                             }
                         }
+                        if let Some((from_x, from_y, to_x, to_y, target)) = drag_paint.clone() {
+                            let colour = if target.is_some() { p.success } else { p.accent };
+                            let start = point(
+                                bounds.origin.x + px(from_x),
+                                bounds.origin.y + px(from_y),
+                            );
+                            let end = point(
+                                bounds.origin.x + px(to_x),
+                                bounds.origin.y + px(to_y),
+                            );
+                            let mut path = PathBuilder::stroke(px(2.));
+                            path.move_to(start);
+                            path.line_to(end);
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(colour));
+                            }
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(
+                                    point(end.x - px(4.), end.y - px(4.)),
+                                    size(px(8.), px(8.)),
+                                ),
+                                rgb(colour),
+                            ));
+                        }
                     },
                 )
                 .absolute()
@@ -2229,17 +2606,17 @@ impl RootView {
         }
         for (id, label, x, y, w, h) in nodes {
             let chosen = selected.as_deref() == Some(id.as_str());
-            board = board.child(
-                self.clickable(
+            let hover_target = drag_preview
+                .as_ref()
+                .and_then(|(_, _, _, _, target)| target.as_deref())
+                == Some(id.as_str());
+            let node_w = w.max(24.0);
+            let node_h = h.max(18.0);
+            let click_id = id.clone();
+            let mut node = self
+                .clickable(
                     SharedString::from(format!("diagram-node-{id}")),
-                    act(move |this, _window, cx| {
-                        if let Some(state) = this.diagram.as_mut() {
-                            state.selected = Some(id.clone());
-                            state.message = format!("selected {}", id);
-                        }
-                        this.log.event("diagram", &format!("selected node {}", id));
-                        cx.notify();
-                    }),
+                    act(move |this, _window, cx| this.diagram_node_clicked(click_id.clone(), cx)),
                     cx,
                 )
                 .role(Role::ListItem)
@@ -2248,16 +2625,82 @@ impl RootView {
                 .absolute()
                 .left(px(x))
                 .top(px(y))
-                .w(px(w.max(24.0)))
-                .h(px(h.max(18.0)))
+                .w(px(node_w))
+                .h(px(node_h))
                 .flex()
                 .items_center()
                 .justify_center()
                 .border_1()
-                .border_color(rgb(if chosen { p.accent } else { p.border_strong }))
+                .border_color(rgb(if hover_target {
+                    p.success
+                } else if chosen {
+                    p.accent
+                } else {
+                    p.border_strong
+                }))
                 .bg(rgb(p.surface))
                 .cursor_pointer()
-                .child(label),
+                .child(label);
+            if can_connect && !source_invalid {
+                let socket_source = id.clone();
+                node = node.child(
+                    div()
+                        .id(SharedString::from(format!("diagram-socket-{id}")))
+                        .absolute()
+                        .left(px(node_w / 2.0 - 7.0))
+                        .top(px(node_h - 7.0))
+                        .w(px(14.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(p.accent))
+                        .bg(rgb(p.surface))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.diagram_connect_press(&socket_source, ev, cx);
+                            }),
+                        )
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                        }))
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(rgb(p.accent)),
+                        ),
+                );
+            }
+            board = board.child(node);
+        }
+        if let Some((_, _, to_x, to_y, target)) = drag_preview.as_ref()
+            && target.is_none()
+            && is_mermaid
+        {
+            let (to_x, to_y) = (*to_x, *to_y);
+            board = board.child(
+                div()
+                    .absolute()
+                    .left(px(to_x - 38.))
+                    .top(px(to_y - 12.))
+                    .w(px(76.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(self.metrics.radius())
+                    .border_1()
+                    .border_color(rgb(p.success))
+                    .bg(rgb(p.surface))
+                    .text_color(rgb(p.success))
+                    .child("New node"),
             );
         }
 
@@ -2279,6 +2722,21 @@ impl RootView {
             );
         }
         let mut column = div().flex_1().h_full().min_h(px(0.)).flex().flex_col();
+        if is_mermaid
+            && let Some(path) = file_path.as_ref()
+        {
+            column = column.child(
+                div()
+                    .id("diagram-file-path")
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .text_color(rgb(p.muted))
+                    .child(format!("File: {path}")),
+            );
+        }
         column = column.child(
             div()
                 .id("diagram-canvas-scroll")
@@ -3242,6 +3700,303 @@ impl RootView {
         self.canvas
             .as_ref()
             .map_or(100.0, |state| state.view.percent())
+    }
+
+    /// Per-mode groups of the shared wrapped formatting bar for a Canvas tab: add, edit, group,
+    /// view and file controls. They are moved from the old per-pane canvas bar, so the wrapped
+    /// two-row flow carries every board action on every `.canvas` tab. Universal Undo/Redo route
+    /// to `canvas_undo_redo`; selection-dependent controls are disabled with the menu's catalog
+    /// reason until their card, node or group is selected. The live zoom readout stays between
+    /// the zoom-out and zoom-in buttons (not a control).
+    pub(super) fn canvas_toolbar_groups(&self, cx: &mut Context<Self>) -> Vec<ModeToolbarGroup> {
+        let Some(state) = self.canvas.as_ref() else {
+            return Vec::new();
+        };
+        let selected = state.selected.is_some();
+        let node_selected = state.selected_node().is_some();
+        let group_selected = state.selected_group().is_some();
+        let edge_selected = state.selected_edge().is_some();
+        let linking = state.link_from.is_some();
+        let card_why = self.msg("menu.reason.no_card");
+        let group_why = self.msg("menu.reason.no_group");
+        let node_state = |this: &Self, label_key: &'static str| -> ButtonState {
+            let tip = this.msg(label_key);
+            if node_selected {
+                ButtonState::default().tip(tip)
+            } else {
+                ButtonState::disabled(true).tip(format!("{tip} ({card_why})"))
+            }
+        };
+        let group_state = |this: &Self, label_key: &'static str| -> ButtonState {
+            let tip = this.msg(label_key);
+            if group_selected {
+                ButtonState::default().tip(tip)
+            } else {
+                ButtonState::disabled(true).tip(format!("{tip} ({group_why})"))
+            }
+        };
+        let delete_label = if edge_selected {
+            self.msg("canvas.delete_edge")
+        } else {
+            self.msg("canvas.delete_card")
+        };
+        let delete_state = if selected {
+            ButtonState::default().tip(delete_label)
+        } else {
+            ButtonState::disabled(true)
+                .tip(format!("{} ({card_why})", self.msg("canvas.delete_card")))
+        };
+        let link_tip = if linking {
+            self.msg("canvas.link_pick_target")
+        } else {
+            self.msg("canvas.link")
+        };
+        let link_state = if node_selected || linking {
+            ButtonState {
+                on: linking,
+                tooltip: Some(link_tip),
+                ..Default::default()
+            }
+        } else {
+            ButtonState::disabled(true)
+                .tip(format!("{} ({card_why})", self.msg("canvas.link")))
+        };
+        let item = |this: &Self,
+                    id: &'static str,
+                    label_key: &'static str,
+                    variant: Variant,
+                    state: ButtonState,
+                    action: OnClick,
+                    cx: &mut Context<Self>| {
+            let state = if state.tooltip.is_none() {
+                state.tip(this.msg(label_key))
+            } else {
+                state
+            };
+            this.fill_button(
+                id,
+                Content::Label(this.msg(label_key)),
+                variant,
+                Size::Sm,
+                state,
+                action,
+                cx,
+            )
+        };
+        let add = vec![
+            item(
+                self,
+                "canvas-add",
+                "canvas.add_card",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, _window, cx| this.canvas_add_card(cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-add-file",
+                "canvas.add_file_card",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, window, cx| this.canvas_add_file_card(window, cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-add-link",
+                "canvas.add_link_card",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, window, cx| this.canvas_open_link_prompt(window, cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-add-group",
+                "canvas.add_group",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, _window, cx| this.canvas_add_group(cx)),
+                cx,
+            ),
+        ];
+        let edit = vec![
+            item(
+                self,
+                "canvas-link",
+                "canvas.link",
+                Variant::Toggle,
+                link_state,
+                act(|this, _window, cx| this.canvas_link(cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-delete",
+                "canvas.delete_card",
+                Variant::Danger,
+                delete_state,
+                act(|this, _window, cx| this.canvas_delete_card(cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-set-node-colour",
+                "canvas.node_colour_action",
+                Variant::Secondary,
+                node_state(self, "canvas.node_colour_action"),
+                act(|this, window, cx| this.canvas_set_node_colour(window, cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-bring-front",
+                "canvas.bring_to_front",
+                Variant::Secondary,
+                node_state(self, "canvas.bring_to_front"),
+                act(|this, _window, cx| this.canvas_bring_to_front(cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-send-back",
+                "canvas.send_to_back",
+                Variant::Secondary,
+                node_state(self, "canvas.send_to_back"),
+                act(|this, _window, cx| this.canvas_send_to_back(cx)),
+                cx,
+            ),
+        ];
+        let group = vec![
+            item(
+                self,
+                "canvas-group-background",
+                "canvas.group_background",
+                Variant::Secondary,
+                group_state(self, "canvas.group_background"),
+                act(|this, window, cx| this.canvas_set_group_background(window, cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-group-background-cover",
+                "canvas.group_background_cover",
+                Variant::Secondary,
+                group_state(self, "canvas.group_background_cover"),
+                act(|this, _window, cx| {
+                    this.canvas_set_group_background_style(BackgroundStyle::Cover, cx)
+                }),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-group-background-ratio",
+                "canvas.group_background_ratio",
+                Variant::Secondary,
+                group_state(self, "canvas.group_background_ratio"),
+                act(|this, _window, cx| {
+                    this.canvas_set_group_background_style(BackgroundStyle::Ratio, cx)
+                }),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-group-background-repeat",
+                "canvas.group_background_repeat",
+                Variant::Secondary,
+                group_state(self, "canvas.group_background_repeat"),
+                act(|this, _window, cx| {
+                    this.canvas_set_group_background_style(BackgroundStyle::Repeat, cx)
+                }),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-group-background-clear",
+                "canvas.group_background_clear",
+                Variant::Secondary,
+                group_state(self, "canvas.group_background_clear"),
+                act(|this, _window, cx| this.canvas_clear_group_background(cx)),
+                cx,
+            ),
+        ];
+        let unit = self.metrics.ui_scale;
+        let zoom_readout = div()
+            .id("canvas-zoom-readout")
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(crate::FORMAT_BAR_BUTTON_SIZE * unit))
+            .px(px(4. * unit))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(TypeRole::Row.size(&self.metrics))
+            .text_color(rgb(self.palette.text))
+            .whitespace_nowrap()
+            .child(format!("{:.0}%", self.canvas_zoom_percent()))
+            .into_any_element();
+        let view = vec![
+            item(
+                self,
+                "canvas-zoom-out",
+                "canvas.zoom_out",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, _window, cx| this.canvas_zoom_out(cx)),
+                cx,
+            ),
+            zoom_readout,
+            item(
+                self,
+                "canvas-zoom-in",
+                "canvas.zoom_in",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, _window, cx| this.canvas_zoom_in(cx)),
+                cx,
+            ),
+            item(
+                self,
+                "canvas-zoom-fit",
+                "canvas.zoom_fit",
+                Variant::Secondary,
+                ButtonState::default(),
+                act(|this, _window, cx| this.canvas_zoom_fit(cx)),
+                cx,
+            ),
+        ];
+        let file = vec![item(
+            self,
+            "canvas-export-png",
+            "canvas.export_png",
+            Variant::Secondary,
+            ButtonState::default(),
+            act(|this, _window, cx| this.canvas_export_png(cx)),
+            cx,
+        )];
+        vec![
+            ModeToolbarGroup {
+                label_key: "toolbar.group.canvas_add",
+                items: add,
+            },
+            ModeToolbarGroup {
+                label_key: "toolbar.group.canvas_edit",
+                items: edit,
+            },
+            ModeToolbarGroup {
+                label_key: "toolbar.group.canvas_group",
+                items: group,
+            },
+            ModeToolbarGroup {
+                label_key: "toolbar.group.canvas_view",
+                items: view,
+            },
+            ModeToolbarGroup {
+                label_key: "toolbar.group.canvas_file",
+                items: file,
+            },
+        ]
     }
 
     /// Open the floating text editor on card `id` (ticket §7 Q3, §17 C2's editor half). `text`
@@ -4572,7 +5327,6 @@ impl RootView {
         let nodes = state.doc.nodes.clone();
         let edges = state.doc.edges.clone();
         let selected = state.selected.clone();
-        let selected_edge = state.selected_edge().map(ToString::to_string);
         let hovered_edge = state.hovered_edge.clone();
         let link_from = state.link_from.clone();
         let linking = link_from.is_some();
@@ -5867,116 +6621,12 @@ impl RootView {
                         )),
                 );
         }
+        // The canvas controls live in the shared two-row formatting bar
+        // (`canvas_toolbar_groups`); the pane itself draws only the board.
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(self.metrics.space(2))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .bg(rgb(p.chrome))
-                    .border_b_1()
-                    .border_color(rgb(p.border))
-                    // C4 (ticket §7, ruling 3): the aligned toolbar — Add text card, Add file
-                    // card, Connect, Delete, then the zoom group (−, live %, +, fit). The
-                    // pre-C4 button ids (`canvas-add`, `canvas-link`, `canvas-delete`) are kept
-                    // so the harness anchors and inventory entries that name them survive; only
-                    // their labels change. The zoom buttons run the same methods `ctrl+=`/
-                    // `ctrl+-`/`ctrl+0` run, editor-suppression included.
-                    .child(self.button(
-                        "canvas-add",
-                        Content::Label(self.msg("canvas.add_card")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
-                        act(|this, _window, cx| this.canvas_add_card(cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "canvas-add-file",
-                        Content::Label(self.msg("canvas.add_file_card")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
-                        act(|this, window, cx| this.canvas_add_file_card(window, cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "canvas-link",
-                        Content::Label(if linking {
-                            self.msg("canvas.link_pick_target")
-                        } else {
-                            self.msg("canvas.link")
-                        }),
-                        Variant::Toggle,
-                        Size::Md,
-                        ButtonState::on(linking),
-                        act(|this, _window, cx| this.canvas_link(cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "canvas-delete",
-                        // The label follows the selection variant (C3): the one Delete button
-                        // deletes a node or an edge, and says which — the menu row keeps its
-                        // long-standing "Delete card" (it dispatches the same way).
-                        Content::Label(self.msg(if selected_edge.is_some() {
-                            "canvas.delete_edge"
-                        } else {
-                            "canvas.delete_card"
-                        })),
-                        Variant::Danger,
-                        Size::Md,
-                        ButtonState::disabled(selected.is_none()),
-                        act(|this, _window, cx| this.canvas_delete_card(cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "canvas-zoom-out",
-                        Content::Label(self.msg("canvas.zoom_minus")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default().tip(self.msg("canvas.zoom_out")),
-                        act(|this, _window, cx| this.canvas_zoom_out(cx)),
-                        cx,
-                    ))
-                    .child(
-                        // The live zoom readout (C4): not a control — no press handler, so the
-                        // inventory does not count it — reading `canvas_zoom_percent` each frame.
-                        div()
-                            .id("canvas-zoom-readout")
-                            .h(px(26. * self.metrics.ui_scale))
-                            .px(px(6. * self.metrics.ui_scale))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .text_size(TypeRole::Row.size(&self.metrics))
-                            .text_color(rgb(p.text))
-                            .whitespace_nowrap()
-                            .child(format!("{:.0}%", self.canvas_zoom_percent())),
-                    )
-                    .child(self.button(
-                        "canvas-zoom-in",
-                        Content::Label(self.msg("canvas.zoom_plus")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default().tip(self.msg("canvas.zoom_in")),
-                        act(|this, _window, cx| this.canvas_zoom_in(cx)),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "canvas-zoom-fit",
-                        Content::Label(self.msg("canvas.zoom_fit")),
-                        Variant::Secondary,
-                        Size::Md,
-                        ButtonState::default(),
-                        act(|this, _window, cx| this.canvas_zoom_fit(cx)),
-                        cx,
-                    )),
-            )
             .child(board)
             .into_any_element()
     }

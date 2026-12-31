@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/tarball.sh target/release 0.6.4 [output.tar.gz]
+#         packaging/linux/tarball.sh target/release 0.6.5 [output.tar.gz]
 #
 # The default output is `releases/Tarball/<version>/Regolith-<version>-<arch>-Tarball.tar.gz` at the
 # repository root (gitignored).

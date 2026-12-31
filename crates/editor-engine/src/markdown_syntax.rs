@@ -135,12 +135,11 @@ struct Style {
     /// A syntax marker (`**`, `#`, `[`, …) — dimmed when shown, and removed
     /// entirely when the line's markers are hidden (W6, reveal-on-caret).
     hide: bool,
-    /// A formatting marker (`**`, `*`, `~~`, `` ` ``, `<mark>`, `<u>`) stays
-    /// hidden even with the caret inside its construct — Cditor-style: the
-    /// styling IS the feedback, and the toggles (⌘B/I/U/…, the selection
-    /// format bar) edit it. Structural markers (links, headings, math) keep
-    /// the reveal, since their raw text is the only way to edit them.
-    always_hide: bool,
+    /// A paired formatting marker (`**`, `*`, `~~`, `` ` ``, `<mark>`, `<u>`):
+    /// marked so [`fmt_marker_pairs`] can find its opener/closer pair even when
+    /// nested constructs sit between them. Like structural markers, it reveals
+    /// while the caret is inside its construct (Obsidian Live Preview).
+    paired: bool,
     /// Non-zero on a formatting marker: the opener and closer of one construct
     /// share an id, so `fmt_marker_pairs` can pair them even with NESTED
     /// constructs between (adjacency no longer identifies the pair).
@@ -358,8 +357,11 @@ pub(crate) fn hidden_runs(
         let in_construct = reveal.start <= span.range.start && span.range.end <= reveal.end;
         let in_prefix = span.range.end <= reveal_prefix;
         let force = span.range.end <= hide_prefix;
+        // Every marker (formatting and structural) reveals when the caret's
+        // construct contains it or a selection touches the line; a painted
+        // gutter's prefix stays hidden behind its glyph while off the line.
         let hidden = span.style.hide
-            && (span.style.always_hide || force || (!reveal_inline && !in_construct && !in_prefix));
+            && (force || (!reveal_inline && !in_construct && !in_prefix));
         if !hidden {
             segs.push((span.range.clone(), Some(&span.style), None));
         } else if let Some(rep) = span.style.replace.clone() {
@@ -455,7 +457,7 @@ pub(crate) fn fmt_marker_pairs(line: &str, st: &SyntaxStyle) -> Vec<(Range<usize
     // adjacency walk assumed at most one body span).
     let mut open: Vec<(u16, Range<usize>)> = Vec::new();
     let mut pairs = Vec::new();
-    for sp in spans.into_iter().filter(|s| s.style.always_hide) {
+    for sp in spans.into_iter().filter(|s| s.style.paired) {
         let id = sp.style.pair_id;
         if id == 0 {
             continue;
@@ -483,9 +485,8 @@ fn marker(out: &mut Vec<Span>, range: Range<usize>, color: Hsla) {
     });
 }
 
-/// A formatting marker that NEVER reveals (not even with the caret inside its
-/// construct) — see [`Style::always_hide`]. The construct's opener and closer
-/// share `pair_id` (see [`fmt_marker_pairs`]).
+/// A paired formatting marker — see [`Style::paired`]. The construct's opener
+/// and closer share `pair_id` (see [`fmt_marker_pairs`]).
 /// `0xRRGGBBAA` (from `syntax::css_color`) as a gpui color.
 fn hsla_of(rgba: u32) -> Hsla {
     gpui::rgba(rgba).into()
@@ -497,7 +498,7 @@ fn fmt_marker(out: &mut Vec<Span>, range: Range<usize>, color: Hsla, pair_id: u1
         style: Style {
             color: Some(color),
             hide: true,
-            always_hide: true,
+            paired: true,
             pair_id,
             ..Default::default()
         },
@@ -2573,17 +2574,20 @@ pub(crate) mod tests {
     #[test]
     fn selection_reveal_shows_inline_but_not_prefix() {
         let (font, c, st) = (Font::default(), Hsla::default(), test_style());
-        // A selected list line: the `- ` prefix stays hidden behind its
-        // painted bullet — and formatting markers stay hidden too now
-        // (always_hide wins over the selection reveal; structural markers
-        // like links still come back).
+        // A selected list line with a painted gutter prefix: the `- ` stays
+        // hidden behind the bullet (`hide_prefix`) while every inline marker,
+        // formatting included, reveals so the selection shows/copies its bytes.
         let (disp, _, _) = hidden_runs("- a **b** c", &font, c, &[], None, 0, 2, true, &st);
-        assert_eq!(disp, "a b c");
+        assert_eq!(disp, "a **b** c");
         let (disp, _, _) = hidden_runs("- [t](u) c", &font, c, &[], None, 0, 2, true, &st);
         assert_eq!(disp, "[t](u) c");
-        // Same line unselected: everything hidden.
+        // Same line unselected and with no caret: everything hidden.
         let (disp, _, _) = hidden_runs("- a **b** c", &font, c, &[], None, 0, 2, false, &st);
         assert_eq!(disp, "a b c");
+        // When the line is being edited (no painted gutter: hide_prefix 0), the
+        // revealing prefix marker passes through too.
+        let (disp, _, _) = hidden_runs("- a b", &font, c, &[], Some(3), 2, 0, false, &st);
+        assert_eq!(disp, "- a b");
     }
 
     /// The styled substrings a line scans to, as `(text, bold, italic)` —
@@ -3410,18 +3414,21 @@ pub(crate) mod tests {
         let st = test_style();
 
         let line = "**bold** *it*";
-        // Formatting markers never reveal — not even under the caret
-        // (Cditor-style; see `formatting_markers_never_reveal`).
+        // Formatting markers follow the same per-construct reveal as structural
+        // ones: the bold markers come back under a caret inside `**bold**`, while
+        // the separate `*it*` construct keeps its markers hidden.
         let (disp, _, _) = hidden_runs(line, &font, c, &[], Some(4), 0, 0, false, &st);
-        assert_eq!(disp, "bold it");
-        // Caret in plain text reveals nothing either.
+        assert_eq!(disp, "**bold** it");
+        let (disp, _, _) = hidden_runs(line, &font, c, &[], Some(10), 0, 0, false, &st);
+        assert_eq!(disp, "bold *it*");
+        // Caret in plain text reveals nothing.
         let (disp, _, _) = hidden_runs("a **b**", &font, c, &[], Some(0), 0, 0, false, &st);
         assert_eq!(disp, "a b");
         // No caret on the line → fully hidden (W6).
         let (disp, _, _) = hidden_runs(line, &font, c, &[], None, 0, 0, false, &st);
         assert_eq!(disp, "bold it");
-        // STRUCTURAL constructs keep the per-construct caret reveal: the
-        // caret inside a link shows its brackets/URL; outside, hidden.
+        // Links keep the per-construct caret reveal too: the caret inside a link
+        // shows its brackets/URL; outside, hidden.
         let link = "a [t](u) b";
         let (disp, _, _) = hidden_runs(link, &font, c, &[], Some(3), 0, 0, false, &st);
         assert_eq!(disp, "a [t](u) b");
@@ -3581,26 +3588,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn formatting_markers_never_reveal() {
-        // Cditor-style: even with the caret INSIDE the construct, formatting
-        // markers stay hidden (the styling is the feedback; toggles edit it).
+    fn formatting_markers_reveal_with_the_caret() {
+        // Obsidian Live Preview: the caret inside a formatting construct shows
+        // every one of its marker characters for editing; outside it they hide.
         let font = gpui::font("Helvetica");
         let c = hsla(0., 0., 0., 1.);
         let st = test_style();
-        for (line, disp) in [
-            ("**bold** x", "bold x"),
-            ("*it* x", "it x"),
-            ("~~s~~ x", "s x"),
-            ("`c` x", "c x"),
-            ("<u>u</u> x", "u x"),
-            ("<mark>m</mark> x", "m x"),
+        for (line, shown) in [
+            ("**bold** x", "**bold** x"),
+            ("*it* x", "*it* x"),
+            ("~~s~~ x", "~~s~~ x"),
+            ("`c` x", "`c` x"),
+            ("<u>u</u> x", "<u>u</u> x"),
+            ("<mark>m</mark> x", "<mark>m</mark> x"),
         ] {
+            // Caret inside the markers/body (byte 3, clamped for short lines).
             let caret_inside = Some(3.min(line.len() - 1));
             let (d, _, _) = hidden_runs(line, &font, c, &[], caret_inside, 0, 0, false, &st);
-            assert_eq!(d, disp, "{line:?}");
+            assert_eq!(d, shown, "{line:?} with the caret inside");
+            // Caret after the trailing ` x`: the construct stays rendered.
+            let outside = Some(line.len() - 1);
+            let (d, _, _) = hidden_runs(line, &font, c, &[], outside, 0, 0, false, &st);
+            assert!(!d.contains("**") && !d.contains('~') && !d.contains('`'), "{d:?}");
         }
-        // Structural constructs keep the caret reveal: a wiki link's brackets
-        // show while the caret is inside it.
+        // Structural constructs reveal the same way: a wiki link's brackets show
+        // while the caret is inside it.
         let (d, _, _) = hidden_runs("[[Page]] x", &font, c, &[], Some(4), 0, 0, false, &st);
         assert_eq!(d, "[[Page]] x");
     }

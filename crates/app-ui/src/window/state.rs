@@ -53,6 +53,8 @@ pub(super) type SubmenuDef = (&'static str, &'static [MenuRow]);
 /// panel's tab row and title, and a collapsed panel's rail. One number, so they line up (0.5.4; they
 /// were 28, 36 and 28 px).
 pub(super) const HEADER_PX: f32 = 34.0;
+/// The height of the Outline panel's H1–H6 maximum-level row at UI scale 1.
+pub(super) const OUTLINE_LEVELS_PX: f32 = 36.0;
 /// The height of the tab bar, and how far past it (or past the window's edge) a dragged tab must go to leave the
 /// window (REQ-WIN-5).
 pub(super) const TAB_BAR_PX: f32 = HEADER_PX;
@@ -696,6 +698,29 @@ pub(super) fn face_block_action_refused(kind: BlockActionKind, from_face: bool) 
 /// the same defect class as the `block_action_refused_on_canvas` Jump arm.
 pub(super) fn outline_jump_refused_on_canvas(on_canvas_tab: bool) -> bool {
     on_canvas_tab
+}
+
+/// The Outline panel's saved maximum heading level from the user's `settings.toml`, or every
+/// level (6) when the file or key is absent or unreadable.
+pub(super) fn saved_outline_max_level() -> u8 {
+    crate::applog::user_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| crate::outline::outline_max_level_in(&text))
+        .unwrap_or(crate::outline::DEFAULT_OUTLINE_MAX_LEVEL)
+}
+
+/// Keep the chosen maximum heading level in the user's `settings.toml`, preserving every other
+/// setting, comment and unknown key (SET-1, SET-5).
+pub(super) fn save_outline_max_level(level: u8) -> Result<(), String> {
+    let path = crate::applog::user_settings_path()
+        .ok_or_else(|| "there is no state folder".to_string())?;
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let text = crate::outline::settings_with_outline_max_level(&existing, level)?;
+    crate::themepref::write_atomic(&path, &text)
 }
 
 /// Whether a face task-checkbox press may write the card text. In Reading mode it may not:
@@ -3253,6 +3278,51 @@ impl TreeCanvasDrag {
             armed: false,
         }
     }
+}
+
+/// A connection being dragged from a Mermaid node's socket. Coordinates are board-local pixels
+/// (the diagram layout's coordinate space), captured from the pointer on press and move.
+#[derive(Clone, Debug)]
+pub(super) struct DiagramConnectDrag {
+    pub(super) from: String,
+    pub(super) start: (f32, f32),
+    pub(super) pointer: (f32, f32),
+    pub(super) hover_target: Option<String>,
+    pub(super) moved: bool,
+}
+
+pub(super) const DIAGRAM_CONNECT_DRAG_THRESHOLD_PX: f32 = 5.0;
+
+impl DiagramConnectDrag {
+    pub(super) fn new(from: &str, pointer: (f32, f32)) -> Self {
+        Self {
+            from: from.to_string(),
+            start: pointer,
+            pointer,
+            hover_target: None,
+            moved: false,
+        }
+    }
+
+    pub(super) fn update(&mut self, pointer: (f32, f32), hover_target: Option<String>) -> bool {
+        let moved = self.moved
+            || (pointer.0 - self.start.0).hypot(pointer.1 - self.start.1)
+                > DIAGRAM_CONNECT_DRAG_THRESHOLD_PX;
+        let changed =
+            self.pointer != pointer || self.hover_target != hover_target || self.moved != moved;
+        self.pointer = pointer;
+        self.hover_target = hover_target;
+        self.moved = moved;
+        changed
+    }
+}
+
+/// The click-to-connect flow the Add edge toolbar/menu action arms: pick a source node, then a
+/// target node, so an edge is never made between two arbitrary nodes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DiagramConnectMode {
+    PickSource,
+    From(String),
 }
 
 /// What the Connect button did, so the caller logs the same line the old board did.

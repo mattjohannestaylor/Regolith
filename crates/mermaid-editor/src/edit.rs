@@ -56,6 +56,15 @@ pub enum Edit {
         label: String,
         shape: NodeShape,
     },
+    /// Create a new node and connect `from` to it in one edit (the visual editor's drag-to-spawn
+    /// socket). Flowchart writes one `from --> new[label]` statement; relation-capable kinds
+    /// compose their own add-item and add-relation edits and return them as one undo step.
+    AddConnectedNode {
+        from: String,
+        id: String,
+        label: String,
+        shape: NodeShape,
+    },
     DeleteNode {
         id: String,
     },
@@ -145,6 +154,16 @@ pub fn apply_edit(source: &str, edit: &Edit) -> Result<ApplyResult, EditorError>
     if let Edit::Kind(kind_edit) = edit {
         return kinds::apply_kind_edit(&before, kind_edit, source);
     }
+    if let Edit::AddConnectedNode {
+        from,
+        id,
+        label,
+        shape,
+    } = edit
+        && before.kind != mermaid_rs_renderer::DiagramKind::Flowchart
+    {
+        return apply_connected_node_kind(source, from, id, label, *shape);
+    }
     if before.kind != mermaid_rs_renderer::DiagramKind::Flowchart {
         return match edit {
             Edit::SetDirection { direction } => {
@@ -160,6 +179,12 @@ pub fn apply_edit(source: &str, edit: &Edit) -> Result<ApplyResult, EditorError>
 
     let (new_source, edits, description) = match edit {
         Edit::AddNode { id, label, shape } => add_node(&before, id, label, *shape)?,
+        Edit::AddConnectedNode {
+            from,
+            id,
+            label,
+            shape,
+        } => add_connected_node(&before, from, id, label, *shape)?,
         Edit::DeleteNode { id } => delete_node(&before, id)?,
         Edit::RenameNode { id, label } => rename_node(&before, id, label)?,
         Edit::SetNodeShape { id, shape } => set_node_shape(&before, id, *shape)?,
@@ -203,6 +228,18 @@ fn validate_arguments(edit: &Edit) -> Result<(), EditorError> {
             if !id_ok(id) {
                 return Err(EditorError::invalid(
                     "a node id must be a single non-empty word",
+                ));
+            }
+            if label.is_empty() {
+                return Err(EditorError::invalid("a node label must not be empty"));
+            }
+        }
+        Edit::AddConnectedNode {
+            from, id, label, ..
+        } => {
+            if !id_ok(from) || !id_ok(id) {
+                return Err(EditorError::invalid(
+                    "node and endpoint ids must be single non-empty words",
                 ));
             }
             if label.is_empty() {
@@ -255,6 +292,21 @@ fn verify(edit: &Edit, after: &Diagram, new_source: &str) -> Result<(), EditorEr
         Edit::AddNode { id, label, shape } => after
             .node(id)
             .is_some_and(|node| &node.label == label && node.shape == *shape),
+        Edit::AddConnectedNode {
+            from,
+            id,
+            label,
+            shape,
+        } => {
+            let node_ok = if after.kind == mermaid_rs_renderer::DiagramKind::Flowchart {
+                after
+                    .node(id)
+                    .is_some_and(|node| &node.label == label && node.shape == *shape)
+            } else {
+                after.node(id).is_some() || after.details().has_key(id)
+            };
+            node_ok && connected_edge_present(after, from, id)
+        }
         Edit::DeleteNode { id } => {
             after.node(id).is_none()
                 && after
@@ -343,6 +395,153 @@ fn add_node(
         vec![edit_at(at, text)],
         format!("add node {id}"),
     ))
+}
+
+fn add_connected_node(
+    diagram: &Diagram,
+    from: &str,
+    id: &str,
+    label: &str,
+    shape: NodeShape,
+) -> Result<(String, Vec<SourceEdit>, String), EditorError> {
+    node_edit_guard(diagram, "adding a connected node")?;
+    if diagram.node(from).is_none() {
+        return Err(EditorError::not_found(format!(
+            "source node '{from}' was not found"
+        )));
+    }
+    if diagram.node(id).is_some() {
+        return Err(EditorError::invalid(format!("node '{id}' already exists")));
+    }
+    let at = after_last_statement(&diagram.source);
+    let target = node_syntax(id, label, shape)?;
+    let text = insert_text(&diagram.source, at, &format!("  {from} --> {target}\n"));
+    let edits = vec![edit_at(at, text)];
+    Ok((
+        apply_source_edits(&diagram.source, &edits),
+        edits,
+        format!("add node {id} connected to {from}"),
+    ))
+}
+
+/// Non-Flowchart relation kinds compose their existing add-item and add-relation edits. Both are
+/// verified on their own; the second edit's ranges are translated back through the first so the
+/// returned `edits` still replay from the original source exactly.
+fn apply_connected_node_kind(
+    source: &str,
+    from: &str,
+    id: &str,
+    label: &str,
+    shape: NodeShape,
+) -> Result<ApplyResult, EditorError> {
+    let first = apply_edit(
+        source,
+        &Edit::AddNode {
+            id: id.to_string(),
+            label: label.to_string(),
+            shape,
+        },
+    )?;
+    let second = apply_edit(
+        &first.source,
+        &Edit::AddEdge {
+            from: from.to_string(),
+            to: id.to_string(),
+            label: None,
+        },
+    )?;
+    let after = parse(&second.source)?;
+    let node_ok = after.node(id).is_some() || after.details().has_key(id);
+    if !(node_ok && connected_edge_present(&after, from, id)) {
+        return Err(EditorError::invalid(format!(
+            "adding node '{id}' connected to '{from}' did not take effect in the source"
+        )));
+    }
+    let mut edits = first.edits.clone();
+    for edit in &second.edits {
+        edits.push(SourceEdit {
+            range: translate_range(edit.range.clone(), &first.edits),
+            replacement: edit.replacement.clone(),
+        });
+    }
+    edits.sort_by_key(|edit| edit.range.start);
+    if apply_source_edits(source, &edits) != second.source {
+        // The two inserts fell inside each other's replacement text; one minimal byte-range
+        // replacement still maps the original source to the result exactly.
+        edits = vec![diff_source_edit(source, &second.source)];
+    }
+    Ok(ApplyResult {
+        source: second.source,
+        edits,
+        description: format!("add node {id} connected to {from}"),
+    })
+}
+
+fn connected_edge_present(after: &Diagram, from: &str, to: &str) -> bool {
+    after
+        .edges
+        .iter()
+        .any(|edge| edge.from.as_str() == from && edge.to.as_str() == to)
+        || after.details().items().into_iter().any(|item| {
+            let edge_from = item.field("from").or_else(|| item.field("left"));
+            let edge_to = item.field("to").or_else(|| item.field("right"));
+            edge_from == Some(from) && edge_to == Some(to)
+        })
+}
+
+fn translate_range(
+    range: std::ops::Range<usize>,
+    first_edits: &[SourceEdit],
+) -> std::ops::Range<usize> {
+    std::ops::Range {
+        start: translate_position(range.start, first_edits),
+        end: translate_position(range.end, first_edits),
+    }
+}
+
+fn translate_position(position: usize, first_edits: &[SourceEdit]) -> usize {
+    let mut delta: isize = 0;
+    for edit in first_edits {
+        let old_len = edit.range.end - edit.range.start;
+        let new_len = edit.replacement.len();
+        let intermediate_start = (edit.range.start as isize + delta).max(0) as usize;
+        let intermediate_end = intermediate_start + new_len;
+        if position <= intermediate_start {
+            return (position as isize - delta).max(0) as usize;
+        }
+        if position < intermediate_end {
+            return edit.range.start;
+        }
+        delta += new_len as isize - old_len as isize;
+    }
+    (position as isize - delta).max(0) as usize
+}
+
+fn diff_source_edit(old: &str, new: &str) -> SourceEdit {
+    let mut prefix = 0;
+    let limit = old.len().min(new.len());
+    while prefix < limit && old.as_bytes()[prefix] == new.as_bytes()[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let mut suffix = 0;
+    while suffix < old.len() - prefix
+        && suffix < new.len() - prefix
+        && old.as_bytes()[old.len() - 1 - suffix] == new.as_bytes()[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    SourceEdit {
+        range: prefix..old.len() - suffix,
+        replacement: new[prefix..new.len() - suffix].to_string(),
+    }
 }
 
 /// The edits that take `cuts` out of one statement and leave the rest as statements of their own. A

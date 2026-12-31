@@ -44,6 +44,7 @@ const SCENARIOS: &[&str] = &[
     "canvas-colours",
     "canvas-export",
     "canvas-locate",
+    "canvas-toolbar",
     "canvas-viewport",
     "canvas-wheel",
     "conflict",
@@ -95,10 +96,12 @@ const SCENARIOS: &[&str] = &[
     "menu-hover",
     "mermaid-controls",
     "mermaid-export-rename",
+    "mermaid-socket",
     "monthly",
     "note-find",
     "ocr",
     "overlay-click",
+    "outline-levels",
     "note-clicks",
     "formula",
     "spelling",
@@ -2459,6 +2462,7 @@ fn drawio_inspector_controls_are_clickable() {
             "disconnected source of edge",
             "disconnected target of edge",
             "set style dashed",
+            "opened the shape palette",
             "added shape ",
             "deleted 1 cell",
             "selected layer 1",
@@ -2735,6 +2739,19 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
         ),
         ("canvas-file", &["canvas   card text updated "]),
         (
+            "canvas-toolbar",
+            &[
+                "canvas   link prompt opened",
+                "canvas   group added ",
+                "canvas   undo",
+                "canvas   redo",
+                "node brought to front a",
+                "node sent to back a",
+                "group background style set g cover",
+                "canvas   exported ",
+            ],
+        ),
+        (
             "canvas-edges",
             &[
                 "canvas   edge colour set ",
@@ -2762,6 +2779,15 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             ],
         ),
         ("mermaid-export-rename", &["rename node A"]),
+        (
+            "mermaid-socket",
+            &[
+                "started connecting from A",
+                "connect dropped on B",
+                "add edge A -> B",
+                "add node n2 connected to A",
+            ],
+        ),
         (
             "graph-views",
             &["click    graph button", "graph    list view"],
@@ -2816,7 +2842,8 @@ fn every_inventoried_control_is_reached_in_its_scenario() {
             "save-button",
             &[
                 "click    save button",
-                // 2026-12-10: the two save toggles beside Save, and the state each left.
+                // 2026-12-10: the two square save-toggle icons beside the square Save icon, and
+                // the state each left.
                 "click    instant save toggle on",
                 "click    autosave toggle on",
             ],
@@ -3301,6 +3328,50 @@ fn tree_folders_and_outline_rows_are_clickable() {
         "tree-outline-clicks",
         &["folder ", "outline fold ", "outline jump to "],
         &["tree-folder.png", "outline-chevron.png", "outline-text.png"],
+    );
+}
+
+/// The Outline pane's H1..H6 maximum-level toggles: each click hides headings deeper than its
+/// level, the app logs how many of the six seeded headings remain, and the frame changes.
+#[test]
+fn outline_levels_filter_the_outline() {
+    if !scenario_in_shard("outline-levels") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "outline-levels",
+        &[
+            "outline max level H1",
+            "showing 1 of 6 headings up to H1",
+            "outline max level H2",
+            "showing 2 of 6 headings up to H2",
+            "outline max level H3",
+            "showing 3 of 6 headings up to H3",
+            "outline max level H4",
+            "showing 4 of 6 headings up to H4",
+            "outline max level H5",
+            "showing 5 of 6 headings up to H5",
+            "outline max level H6",
+            "showing 6 of 6 headings up to H6",
+        ],
+        &["outline-h1.png", "outline-h3.png", "outline-h6.png"],
+    );
+    let out = out_dir().with_file_name("x11-screenshots-outline-levels");
+    let read = |name: &str| {
+        let bytes = std::fs::read(out.join(name)).expect("read the outline-levels capture");
+        assert!(bytes.len() > 2000, "{name} is nearly blank");
+        bytes
+    };
+    assert_ne!(
+        read("outline-h1.png"),
+        read("outline-h3.png"),
+        "H1 and H3 must draw different outline rows"
+    );
+    assert_ne!(
+        read("outline-h3.png"),
+        read("outline-h6.png"),
+        "H3 and H6 must draw different outline rows"
     );
 }
 
@@ -4251,6 +4322,26 @@ fn load_theme_file_button_opens_the_portal_and_loads_a_theme() {
     );
 }
 
+/// The Mermaid node socket: drag to an existing node adds the real edge; click spawns a connected
+/// node selected for editing.
+#[test]
+fn mermaid_socket_connects_and_spawns_a_connected_node() {
+    if !scenario_in_shard("mermaid-socket") {
+        return;
+    }
+    let _turn = take_turn();
+    run_scenario(
+        "mermaid-socket",
+        &[
+            "started connecting from A",
+            "connect dropped on B",
+            "add edge A -> B",
+            "add node n2 connected to A",
+        ],
+        &["socket-node-spawned.png"],
+    );
+}
+
 /// Mermaid add-edge, delete-node, direction and properties were never clicked (GUI audit).
 #[test]
 fn mermaid_editor_remaining_controls_are_clickable() {
@@ -4269,8 +4360,8 @@ fn mermaid_editor_remaining_controls_are_clickable() {
     );
 }
 
-/// The header Save button writes the note through the same path as Ctrl+S (GUI audit), and the two
-/// save toggles beside it (2026-12-10) take their exclusive states.
+/// The top row's square Save icon button writes the note through the same path as Ctrl+S (GUI
+/// audit), and the two square save-toggle icons beside it (2026-12-10) take their exclusive states.
 #[test]
 fn save_button_writes_the_open_note() {
     if !scenario_in_shard("save-button") {
@@ -4400,6 +4491,43 @@ fn canvas_delete_is_clickable() {
             "canvas   undo",
         ],
         &["card-deleted.png", "card-restored.png", "card-redone.png"],
+    );
+}
+
+/// Shared Canvas toolbar (the wrapped two-row formatting bar's Canvas mode groups): every new
+/// control runs the real board action and logs its marker, and the universal Undo/Redo buttons
+/// route to the board's own history. Screenshots prove the bar draws on the `.canvas` tab.
+#[test]
+fn canvas_toolbar_controls_reach_their_actions() {
+    if !scenario_in_shard("canvas-toolbar") {
+        return;
+    }
+    let _turn = take_turn();
+    let markers = [
+        "canvas   opened the board Board.canvas",
+        "canvas   link prompt opened",
+        "canvas   link creation cancelled",
+        "canvas   group added ",
+        "click    formatting format.undo",
+        "canvas   undo",
+        "click    formatting format.redo",
+        "canvas   redo",
+        "canvas   node colour editing a",
+        "canvas   node colour popover cancelled a",
+        "node brought to front a",
+        "node sent to back a",
+        "opened GroupBackground",
+        "overlay  closed",
+        "group background style set g cover",
+        "group background style set g ratio",
+        "group background style set g repeat",
+        "group background cleared g",
+        "canvas   exported ",
+    ];
+    run_scenario(
+        "canvas-toolbar",
+        &markers,
+        &["toolbar-board-open.png", "toolbar-exported.png"],
     );
 }
 
@@ -4697,8 +4825,8 @@ fn canvas_export_png_writes_a_real_png() {
     let ihdr_h = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height bytes"));
     assert_eq!(
         (ihdr_w, ihdr_h),
-        (1396, 915),
-        "the PNG is the measured board surface (measured in the D339 direct run)"
+        (1396, 875),
+        "the PNG is the measured board surface (1396x875 under the shared toolbar)"
     );
     let saved = std::fs::read_to_string(out.join("saved-Board.canvas"))
         .expect("the harness must copy out the saved Board.canvas (D339)");
@@ -5209,9 +5337,9 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         "the atomic create wrote the empty board and the collision refusal left it: {first:?}"
     );
     // Disk: the spacing-tolerant field scan the canvas-viewport test uses, over both file
-    // cards. card-1 is the picker's (visible centre of a 1396x915 surface at the identity
-    // view, less half the 150x70 default frame); card-2 is the tree drop at board-local
-    // (338, 266) — the pointer (600, 403) less the surface origin (262, 137).
+    // cards. card-1 is the picker's (visible centre of a 1396x875 surface at the identity
+    // view, less half the 150x70 default frame -> (623, 403)); card-2 is the tree drop at
+    // board-local (338, 266) — the pointer (600, 443) less the surface origin (262, 177).
     let saved = std::fs::read_to_string(out.join("saved-Created board.canvas"))
         .expect("the harness must copy out the saved Created board.canvas (C4)");
     let field = |id: &str, key: &str| -> i64 {
@@ -5237,7 +5365,7 @@ fn canvas_creation_prompt_picker_drag_and_file_open() {
         let magnitude: i64 = digits.parse().expect("a numeric field value");
         if negative { -magnitude } else { magnitude }
     };
-    for (id, x, y) in [("card-1", 623, 423), ("card-2", 338, 266)] {
+    for (id, x, y) in [("card-1", 623, 403), ("card-2", 338, 266)] {
         assert_eq!(
             (field(id, "x"), field(id, "y")),
             (x, y),

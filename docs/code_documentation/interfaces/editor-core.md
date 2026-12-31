@@ -26,10 +26,11 @@ the same tests apply (5.11). If the engine decision changes, the contract stays 
 - **Reveal rules as tested.** Inline: an element is revealed when an endpoint of a selection is
   inside it or touches its boundary; so a caret at 2 or 10 reveals `a **bold** b` (element 2..10),
   a caret at 1 or 11 does not. Select-all reveals only elements at its endpoints. Block markers
-  (`# `, `> `) are revealed when the caret is on their line; an unrevealed bullet shows a glyph
-  and an unrevealed task box is a checkbox widget. Block widgets (table, math, Mermaid, image and the
-  registered block fences such as `base`) show their output while the caret is outside and swap to
-  source when it enters (R3). During IME
+  (`# `, `> `) are revealed when the caret is on their line; a blockquote or callout section's
+  markers reveal when a selection endpoint is anywhere inside the section. An unrevealed bullet
+  shows a glyph and an unrevealed task box is a checkbox widget. Block widgets (table, math, Mermaid,
+  image and the registered block fences such as `base`) show their output while the caret is outside
+  and swap to source when it enters (R3). During IME
   composition the reveal state is frozen (R4). Revealing never changes the buffer or the version (R5).
 - **Modes.** `LivePreview` is the default. `Source` conceals nothing. `Reading` is read-only
   (`EditorError::ReadOnly`). Switching keeps selections and history and never edits the text.

@@ -202,6 +202,35 @@ def main() -> int:
         "AppRun points REGOLITH_DATA_DIR at the Data folder beside the AppImage",
     )
     check(
+        'XDG_DATA_HOME' in appimage
+        and 'applications' in appimage
+        and 'regolith.desktop' in appimage
+        and 'Icon=regolith' in appimage,
+        "AppRun registers regolith.desktop with Icon=regolith under XDG_DATA_HOME/applications",
+    )
+    check(
+        'icons/hicolor' in appimage
+        and '${size}x${size}/apps/regolith.png' in appimage
+        and 'scalable/apps/regolith.svg' in appimage,
+        "AppRun installs the hicolor PNGs and scalable icon under XDG_DATA_HOME/icons/hicolor",
+    )
+    check(
+        'appimage_desktop_exec_quote' in appimage
+        and 'Exec=%s %%F' in appimage
+        and '%%' in appimage,
+        "AppRun rewrites Exec= with the quoted absolute AppImage path and %F",
+    )
+    check(
+        'cmp -s' in appimage and 'tmp.$$' in appimage and 'mv -f' in appimage,
+        "AppRun writes the desktop entry and icons atomically and skips unchanged files",
+    )
+    window_rs = read(ROOT / "crates" / "app-ui" / "src" / "window.rs")
+    check(
+        (LINUX / "regolith.desktop").name == generator.NAME + ".desktop"
+        and re.search(r'app_id:\s*Some\("' + re.escape(generator.NAME) + r'"\.to_string\(\)\)', window_rs) is not None,
+        "the window app_id matches the desktop entry basename regolith.desktop",
+    )
+    check(
         "APPIMAGETOOL_RUNTIME_FILE" in appimage and "--runtime-file" in appimage,
         "appimage.sh passes the pinned runtime file to appimagetool with --runtime-file",
     )

@@ -14,7 +14,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage.sh target/release 0.6.4 [output.AppImage]
+#         packaging/linux/appimage.sh target/release 0.6.5 [output.AppImage]
 #
 # Nothing is downloaded. Put libpdfium.so in the binary directory or set REGOLITH_PDFIUM_LIB;
 # REGOLITH_PDFIUM_LICENSE overrides the licence file copied from fixtures/pdf-corpus.
@@ -139,6 +139,13 @@ install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APP
 # usr/lib/regolith; pdfium_backend.rs checks REGOLITH_PDFIUM before the directory of the executable.
 # The mounted AppImage is read-only, so the writable Data folder sits beside the AppImage file;
 # REGOLITH_DATA_DIR points the app's one data root at it (and is overridable).
+#
+# AppRun also registers the desktop entry and icons in the user's XDG data directory before starting
+# the app, because KWin on Wayland matches the window's app_id (`regolith`) to `regolith.desktop`
+# under XDG_DATA_HOME/applications and resolves `Icon=regolith` from XDG_DATA_HOME/icons/hicolor;
+# an AppImage's bundled copies live only in the read-only mount where the desktop never looks.
+# The user desktop entry rewrites Exec= to the quoted absolute AppImage path and Icon= to regolith;
+# writes are atomic, idempotent and best-effort so a read-only home still launches the app.
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -151,6 +158,129 @@ if [ -z "${REGOLITH_DATA_DIR:-}" ]; then
     fi
     export REGOLITH_DATA_DIR
 fi
+
+# Quote one argument for a Desktop Entry Exec= value (Desktop Entry Specification, "The Exec key"):
+# wrap it in double quotes and escape backslash, double quote, backtick and dollar for both the Exec
+# quoting rule and the string-value rule, and double % so it is not a field code.
+appimage_desktop_exec_quote() {
+    _quote_rest="$1"
+    _quote_out='"'
+    while [ -n "$_quote_rest" ]; do
+        _quote_char=${_quote_rest%"${_quote_rest#?}"}
+        _quote_rest=${_quote_rest#?}
+        case "$_quote_char" in
+            '\') _quote_out="${_quote_out}"'\\\\' ;;
+            '"') _quote_out="${_quote_out}"'\\"' ;;
+            '`') _quote_out="${_quote_out}"'\\`' ;;
+            '$') _quote_out="${_quote_out}"'\\$' ;;
+            '%') _quote_out="${_quote_out}"'%%' ;;
+            *) _quote_out="${_quote_out}${_quote_char}" ;;
+        esac
+    done
+    _quote_out="${_quote_out}\""
+    printf '%s' "$_quote_out"
+}
+
+# Install a file atomically, skipping the write (and leaving the mtime alone) when it is unchanged.
+appimage_install_file() {
+    _install_src="$1"
+    _install_dest="$2"
+    if [ -f "$_install_dest" ] && cmp -s "$_install_src" "$_install_dest" 2>/dev/null; then
+        return 0
+    fi
+    _install_dir="$(dirname "$_install_dest")"
+    mkdir -p "$_install_dir" 2>/dev/null || return 1
+    _install_tmp="$_install_dest.tmp.$$"
+    if cp "$_install_src" "$_install_tmp" 2>/dev/null \
+        && chmod 0644 "$_install_tmp" 2>/dev/null \
+        && mv -f "$_install_tmp" "$_install_dest" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$_install_tmp" 2>/dev/null
+    return 1
+}
+
+appimage_register_desktop() {
+    _reg_data_home="${XDG_DATA_HOME:-}"
+    case "$_reg_data_home" in
+        /*) ;;
+        *)
+            _reg_home="${HOME:-}"
+            case "$_reg_home" in
+                /*) _reg_data_home="$_reg_home/.local/share" ;;
+                *)
+                    printf 'AppRun: HOME is not set; skipping desktop registration\n' >&2
+                    return 0
+                    ;;
+            esac
+            ;;
+    esac
+    _reg_source_desktop="$HERE/regolith.desktop"
+    if [ ! -f "$_reg_source_desktop" ]; then
+        printf 'AppRun: %s is missing; skipping desktop registration\n' "$_reg_source_desktop" >&2
+        return 0
+    fi
+    _reg_appimage="${APPIMAGE:-}"
+    if [ -z "$_reg_appimage" ]; then
+        _reg_appimage="$(readlink -f "$0")"
+    fi
+    case "$_reg_appimage" in
+        /*) ;;
+        *) _reg_appimage="$(pwd)/$_reg_appimage" ;;
+    esac
+    _reg_exec="$(appimage_desktop_exec_quote "$_reg_appimage")"
+    _reg_apps_dir="$_reg_data_home/applications"
+    _reg_desktop="$_reg_apps_dir/regolith.desktop"
+    if mkdir -p "$_reg_apps_dir" 2>/dev/null; then
+        _reg_tmp="$_reg_apps_dir/.regolith.desktop.tmp.$$"
+        if {
+            while IFS= read -r _reg_line || [ -n "$_reg_line" ]; do
+                case "$_reg_line" in
+                    Exec=*) printf 'Exec=%s %%F\n' "$_reg_exec" ;;
+                    Icon=*) printf 'Icon=regolith\n' ;;
+                    *) printf '%s\n' "$_reg_line" ;;
+                esac
+            done < "$_reg_source_desktop"
+        } 2>/dev/null > "$_reg_tmp"; then
+            if [ -f "$_reg_desktop" ] && cmp -s "$_reg_tmp" "$_reg_desktop" 2>/dev/null; then
+                rm -f "$_reg_tmp" 2>/dev/null
+            elif chmod 0644 "$_reg_tmp" 2>/dev/null \
+                && mv -f "$_reg_tmp" "$_reg_desktop" 2>/dev/null; then
+                :
+            else
+                rm -f "$_reg_tmp" 2>/dev/null
+                printf 'AppRun: could not write %s\n' "$_reg_desktop" >&2
+            fi
+        else
+            rm -f "$_reg_tmp" 2>/dev/null
+            printf 'AppRun: could not write %s\n' "$_reg_desktop" >&2
+        fi
+    else
+        printf 'AppRun: could not create %s; desktop icon may be unavailable\n' "$_reg_apps_dir" >&2
+    fi
+    _reg_icons_src="$HERE/usr/share/icons/hicolor"
+    _reg_icons_dest="$_reg_data_home/icons/hicolor"
+    if [ -d "$_reg_icons_src" ]; then
+        _reg_icons_failed=0
+        for size in 16 24 32 48 64 128 256 512; do
+            _reg_icon="$_reg_icons_src/${size}x${size}/apps/regolith.png"
+            if [ -f "$_reg_icon" ]; then
+                appimage_install_file "$_reg_icon" \
+                    "$_reg_icons_dest/${size}x${size}/apps/regolith.png" || _reg_icons_failed=1
+            fi
+        done
+        _reg_icon="$_reg_icons_src/scalable/apps/regolith.svg"
+        if [ -f "$_reg_icon" ]; then
+            appimage_install_file "$_reg_icon" \
+                "$_reg_icons_dest/scalable/apps/regolith.svg" || _reg_icons_failed=1
+        fi
+        if [ "$_reg_icons_failed" != "0" ]; then
+            printf 'AppRun: could not install the Regolith icons under %s\n' "$_reg_icons_dest" >&2
+        fi
+    fi
+}
+appimage_register_desktop
+
 exec "$HERE/usr/bin/regolith" "$@"
 APPRUN
 chmod 0755 "$APPDIR/AppRun"

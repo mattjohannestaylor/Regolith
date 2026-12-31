@@ -836,12 +836,84 @@ fn first_two<T: Clone>(items: &[T]) -> Option<(T, T)> {
     }
 }
 
+/// Whether `id` names an existing node/entity of the diagram (the renderer's node list or a
+/// structured view item keyed/id'd by it).
+fn node_exists(diagram: &Diagram, id: &str) -> bool {
+    diagram.node(id).is_some()
+        || diagram.details().items().into_iter().any(|item| {
+            item.key == id || item.field("id") == Some(id) || item.field("name") == Some(id)
+        })
+}
+
+fn free_flowchart_node_id(diagram: &Diagram) -> String {
+    let mut index = diagram.nodes.len();
+    loop {
+        let id = format!("n{index}");
+        if !node_exists(diagram, &id) {
+            return id;
+        }
+        index += 1;
+    }
+}
+
+fn next_free_numbered_id(diagram: &Diagram, prefix: &str) -> String {
+    let mut index = diagram.nodes.len() + 1;
+    loop {
+        let id = format!("{prefix}{index}");
+        if !node_exists(diagram, &id) {
+            return id;
+        }
+        index += 1;
+    }
+}
+
+/// The default "add a new node connected from the selected/source node" edit. Flowchart writes one
+/// connected statement; the relation-capable structured kinds create their own item plus relation.
+/// No source choice means no edit: a caller must choose the endpoint (selected node or drag source).
+pub(crate) fn default_connected_add_edit(diagram: &Diagram, from: Option<&str>) -> Option<Edit> {
+    let from = from?;
+    if !node_exists(diagram, from) {
+        return None;
+    }
+    let shape = mermaid_rs_renderer::NodeShape::Rectangle;
+    let (id, label) = match diagram.kind {
+        DiagramKind::Flowchart => (free_flowchart_node_id(diagram), "New node".to_string()),
+        DiagramKind::Class => {
+            let id = next_free_numbered_id(diagram, "Class");
+            (id.clone(), id)
+        }
+        DiagramKind::State => {
+            let id = next_free_numbered_id(diagram, "State");
+            (id.clone(), id)
+        }
+        DiagramKind::Er => {
+            let id = next_free_numbered_id(diagram, "ENTITY_");
+            (id.clone(), id)
+        }
+        DiagramKind::Requirement => {
+            let id = next_free_numbered_id(diagram, "req");
+            (id, "New requirement".to_string())
+        }
+        DiagramKind::Architecture => {
+            let id = next_free_numbered_id(diagram, "service");
+            (id.clone(), id)
+        }
+        _ => return None,
+    };
+    Some(Edit::AddConnectedNode {
+        from: from.to_string(),
+        id,
+        label,
+        shape,
+    })
+}
+
 /// Build the default "Add item" edit for the active diagram and selection, used by the generic
 /// toolbar button after it has checked the kind's capability.
 pub(crate) fn default_add_edit(diagram: &Diagram, selected: Option<&str>) -> Option<Edit> {
     match diagram.kind {
         DiagramKind::Flowchart => Some(Edit::AddNode {
-            id: format!("n{}", diagram.nodes.len()),
+            id: free_flowchart_node_id(diagram),
             label: "New node".to_string(),
             shape: mermaid_rs_renderer::NodeShape::Rectangle,
         }),
@@ -1023,15 +1095,9 @@ pub(crate) fn default_add_edit(diagram: &Diagram, selected: Option<&str>) -> Opt
 /// Build the default "Add relationship" edit from the active diagram and selection.
 pub(crate) fn default_add_relation_edit(diagram: &Diagram, selected: Option<&str>) -> Option<Edit> {
     match diagram.kind {
-        DiagramKind::Flowchart => {
-            let nodes: Vec<String> = diagram.nodes.iter().map(|node| node.id.clone()).collect();
-            let (from, to) = first_two(&nodes)?;
-            Some(Edit::AddEdge {
-                from,
-                to,
-                label: None,
-            })
-        }
+        // Adding an edge needs two chosen endpoints: the toolbar arms a source/target click
+        // flow and the canvas socket drag passes its real ids, so there is no blind pair here.
+        DiagramKind::Flowchart => None,
         DiagramKind::Class => {
             let DiagramDetails::Class(view) = diagram.details() else {
                 return None;

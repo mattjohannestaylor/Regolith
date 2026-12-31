@@ -775,11 +775,13 @@ fn req_vis_2_4_6_this_repository_passes_its_own_audit() {
 
 use regolith_markdown_app_model::{Value, default_settings, parse_chord};
 use regolith_markdown_app_ui::{
-    FileTreeState, ICON_GRID, ICONS, MAX_MOTION_MS, PRINT_BINDING, PathSeg, PrintBlock, PrintKind,
-    PrintSetup, RowKind, TreeAction, audit_hardcoded_ui_strings, build_outline, code_font_stack,
-    current_section, icon, is_raster_path, line_length_chars, motion_duration_ms, outline_rows,
-    paginate, parse_allowlist, parse_path, print_command_spec, print_palette, prose_font_stack,
-    raster_allowed, toggle_collapsed, ui_font_stack,
+    DEFAULT_OUTLINE_MAX_LEVEL, FileTreeState, ICON_GRID, ICONS, MAX_MOTION_MS, PRINT_BINDING,
+    PathSeg, PrintBlock, PrintKind, PrintSetup, RowKind, TreeAction, audit_hardcoded_ui_strings,
+    build_outline, clamp_outline_level, code_font_stack, current_section, heading_count, icon,
+    is_raster_path, line_length_chars, motion_duration_ms, outline_max_level_in, outline_rows,
+    outline_rows_up_to, paginate, parse_allowlist, parse_path, print_command_spec, print_palette,
+    prose_font_stack, raster_allowed, settings_with_outline_max_level, toggle_collapsed,
+    ui_font_stack,
 };
 use regolith_markdown_syntax::scan;
 use regolith_markdown_vault_core::VaultPath;
@@ -939,6 +941,153 @@ fn req_toc_1_the_tree_collapses_and_the_collapsed_node_carries_the_highlight() {
         ["A", "B", "D", "E"]
     );
     assert!(rows[1].current, "B is collapsed over the caret's section");
+}
+
+#[test]
+fn req_toc_4_the_outline_shows_only_headings_up_to_the_chosen_level() {
+    let note =
+        "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n## Seven\n# Eight\n";
+    let o = build_outline(&scan(note).headings, note.len());
+    assert_eq!(heading_count(&o), 8);
+    let caret = note.find("#### Four").expect("Four") + 2;
+    let collapsed = BTreeSet::new();
+    let all = outline_rows(&o, &collapsed, caret);
+    assert_eq!(
+        all,
+        outline_rows_up_to(&o, &collapsed, caret, DEFAULT_OUTLINE_MAX_LEVEL),
+        "the default shows every heading level"
+    );
+    assert_eq!(all.len(), 8);
+    let expected: [(u8, &[&str], &str); 6] = [
+        (1, &["One", "Eight"], "One"),
+        (2, &["One", "Two", "Seven", "Eight"], "Two"),
+        (
+            3,
+            &["One", "Two", "Three", "Seven", "Eight"],
+            "Three",
+        ),
+        (
+            4,
+            &["One", "Two", "Three", "Four", "Seven", "Eight"],
+            "Four",
+        ),
+        (
+            5,
+            &[
+                "One", "Two", "Three", "Four", "Five", "Seven", "Eight",
+            ],
+            "Four",
+        ),
+        (
+            6,
+            &[
+                "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+            ],
+            "Four",
+        ),
+    ];
+    for (level, texts, marked) in expected {
+        let rows = outline_rows_up_to(&o, &collapsed, caret, level);
+        assert_eq!(
+            rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            texts.to_vec(),
+            "H{level} shows levels 1 through {level}"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.current)
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>(),
+            vec![marked],
+            "a hidden deeper heading marks its deepest visible parent at H{level}"
+        );
+    }
+    // Visible rows keep the full tree's paths, so folding, jumps and the context menu act on
+    // the same node whichever levels are shown.
+    let rows3 = outline_rows_up_to(&o, &collapsed, caret, 3);
+    assert_eq!(rows3[0].path, vec![0]);
+    assert_eq!(rows3[1].path, vec![0, 0]);
+    assert_eq!(rows3[2].path, vec![0, 0, 0]);
+    assert_eq!(rows3[1].jump_to, note.find("## Two").expect("Two"));
+    assert!(rows3[0].has_children, "Two and Seven are visible children");
+    assert!(!rows3[1].has_children, "Three's child Four is hidden at H3");
+    let rows1 = outline_rows_up_to(&o, &collapsed, caret, 1);
+    assert!(
+        rows1.iter().all(|r| !r.has_children && !r.collapsed),
+        "no chevron opens hidden levels"
+    );
+    // Folding a visible row hides its visible subtree; its stored collapsed path is unchanged.
+    let mut folded = BTreeSet::new();
+    toggle_collapsed(&mut folded, &rows3[0].path);
+    let rows = outline_rows_up_to(&o, &folded, caret, 3);
+    assert_eq!(
+        rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["One", "Eight"]
+    );
+    assert!(
+        rows[0].collapsed && rows[0].current,
+        "One stands for the visible Three hidden under it"
+    );
+    // A note whose first heading is deeper than the chosen maximum shows no rows at all.
+    let deep = "## Two\n### Three\n";
+    let o = build_outline(&scan(deep).headings, deep.len());
+    assert!(outline_rows_up_to(&o, &BTreeSet::new(), 0, 1).is_empty());
+    assert_eq!(clamp_outline_level(0), 1);
+    assert_eq!(clamp_outline_level(9), 6);
+}
+
+#[test]
+fn req_toc_5_the_outline_maximum_level_setting_round_trips() {
+    assert_eq!(outline_max_level_in(""), DEFAULT_OUTLINE_MAX_LEVEL);
+    assert_eq!(outline_max_level_in("outline.max_level = 4\n"), 4);
+    assert_eq!(outline_max_level_in("outline.max_level = 0\n"), 1);
+    assert_eq!(outline_max_level_in("outline.max_level = 99\n"), 6);
+    assert_eq!(outline_max_level_in("outline.max_level = \"three\"\n"), 6);
+    assert_eq!(outline_max_level_in("not = [valid\n"), 6);
+    let existing =
+        "# keep this comment\neditor.autosave_ms = 5000\n[appearance]\ntheme = \"dark\"\n";
+    let text = settings_with_outline_max_level(existing, 3).expect("writes the setting");
+    assert!(text.contains("# keep this comment"), "{text}");
+    assert!(text.contains("editor.autosave_ms = 5000"), "{text}");
+    assert!(text.contains("theme = \"dark\""), "{text}");
+    assert_eq!(outline_max_level_in(&text), 3);
+    assert!(
+        settings_with_outline_max_level("not = [valid\n", 3).is_err(),
+        "a damaged settings file is never overwritten"
+    );
+    let clamped =
+        settings_with_outline_max_level("editor.autosave_ms = 5000\n", 9).expect("clamps");
+    assert_eq!(outline_max_level_in(&clamped), 6);
+}
+
+#[test]
+fn req_toc_6_the_outline_level_controls_are_wired_to_the_window() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let window = std::fs::read_to_string(root.join("window.rs")).expect("window source");
+    let view = std::fs::read_to_string(root.join("window/view.rs")).expect("view source");
+    let choose = fn_body(&window, "choose_outline_max_level");
+    for expected in [
+        "self.outline_max_level = level",
+        "outline_rows_up_to(outline, &self.collapsed, caret, level)",
+        "\"outline max level H{level}\"",
+        "\"showing {shown} of {total} headings up to H{level}\"",
+        "save_outline_max_level(level)",
+        "self.outline_current = None",
+    ] {
+        assert!(choose.contains(expected), "choose_outline_max_level: {expected}");
+    }
+    for expected in [
+        "(\"outline-level\", level - 1)",
+        "Content::Label(format!(\"H{level}\"))",
+        "Variant::Toggle",
+        "ButtonState::on(active).tip(hint)",
+        ".aria_toggled(",
+        "outline_rows_up_to(outline, &self.collapsed, caret, self.outline_max_level)",
+        "outline.empty_filtered",
+        "outline.max_level_hint",
+    ] {
+        assert!(view.contains(expected), "outline controls: {expected}");
+    }
 }
 
 fn vault_paths(list: &[&str]) -> Vec<VaultPath> {
@@ -4393,6 +4542,101 @@ fn req_cmd_2_the_formatting_key_toggles_a_bar_the_window_actually_draws() {
     );
 }
 
+/// The `.canvas` board uses the shared two-row editor toolbar: `TabView::Canvas` selects
+/// `ToolbarMode::Canvas`, whose per-mode groups carry every real Canvas board action (the old
+/// pane-local canvas bar is gone), with the live zoom readout and the universal Undo/Redo route.
+#[test]
+fn req_canvas_19_the_canvas_tab_uses_a_shared_two_row_editor_toolbar() {
+    use regolith_markdown_app_ui::{ToolbarMode, mode_toolbar_groups};
+
+    let source = window_source();
+    assert!(
+        fn_body(&source, "toolbar_mode").contains("TabView::Canvas => Some(ToolbarMode::Canvas)"),
+        "a canvas tab must select the shared toolbar mode"
+    );
+    assert!(
+        fn_body(&source, "formatting_bar_for")
+            .contains("ToolbarMode::Canvas => self.canvas_toolbar_groups(cx)"),
+        "the wrapped bar must build the Canvas mode groups"
+    );
+    let pane = fn_body(&source, "canvas_pane");
+    for old in ["\"canvas-add\"", "\"canvas-zoom-out\"", "\"canvas-zoom-readout\""] {
+        assert!(
+            !pane.contains(old),
+            "the canvas pane still draws its own toolbar control {old}"
+        );
+    }
+    let toolbar = fn_body(&source, "canvas_toolbar_groups");
+    assert!(
+        toolbar.contains("canvas-zoom-readout"),
+        "the live zoom readout stays in the Canvas View group"
+    );
+    let contract_ids: Vec<&str> = mode_toolbar_groups(ToolbarMode::Canvas)
+        .iter()
+        .flat_map(|group| group.controls.iter().map(|(id, _)| *id))
+        .collect();
+    for id in [
+        "canvas-add",
+        "canvas-add-file",
+        "canvas-add-link",
+        "canvas-add-group",
+        "canvas-link",
+        "canvas-delete",
+        "canvas-set-node-colour",
+        "canvas-bring-front",
+        "canvas-send-back",
+        "canvas-group-background",
+        "canvas-group-background-cover",
+        "canvas-group-background-ratio",
+        "canvas-group-background-repeat",
+        "canvas-group-background-clear",
+        "canvas-zoom-out",
+        "canvas-zoom-in",
+        "canvas-zoom-fit",
+        "canvas-export-png",
+    ] {
+        assert!(
+            contract_ids.contains(&id),
+            "the Canvas toolbar contract misses {id}"
+        );
+        assert!(
+            toolbar.contains(&format!("\"{id}\"")),
+            "canvas_toolbar_groups does not render {id}"
+        );
+    }
+    for method in [
+        "canvas_add_card",
+        "canvas_add_file_card",
+        "canvas_open_link_prompt",
+        "canvas_add_group",
+        "canvas_link",
+        "canvas_delete_card",
+        "canvas_set_node_colour",
+        "canvas_bring_to_front",
+        "canvas_send_to_back",
+        "canvas_set_group_background",
+        "canvas_set_group_background_style",
+        "canvas_clear_group_background",
+        "canvas_zoom_out",
+        "canvas_zoom_in",
+        "canvas_zoom_fit",
+        "canvas_export_png",
+    ] {
+        assert!(
+            toolbar.contains(method),
+            "Canvas toolbar control does not call the real {method} action"
+        );
+    }
+    let docs = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/views.md"),
+    )
+    .expect("views docs");
+    assert!(
+        docs.contains("**Add** group adds text, file and link cards and groups"),
+        "the views documentation describes the Canvas toolbar groups"
+    );
+}
+
 #[test]
 fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
     // D255/D256: the row is built by `formatting_bar`, each button by `format_button` through the
@@ -4434,6 +4678,125 @@ fn req_vis_4_the_formatting_row_is_one_compact_row_with_hover_labels() {
             && !button.contains("Content::Label(self.msg("),
         "buttons show symbols, not full text labels"
     );
+}
+
+#[test]
+fn req_vis_4_the_top_row_save_controls_are_square_icons_without_brand_or_note_path() {
+    use regolith_markdown_app_model::lookup;
+    use regolith_markdown_app_ui::{ICONS, english_catalog};
+
+    let catalog = english_catalog();
+    assert!(
+        lookup(&catalog, "brand.mark").is_some(),
+        "the picker keeps the brand mark in the catalog"
+    );
+    for (id, needle) in [
+        ("action.autosave_on_tip", "Autosave on"),
+        ("action.autosave_off_tip", "Autosave off"),
+        ("action.instant_save_on_tip", "Instant save on"),
+        ("action.instant_save_off_tip", "Instant save off"),
+        ("action.save_tip", "Save"),
+        ("action.save_disabled_tip", "Save"),
+    ] {
+        let text = lookup(&catalog, id).unwrap_or_else(|| panic!("catalog lacks {id}"));
+        assert!(
+            text.contains(needle),
+            "{id} must name the action and its state: {text}"
+        );
+    }
+    assert!(
+        lookup(&catalog, "action.autosave_on_tip")
+            .unwrap()
+            .contains("{interval}"),
+        "the autosave tooltip names the interval while on"
+    );
+    assert!(
+        lookup(&catalog, "action.autosave_off_tip")
+            .unwrap()
+            .contains("{interval}"),
+        "the autosave tooltip names the interval while off"
+    );
+    assert!(
+        lookup(&catalog, "action.save_disabled_tip")
+            .unwrap()
+            .contains("open a note"),
+        "the disabled Save tooltip gives its reason"
+    );
+
+    let mut paths = BTreeSet::new();
+    for name in ["autosave", "instant-save", "save"] {
+        let icon = ICONS
+            .iter()
+            .find(|icon| icon.name == name)
+            .unwrap_or_else(|| panic!("missing top-row icon {name}"));
+        assert!(
+            !icon.path.is_empty() && !icon.glyph.is_empty(),
+            "{name} needs a vector path and a text stand-in"
+        );
+        paths.insert(icon.path);
+    }
+    assert_eq!(paths.len(), 3, "the three top-row actions use distinct icons");
+
+    let source = window_source();
+    assert!(
+        !source.contains("fn note_path_label("),
+        "the duplicate top-row note title method is gone"
+    );
+    assert!(
+        !source.contains("fn surface_label("),
+        "surface_label had no caller after the duplicate label was removed"
+    );
+    assert!(
+        source.contains("brand.mark"),
+        "the picker still draws the brand mark"
+    );
+    let menu_bar = fn_body(&source, "menu_bar");
+    assert!(
+        !menu_bar.contains("brand.mark"),
+        "the top row starts with the menus, not the brand mark"
+    );
+    assert!(
+        !menu_bar.contains("note_path_label"),
+        "the active note title stays in the tab strip and window title"
+    );
+    assert!(
+        !menu_bar.contains("Content::Label"),
+        "the top-row actions are icon buttons, not text labels"
+    );
+    assert_eq!(
+        menu_bar.matches("Content::Icon(").count(),
+        4,
+        "all four right-hand controls are icon buttons (three save controls and the vault folder)"
+    );
+    assert_eq!(
+        menu_bar.matches("Size::Bar").count(),
+        4,
+        "the four square icon buttons share the folder button's bar size"
+    );
+    for needle in [
+        "Content::Icon(\"autosave\")",
+        "Content::Icon(\"instant-save\")",
+        "Content::Icon(\"save\")",
+        "Content::Icon(\"folder\")",
+        "\"autosave-toggle\"",
+        "\"instant-save-toggle\"",
+        "\"save-button\"",
+        "\"vault-name-button\"",
+        "Variant::Primary",
+        "Variant::Secondary",
+        "Variant::Toggle",
+        "ButtonState::on(self.autosave)",
+        "ButtonState::on(self.instant_save)",
+        "if self.is_dirty()",
+        "if self.page_saves()",
+        "action.autosave_on_tip",
+        "action.autosave_off_tip",
+        "action.instant_save_on_tip",
+        "action.instant_save_off_tip",
+        "action.save_disabled_tip",
+    ] {
+        assert!(menu_bar.contains(needle), "menu_bar is missing {needle}");
+    }
 }
 
 #[test]
@@ -4732,11 +5095,89 @@ fn req_dgm_6_c_capability_menu_reasons_are_honest() {
 }
 
 #[test]
+fn req_dgm_6_mermaid_file_open_shows_the_file_path_and_name() {
+    use regolith_markdown_app_ui::diagramtab::{DiagramDoc, DiagramState, diagram_tab_title};
+    assert_eq!(
+        diagram_tab_title(Some("notes/Sample.mermaid"), "Mermaid editor"),
+        "Sample.mermaid",
+        "a file-backed Mermaid tab carries its own file name"
+    );
+    assert_eq!(
+        diagram_tab_title(Some("notes/Legacy.mmd"), "Mermaid editor"),
+        "Legacy.mmd",
+        "legacy .mmd files show their own name too"
+    );
+    assert_eq!(
+        diagram_tab_title(None, "Mermaid editor"),
+        "Mermaid editor",
+        "a new or inline diagram keeps the generic editor title"
+    );
+    let sample = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_vaults/test_vault_primary/notes/Sample.mermaid"),
+    )
+    .expect("read Sample.mermaid");
+    let state = DiagramState::new(DiagramDoc::Mermaid, sample.clone());
+    assert_eq!(state.source, sample, "the file's own bytes are loaded");
+    let parsed = state.parsed().expect("Sample.mermaid parses");
+    let labels: Vec<&str> = parsed.nodes.iter().map(|node| node.label.as_str()).collect();
+    assert!(labels.contains(&"Start") && labels.contains(&"Finish"));
+}
+
+#[test]
+fn req_dgm_6_socket_connect_drop_uses_real_ids_and_spawns_on_empty_canvas() {
+    use regolith_markdown_app_ui::diagramtab::{
+        DiagramConnectDrop, diagram_connect_drop, diagram_connect_target_at,
+    };
+    use regolith_markdown_mermaid_editor::{Point, parse};
+    let diagram = parse("flowchart TD\n  A[Start] --> B[End]\n").expect("flowchart");
+    let a = diagram.node("A").expect("A").rect;
+    let b = diagram.node("B").expect("B").rect;
+    let on_a = Point {
+        x: a.x + a.width / 2.0,
+        y: a.y + a.height,
+    };
+    let on_b = Point {
+        x: b.x + b.width / 2.0,
+        y: b.y + b.height / 2.0,
+    };
+    let empty = Point {
+        x: diagram.width + 100.0,
+        y: diagram.height + 100.0,
+    };
+    assert_eq!(diagram_connect_target_at(&diagram, "A", on_a), None);
+    assert_eq!(diagram_connect_target_at(&diagram, "A", on_b), Some("B".into()));
+    assert_eq!(
+        diagram_connect_drop(&diagram, "A", on_b, true),
+        Some(DiagramConnectDrop::Edge {
+            from: "A".into(),
+            to: "B".into()
+        }),
+        "dragging onto an existing node uses that node's real id"
+    );
+    assert_eq!(
+        diagram_connect_drop(&diagram, "A", empty, true),
+        Some(DiagramConnectDrop::NewNode { from: "A".into() }),
+        "dragging into empty canvas spawns a connected node"
+    );
+    assert_eq!(
+        diagram_connect_drop(&diagram, "A", on_a, false),
+        Some(DiagramConnectDrop::NewNode { from: "A".into() }),
+        "clicking the socket spawns a connected node"
+    );
+    assert_eq!(
+        diagram_connect_drop(&diagram, "A", on_a, true),
+        None,
+        "dragging back onto the source node cancels"
+    );
+}
+
+#[test]
 fn req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired() {
     let source = window_source();
     for needle in [
         "default_add_edit",
-        "default_add_relation_edit",
+        "default_connected_add_edit",
         "default_delete_edit",
         "selection_form",
         "mermaid_menu_reason",
@@ -4747,6 +5188,12 @@ fn req_dgm_6_c_toolbar_mmd_routing_and_docs_are_wired() {
         "diagram-invalid-banner",
         "source_only",
         "apply_form",
+        "diagram_connect_drop",
+        "diagram-socket-",
+        "diagram_connect_press",
+        "diagram_node_clicked",
+        "diagram_tab_title",
+        "diagram-file-path",
     ] {
         assert!(source.contains(needle), "window source is missing {needle}");
     }

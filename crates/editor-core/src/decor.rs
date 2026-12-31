@@ -283,8 +283,11 @@ pub(crate) fn compute_in(inp: &Inputs<'_>, view: Option<ByteRange>) -> Vec<Decor
                 }
             }
             NodeKind::BlockQuote | NodeKind::Callout => {
+                // A blockquote/callout is a multi-line section: its `>`/`[!type]`
+                // markers reveal when a selection endpoint is anywhere inside the
+                // section (Obsidian Live Preview), not only on the first line.
                 for m in &node.open_markers {
-                    if m.start < m.end && !on_line(m.start) {
+                    if m.start < m.end && !touches(&r) {
                         out.push(conceal(m.clone(), None));
                     }
                 }

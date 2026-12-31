@@ -2426,10 +2426,7 @@ impl EditorState {
     /// visual arrows map to the opposite step.
     fn caret_table_is_rtl(&self) -> bool {
         let (row, _) = self.row_col(self.cursor_offset());
-        self.table_rows
-            .get(row)
-            .and_then(Option::as_ref)
-            .is_some_and(|t| t.rtl)
+        self.table_row_meta(row).is_some_and(|t| t.rtl)
     }
 
     /// Does the caret's line read right-to-left?
@@ -4293,6 +4290,32 @@ impl EditorState {
         let offset = self
             .table_offset_at(event.position, window)
             .unwrap_or_else(|| self.index_for_mouse_position(event.position));
+        // A press on a rendered horizontal rule (`---`) seats the caret on its
+        // source line so the dashes show for editing (Obsidian Live Preview).
+        // Frontmatter fences are excluded: its properties card handles those.
+        let (offset_row, _) = self.row_col(offset);
+        let in_frontmatter = markdown_syntax::frontmatter_lines(&self.content)
+            .is_some_and(|r| r.contains(&offset_row));
+        if self.markdown_style.is_some()
+            && !in_frontmatter
+            && markdown_syntax::thematic_break(self.line_str(offset_row))
+        {
+            self.focus(window, cx);
+            self.menu = None;
+            self.table_menu = None;
+            self.image_menu = None;
+            self.prop_menu = None;
+            self.code_lang_menu = None;
+            self.goal_x = None;
+            self.last_edit = EditKind::Other;
+            self.is_selecting = true;
+            if event.modifiers.shift {
+                self.select_to(offset, cx);
+            } else {
+                self.move_to(offset, cx);
+            }
+            return;
+        }
         self.menu = None;
         self.table_menu = None;
         self.image_menu = None;
@@ -4707,8 +4730,14 @@ impl EditorState {
         // (insert/delete rows + columns), instead of the spell menu. INSIDE a
         // selection, keep the selection and show the clipboard menu instead —
         // Cut/Copy act on it, like prose; the structure menu stays a
-        // selection-free right-click away.
-        if let Some(offset) = self.table_offset_at(event.position, window) {
+        // selection-free right-click away. The table's raw-source view has no
+        // painted grid, so fall back to the source region under the pointer.
+        let table_right = self.table_offset_at(event.position, window).or_else(|| {
+            let offset = self.index_for_mouse_position(event.position);
+            let (row, _) = self.row_col(offset);
+            self.table_row_meta(row).is_some().then_some(offset)
+        });
+        if let Some(offset) = table_right {
             self.menu = None;
             self.focus(window, cx);
             let sel = self.selected_range.clone();
@@ -5012,9 +5041,9 @@ impl EditorState {
         self.selected_range = range;
         self.selection_reversed = false;
         self.replace_text_in_range(None, &text, window, cx);
-        // Fenced kinds: the caret parks after the closing fence, revealing the
-        // raw markers (reveal-on-caret) — seat it on the body's first line
-        // instead, like `set_code_lang`.
+        // Fenced kinds: the caret parks after the closing fence — seat it on the
+        // body's first line instead, inside the block where its fences show while
+        // editing (like `set_code_lang`).
         if matches!(kind, TurnKind::Code | TurnKind::Math) {
             let caret =
                 (range_start + text.find('\n').map_or(0, |i| i + 1)).min(self.content.len());
@@ -5747,12 +5776,30 @@ impl EditorState {
             &line[..fence],
             if lang == "text" { "" } else { lang }
         );
+        let old_selection = self.selected_range.clone();
+        let old_caret = self.cursor_offset();
+        let old_reversed = self.selection_reversed;
         self.replace_range(start..end, &new_line, cx);
-        // replace_range parks the caret at the fence line's end, which reveals
-        // the raw ``` marker (reveal-on-caret). Step onto the body's first
-        // line instead so the fence stays hidden.
-        let caret = (start + new_line.len() + 1).min(self.content.len());
-        self.selected_range = caret..caret;
+        // replace_range parks the caret at the fence line's end (which would
+        // reveal the raw fences). Keep a caret that was outside the edited
+        // fence line where it was, shifted by the fence edit; a caret that was
+        // on the fence line moves into the block's body (the block is being
+        // edited, so its source stays revealed).
+        if old_caret < start || old_caret > end {
+            let delta = new_line.len() as isize - (end - start) as isize;
+            let shift = |o: usize| -> usize {
+                if o >= end {
+                    (o as isize + delta).max(0) as usize
+                } else {
+                    o
+                }
+            };
+            self.selected_range = shift(old_selection.start)..shift(old_selection.end);
+            self.selection_reversed = old_reversed;
+        } else {
+            let caret = (start + new_line.len() + 1).min(self.content.len());
+            self.selected_range = caret..caret;
+        }
         cx.emit(EditorEvent::Changed);
     }
 
@@ -5982,7 +6029,7 @@ impl EditorState {
     }
 
     /// One VISIBLE position left of `offset`: a grapheme step, extended while
-    /// the display column doesn't change — always-hidden formatting markers
+    /// the display column doesn't change — hidden formatting markers
     /// (`**`, `~~`, …) are zero-width on screen, so crossing one must not cost
     /// extra keypresses. Rows without a display map (raw/code) step plainly.
     fn prev_visible_boundary(&self, offset: usize) -> usize {
@@ -6047,7 +6094,33 @@ impl EditorState {
         if pairs.is_empty() {
             return None;
         }
-        let markers: Vec<&Range<usize>> = pairs.iter().flat_map(|(o, c)| [o, c]).collect();
+        // Only markers that are actually hidden on screen may be skipped: when
+        // the caret is inside a construct (or a selection touches the line) its
+        // markers are visible, editable text, so backspace at one deletes it.
+        let sel_empty = self.selected_range.is_empty();
+        let caret_col = (sel_empty
+            && self.cursor_offset() >= line_start
+            && self.cursor_offset() <= line_end)
+            .then(|| self.cursor_offset() - line_start);
+        let sel_touches = !sel_empty
+            && self.selected_range.start <= line_end
+            && self.selected_range.end >= line_start;
+        let (_, _, map) = markdown_syntax::hidden_runs(
+            line,
+            &Font::default(),
+            &Hsla::default(),
+            &[],
+            caret_col,
+            0,
+            0,
+            sel_touches,
+            st,
+        );
+        let markers: Vec<&Range<usize>> = pairs
+            .iter()
+            .flat_map(|(o, c)| [o, c])
+            .filter(|m| !map.iter().any(|&src| m.start <= src && src < m.end))
+            .collect();
         // Skip marker bytes in the deletion direction to the visible char.
         let mut edge = col;
         if back {
@@ -9532,5 +9605,254 @@ mod tests {
             let (l, r) = table_visible_band(px(O), px(W), rtl);
             assert_eq!(r - l, px(W - g));
         }
+    }
+
+    /// A live-preview editor with the test markdown style installed and focused,
+    /// for the rendering tests below.
+    fn editor_with_live_preview(
+        cx: &mut gpui::TestAppContext,
+        text: &'static str,
+    ) -> gpui::WindowHandle<EditorState> {
+        cx.update(super::bind_keys);
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| EditorState::new(window, cx).with_text(text))
+            })
+            .unwrap()
+        });
+        window
+            .update(cx, |e, window, cx| {
+                e.set_markdown_style(super::markdown_syntax::tests::test_style(), cx);
+                e.focus(window, cx);
+            })
+            .unwrap();
+        window
+    }
+
+    fn render_editor(cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Obsidian Live Preview: the caret inside an inline formatting construct
+    /// shows its markdown characters; moving out hides them again.
+    #[gpui::test]
+    fn inline_markdown_reveals_under_the_caret(cx: &mut gpui::TestAppContext) {
+        let text = "a **bold** b";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(0, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "a bold b");
+            })
+            .unwrap();
+        let inside = text.find("bold").unwrap() + 2;
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(inside, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "a **bold** b");
+            })
+            .unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(text.len(), cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "a bold b");
+            })
+            .unwrap();
+    }
+
+    /// List and blockquote markers reveal while their line is being edited and
+    /// hide again when the caret leaves.
+    #[gpui::test]
+    fn block_markers_show_when_editing_their_line(cx: &mut gpui::TestAppContext) {
+        let text = "- item\n\n> quote line\n\nafter";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let list_item = text.find("item").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(list_item, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "- item");
+            })
+            .unwrap();
+        let quote = text.find("quote").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(quote, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "item");
+                assert_eq!(e.wrapped[2].text.as_ref(), "> quote line");
+            })
+            .unwrap();
+    }
+
+    /// A callout section reveals its raw `> [!NOTE]` source when editing inside
+    /// the callout (Obsidian Live Preview's whole-section reveal).
+    #[gpui::test]
+    fn a_callout_section_reveals_its_raw_source_while_editing_inside(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let text = "> [!NOTE]\n> body\n\nafter";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let body = text.find("body").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(body, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[0].text.as_ref(), "> [!NOTE]");
+                assert_eq!(e.wrapped[1].text.as_ref(), "> body");
+            })
+            .unwrap();
+        let after = text.find("after").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(after, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[1].text.as_ref(), "body");
+            })
+            .unwrap();
+    }
+
+    /// A fenced code block shows both fence lines while the caret is anywhere
+    /// inside the block, and collapses them when the caret leaves.
+    #[gpui::test]
+    fn code_fences_reveal_when_editing_inside_the_block(cx: &mut gpui::TestAppContext) {
+        let text = "before\n```rust\nlet x = 1;\n```\nafter";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(0, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.line_h(1), px(0.), "opening fence hidden outside");
+                assert_eq!(e.line_h(3), px(0.), "closing fence hidden outside");
+            })
+            .unwrap();
+        let inside = text.find("let").unwrap() + 1;
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(inside, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[1].text.as_ref(), "```rust");
+                assert_eq!(e.wrapped[3].text.as_ref(), "```");
+                assert!(e.line_h(1) > px(0.) && e.line_h(3) > px(0.));
+            })
+            .unwrap();
+        let after = text.find("after").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(after, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.line_h(1), px(0.));
+                assert_eq!(e.line_h(3), px(0.));
+            })
+            .unwrap();
+    }
+
+    /// Entering a table reveals its raw Markdown source (`|`, header, delimiter
+    /// row and body rows) instead of the grid, while table commands still see
+    /// the caret inside the table and navigate its cells.
+    #[gpui::test]
+    fn a_table_reveals_raw_markdown_while_the_caret_is_inside(cx: &mut gpui::TestAppContext) {
+        let text = "before\n| a | b |\n| --- | --- |\n| 1 | 2 |\nafter";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(0, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert!(e.table_rows[1].is_some(), "the table grid renders outside");
+                assert!(!e.caret_in_table());
+            })
+            .unwrap();
+        let one = text.find("1 |").unwrap();
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(one, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert!(
+                    e.table_rows[1..4].iter().all(Option::is_none),
+                    "every table row shows raw source"
+                );
+                assert_eq!(e.wrapped[1].text.as_ref(), "| a | b |");
+                assert_eq!(e.wrapped[2].text.as_ref(), "| --- | --- |");
+                assert_eq!(e.wrapped[3].text.as_ref(), "| 1 | 2 |");
+                assert!(e.caret_in_table());
+                let two = text.find("2 |").unwrap();
+                assert_eq!(e.table_cell_nav(true), Some(two));
+            })
+            .unwrap();
+    }
+
+    /// Clicking a rendered horizontal divider seats the caret on its source line
+    /// and shows `---` for editing (Obsidian Live Preview).
+    #[gpui::test]
+    fn clicking_a_horizontal_rule_shows_the_source_dashes(cx: &mut gpui::TestAppContext) {
+        let text = "before\n\n---\n\nafter";
+        let window = editor_with_live_preview(cx, text);
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        window
+            .update(&mut cx, |e, _, cx| e.set_cursor(0, cx))
+            .unwrap();
+        render_editor(&mut cx);
+        // The divider paints nothing as text; its row's wrapped text is empty.
+        let (row_top, row_h, bounds) = window
+            .update(&mut cx, |e, _, _| {
+                let (top, h) = e.row_layout()[2];
+                (top, h, e.last_bounds.expect("layout bounds"))
+            })
+            .unwrap();
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[2].text.as_ref(), "");
+            })
+            .unwrap();
+        let click = gpui::point(
+            bounds.left() + px(40.),
+            bounds.top() + row_top + row_h / 2.,
+        );
+        cx.simulate_click(click, gpui::Modifiers::default());
+        let row = window
+            .update(&mut cx, |e, _, _| e.row_col(e.cursor_offset()).0)
+            .unwrap();
+        assert_eq!(row, 2, "the click seats the caret on the divider's line");
+        render_editor(&mut cx);
+        window
+            .update(&mut cx, |e, _, _| {
+                assert_eq!(e.wrapped[2].text.as_ref(), "---");
+            })
+            .unwrap();
     }
 }

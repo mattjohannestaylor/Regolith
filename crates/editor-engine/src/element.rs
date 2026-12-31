@@ -3087,6 +3087,98 @@ fn shape_document(
             .as_ref()
             .is_some_and(|s| s.start < r.end && r.start < s.end)
     };
+    // Obsidian-style live preview: when the caret (or a selection) is inside a
+    // block widget or section, that whole block/section shows its raw Markdown
+    // source for editing instead of its rendered form. This is display-only —
+    // the buffer is never touched (P2). `source_rows` marks the logical lines
+    // that render as full source: fenced code blocks (fences included), tables,
+    // display math, frontmatter, `key:: value` panels, and blockquote/callout
+    // runs.
+    let mut active_rows = vec![false; lines.len()];
+    if let Some(cr) = caret_row.filter(|&cr| cr < lines.len()) {
+        active_rows[cr] = true;
+    }
+    if let Some(sr) = &sel_rows {
+        let start = sr.start.min(lines.len());
+        let end = sr.end.min(lines.len());
+        if start < end {
+            active_rows[start..end].fill(true);
+        }
+    }
+    let mut source_rows = vec![false; lines.len()];
+    let mark = |source_rows: &mut Vec<bool>, range: Range<usize>| {
+        let end = range.end.min(source_rows.len());
+        if range.start < end {
+            source_rows[range.start..end].fill(true);
+        }
+    };
+    for (r, &active) in active_rows.iter().enumerate() {
+        if !active {
+            continue;
+        }
+        if let Some((range, _)) = scan.front.as_ref()
+            && range.contains(&r)
+        {
+            mark(&mut source_rows, range.clone());
+        }
+        for p in &scan.props {
+            if p.contains(&r) {
+                mark(&mut source_rows, p.clone());
+            }
+        }
+        for m in &scan.math {
+            if m.range.contains(&r) {
+                mark(&mut source_rows, m.range.clone());
+            }
+            if m.marker_line == Some(r) {
+                source_rows[r] = true;
+            }
+        }
+        for t in &scan.tables {
+            if t.lines.contains(&r) {
+                mark(&mut source_rows, t.lines.clone());
+            }
+            if t.marker_line == Some(r) {
+                source_rows[r] = true;
+            }
+        }
+        // A fenced code block (including Mermaid, rich blocks and the host's
+        // fenced views): reveal both fences and every line while the caret or
+        // selection is anywhere in the block.
+        let in_code = scan.fence_odd.get(r).copied().unwrap_or(false)
+            || scan.fence_marks.get(r).copied().unwrap_or(false);
+        if in_code {
+            let open = (0..=r)
+                .rev()
+                .find(|&i| !scan.fence_odd.get(i).copied().unwrap_or(false))
+                .unwrap_or(0);
+            if scan.fence_marks.get(open).copied().unwrap_or(false) {
+                let close = ((open + 1)..lines.len())
+                    .find(|&i| scan.fence_marks.get(i).copied().unwrap_or(false));
+                let end = close.map_or(lines.len(), |c| c + 1);
+                mark(&mut source_rows, open..end);
+            }
+        }
+        // A blockquote or callout run: the whole section reads as source so its
+        // `>` prefixes and `[!TYPE]` marker are visible while editing inside it.
+        if !in_code
+            && lines
+                .get(r)
+                .is_some_and(|l| markdown_syntax::blockquote_prefix(l).is_some())
+        {
+            let mut first = r;
+            while first > 0 && markdown_syntax::blockquote_prefix(lines[first - 1]).is_some() {
+                first -= 1;
+            }
+            let mut last = r;
+            while last + 1 < lines.len()
+                && markdown_syntax::blockquote_prefix(lines[last + 1]).is_some()
+            {
+                last += 1;
+            }
+            mark(&mut source_rows, first..last + 1);
+        }
+    }
     // ```mermaid blocks ready to render as a diagram: the caret is outside the
     // block and the host has a rendered bitmap. The diagram paints on the block's
     // first line; the rest collapse. Caret inside / still rendering → raw code.
@@ -3227,7 +3319,9 @@ fn shape_document(
     let mut alert_folds: Vec<Range<usize>> = if md.is_some() {
         scan.alert_folds
             .iter()
-            .filter(|(r, folded)| *folded && caret_row.is_none_or(|cr| !r.contains(&cr)))
+            .filter(|(r, folded)| {
+                *folded && caret_row.is_none_or(|cr| !r.contains(&cr)) && !sel_hits(r)
+            })
             .map(|(r, _)| r.clone())
             .collect()
     } else {
@@ -3245,7 +3339,9 @@ fn shape_document(
         alert_folds.extend(
             markdown_syntax::heading_fold_regions(content, folded_headings)
                 .into_iter()
-                .filter(|r| caret_row.is_none_or(|cr| cr <= r.start || cr >= r.end)),
+                .filter(|r| {
+                    caret_row.is_none_or(|cr| cr <= r.start || cr >= r.end) && !sel_hits(r)
+                }),
         );
     }
     // `<!-- math:ALIGN -->` marker lines to hide (revealed only when the caret lands on them),
@@ -3414,7 +3510,7 @@ fn shape_document(
         // Regolith patch (D68): a fence the host draws reserves its height on its first line and
         // collapses the rest, like a ready mermaid block. The caret inside shows the source.
         if let Some((range, _, height)) = view_blocks.iter().find(|(r, _, _)| r.contains(&idx))
-            && caret_row.is_none_or(|cr| !range.contains(&cr))
+            && !source_rows[idx]
         {
             let h = if idx == range.start { *height } else { px(0.) };
             out.push_placeholder(window, base_font_size, wrap_width, h, None, None, 1);
@@ -3548,16 +3644,13 @@ fn shape_document(
             alert_run = None;
             None
         };
-        // A ``` fence line collapses (height 0, no text) unless the caret is in
-        // its block — so a code block reads as just its boxed body (W6), with the
-        // fences re-appearing while you edit inside it.
-        // A fence stays hidden even while editing inside the block (the card's
-        // language tag shows/edits the language) — it reveals only with the
-        // caret or a selection on the fence line itself.
-        let collapse_fence = is_fence && caret_row != Some(idx) && !sel_hits(&(idx..idx + 1));
+        // A ``` fence line collapses (height 0, no text) unless the caret or a
+        // selection is anywhere inside that fenced block: a code block reads as
+        // just its boxed body (W6) until you edit it, then both fences show.
+        let collapse_fence = is_fence && !source_rows[idx];
         // A `<!-- table:STYLE -->` or `<!-- math:ALIGN -->` marker line collapses (hidden)
         // too, unless the caret lands on it — so the marker stays out of the way but editable.
-        let collapse_marker = caret_row != Some(idx)
+        let collapse_marker = !source_rows[idx]
             && (regions.iter().any(|r| r.marker_line == Some(idx))
                 || math_marker_lines.contains(&idx));
 
@@ -3663,14 +3756,16 @@ fn shape_document(
             None
         };
 
-        // Table row (W4c + cell editing): renders as a grid row; the caret on a
-        // header/body row edits in place (caret rendered inside the cell). Only the
-        // caret on the `|---|` separator drops the whole table to raw source (to
-        // edit alignment), avoiding a broken outer box around a half-raw table.
+        // Table row (W4c + cell editing): renders as a grid row while the caret
+        // and selection are outside the table. Entering the table reveals its
+        // full Markdown source (pipes, header, `|---|` separator and body rows)
+        // for editing, as Obsidian Live Preview does; the grid returns when the
+        // caret leaves. Table commands and keyboard cell navigation still work
+        // on the revealed source.
         let table = regions
             .iter()
             .position(|r| r.lines.contains(&idx))
-            .filter(|&ri| !is_code && caret_row != Some(regions[ri].lines.start + 1))
+            .filter(|&ri| !is_code && !source_rows[idx])
             .map(|ri| {
                 let r = &regions[ri];
                 TableRow {
@@ -3714,10 +3809,11 @@ fn shape_document(
             && ((img_row.is_some() && !matches!(widget, Some(Block::Image(_))))
                 || crate::syntax::embed_line(line).is_some());
         let sel_touches = !sel_empty && selection.0 <= line_end && selection.1 >= line_start;
-        // A selection no longer reveals raw source (Cditor-style: formatting
-        // markers are hidden everywhere) — selected lines keep the hidden view;
-        // structural markers still come back via `reveal_inline`.
-        let full_source = caret_col.is_some() && chip_line;
+        // A line in the active block/section (code block, table, math,
+        // frontmatter, property panel, blockquote/callout) renders as full raw
+        // source; an embed/chip line does too while the caret is on it.
+        let block_source = source_rows[idx];
+        let full_source = (caret_col.is_some() && chip_line) || block_source;
         // This line's diagnostics, clipped + shifted to line-local byte offsets —
         // used as spell-check squiggles whether the line shows source or hides its
         // markers.
@@ -3876,43 +3972,45 @@ fn shape_document(
         } else {
             None
         };
+        // Blocks/sections already being edited (raw source) paint no gutter
+        // mark: the full source line shows instead.
+        let gutter = if block_source { None } else { gutter };
         let caret_here = caret_col.is_some();
+        let line_active = caret_here || sel_touches;
+        let full_source = full_source && gutter.is_none();
         // A thematic break (`---`) renders as a full-width divider, but only while
-        // the caret is off it; on the line it reads as the raw `---` (editable).
+        // the caret and selection are off it; on the line it reads as the raw
+        // `---` (editable), matching Obsidian Live Preview.
         let is_rule = !is_code
             && widget.is_none()
             && table.is_none()
-            && !caret_here
+            && !line_active
             && !full_source
             && md.is_some()
             && markdown_syntax::thematic_break(line);
-        // The caret sitting in the BODY keeps the list/quote mark — the line
-        // used to reveal whole (raw prefix at raw indent), so every edit
-        // jumped the text left. Only a caret inside the hidden prefix (left
-        // arrow past the body start) reveals the raw marker for editing.
-        let caret_in_prefix = gutter
-            .as_ref()
-            .zip(caret_col)
-            .is_some_and(|(&(plen, _), col)| col < plen);
-        // A selection across a gutter line keeps the mark too: the whole-line
-        // raw reveal made list rows renumber (source digits) and jump to raw
-        // indent mid-select. The BODY still reveals its inline markers (see
-        // `reveal_inline` below) so what's highlighted is what's copied.
-        let full_source = full_source && gutter.is_none();
+        let gutter_plen = gutter.as_ref().map(|(plen, _)| *plen);
+        // Editing a list/task/quote line shows its raw Markdown prefix (`- `,
+        // `1. `, `[ ]`, `> `) instead of the painted bullet/number/checkbox
+        // and quote bar; the mark returns when the caret leaves the line.
+        let show_raw_prefix = gutter_plen.is_some() && line_active;
         let reveal_inline = sel_touches;
         let mark = if is_rule {
             md.map(|st| LineMark::Rule(st.rule))
+        } else if show_raw_prefix || full_source {
+            None
         } else {
-            gutter
-                .filter(|_| !caret_in_prefix && !full_source)
-                .map(|(_, m)| m)
+            gutter.as_ref().map(|(_, m)| *m)
         };
-        let reveal_prefix = gutter
-            .filter(|_| caret_in_prefix)
-            .map_or(0, |(plen, _)| plen);
-        let hide_prefix = gutter
-            .filter(|_| !caret_in_prefix)
-            .map_or(0, |(plen, _)| plen);
+        let reveal_prefix = if show_raw_prefix {
+            gutter_plen.unwrap_or(0)
+        } else {
+            0
+        };
+        let hide_prefix = if show_raw_prefix {
+            0
+        } else {
+            gutter_plen.unwrap_or(0)
+        };
         // Footnote definitions (`[^1]: …`) and raw-HTML lines render muted, the way
         // the reading view shows them — a whole-line color, no hidden markers.
         let muted_line = md

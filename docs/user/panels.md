@@ -6,7 +6,7 @@ The navigation surfaces live in three places, not one tab list. **Backlinks**, *
 
 The sidebar follows the active note: on a tab that shows no note it says so. It remembers the tab it was showing per window.
 
-- **Outline** lists the open note's headings; clicking one jumps to it, and the chevron folds its headings in the list. Right-clicking a heading opens the Outline context menu below.
+- **Outline** lists the open note's headings; clicking one jumps to it, and the chevron folds its headings in the list. The **H1–H6** buttons above the list set the deepest heading level shown: **H6** (the default) lists every heading, **H2** shows H1 and H2 and hides deeper ones, and the active level is highlighted. The choice is saved in the user's `settings.toml` and applies to every note. Right-clicking a heading opens the Outline context menu below.
 - **Backlinks** (`Ctrl+Alt+K` or View → Backlinks) lists every note that links to the open note, with a snippet around the link. Clicking a row opens that note.
 - **Tags** (`Ctrl+Alt+L` or View → Tags) lists the tags on the open note with vault-wide note counts. Clicking a tag opens the centre **Tags** panel filtered to that tag (titled `TAGS · #tag`); the regular View → Tags command selects the sidebar tab again.
 - **Properties** (`Ctrl+Alt+Y`) shows the open note's YAML frontmatter. Double-click a property value to edit just that value; Enter applies a targeted replacement in the source text, so no other frontmatter is rewritten, and Escape abandons the edit. The **Add property** row adds a property. Queries that read the property refresh.

@@ -60,7 +60,10 @@ use crate::graphfilter;
 use crate::graphnav::{self, ClickAction, Viewport};
 use crate::graphview;
 use crate::icons::{icon, is_glyph_only};
-use crate::outline::{Outline, build_outline, outline_rows, toggle_collapsed};
+use crate::outline::{
+    Outline, build_outline, clamp_outline_level, heading_count, outline_rows_up_to,
+    toggle_collapsed,
+};
 use crate::overlays::{
     OverlayRow, all_files, command_rows, files_with_extension, move_selection, search_rows,
     switch_rows,
@@ -699,6 +702,8 @@ struct RootView {
     files_collapsed: bool,
     outline_width: f32,
     outline_collapsed: bool,
+    /// The deepest heading level the Outline panel shows (1 to 6; 6 shows every heading).
+    outline_max_level: u8,
     /// The tab whose title the pointer went down on; released far from the bar, it becomes a window (REQ-WIN-5).
     tab_drag: Option<crate::tabs::TabId>,
     /// Where the pointer went down on the tab strip. A plain click must not tear a tab into a window;
@@ -887,6 +892,8 @@ struct RootView {
     drawio_input: Option<Entity<TextBox>>,
     /// A drag, resize or marquee gesture on the draw.io board.
     drawio_gesture: Option<drawio::DrawioGesture>,
+    /// The compact draw.io shape palette dropdown is open.
+    drawio_palette_open: bool,
     /// Focus returns to the root on the next frame (the `canvas_refocus_root` shape).
     drawio_refocus_root: bool,
     /// The draw.io board surface as last measured: `(origin x, origin y, width, height)`.
@@ -907,6 +914,12 @@ struct RootView {
     diagram_source_input: Option<Entity<TextBox>>,
     /// The property text box for the selected node's label.
     diagram_property_input: Option<Entity<TextBox>>,
+    /// The Mermaid board surface as last measured: `(origin x, origin y, width, height)`.
+    diagram_board: Rc<Cell<(f32, f32, f32, f32)>>,
+    /// The socket connection drag in progress on the Mermaid canvas, if any.
+    diagram_drag: Option<DiagramConnectDrag>,
+    /// The click-to-connect flow armed by the Add edge action, if any.
+    diagram_connect: Option<DiagramConnectMode>,
     templates_panel: Option<PanelState>,
     /// The view to insert a chosen template into; captured when the picker opens (item 24).
     template_target_view: Option<ViewId>,
@@ -2495,6 +2508,9 @@ impl RootView {
         let foreign = self.foreign_note.take();
         self.drawio_input = None;
         self.drawio_gesture = None;
+        self.diagram_drag = None;
+        self.diagram_connect = None;
+        self.drawio_palette_open = false;
         self.base_search_input = None;
         self.base_cell_input = None;
         self.base_cell_edit = None;
@@ -2930,7 +2946,17 @@ impl RootView {
                         .as_ref()
                         .map(|loose| crate::oneoff::title(&loose.path))
                         .unwrap_or_else(|| untitled.clone()),
-                    TabView::MermaidEditor => self.msg("diagram.menu_mermaid"),
+                    TabView::MermaidEditor => {
+                        let state = if is_active {
+                            self.diagram.as_ref()
+                        } else {
+                            tab.payload.diagram.as_ref()
+                        };
+                        crate::diagramtab::diagram_tab_title(
+                            state.and_then(|state| state.path.as_deref()),
+                            &self.msg("diagram.menu_mermaid"),
+                        )
+                    }
                     TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
                     TabView::Drawio => self.msg("diagram.menu_drawio"),
                     TabView::Base => {
@@ -3003,6 +3029,20 @@ impl RootView {
                             self.canvas.as_ref()
                         } else {
                             tab.payload.canvas.as_ref()
+                        })
+                        .and_then(|state| state.path.as_ref())
+                        .is_some();
+                        if has_path {
+                            name.clone()
+                        } else {
+                            name.to_uppercase()
+                        }
+                    }
+                    TabView::MermaidEditor => {
+                        let has_path = (if is_active {
+                            self.diagram.as_ref()
+                        } else {
+                            tab.payload.diagram.as_ref()
                         })
                         .and_then(|state| state.path.as_ref())
                         .is_some();
@@ -3349,6 +3389,7 @@ impl RootView {
             drawio: None,
             drawio_input: None,
             drawio_gesture: None,
+            drawio_palette_open: false,
             drawio_refocus_root: false,
             drawio_board: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
             base: None,
@@ -3359,6 +3400,9 @@ impl RootView {
             excalidraw_editors: HashMap::new(),
             diagram_source_input: None,
             diagram_property_input: None,
+            diagram_board: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+            diagram_drag: None,
+            diagram_connect: None,
             ocr: OcrState {
                 text: String::new(),
                 status: String::new(),
@@ -3390,6 +3434,7 @@ impl RootView {
             files_collapsed: false,
             outline_width: panes::DEFAULT_PANEL_PX,
             outline_collapsed: false,
+            outline_max_level: saved_outline_max_level(),
             tab_drag: None,
             tab_drag_start: None,
             rename: None,
@@ -3774,6 +3819,36 @@ impl RootView {
             })
             .collect();
         self.blocks.borrow_mut().set_outline(entries);
+    }
+
+    /// Show only headings at levels 1 through `level` in the Outline panel, keeping the choice
+    /// for the next start. The controls are toggles: clicking the active level keeps it.
+    fn choose_outline_max_level(&mut self, level: u8, cx: &mut Context<Self>) {
+        let level = clamp_outline_level(level);
+        let changed = self.outline_max_level != level;
+        self.outline_max_level = level;
+        // The visible rows and the current row's index can change with the filter; put the
+        // scroll back at the controls and let the follow pass bring the current row into view.
+        self.outline_current = None;
+        self.outline_scroll.set_offset(point(px(0.), px(0.)));
+        let caret = self.editor().read(cx).cursor();
+        let (shown, total) = self.outline_cache.as_ref().map_or((0, 0), |(_, outline)| {
+            (
+                outline_rows_up_to(outline, &self.collapsed, caret, level).len(),
+                heading_count(outline),
+            )
+        });
+        self.log
+            .event("click", &format!("outline max level H{level}"));
+        self.log.event(
+            "outline",
+            &format!("showing {shown} of {total} headings up to H{level}"),
+        );
+        if changed && let Err(reason) = save_outline_max_level(level) {
+            self.log
+                .event("error", &format!("outline max level not saved: {reason}"));
+        }
+        cx.notify();
     }
 
     /// Perform the clicks the block cards queued: open a row's note, jump to a heading, toggle a task.
@@ -7447,8 +7522,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         use regolith_markdown_editor_core::EditorMode;
-        // Modes with their own per-mode controls (PDF, Mermaid, Excalidraw, Base, draw.io) always
-        // show the bar, including Base source mode; Markdown keeps the note visibility rules.
+        // Modes with their own per-mode controls (PDF, Mermaid, Excalidraw, Base, draw.io, Canvas)
+        // always show the bar, including Base source mode; Markdown keeps the note visibility rules.
         let mode = self.toolbar_mode()?;
         let visible = if mode.is_markdown() {
             formatting_bar_visible(
@@ -7498,7 +7573,7 @@ impl RootView {
     }
 
     /// Which mode's per-mode toolbar section the active tab uses. `None` for tabs whose toolbar did
-    /// not become the shared formatting bar (Graph, History, Canvas, ...).
+    /// not become the shared formatting bar (Graph, History, ...).
     fn toolbar_mode(&self) -> Option<ToolbarMode> {
         match self.tab().view {
             TabView::Note | TabView::Loose => Some(ToolbarMode::Markdown),
@@ -7507,6 +7582,7 @@ impl RootView {
             TabView::Excalidraw => Some(ToolbarMode::Excalidraw),
             TabView::Base => Some(ToolbarMode::Base),
             TabView::Drawio => Some(ToolbarMode::Drawio),
+            TabView::Canvas => Some(ToolbarMode::Canvas),
             _ => None,
         }
     }
@@ -7527,7 +7603,7 @@ impl RootView {
     /// `visible` gates the row and `room` is the width it may take. The note's row (`card` false) is
     /// the fixed-height, two-row wrapped bar: one ordered flow of universal groups (`history`,
     /// `text`), the strong divider and the active mode's groups (Markdown groups on notes, the
-    /// dynamic mode groups on PDF, Mermaid, Excalidraw, Base and draw.io), wrapped at a balanced
+    /// dynamic mode groups on PDF, Mermaid, Excalidraw, Base, draw.io and Canvas), wrapped at a balanced
     /// control boundary across both rows with one equal slot per control. While in-note Find/Replace
     /// is open on a Markdown tab, the first wrapped row stays and the Find row replaces the second
     /// wrapped row. The Table group is greyed while the caret is outside a table. The floating card
@@ -7551,6 +7627,7 @@ impl RootView {
         let unit = self.metrics.ui_scale;
         let mode = self.toolbar_mode().unwrap_or(ToolbarMode::Markdown);
         let markdown_mode = card || mode.is_markdown();
+        let drawio_mode = !card && mode == ToolbarMode::Drawio;
         // TB-5: which buttons are on comes from the caret's line, read only (formatstate.rs).
         let (state, in_table) = {
             let ed = target.read(cx);
@@ -7594,6 +7671,7 @@ impl RootView {
                 }
                 ToolbarMode::Base => self.base_toolbar_groups(cx),
                 ToolbarMode::Drawio => self.drawio_toolbar_groups(cx),
+                ToolbarMode::Canvas => self.canvas_toolbar_groups(cx),
                 ToolbarMode::Markdown => Vec::new(),
             }
         } else {
@@ -7672,6 +7750,33 @@ impl RootView {
                 }],
                 moved,
             }
+        } else if drawio_mode {
+            // The draw.io per-mode section uses compact, label-sized controls instead of the
+            // equal-slot fill the Markdown/PDF/Base modes use: the universal icons keep their
+            // square slot and each draw.io label button keeps the builder's compact width, and
+            // the weighted split balances the two rows by those widths.
+            let mut widths: Vec<f32> = Vec::new();
+            for group in &flow {
+                if group.section == crate::contract::ToolbarSection::Universal {
+                    widths.extend(
+                        std::iter::repeat_n(FORMAT_BAR_BUTTON_SIZE * unit, group.controls),
+                    );
+                } else if let Some(spec) = crate::contract::mode_toolbar_groups(ToolbarMode::Drawio)
+                    .iter()
+                    .find(|spec| spec.label_key == group.id)
+                {
+                    for &(_, label_key) in spec.controls {
+                        widths.push(
+                            crate::contract::drawio_button_width(&self.msg(label_key)) * unit,
+                        );
+                    }
+                } else {
+                    widths.extend(
+                        std::iter::repeat_n(FORMAT_BAR_BUTTON_SIZE * unit, group.controls),
+                    );
+                }
+            }
+            crate::contract::drawio_toolbar_lines(&flow, &widths, room, unit)
         } else {
             crate::contract::toolbar_lines(&flow, room, unit)
         };
@@ -7736,7 +7841,12 @@ impl RootView {
                 .flex_row()
                 .items_end()
                 .when(!card, |r| r.min_h(px(FORMAT_BAR_ROW_HEIGHT * unit)))
-                .when(!card, |r| r.justify_between());
+                .when(!card && !drawio_mode, |r| r.justify_between())
+                .when(drawio_mode, |r| {
+                    r.justify_start()
+                        .flex_wrap()
+                        .gap_y(px(FORMAT_GAP * unit))
+                });
             for (at, seg) in line.segments.iter().enumerate() {
                 if !card && (at > 0 || seg.divider_before) {
                     row = row.child(self.format_bar_divider(seg.divider_before));
@@ -7765,7 +7875,12 @@ impl RootView {
                                 None
                             };
                             let on = markdown_mode && state.is_on(b.id);
-                            self.format_button(i, b, on, off, unavailable, line.button, card, cx)
+                            let button_width = if drawio_mode {
+                                FORMAT_BAR_BUTTON_SIZE * unit
+                            } else {
+                                line.button
+                            };
+                            self.format_button(i, b, on, off, unavailable, button_width, card, cx)
                         })
                         .collect();
                     let title = self.msg(group.label_key);
@@ -7785,9 +7900,18 @@ impl RootView {
                 {
                     let key = *label_key;
                     let items: Vec<AnyElement> = items.by_ref().take(count).collect();
-                    let grow = count.max(1) as f32;
                     let label = self.msg(key);
-                    row = row.child(self.format_group_stretched(&label, items, grow));
+                    if drawio_mode {
+                        row = row.child(self.format_group(
+                            &label,
+                            items,
+                            false,
+                            FORMAT_BAR_BUTTON_SIZE,
+                        ));
+                    } else {
+                        let grow = count.max(1) as f32;
+                        row = row.child(self.format_group_stretched(&label, items, grow));
+                    }
                 }
             }
             if k == last_line && !layout.moved.is_empty() {
@@ -8756,7 +8880,10 @@ impl RootView {
             TabView::ImageEditor => self.msg("image.editor"),
             TabView::Ocr => self.msg("ocr.title"),
             TabView::CrossVault => self.msg("crossvault.title"),
-            TabView::MermaidEditor => self.msg("diagram.menu_mermaid"),
+            TabView::MermaidEditor => crate::diagramtab::diagram_tab_title(
+                tab.diagram.as_ref().and_then(|state| state.path.as_deref()),
+                &self.msg("diagram.menu_mermaid"),
+            ),
             TabView::Excalidraw => self.msg("diagram.menu_excalidraw"),
             TabView::Drawio => {
                 let state = if self
@@ -10510,52 +10637,6 @@ impl RootView {
             }
         }
         self.status.clone()
-    }
-
-    /// The status bar's right side: the line and column of the active note, or the name of a view
-    /// that has no editor. D213: a graph or an image editor has no caret, so `Ln 1, Col 1 · 0 bytes`
-    /// there was noise; the Settings tab already named itself and the rest now do too.
-    fn surface_label(&self) -> Option<String> {
-        match self.tab().view {
-            TabView::Note => None,
-            TabView::Loose => self
-                .tab()
-                .loose
-                .as_ref()
-                .map(|loose| crate::oneoff::title(&loose.path)),
-            TabView::CrossVault => Some(self.msg("crossvault.title")),
-            TabView::Graph => Some(self.msg("graph.title")),
-            TabView::Pdf => Some(self.msg("pdf.title")),
-            TabView::History => Some(self.msg("menu.history")),
-            TabView::Trash => Some(self.msg("menu.trash")),
-            TabView::Attachment => Some(self.msg("attachment.title")),
-            TabView::Tags => Some(self.msg("menu.tags")),
-            TabView::Tasks => Some(self.msg("menu.tasks")),
-            TabView::Calendar => Some(self.msg("menu.calendar")),
-            TabView::Todo => Some(self.msg("menu.todo")),
-            TabView::Templates => Some(self.msg("menu.templates")),
-            TabView::FrontmatterIndex => Some(self.msg("menu.frontmatter_index")),
-            TabView::Canvas => Some(
-                self.canvas
-                    .as_ref()
-                    .and_then(|state| state.path.as_ref())
-                    .map(|path| path.stem().to_string())
-                    .unwrap_or_else(|| self.msg("tab.canvas")),
-            ),
-            TabView::ImageEditor => Some(self.msg("image.editor")),
-            TabView::Ocr => Some(self.msg("ocr.title")),
-            TabView::MermaidEditor => Some(self.msg("diagram.menu_mermaid")),
-            TabView::Excalidraw => Some(self.msg("diagram.menu_excalidraw")),
-            TabView::Drawio => Some(self.msg("diagram.menu_drawio")),
-            TabView::Base => Some(
-                self.base
-                    .as_ref()
-                    .and_then(|b| b.path.as_ref())
-                    .map(|path| path.file_name().to_string())
-                    .unwrap_or_else(|| self.msg("base.untitled")),
-            ),
-            TabView::Start => None,
-        }
     }
 }
 

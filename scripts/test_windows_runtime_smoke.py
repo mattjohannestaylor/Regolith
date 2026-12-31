@@ -42,7 +42,7 @@ class WindowsRuntimeSmokeTests(unittest.TestCase):
 
     def test_parse_start_fields_reads_windows_identity(self):
         line = (
-            "2026-12-29 12:00:00.000 start    regolith 0.6.4 pid 42 os windows "
+            "2026-12-29 12:00:00.000 start    regolith 0.6.5 pid 42 os windows "
             r'arch x86_64 exe C:\Users\me\portable\Regolith.exe cwd C:\Users\me\empty '
             'args ["--test-vault"]'
         )

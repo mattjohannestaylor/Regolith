@@ -252,6 +252,13 @@ impl Diagram {
         crate::kinds::default_add_relation_edit(self, selected)
     }
 
+    /// The `Add node connected from …` edit for the active kind and source node (the toolbar's
+    /// selected-node action and the canvas socket drag-to-spawn). Returns `None` when the kind has
+    /// no relation-capable node editing or the source is not a node of this diagram.
+    pub fn default_connected_add_edit(&self, from: Option<&str>) -> Option<crate::Edit> {
+        crate::kinds::default_connected_add_edit(self, from)
+    }
+
     /// Default delete edit for the selected key, when the kind supports it.
     pub fn default_delete_edit(&self, selected: &str) -> Option<crate::Edit> {
         crate::kinds::default_delete_edit(self, selected)

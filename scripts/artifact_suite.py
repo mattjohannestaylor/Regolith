@@ -17,10 +17,10 @@ Because the wrapper is `REGOLITH_APP_BIN`, every scenario launches the shipped e
 Usage:
 
     python3 scripts/artifact_suite.py --kind tarball \
-        --artifact dist/tarball/Regolith-0.6.4-x86_64-Tarball.tar.gz \
+        --artifact dist/tarball/Regolith-0.6.5-x86_64-Tarball.tar.gz \
         --ocr-models /path/to/models --shards 5 --shard 0
     python3 scripts/artifact_suite.py --kind appimage \
-        --artifact dist/appimage/Regolith-0.6.4-x86_64-AppImage.zip --shards 5 --shard 1
+        --artifact dist/appimage/Regolith-0.6.5-x86_64-AppImage.zip --shards 5 --shard 1
 
 The scenario screenshots and app logs stay under `--log-dir` (default
 `Logs/artifact-<kind>-shard-<shard>`), which the workflow uploads per shard. `--staging` names the
@@ -256,8 +256,11 @@ def write_wrapper(path: pathlib.Path, executable: pathlib.Path, kind: str) -> No
 
     The harness gives every scenario a fresh `XDG_STATE_HOME` containing its seeded
     `regolith/settings.toml`; pointing `REGOLITH_DATA_DIR` at that folder lets the shipped binary
-    use the same per-scenario data root the debug binary uses. `REGOLITH_PDFIUM` is removed so the
-    tarball loads `Bin/libpdfium.so` and the AppImage loads its bundled library, not a CI copy.
+    use the same per-scenario data root the debug binary uses. The AppImage wrapper also isolates
+    `TMPDIR` and `XDG_DATA_HOME` under that per-scenario folder so AppRun's desktop-entry and icon
+    registration is tested without writing into the runner's home. `REGOLITH_PDFIUM` is removed
+    so the tarball loads `Bin/libpdfium.so` and the AppImage loads its bundled library, not a CI
+    copy.
     """
     lines = [
         "#!/bin/sh",
@@ -271,6 +274,8 @@ def write_wrapper(path: pathlib.Path, executable: pathlib.Path, kind: str) -> No
             [
                 'mkdir -p "${XDG_STATE_HOME:?}/appimage-tmp"',
                 'export TMPDIR="${XDG_STATE_HOME:?}/appimage-tmp"',
+                'export XDG_DATA_HOME="${XDG_STATE_HOME:?}/appimage-xdg-data"',
+                'mkdir -p "${XDG_DATA_HOME:?}"',
                 "export APPIMAGE_EXTRACT_AND_RUN=1",
             ]
         )

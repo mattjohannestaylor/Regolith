@@ -140,13 +140,123 @@ fn req_dgm_6_flowchart_capabilities_forms_and_defaults_round_trip() {
     let added = diagram.default_add_edit(Some("A")).expect("default add");
     let result = check_round_trip(source, added);
     assert!(result.description.starts_with("add node n"));
-    let relation = parse(source)
+    assert!(
+        parse(source)
+            .unwrap()
+            .default_add_relation_edit(Some("A"))
+            .is_none(),
+        "adding an edge must not blindly link two arbitrary nodes"
+    );
+    let connected = parse(source)
         .unwrap()
-        .default_add_relation_edit(Some("A"))
-        .unwrap();
-    check_round_trip(source, relation);
+        .default_connected_add_edit(Some("A"))
+        .expect("connected add from the selected node");
+    let result = check_round_trip(source, connected);
+    assert!(result.description.starts_with("add node n"));
+    assert!(result.description.contains("connected to A"));
     let deleted = parse(source).unwrap().default_delete_edit("A").unwrap();
     check_round_trip(source, deleted);
+}
+
+#[test]
+fn req_dgm_6_add_connected_node_spawns_a_connected_node_in_one_edit() {
+    let source = "flowchart TD\r\n  %% keep this comment\r\n  A[Start] --> B[End]\r\n";
+    let diagram = parse(source).unwrap();
+    let edit = diagram
+        .default_connected_add_edit(Some("A"))
+        .expect("connected add");
+    match &edit {
+        Edit::AddConnectedNode { from, id, .. } => {
+            assert_eq!(from, "A");
+            assert_eq!(id, "n2");
+        }
+        other => panic!("expected AddConnectedNode, got {other:?}"),
+    }
+    let result = check_round_trip(source, edit);
+    assert_eq!(result.description, "add node n2 connected to A");
+    assert!(result.source.contains("%% keep this comment"));
+    assert!(result.source.contains("\r\n"), "CRLF line endings stay");
+    assert!(result.source.contains("A --> n2[New node]"));
+    let after = parse(&result.source).unwrap();
+    let node = after.node("n2").expect("new node is drawn");
+    assert_eq!(node.label, "New node");
+    assert!(after.edges.iter().any(|edge| edge.from == "A" && edge.to == "n2"));
+    assert!(
+        after.edges.iter().any(|edge| edge.from == "A" && edge.to == "B"),
+        "the source keeps its old edges too"
+    );
+    let missing = apply_edit(
+        source,
+        &Edit::AddConnectedNode {
+            from: "missing".to_string(),
+            id: "X".to_string(),
+            label: "X".to_string(),
+            shape: NodeShape::Rectangle,
+        },
+    );
+    assert!(missing.is_err(), "a missing source node is an error");
+    let duplicate = apply_edit(
+        source,
+        &Edit::AddConnectedNode {
+            from: "A".to_string(),
+            id: "B".to_string(),
+            label: "B".to_string(),
+            shape: NodeShape::Rectangle,
+        },
+    );
+    assert!(duplicate.is_err(), "an existing node id is refused");
+}
+
+#[test]
+fn req_dgm_6_connected_node_edit_applies_to_every_relation_kind() {
+    let cases = [
+        ("flowchart TD\n  A --> B\n", "A"),
+        ("classDiagram\n  class Animal\n  Animal <|-- Dog\n", "Animal"),
+        ("stateDiagram-v2\n  [*] --> Idle\n  Idle --> Active : start\n", "Idle"),
+        ("erDiagram\n  CUSTOMER ||--o{ ORDER : places\n", "CUSTOMER"),
+        (
+            "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: Must work\n    risk: medium\n    verifyMethod: test\n  }\n",
+            "r1",
+        ),
+        (
+            "architecture-beta\n  service web(icon)[Web]\n  service db(icon)[DB]\n  web:R --> L:db\n",
+            "web",
+        ),
+    ];
+    for (source, from) in cases {
+        let diagram = parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        let edit = diagram
+            .default_connected_add_edit(Some(from))
+            .unwrap_or_else(|| panic!("no connected add for {:?} from {from}", diagram.kind));
+        let Edit::AddConnectedNode { id, .. } = &edit else {
+            panic!("expected AddConnectedNode for {:?}", diagram.kind);
+        };
+        let new_id = id.clone();
+        let result = check_round_trip(source, edit);
+        let after = parse(&result.source)
+            .unwrap_or_else(|e| panic!("{:?} reparse: {e}\n{}", diagram.kind, result.source));
+        assert!(
+            after.node(&new_id).is_some() || after.details().has_key(&new_id),
+            "{:?} did not create node {new_id}:\n{}",
+            diagram.kind,
+            result.source
+        );
+        let edge_present = after
+            .edges
+            .iter()
+            .any(|edge| edge.from == from && edge.to == new_id)
+            || after.details().items().iter().any(|item| {
+                let edge_from = item.field("from").or_else(|| item.field("left"));
+                let edge_to = item.field("to").or_else(|| item.field("right"));
+                edge_from == Some(from) && edge_to == Some(new_id.as_str())
+            });
+        assert!(
+            edge_present,
+            "{:?} did not connect {from} -> {new_id}:\n{}",
+            diagram.kind,
+            result.source
+        );
+    }
 }
 
 #[test]

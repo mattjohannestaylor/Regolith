@@ -776,6 +776,7 @@ impl RootView {
             || self.file_menu.is_some()
             || self.open_menu.is_some()
             || self.pdf_tool_menu.is_some()
+            || self.drawio_palette_open
             || self.vault_menu_open
             || self.format_overflow_open;
         if open {
@@ -783,6 +784,7 @@ impl RootView {
             self.file_menu = None;
             self.close_menu();
             self.pdf_tool_menu = None;
+            self.drawio_palette_open = false;
             self.format_overflow_open = false;
             self.vault_menu_open = false;
             self.log.event("menu", "closed by Escape");
@@ -1162,8 +1164,10 @@ impl RootView {
     /// `menu_dropdown` so the editor and formatting bar cannot paint over it (found by an XTEST capture).
     pub(super) fn menu_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        // D257 (HDR-1): one row, 40 px since 0.5.4. The logo and the menus on the left; the note's path, Save
-        // and the vault's name on the right. It replaces the menu bar and the header row.
+        // D257 (HDR-1): one row, 40 px since 0.5.4. The menus start at the left; the square save
+        // controls and the vault folder button sit on the right. The active note's name stays in
+        // the tab strip and the window title, not repeated here. It replaces the menu bar and the
+        // header row.
         let mut menus = div()
             .id("menu-bar")
             .role(Role::MenuBar)
@@ -1290,14 +1294,19 @@ impl RootView {
                 this.menu_hover(MenuHoverZone::Bar, *inside);
             }))
             .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
-            .child(
-                div()
-                    .text_size(TypeRole::Bar.size(&self.metrics))
-                    .text_color(rgb(p.accent))
-                    .child(self.msg("brand.mark")),
-            )
             .child(menus);
         if !self.picker_active() {
+            let interval = crate::themepref::autosave_interval_label(self.autosave_ms);
+            let autosave_tip = if self.autosave {
+                self.msgf("action.autosave_on_tip", &[("interval", interval.as_str())])
+            } else {
+                self.msgf("action.autosave_off_tip", &[("interval", interval.as_str())])
+            };
+            let instant_save_tip = if self.instant_save {
+                self.msg("action.instant_save_on_tip")
+            } else {
+                self.msg("action.instant_save_off_tip")
+            };
             let controls = div()
                 .ml_auto()
                 .h(px((MENU_ROW_PX - 1.) * self.metrics.ui_scale))
@@ -1308,20 +1317,13 @@ impl RootView {
                 .gap(self.metrics.space(2))
                 // 2026-12-10: the two mutually exclusive save toggles, beside Save. The toolbar is
                 // shared by every tab, so each shows its state through the Toggle variant's fill.
+                // All four right-hand controls are square Content::Icon buttons at Size::Bar.
                 .child(self.button(
                     "autosave-toggle",
-                    Content::Label(if self.autosave {
-                        format!(
-                            "{} [{}]",
-                            self.msg("action.autosave"),
-                            crate::themepref::autosave_interval_label(self.autosave_ms)
-                        )
-                    } else {
-                        self.msg("action.autosave")
-                    }),
+                    Content::Icon("autosave"),
                     Variant::Toggle,
                     Size::Bar,
-                    ButtonState::on(self.autosave).tip(self.msg("action.autosave_tip")),
+                    ButtonState::on(self.autosave).tip(autosave_tip),
                     act(|this, _window, cx| {
                         let on = !this.autosave;
                         this.set_save_toggle(SaveToggle::Autosave, on, cx);
@@ -1334,10 +1336,10 @@ impl RootView {
                 ))
                 .child(self.button(
                     "instant-save-toggle",
-                    Content::Label(self.msg("action.instant_save")),
+                    Content::Icon("instant-save"),
                     Variant::Toggle,
                     Size::Bar,
-                    ButtonState::on(self.instant_save).tip(self.msg("action.instant_save_tip")),
+                    ButtonState::on(self.instant_save).tip(instant_save_tip),
                     act(|this, _window, cx| {
                         let on = !this.instant_save;
                         this.set_save_toggle(SaveToggle::Instant, on, cx);
@@ -1350,7 +1352,7 @@ impl RootView {
                 ))
                 .child(self.button(
                     "save-button",
-                    Content::Label(self.msg("action.save")),
+                    Content::Icon("save"),
                     // Filled only when there is something to save (U15).
                     if self.is_dirty() {
                         Variant::Primary
@@ -1362,7 +1364,7 @@ impl RootView {
                     if self.page_saves() {
                         ButtonState::default().tip(self.msg("action.save_tip"))
                     } else {
-                        ButtonState::disabled(true).tip(self.msg("menu.reason.no_note"))
+                        ButtonState::disabled(true).tip(self.msg("action.save_disabled_tip"))
                     },
                     act(|this, _window, cx| {
                         this.log.event("click", "save button");
@@ -1372,8 +1374,8 @@ impl RootView {
                 ))
                 .child(self.button(
                     "vault-name-button",
-                    // The foot of the Files panel and the window's title name the vault; here the
-                    // open note's name needs the room.
+                    // The foot of the Files panel and the window's title name the vault; this
+                    // square folder button opens the vault switcher.
                     Content::Icon("folder"),
                     Variant::Ghost,
                     Size::Bar,
@@ -1388,66 +1390,9 @@ impl RootView {
                     }),
                     cx,
                 ));
-            row = row.child(self.note_path_label()).child(controls);
+            row = row.child(controls);
         }
         row.into_any_element()
-    }
-
-    /// The right side of the top row (D257): the active note's folder in Caption and its file
-    /// name in Row, cut from the left when long; a non-note tab shows its title instead.
-    fn note_path_label(&self) -> Div {
-        let p = self.palette;
-        let (folder, file) = match self.open_ref().filter(|_| self.tab().view == TabView::Note) {
-            Some(open) => {
-                let path = open.path.as_str();
-                match path.rsplit_once('/') {
-                    Some((dir, name)) => (dir.replace('/', " / ") + " / ", name.to_string()),
-                    None => (String::new(), path.to_string()),
-                }
-            }
-            None => (String::new(), self.surface_label().unwrap_or_default()),
-        };
-        // D358: the path takes the flexible middle of the row and the file name keeps its
-        // width; the folder elides from the left/end instead of cutting the file name off.
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        // The folder gives way first; a file name too long for the row is elided.
-                        div()
-                            .flex_shrink(1000.)
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_size(TypeRole::Caption.size(&self.metrics))
-                            .text_color(rgb(p.muted))
-                            .child(folder),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_size(TypeRole::Bar.size(&self.metrics))
-                            .text_color(rgb(p.text))
-                            .child(file),
-                    ),
-            )
     }
 
     /// The dropdown of one PDF toolbar group (D171), hung under its chevron.

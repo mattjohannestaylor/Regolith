@@ -148,6 +148,23 @@ pub const ICONS: &[Icon] = &[
         path: "M 2 4 H 6.5 L 8 6 H 14 V 13 H 2 Z",
         glyph: "\u{25a4}",
     },
+    // The top-row save controls: a circular clock arrow for Autosave, a save bolt for Instant
+    // save and a floppy disk for Save.
+    Icon {
+        name: "autosave",
+        path: "M 13.5 8 C 13.5 11 11 13.5 8 13.5 C 5 13.5 2.5 11 2.5 8 C 2.5 5 5 2.5 8 2.5 C 10 2.5 11.7 3.5 12.8 5 M 13 2.5 V 5.2 H 10.3 M 8 5 V 8.5 L 10.5 10",
+        glyph: "\u{21bb}",
+    },
+    Icon {
+        name: "instant-save",
+        path: "M 9 1.5 L 3.5 9 H 7.5 L 6.5 14.5 L 13 7 H 8.5 Z",
+        glyph: "\u{26a1}",
+    },
+    Icon {
+        name: "save",
+        path: "M 2.5 2.5 H 10.5 L 13.5 5.5 V 13.5 H 2.5 Z M 5 2.5 V 5.5 H 10 V 2.5 M 5 9 H 11 V 13.5 H 5 Z",
+        glyph: "\u{1f4be}",
+    },
     Icon {
         name: "file",
         path: "M 4 2 H 9.5 L 12 4.5 V 14 H 4 Z",

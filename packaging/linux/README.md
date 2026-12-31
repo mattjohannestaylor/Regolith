@@ -12,7 +12,7 @@ This directory holds:
 | `regolith.desktop` | the desktop entry shipped by every format |
 | `build_deb.sh` | builds a Debian/Ubuntu `.deb` from an already built binary directory |
 | `regolith.spec` | rpm spec: builds the binary from source and installs the same layout |
-| `appimage.sh` | assembles a self-contained AppDir and calls `appimagetool` (AppRun points `REGOLITH_DATA_DIR` at `Data/` beside the AppImage) |
+| `appimage.sh` | assembles a self-contained AppDir and calls `appimagetool` (AppRun points `REGOLITH_DATA_DIR` at `Data/` beside the AppImage and registers the desktop entry and icons under `XDG_DATA_HOME`) |
 | `appimage_release.sh` | writes the versioned portable AppImage release zip (`Regolith-<version>-<arch>-AppImage.zip`) holding `Regolith.AppImage`, its `.sha256`, the docs and `Data/` |
 | `tarball.sh` | writes the portable binary `.tar.gz` (`Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/`, `Data/`) |
 | `flake.nix` | `nix develop` shell and a `nix build .#regolith` package |
@@ -62,8 +62,8 @@ python3 scripts/gen_notices.py
 ## deb
 
 ```
-bash packaging/linux/build_deb.sh target/release 0.6.4 /tmp/regolith_0.6.4_amd64.deb
-sudo dpkg -i /tmp/regolith_0.6.4_amd64.deb
+bash packaging/linux/build_deb.sh target/release 0.6.5 /tmp/regolith_0.6.5_amd64.deb
+sudo dpkg -i /tmp/regolith_0.6.5_amd64.deb
 sudo dpkg -r regolith
 ```
 
@@ -84,12 +84,12 @@ binary at `/usr/bin/regolith` without a wrapper. Maintainer fields can be overri
 
 ```
 mkdir -p "$HOME/rpmbuild/SOURCES"
-tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.4.tar.gz" \
+tar -czf "$HOME/rpmbuild/SOURCES/regolith-0.6.5.tar.gz" \
     --exclude=.git --exclude=target --exclude=Logs \
-    --transform='s,^,regolith-0.6.4/,' .
+    --transform='s,^,regolith-0.6.5/,' .
 cp /path/to/libpdfium.so "$HOME/rpmbuild/SOURCES/libpdfium.so"
 rpmbuild -ba packaging/linux/regolith.spec
-sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.4-1."*.rpm
+sudo rpm -i "$HOME/rpmbuild/RPMS/$(uname -m)/regolith-0.6.5-1."*.rpm
 sudo rpm -e regolith
 ```
 
@@ -107,19 +107,39 @@ icons and the licences are inside the one `.AppImage` file. An AppImage mounts r
 (overridable by setting `REGOLITH_DATA_DIR`) and `REGOLITH_PDFIUM` to the bundled library; the next launch
 recreates the fresh `Data/` skeleton if it was deleted.
 
-Build the portable release (the zip contains `Regolith-0.6.4-<arch>-AppImage/` with `Regolith.AppImage`, its
+`AppRun` also registers the desktop entry and icons with the user's XDG data directory before it starts the
+app, so the window, taskbar and launcher show the Regolith icon without an AppImage integration tool. On KDE
+Plasma Wayland, KWin looks up the window's `app_id` (`regolith`, set in `crates/app-ui/src/window.rs`) as
+`<app_id>.desktop` in `$XDG_DATA_HOME/applications` or the system application directories and resolves its
+`Icon=` from the icon theme; the bundled entry and icons inside the read-only mount are not seen there, so a
+bare AppImage falls back to the generic Wayland "W" icon. `AppRun` writes
+`${XDG_DATA_HOME:-$HOME/.local/share}/applications/regolith.desktop` with `Exec=` rewritten to the quoted
+absolute path of the running AppImage plus `%F` and `Icon=regolith`, and copies the eight hicolor PNG sizes
+plus the scalable SVG from the AppDir into `${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor`. A relative or
+empty `XDG_DATA_HOME` falls back to `$HOME/.local/share` as the XDG base-directory spec requires; both the
+AppImage path and the script handle spaces and the desktop-entry `Exec=` escapes. Writes use a temporary file
+and rename in the target directory, skip files whose bytes already match, and only print a warning and carry
+on when the data directory cannot be created or written (for example a read-only home). Multiple launches
+install the same bytes, and the last launched AppImage path wins if two copies are started from different
+locations. KWin reads the icon when a window is created, so already-open windows keep their previous icon until
+the app is started again; if Plasma's service or icon cache is stale, run `kbuildsycoca6 --noincremental` or
+log out and back in. The registration is user-level state outside the portable folder: to remove it, delete
+`~/.local/share/applications/regolith.desktop` and the `regolith.png`/`regolith.svg` files under
+`~/.local/share/icons/hicolor`, along with the AppImage and its `Data/` folder.
+
+Build the portable release (the zip contains `Regolith-0.6.5-<arch>-AppImage/` with `Regolith.AppImage`, its
 `.sha256`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md` and `Data/`):
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage_release.sh target/release 0.6.4
+    bash packaging/linux/appimage_release.sh target/release 0.6.5
 ```
 
 To build only the `Regolith.AppImage` file:
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/appimage.sh target/release 0.6.4
+    bash packaging/linux/appimage.sh target/release 0.6.5
 ```
 
 Both scripts check PDFium against `pdfium.sha256` and the `Cargo.lock` stamp in `LICENSE.md`;
@@ -131,22 +151,23 @@ docs under `AppDir/usr/share/doc/regolith`, and `AppRun`; the 256-pixel PNG is a
 environment variable), or `appimagetool "$APPDIR" "$OUT"` when no runtime file is named; otherwise it prints how to
 obtain appimagetool and exits 1 without writing an AppImage. Set `APPIMAGE_KEEP=1` to keep the staging AppDir for inspection; otherwise it is
 removed on exit. `appimage.sh` output defaults to `./Regolith.AppImage`; the release script
-`appimage_release.sh` defaults to `releases/AppImage/0.6.4/Regolith-0.6.4-<arch>-AppImage.zip` and writes a
+`appimage_release.sh` defaults to `releases/AppImage/0.6.5/Regolith-0.6.5-<arch>-AppImage.zip` and writes a
 matching `.sha256`; set `APPIMAGE_RELEASE_KEEP=1` to keep the staging directory. AppImage files install by running them, so there is no system uninstall step; delete the
-file (and its `Data/` folder and any desktop integration made by your AppImage launcher).
+file, its `Data/` folder and the desktop entry/icons `AppRun` registered under `$XDG_DATA_HOME` (or
+`~/.local/share`).
 
 ## tarball
 
 ```
 REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-    bash packaging/linux/tarball.sh target/release 0.6.4
+    bash packaging/linux/tarball.sh target/release 0.6.5
 ```
 
-`tarball.sh` defaults to `releases/Tarball/0.6.4/Regolith-0.6.4-<arch>-Tarball.tar.gz` and writes a matching
-`.sha256`. The archive holds one top-level directory, `Regolith-0.6.4-<arch>-Tarball/`, with exactly six top-level items:
+`tarball.sh` defaults to `releases/Tarball/0.6.5/Regolith-0.6.5-<arch>-Tarball.tar.gz` and writes a matching
+`.sha256`. The archive holds one top-level directory, `Regolith-0.6.5-<arch>-Tarball/`, with exactly six top-level items:
 
 ```
-Regolith-0.6.4-x86_64-Tarball/
+Regolith-0.6.5-x86_64-Tarball/
 ├── Regolith              the application binary
 ├── README.md
 ├── LICENSE.md            the single licence document: AGPL, PDFium, CommitMono and generated third-party notices
@@ -185,7 +206,7 @@ level is exactly `Regolith`, `README.md`, `LICENSE.md`, `DEPENDENCIES.md`, `Bin/
 the `Data/` folders, `settings.toml` and every icon are present, and that `LICENSE.md` carries the AGPL, PDFium,
 CommitMono and third-party notices before reporting success, and it writes `<archive>.sha256` beside it. The archive is
 reproducible (sorted members, zero owner, fixed timestamp); set `TARBALL_KEEP=1` to keep the staging directory. Output
-defaults to `./Regolith-0.6.4-<arch>-Tarball.tar.gz`.
+defaults to `./Regolith-0.6.5-<arch>-Tarball.tar.gz`.
 
 ## Nix
 

@@ -16,7 +16,7 @@
 #     python3 scripts/gen_icons.py
 #     python3 scripts/gen_notices.py
 #     REGOLITH_PDFIUM_LIB=/path/to/libpdfium.so \
-#         packaging/linux/appimage_release.sh target/release 0.6.4 [output.zip]
+#         packaging/linux/appimage_release.sh target/release 0.6.5 [output.zip]
 #
 # The default output is `releases/AppImage/<version>/Regolith-<version>-<arch>-AppImage.zip` at
 # the repository root (gitignored).

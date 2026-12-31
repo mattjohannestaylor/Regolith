@@ -7,10 +7,10 @@ use std::path::Path;
 use regolith_markdown_app_ui::{
     FORMAT_BAR_BEFORE_HEIGHT, FORMAT_BAR_BEFORE_ROW_HEIGHT, FORMAT_BAR_BUTTON_SIZE, FORMAT_BAR_GAP,
     FORMAT_BAR_GROUP_GAP, FORMAT_BAR_HEIGHT, FORMAT_BAR_ICON_SIZE, FORMAT_BAR_LABEL_LINE,
-    FORMAT_BAR_PADDING_Y, FORMAT_BAR_ROW_HEIGHT, FORMAT_BAR_SCALE, FORMAT_BUTTON_MIN,
-    FORMAT_MARKDOWN_GROUPS, FORMAT_UNIVERSAL_GROUPS, ToolbarMode, ToolbarSection, english_catalog,
-    format_buttons, format_flow, format_groups, format_mode_groups, format_universal_groups,
-    mode_toolbar_groups, toolbar_lines,
+    FORMAT_BAR_PADDING_Y, FORMAT_BAR_ROW_HEIGHT, FORMAT_BAR_SCALE, FORMAT_BUTTON_MIN, FORMAT_GAP,
+    FORMAT_MARKDOWN_GROUPS, FORMAT_SEPARATOR, FORMAT_UNIVERSAL_GROUPS, ToolbarMode, ToolbarSection,
+    drawio_button_width, drawio_toolbar_lines, english_catalog, format_buttons, format_flow,
+    format_groups, format_mode_groups, format_universal_groups, mode_toolbar_groups, toolbar_lines,
 };
 
 fn toolbar() -> Vec<(&'static str, usize)> {
@@ -145,6 +145,7 @@ fn req_cmd_2_the_formatting_bar_is_always_a_fixed_two_row_bar() {
         ToolbarMode::Excalidraw,
         ToolbarMode::Base,
         ToolbarMode::Drawio,
+        ToolbarMode::Canvas,
     ] {
         let universal: Vec<(&'static str, usize)> = FORMAT_UNIVERSAL_GROUPS
             .iter()
@@ -253,6 +254,7 @@ fn req_cmd_2_row_one_is_fixed_and_row_two_changes_with_the_mode() {
         ToolbarMode::Excalidraw,
         ToolbarMode::Base,
         ToolbarMode::Drawio,
+        ToolbarMode::Canvas,
     ] {
         assert!(mode.routes_undo_redo());
         assert!(mode.universal_unavailable_reason("format.undo").is_none());
@@ -276,6 +278,7 @@ fn req_cmd_2_row_one_is_fixed_and_row_two_changes_with_the_mode() {
         ToolbarMode::Excalidraw,
         ToolbarMode::Base,
         ToolbarMode::Drawio,
+        ToolbarMode::Canvas,
     ] {
         let groups = mode_toolbar_groups(mode);
         assert!(
@@ -322,9 +325,9 @@ fn req_cmd_2_row_one_is_fixed_and_row_two_changes_with_the_mode() {
             "{mode:?}: mode groups follow the divider"
         );
     }
-    // No duplicate undo/redo controls remain in Base or draw.io mode groups: the universal
-    // section routes to them.
-    for mode in [ToolbarMode::Base, ToolbarMode::Drawio] {
+    // No duplicate undo/redo controls remain in Base, draw.io or Canvas mode groups: the
+    // universal section routes to them.
+    for mode in [ToolbarMode::Base, ToolbarMode::Drawio, ToolbarMode::Canvas] {
         for group in mode_toolbar_groups(mode) {
             for &(control, _) in group.controls {
                 assert!(
@@ -352,6 +355,7 @@ fn req_cmd_2_row_one_is_fixed_and_row_two_changes_with_the_mode() {
         "diagram_toolbar_groups",
         "base_toolbar_groups",
         "drawio_toolbar_groups",
+        "canvas_toolbar_groups",
         "toolbar_lines",
     ] {
         assert!(source.contains(moved), "missing flow builder {moved}");
@@ -371,6 +375,20 @@ fn req_cmd_2_row_one_is_fixed_and_row_two_changes_with_the_mode() {
         "pdf-edit-{:?}",
         "base-save",
         "base-mode",
+        "canvas-add",
+        "canvas-add-file",
+        "canvas-add-link",
+        "canvas-add-group",
+        "canvas-link",
+        "canvas-delete",
+        "canvas-set-node-colour",
+        "canvas-bring-front",
+        "canvas-send-back",
+        "canvas-group-background",
+        "canvas-zoom-out",
+        "canvas-zoom-in",
+        "canvas-zoom-fit",
+        "canvas-export-png",
     ] {
         assert!(source.contains(id), "missing existing control id {id}");
     }
@@ -1011,6 +1029,23 @@ fn builder_groups(mode: ToolbarMode, source: &str) -> Vec<BuilderGroup> {
                 })
                 .collect()
         }
+        ToolbarMode::Canvas => {
+            let body = fn_body(source, "canvas_toolbar_groups");
+            let tokens = tokenize(&body);
+            let binds = bindings(&tokens);
+            parse_mode_groups(&tokens)
+                .into_iter()
+                .map(|(label_key, var)| {
+                    let init = lookup(&binds, &var)
+                        .unwrap_or_else(|| panic!("canvas toolbar group {var}"));
+                    let controls = direct_controls(init, &binds, &["item"], mode);
+                    BuilderGroup {
+                        label_key,
+                        controls,
+                    }
+                })
+                .collect()
+        }
     }
 }
 
@@ -1155,4 +1190,130 @@ fn req_cmd_2_mode_contract_controls_match_the_rendered_window_builders() {
         built_drawio_ids, expected_drawio,
         "the draw.io builder renders all row-2 ids including page duplicate, in order"
     );
+}
+
+/// The draw.io toolbar is compact and two rows at 1920x1080: each label button keeps its
+/// label-sized width, the two rows are balanced by those widths instead of being stretched to fill
+/// the window, every control appears once in flow order, and page tabs are no longer inline in
+/// the shared toolbar (they live in the pane's page strip).
+#[test]
+fn req_cmd_2_drawio_toolbar_uses_compact_two_row_layout() {
+    let catalog = english_catalog();
+    let label = |key: &str| {
+        catalog
+            .messages
+            .iter()
+            .find(|(id, _)| id == key)
+            .map(|(_, text)| text.as_str())
+            .unwrap_or_else(|| panic!("catalog has {key}"))
+    };
+    let drawio = mode_toolbar_groups(ToolbarMode::Drawio);
+    assert_eq!(
+        drawio.iter().map(|group| group.id).collect::<Vec<_>>(),
+        ["drawio.file", "drawio.edit", "drawio.view", "drawio.pages"],
+        "draw.io groups are static; page tabs live in the pane strip"
+    );
+    assert!(drawio.iter().all(|group| !group.controls.is_empty()));
+    let groups: Vec<(&'static str, usize)> = format_groups()
+        .iter()
+        .filter(|group| FORMAT_UNIVERSAL_GROUPS.contains(&group.id))
+        .map(|group| {
+            (
+                group.id,
+                format_buttons()
+                    .iter()
+                    .filter(|button| button.group == group.id)
+                    .count(),
+            )
+        })
+        .chain(
+            drawio
+                .iter()
+                .map(|group| (group.label_key, group.controls.len())),
+        )
+        .collect();
+    let flow = format_flow(&groups);
+    let mut widths = Vec::new();
+    for group in &flow {
+        if group.section == ToolbarSection::Universal {
+            widths.extend(std::iter::repeat_n(FORMAT_BAR_BUTTON_SIZE, group.controls));
+        } else {
+            let spec = drawio
+                .iter()
+                .find(|spec| spec.label_key == group.id)
+                .expect("draw.io group in contract");
+            for &(_, label_key) in spec.controls {
+                widths.push(drawio_button_width(label(label_key)));
+            }
+        }
+    }
+    assert_eq!(widths.len(), flow.iter().map(|g| g.controls).sum::<usize>());
+    assert!(drawio_button_width("Save") < drawio_button_width("Bring to front"));
+    assert!(drawio_button_width("Bring to front") <= 141.0);
+    assert!(drawio_button_width("Save") <= 55.0);
+    for unit in [0.9_f32, 1.0, 1.25, 1.5] {
+        let bar = 1900.0 * unit;
+        let scaled: Vec<f32> = widths.iter().map(|w| w * unit).collect();
+        let layout = drawio_toolbar_lines(&flow, &scaled, bar, unit);
+        assert_eq!(layout.lines.len(), 2, "unit {unit}: two compact rows");
+        assert!(layout.moved.is_empty());
+        let mut shown = Vec::new();
+        let mut total_widths = Vec::new();
+        for line in &layout.lines {
+            assert!(line.controls > 0);
+            let mut row_width = 0.0;
+            let mut cursor = 0usize;
+            for segment in &line.segments {
+                // Position of this segment's group in the flow's flattened control order.
+                let group_start: usize = flow.iter().take(segment.group).map(|g| g.controls).sum();
+                let start = group_start + segment.start;
+                let end = group_start + segment.end;
+                let segment_width: f32 = widths[start..end].iter().map(|w| w * unit).sum();
+                row_width += segment_width;
+                let count = segment.end - segment.start;
+                row_width += count.saturating_sub(1) as f32 * FORMAT_GAP * unit;
+                for control in segment.start..segment.end {
+                    shown.push((segment.group, control));
+                }
+                cursor += count;
+            }
+            assert_eq!(cursor, line.controls);
+            let separators = line.segments.len().saturating_sub(1)
+                + usize::from(
+                    line.segments
+                        .first()
+                        .is_some_and(|segment| segment.divider_before),
+                );
+            row_width += separators as f32 * FORMAT_SEPARATOR * unit;
+            assert!(
+                row_width <= bar,
+                "unit {unit}: row is {row_width} px, wider than the {bar} px bar"
+            );
+            assert!(
+                row_width <= bar * 0.75,
+                "unit {unit}: row is {row_width} px, not compact against {bar} px"
+            );
+            total_widths.push(row_width);
+        }
+        assert!(
+            (total_widths[0] - total_widths[1]).abs() <= 220.0 * unit,
+            "unit {unit}: rows balanced by width, got {total_widths:?}"
+        );
+        let active: Vec<(usize, usize)> = flow
+            .iter()
+            .enumerate()
+            .flat_map(|(index, group)| {
+                (0..group.controls).map(move |control| (index, control))
+            })
+            .collect();
+        assert_eq!(shown, active, "unit {unit}: every control once in flow order");
+        // Edit is split at the balanced boundary, repeating its label on the second row.
+        assert_eq!(layout.lines[0].segments.last().map(|s| s.id), Some("toolbar.group.edit"));
+        assert_eq!(layout.lines[1].segments.first().map(|s| s.id), Some("toolbar.group.edit"));
+        assert!(layout.lines[1].segments[0].continuation);
+    }
+    // The shared untouched layout still gives Markdown the equal-slot fill at 1920.
+    let markdown = format_flow(&toolbar());
+    let markdown_layout = toolbar_lines(&markdown, 1920.0, 1.0);
+    assert!(markdown_layout.lines[0].button > FORMAT_BAR_BUTTON_SIZE);
 }

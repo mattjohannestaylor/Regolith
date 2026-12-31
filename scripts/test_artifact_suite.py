@@ -143,6 +143,8 @@ class ArtifactSuiteTests(unittest.TestCase):
         self.assertIn("APPIMAGE_EXTRACT_AND_RUN=1", appimage_wrapper)
         self.assertIn('mkdir -p "${XDG_STATE_HOME:?}/appimage-tmp"', appimage_wrapper)
         self.assertIn('export TMPDIR="${XDG_STATE_HOME:?}/appimage-tmp"', appimage_wrapper)
+        self.assertIn('export XDG_DATA_HOME="${XDG_STATE_HOME:?}/appimage-xdg-data"', appimage_wrapper)
+        self.assertIn('mkdir -p "${XDG_DATA_HOME:?}"', appimage_wrapper)
 
     def test_install_ocr_models_copies_both_files_into_the_artifact_data(self):
         package = self.root / "package"

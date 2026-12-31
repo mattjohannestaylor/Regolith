@@ -58,10 +58,11 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     # TABS-1: the start surface's only action.
     "start-new-note": ("tab-close-last", "new note button"),
     "save-button": ("save-button", "click    save button"),
-    # 2026-12-10: the two save toggles beside Save. The marker carries the state after the click.
+    # 2026-12-10: the two square save-toggle icons beside the square Save icon; the marker carries
+    # the state after the click. Adding icons changed the anchors, not the ids or log lines.
     "autosave-toggle": ("save-button", "click    autosave toggle on"),
     "instant-save-toggle": ("save-button", "click    instant save toggle on"),
-    # D257: the top row's vault name opens the switcher; D258: the overlay scrim closes it.
+    # D257: the top row's square vault folder button opens the switcher; D258: the overlay scrim closes it.
     "vault-name-button": ("vault-switch", "click    vault name button"),
     # 0.5.4: the vault switcher at the foot of the Files panel, and the text thickness.
     "vault-switcher": ("vault-switcher", "click    vault switcher"),
@@ -112,6 +113,8 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "tree-file": ("attachment", "click    file attachments/diagram.svg"),
     "outline-chevron": ("tree-outline-clicks", "outline fold "),
     "outline-text": ("tree-outline-clicks", "outline jump to "),
+    # The Outline pane's six H1..H6 maximum-level toggles (one id family, each level logged).
+    "outline-level": ("outline-levels", "outline max level H1"),
     # Press-only surfaces (C.6). Each starts a gesture with `.on_mouse_down`; the scenario drags or
     # presses it and the marker proves the press reached the control.
     "outline-row": ("context-menu", "outline right-click"),
@@ -210,6 +213,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "drawio-page-delete": ("drawio-inspector", "page delete requested"),
     "drawio-page-tab": ("drawio-inspector", "page selected "),
     "drawio-page-duplicate": ("drawio-inspector", "duplicated page as "),
+    "drawio-shapes-toggle": ("drawio-inspector", "opened the shape palette"),
     "drawio-shape": ("drawio-inspector", "added shape "),
     "drawio-geom-x": ("drawio-inspector", "opened the geometry editor x"),
     "drawio-geom-y": ("drawio-inspector", "opened the geometry editor y"),
@@ -253,6 +257,7 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "diagram-properties": ("mermaid-controls", "opened the property editor"),
     "diagram-rename": ("mermaid-export-rename", "rename node A"),
     "diagram-node": ("mermaid-controls", "selected node A"),
+    "diagram-socket": ("mermaid-socket", "started connecting from A"),
     "canvas-add": ("canvas", "canvas   added card "),
     # Canvas C4: the Add file card button and the zoom group, clicked by canvas-create. The
     # add-file marker is the placed card's own line (the button opens the picker; the scenario
@@ -264,6 +269,19 @@ CONTROL_CLICKS: dict[str, tuple[str, str]] = {
     "canvas-card-close": ("canvas-file", "canvas   card text updated "),
     "canvas-link": ("canvas", "canvas   link started"),
     "canvas-delete": ("canvas", "canvas   deleted card "),
+    # Shared Canvas toolbar (scenario `canvas-toolbar`): the Canvas mode groups added to the
+    # wrapped two-row bar. Every control runs the same board method as the Canvas menu row.
+    "canvas-add-link": ("canvas-toolbar", "canvas   link prompt opened"),
+    "canvas-add-group": ("canvas-toolbar", "canvas   group added "),
+    "canvas-set-node-colour": ("canvas-toolbar", "canvas   node colour editing a"),
+    "canvas-bring-front": ("canvas-toolbar", "node brought to front a"),
+    "canvas-send-back": ("canvas-toolbar", "node sent to back a"),
+    "canvas-group-background": ("canvas-toolbar", "opened GroupBackground"),
+    "canvas-group-background-cover": ("canvas-toolbar", "group background style set g cover"),
+    "canvas-group-background-ratio": ("canvas-toolbar", "group background style set g ratio"),
+    "canvas-group-background-repeat": ("canvas-toolbar", "group background style set g repeat"),
+    "canvas-group-background-clear": ("canvas-toolbar", "group background cleared g"),
+    "canvas-export-png": ("canvas-toolbar", "canvas   exported "),
     # Canvas C3: the edge popover's controls (scenario `canvas-edges`). The swatch family is
     # `("canvas-edge-colour", index)` — index 0 is Default, 1–6 the presets; the hex Apply
     # shares the colour-set marker.
@@ -491,6 +509,7 @@ def _family(name: str) -> str:
         "template-row",
         "property-row",
         "diagram-node",
+        "diagram-socket",
         "diagram-list-row",
         "pdf-form-set",
         "pdf-outline-item",

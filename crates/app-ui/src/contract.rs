@@ -108,17 +108,20 @@ pub enum ToolbarMode {
     Base,
     /// The native draw.io editor.
     Drawio,
+    /// A `.canvas` board.
+    Canvas,
 }
 
 impl ToolbarMode {
     /// Every mode with a shared two-row wrapped toolbar, in menu order.
-    pub const ALL: [ToolbarMode; 6] = [
+    pub const ALL: [ToolbarMode; 7] = [
         Self::Markdown,
         Self::Pdf,
         Self::Mermaid,
         Self::Excalidraw,
         Self::Base,
         Self::Drawio,
+        Self::Canvas,
     ];
 
     /// Whether the per-mode section is the Markdown group set.
@@ -130,7 +133,7 @@ impl ToolbarMode {
     pub fn routes_undo_redo(self) -> bool {
         matches!(
             self,
-            Self::Mermaid | Self::Excalidraw | Self::Base | Self::Drawio
+            Self::Mermaid | Self::Excalidraw | Self::Base | Self::Drawio | Self::Canvas
         )
     }
 
@@ -336,6 +339,60 @@ const DRAWIO_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[
     },
 ];
 
+const CANVAS_ADD: &[(&str, &str)] = &[
+    ("canvas-add", "canvas.add_card"),
+    ("canvas-add-file", "canvas.add_file_card"),
+    ("canvas-add-link", "canvas.add_link_card"),
+    ("canvas-add-group", "canvas.add_group"),
+];
+const CANVAS_EDIT: &[(&str, &str)] = &[
+    ("canvas-link", "canvas.link"),
+    ("canvas-delete", "canvas.delete_card"),
+    ("canvas-set-node-colour", "canvas.node_colour_action"),
+    ("canvas-bring-front", "canvas.bring_to_front"),
+    ("canvas-send-back", "canvas.send_to_back"),
+];
+const CANVAS_GROUP: &[(&str, &str)] = &[
+    ("canvas-group-background", "canvas.group_background"),
+    ("canvas-group-background-cover", "canvas.group_background_cover"),
+    ("canvas-group-background-ratio", "canvas.group_background_ratio"),
+    ("canvas-group-background-repeat", "canvas.group_background_repeat"),
+    ("canvas-group-background-clear", "canvas.group_background_clear"),
+];
+const CANVAS_VIEW: &[(&str, &str)] = &[
+    ("canvas-zoom-out", "canvas.zoom_out"),
+    ("canvas-zoom-in", "canvas.zoom_in"),
+    ("canvas-zoom-fit", "canvas.zoom_fit"),
+];
+const CANVAS_FILE: &[(&str, &str)] = &[("canvas-export-png", "canvas.export_png")];
+const CANVAS_MODEL_GROUPS: &[ModeToolbarGroupSpec] = &[
+    ModeToolbarGroupSpec {
+        id: "canvas.add",
+        label_key: "toolbar.group.canvas_add",
+        controls: CANVAS_ADD,
+    },
+    ModeToolbarGroupSpec {
+        id: "canvas.edit",
+        label_key: "toolbar.group.canvas_edit",
+        controls: CANVAS_EDIT,
+    },
+    ModeToolbarGroupSpec {
+        id: "canvas.group",
+        label_key: "toolbar.group.canvas_group",
+        controls: CANVAS_GROUP,
+    },
+    ModeToolbarGroupSpec {
+        id: "canvas.view",
+        label_key: "toolbar.group.canvas_view",
+        controls: CANVAS_VIEW,
+    },
+    ModeToolbarGroupSpec {
+        id: "canvas.file",
+        label_key: "toolbar.group.canvas_file",
+        controls: CANVAS_FILE,
+    },
+];
+
 /// The groups of a mode's per-mode toolbar section, in drawing order. These follow the universal
 /// groups and the divider in the wrapped flow. Markdown has none here (its per-mode groups are
 /// [`FORMAT_MARKDOWN_GROUPS`]).
@@ -347,6 +404,7 @@ pub fn mode_toolbar_groups(mode: ToolbarMode) -> &'static [ModeToolbarGroupSpec]
         ToolbarMode::Excalidraw => EXCALIDRAW_MODEL_GROUPS,
         ToolbarMode::Base => BASE_MODEL_GROUPS,
         ToolbarMode::Drawio => DRAWIO_MODEL_GROUPS,
+        ToolbarMode::Canvas => CANVAS_MODEL_GROUPS,
     }
 }
 
@@ -696,6 +754,101 @@ pub fn toolbar_lines<'a>(groups: &[ToolbarFlowGroup<'a>], bar: f32, unit: f32) -
         active.retain(|&i| i != index);
         moved.push(id);
     }
+}
+
+/// The compact label-button width of one draw.io toolbar control at UI scale 1. It grows with the
+/// label text (CommitMono is monospaced, so the character count is the measure) instead of being
+/// stretched to fill the bar: "Save" and "Fit" stay small while "Bring to front" and "Duplicate
+/// page" still fit their text. The draw.io builder sets each button to this width and
+/// [`drawio_toolbar_lines`] balances the two rows with the same values.
+pub fn drawio_button_width(label: &str) -> f32 {
+    let text = label.chars().count() as f32 * 8.6 + 20.0;
+    text.max(44.0)
+}
+
+/// The horizontal room of one compact draw.io row: its control widths plus the inner gaps and the
+/// group dividers the renderer draws between its segments.
+fn drawio_row_width(
+    layout: &ToolbarRowLayout<'_>,
+    widths: &[f32],
+    from: usize,
+    to: usize,
+    unit: f32,
+) -> f32 {
+    let end = to.min(widths.len());
+    let start = from.min(end);
+    let controls: f32 = widths[start..end].iter().sum();
+    let gaps: usize = layout
+        .segments
+        .iter()
+        .map(|segment| (segment.end - segment.start).saturating_sub(1))
+        .sum();
+    let separators = layout.segments.len().saturating_sub(1)
+        + usize::from(
+            layout
+                .segments
+                .first()
+                .is_some_and(|segment| segment.divider_before),
+        );
+    controls + (gaps as f32 * FORMAT_GAP + separators as f32 * FORMAT_SEPARATOR) * unit
+}
+
+/// Wraps the draw.io toolbar flow across the same two rows at the same universal/mode divider as
+/// [`toolbar_lines`], but chooses the control boundary that balances the rows' compact control
+/// widths instead of the controls' count. Each control keeps its own width from the builder
+/// ([`drawio_button_width`] for label buttons, [`FORMAT_BAR_BUTTON_SIZE`] for the universal icon
+/// buttons), so the row does not stretch a handful of controls across the whole window. `widths`
+/// holds one width (physical pixels) per active control in flow order. The function is opt-in:
+/// Markdown, PDF, Mermaid, Excalidraw and Base keep the equal-slot `toolbar_lines` layout.
+pub fn drawio_toolbar_lines<'a>(
+    groups: &[ToolbarFlowGroup<'a>],
+    widths: &[f32],
+    bar: f32,
+    unit: f32,
+) -> ToolbarLines<'a> {
+    let active: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.controls > 0)
+        .map(|(index, _)| index)
+        .collect();
+    let total: usize = active.iter().map(|&index| groups[index].controls).sum();
+    if total == 0 {
+        return ToolbarLines::default();
+    }
+    if total == 1 {
+        let first = toolbar_row_layout(groups, &active, 0, total, false, bar, unit);
+        return ToolbarLines {
+            lines: vec![first],
+            moved: Vec::new(),
+        };
+    }
+    let mut best: Option<((u8, f32, f32), ToolbarLines<'a>)> = None;
+    for cut in 1..total {
+        let first = toolbar_row_layout(groups, &active, 0, cut, false, bar, unit);
+        let second = toolbar_row_layout(groups, &active, cut, total, false, bar, unit);
+        if first.controls == 0 || second.controls == 0 {
+            continue;
+        }
+        let first_width = drawio_row_width(&first, widths, 0, cut, unit);
+        let second_width = drawio_row_width(&second, widths, cut, total, unit);
+        let fits = u8::from(first_width > bar || second_width > bar);
+        let key = (
+            fits,
+            first_width.max(second_width),
+            (first_width - second_width).abs(),
+        );
+        if best.as_ref().is_none_or(|(best_key, _)| key < *best_key) {
+            best = Some((
+                key,
+                ToolbarLines {
+                    lines: vec![first, second],
+                    moved: Vec::new(),
+                },
+            ));
+        }
+    }
+    best.map_or_else(ToolbarLines::default, |(_, lines)| lines)
 }
 
 /// The groups in the order they are drawn.
@@ -1753,6 +1906,7 @@ mod tests {
             ToolbarMode::Excalidraw,
             ToolbarMode::Base,
             ToolbarMode::Drawio,
+            ToolbarMode::Canvas,
         ] {
             let ids = format_mode_groups(mode);
             assert!(ids.iter().all(|id| !markdown.contains(id)), "{mode:?}");
@@ -1789,6 +1943,7 @@ mod tests {
             ToolbarMode::Excalidraw,
             ToolbarMode::Base,
             ToolbarMode::Drawio,
+            ToolbarMode::Canvas,
         ] {
             assert!(mode.routes_undo_redo());
             assert!(mode.universal_unavailable_reason("format.undo").is_none());

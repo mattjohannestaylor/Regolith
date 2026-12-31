@@ -3,7 +3,42 @@
 
 use std::collections::BTreeSet;
 
+use regolith_markdown_app_model::{Value, parse_settings};
 use regolith_markdown_syntax::HeadingRef;
+
+/// The highest heading level shown by default: every level, so the outline is unfiltered.
+pub const DEFAULT_OUTLINE_MAX_LEVEL: u8 = 6;
+
+/// The settings key that stores the chosen maximum outline heading level (1 to 6).
+pub const OUTLINE_MAX_LEVEL_KEY: &str = "outline.max_level";
+
+/// Keep a maximum heading level inside the six heading levels.
+pub fn clamp_outline_level(level: u8) -> u8 {
+    level.clamp(1, DEFAULT_OUTLINE_MAX_LEVEL)
+}
+
+/// The maximum heading level stored in a settings file's text, or 6 when it is absent or
+/// damaged. Kept pure beside the outline model so the settings round trip is testable headless.
+pub fn outline_max_level_in(text: &str) -> u8 {
+    match parse_settings(text)
+        .ok()
+        .and_then(|doc| doc.get(OUTLINE_MAX_LEVEL_KEY))
+    {
+        Some(Value::Int(level)) => level.clamp(1, i64::from(DEFAULT_OUTLINE_MAX_LEVEL)) as u8,
+        _ => DEFAULT_OUTLINE_MAX_LEVEL,
+    }
+}
+
+/// A settings file's text with the maximum outline heading level set, keeping every other key,
+/// comment and layout (SET-5). Pure: the caller writes the returned text.
+pub fn settings_with_outline_max_level(existing: &str, level: u8) -> Result<String, String> {
+    let mut doc = parse_settings(existing).map_err(|e| e.to_string())?;
+    doc.set(
+        OUTLINE_MAX_LEVEL_KEY,
+        Value::Int(i64::from(clamp_outline_level(level))),
+    );
+    Ok(doc.to_toml())
+}
 
 /// One heading and what sits under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +158,26 @@ pub fn toggle_collapsed(collapsed: &mut BTreeSet<Vec<usize>>, path: &[usize]) {
     }
 }
 
+/// The node at `path` from the top, or `None` if the path leaves the tree.
+fn node_at<'a>(nodes: &'a [OutlineNode], path: &[usize]) -> Option<&'a OutlineNode> {
+    let mut at = nodes;
+    let mut node = None;
+    for &i in path {
+        let next = at.get(i)?;
+        node = Some(next);
+        at = &next.children;
+    }
+    node
+}
+
+/// How many headings the note has, at every level.
+pub fn heading_count(outline: &Outline) -> usize {
+    fn count(nodes: &[OutlineNode]) -> usize {
+        nodes.iter().map(|n| 1 + count(&n.children)).sum()
+    }
+    count(&outline.nodes)
+}
+
 /// The rows to draw, hiding the children of collapsed nodes. When the current section is inside a
 /// collapsed node, that node is the one marked.
 pub fn outline_rows(
@@ -130,38 +185,82 @@ pub fn outline_rows(
     collapsed: &BTreeSet<Vec<usize>>,
     caret: usize,
 ) -> Vec<OutlineRow> {
+    outline_rows_up_to(
+        outline,
+        collapsed,
+        caret,
+        DEFAULT_OUTLINE_MAX_LEVEL,
+    )
+}
+
+/// The rows to draw when the panel shows headings at levels 1 through `max_level` only. A deeper
+/// heading is left out; a visible heading is still foldable only over its visible children, and
+/// the current section under a hidden heading is marked on its deepest visible parent. Visible
+/// rows keep their tree paths, so folding, jumps and the context menu act on the same node.
+pub fn outline_rows_up_to(
+    outline: &Outline,
+    collapsed: &BTreeSet<Vec<usize>>,
+    caret: usize,
+    max_level: u8,
+) -> Vec<OutlineRow> {
+    let max_level = clamp_outline_level(max_level);
     let current = current_section(outline, caret);
-    // Cut the current path at the first collapsed ancestor.
-    let marked: Option<Vec<usize>> = current.map(|path| {
-        for k in 0..path.len() {
-            if k + 1 < path.len() && collapsed.contains(&path[..=k]) {
-                return path[..=k].to_vec();
+    // Cut the current path to its deepest visible node, then at the first collapsed ancestor.
+    let marked: Option<Vec<usize>> = current.and_then(|path| {
+        let mut visible = 0;
+        for depth in 1..=path.len() {
+            match node_at(&outline.nodes, &path[..depth]) {
+                Some(node) if node.level <= max_level => visible = depth,
+                _ => break,
             }
         }
-        path
+        if visible == 0 {
+            return None;
+        }
+        let path = &path[..visible];
+        for k in 0..path.len() {
+            if k + 1 < path.len() && collapsed.contains(&path[..=k]) {
+                return Some(path[..=k].to_vec());
+            }
+        }
+        Some(path.to_vec())
     });
     fn walk(
         nodes: &[OutlineNode],
         prefix: &mut Vec<usize>,
         collapsed: &BTreeSet<Vec<usize>>,
+        max_level: u8,
         marked: &Option<Vec<usize>>,
         out: &mut Vec<OutlineRow>,
     ) {
         for (i, n) in nodes.iter().enumerate() {
+            // Children are always deeper than their parent, so a hidden node hides its whole
+            // subtree as well.
+            if n.level > max_level {
+                continue;
+            }
             prefix.push(i);
-            let is_collapsed = !n.children.is_empty() && collapsed.contains(prefix.as_slice());
+            let has_children = n.children.iter().any(|c| c.level <= max_level);
+            let is_collapsed = has_children && collapsed.contains(prefix.as_slice());
             out.push(OutlineRow {
                 path: prefix.clone(),
                 depth: prefix.len() - 1,
                 level: n.level,
                 text: n.text.clone(),
                 jump_to: n.offset,
-                has_children: !n.children.is_empty(),
+                has_children,
                 collapsed: is_collapsed,
                 current: marked.as_deref() == Some(prefix.as_slice()),
             });
             if !is_collapsed {
-                walk(&n.children, prefix, collapsed, marked, out);
+                walk(
+                    &n.children,
+                    prefix,
+                    collapsed,
+                    max_level,
+                    marked,
+                    out,
+                );
             }
             prefix.pop();
         }
@@ -171,6 +270,7 @@ pub fn outline_rows(
         &outline.nodes,
         &mut Vec::new(),
         collapsed,
+        max_level,
         &marked,
         &mut out,
     );

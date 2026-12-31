@@ -11,8 +11,8 @@ use std::fmt;
 
 use regolith_markdown_diagram_view::{DiagramError, detect, to_png, to_svg};
 use regolith_markdown_mermaid_editor::{
-    ApplyResult, Diagram, DiagramCapabilities, Edit, EditorError, FormSpec, ThemeKind, apply_edit,
-    parse, render_svg,
+    ApplyResult, Diagram, DiagramCapabilities, Edit, EditorError, FormSpec, Point, ThemeKind,
+    apply_edit, parse, render_svg,
 };
 
 use crate::inline_diagram::InlineDiagramTarget;
@@ -580,6 +580,57 @@ pub fn mermaid_menu_reason(
         "menu.mermaid_export_svg" | "menu.mermaid_export_png" => None,
         _ => None,
     }
+}
+
+/// The display title of a diagram tab: the file's own name (extension included, like a PDF or
+/// loose file) when the tab is backed by a vault file, else the generic editor title supplied by
+/// the caller (a new or inline diagram). Pure so the naming is testable without a window.
+pub fn diagram_tab_title(path: Option<&str>, fallback: &str) -> String {
+    path.and_then(|path| path.rsplit(|ch| ch == '/' || ch == '\\').next())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+/// The node id under a connection drag pointer, or `None` when the pointer is over empty canvas
+/// space or the source node itself. Pure geometry over the parsed layout.
+pub fn diagram_connect_target_at(diagram: &Diagram, source: &str, pointer: Point) -> Option<String> {
+    diagram
+        .node_at(pointer.x, pointer.y)
+        .filter(|node| node.id != source)
+        .map(|node| node.id.clone())
+}
+
+/// What releasing a connection drag does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiagramConnectDrop {
+    /// Connect the source to an existing target node with its real id.
+    Edge { from: String, to: String },
+    /// Spawn a new node connected from the source (empty canvas release, or a socket click).
+    NewNode { from: String },
+}
+
+/// Resolve a socket release at board-local `pointer`: another node connects source→target, empty
+/// canvas spawns a connected node, and a click that stayed on the source's own socket spawns too.
+/// A drag released back over the source node cancels instead of making a self-loop.
+pub fn diagram_connect_drop(
+    diagram: &Diagram,
+    source: &str,
+    pointer: Point,
+    moved: bool,
+) -> Option<DiagramConnectDrop> {
+    if let Some(target) = diagram_connect_target_at(diagram, source, pointer) {
+        return Some(DiagramConnectDrop::Edge {
+            from: source.to_string(),
+            to: target,
+        });
+    }
+    if diagram.node_at(pointer.x, pointer.y).is_some() && moved {
+        return None;
+    }
+    Some(DiagramConnectDrop::NewNode {
+        from: source.to_string(),
+    })
 }
 
 /// The three corners of an arrowhead `size` long at `to`, pointing from `from` (SURF-8, D260): the tip at `to`,

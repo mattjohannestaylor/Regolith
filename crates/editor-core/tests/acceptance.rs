@@ -227,6 +227,27 @@ fn req_ed_5_r2_block_markers_are_revealed_when_the_caret_is_on_their_line() {
 }
 
 #[test]
+fn req_ed_5_r2_a_callout_section_reveals_its_marker_from_any_line() {
+    let text = "> [!NOTE]\n> body\n\nafter";
+    let after = text.find("after").unwrap();
+    let outside = editor_with(text, caret(after));
+    assert!(
+        concealed(outside.as_ref(), text.len())
+            .iter()
+            .any(|r| r.start == 0),
+        "outside the callout the `> ` marker is concealed"
+    );
+    let body = text.find("body").unwrap();
+    let inside = editor_with(text, caret(body));
+    assert!(
+        !concealed(inside.as_ref(), text.len())
+            .iter()
+            .any(|r| r.start == 0),
+        "a caret on any line of the callout section reveals its marker"
+    );
+}
+
+#[test]
 fn req_ed_5_r2_unrevealed_list_markers_show_a_glyph_and_task_boxes_become_widgets() {
     let text = "- item\n\nother";
     let off = editor_with(text, caret(10));
