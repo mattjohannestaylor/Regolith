@@ -144,8 +144,10 @@ install -Dm 0644 "$ROOT/crates/app-ui/assets/fonts/LICENSE-CommitMono.txt" "$APP
 # the app, because KWin on Wayland matches the window's app_id (`regolith`) to `regolith.desktop`
 # under XDG_DATA_HOME/applications and resolves `Icon=regolith` from XDG_DATA_HOME/icons/hicolor;
 # an AppImage's bundled copies live only in the read-only mount where the desktop never looks.
-# The user desktop entry rewrites Exec= to the quoted absolute AppImage path and Icon= to regolith;
-# writes are atomic, idempotent and best-effort so a read-only home still launches the app.
+# The user desktop entry is built from the shipped usr/share/applications copy (the AppDir root copy
+# carries appimagetool's X-AppImage-Version stamp), rewrites Exec= to the quoted absolute AppImage path
+# and Icon= to regolith; writes are atomic, idempotent and best-effort so a read-only home still
+# launches the app.
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -215,7 +217,7 @@ appimage_register_desktop() {
             esac
             ;;
     esac
-    _reg_source_desktop="$HERE/regolith.desktop"
+    _reg_source_desktop="$HERE/usr/share/applications/regolith.desktop"
     if [ ! -f "$_reg_source_desktop" ]; then
         printf 'AppRun: %s is missing; skipping desktop registration\n' "$_reg_source_desktop" >&2
         return 0

@@ -17,8 +17,9 @@ runs the shipped AppImage under a private Xvfb with isolated HOME/XDG/TMPDIR gua
     hicolor Regolith icons under the isolated `XDG_DATA_HOME`, with a quoted absolute `Exec=` for
     the launched AppImage path (the staging path contains spaces), `Icon=regolith`, and every
     expected icon present and valid; relaunching leaves unchanged files untouched;
-  * the extracted AppImage payload carries the shipped desktop entry and the eight PNG sizes plus
-    the scalable SVG;
+  * the extracted AppImage payload carries the shipped desktop entry (the AppDir root copy may add
+    only appimagetool's `X-AppImage-Version=<version>` key) and the eight PNG sizes plus the
+    scalable SVG;
   * the AppImage writes nothing outside `Data/` and that user-level desktop registration, and its
     fixed package files are unchanged.
 
@@ -272,7 +273,9 @@ def desktop_registration_problems(
 
 
 def extracted_appdir_problems(
-    appdir: pathlib.Path, repo_desktop: pathlib.Path | None = None
+    appdir: pathlib.Path,
+    repo_desktop: pathlib.Path | None = None,
+    version: str | None = None,
 ) -> list[str]:
     """Everything wrong with the desktop entry and icons embedded in an extracted AppDir."""
     problems: list[str] = []
@@ -283,8 +286,15 @@ def extracted_appdir_problems(
         path = appdir / rel
         if not path.is_file():
             problems.append(f"the embedded desktop entry is missing: {rel}")
-        elif expected_desktop is not None and path.read_bytes() != expected_desktop:
-            problems.append(f"the embedded desktop entry {rel} differs from {repo_desktop.name}")
+        elif expected_desktop is not None:
+            actual = path.read_bytes()
+            allowed = [expected_desktop]
+            if rel == DESKTOP_BASENAME and version is not None:
+                # appimagetool stamps the AppDir root copy with the AppImage version; the installed
+                # usr/share/applications copy must stay byte-identical to the shipped entry.
+                allowed.append(expected_desktop + f"X-AppImage-Version={version}\n".encode())
+            if actual not in allowed:
+                problems.append(f"the embedded desktop entry {rel} differs from {repo_desktop.name}")
     problems.extend(_png_problems(appdir / "regolith.png", ROOT_ICON_SIZE, "AppDir root regolith.png"))
     dir_icon = appdir / ".DirIcon"
     if not dir_icon.exists():
@@ -341,7 +351,9 @@ def verify_extracted_appdir(
             f"the AppImage did not extract its payload (exit {result.returncode}): "
             f"{result.stderr.strip()}"
         )
-    problems = extracted_appdir_problems(extract_dir / "squashfs-root", repo_desktop)
+    problems = extracted_appdir_problems(
+        extract_dir / "squashfs-root", repo_desktop, rs.workspace_version()
+    )
     if problems:
         raise RuntimeError("the AppImage payload desktop entry/icons are wrong: " + "; ".join(problems))
 

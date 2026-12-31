@@ -280,14 +280,37 @@ class AppImageSmokeTests(unittest.TestCase):
 
     def test_extracted_appdir_checks_desktop_entry_and_icons(self):
         repo_desktop = ais.ROOT / "packaging" / "linux" / "regolith.desktop"
+        expected_desktop = repo_desktop.read_bytes()
         appdir = make_appdir(self.root, repo_desktop)
         self.assertEqual(ais.extracted_appdir_problems(appdir, repo_desktop), [])
 
+        # appimagetool adds X-AppImage-Version to the AppDir root copy after staging.
+        stamped = expected_desktop + f"X-AppImage-Version={VERSION}\n".encode()
+        (appdir / "regolith.desktop").write_bytes(stamped)
+        self.assertEqual(
+            ais.extracted_appdir_problems(appdir, repo_desktop, VERSION), []
+        )
+        wrong_version = ais.extracted_appdir_problems(appdir, repo_desktop, "9.9.9")
+        self.assertTrue(
+            any("regolith.desktop differs" in problem for problem in wrong_version),
+            wrong_version,
+        )
+        (appdir / "usr/share/applications/regolith.desktop").write_bytes(stamped)
+        problems = ais.extracted_appdir_problems(appdir, repo_desktop, VERSION)
+        self.assertTrue(
+            any(
+                "usr/share/applications/regolith.desktop differs" in problem
+                for problem in problems
+            ),
+            problems,
+        )
+        (appdir / "usr/share/applications/regolith.desktop").write_bytes(expected_desktop)
+
         (appdir / "regolith.desktop").write_text("[Desktop Entry]\n", encoding="utf-8")
-        problems = ais.extracted_appdir_problems(appdir, repo_desktop)
+        problems = ais.extracted_appdir_problems(appdir, repo_desktop, VERSION)
         self.assertTrue(any("regolith.desktop differs" in problem for problem in problems), problems)
 
-        (appdir / "regolith.desktop").write_bytes(repo_desktop.read_bytes())
+        (appdir / "regolith.desktop").write_bytes(expected_desktop)
         (appdir / "usr/share/icons/hicolor/128x128/apps/regolith.png").unlink()
         problems = ais.extracted_appdir_problems(appdir, repo_desktop)
         self.assertTrue(any("128x128/apps/regolith.png is missing" in problem for problem in problems))

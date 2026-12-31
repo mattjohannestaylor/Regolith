@@ -113,7 +113,9 @@ Plasma Wayland, KWin looks up the window's `app_id` (`regolith`, set in `crates/
 `<app_id>.desktop` in `$XDG_DATA_HOME/applications` or the system application directories and resolves its
 `Icon=` from the icon theme; the bundled entry and icons inside the read-only mount are not seen there, so a
 bare AppImage falls back to the generic Wayland "W" icon. `AppRun` writes
-`${XDG_DATA_HOME:-$HOME/.local/share}/applications/regolith.desktop` with `Exec=` rewritten to the quoted
+`${XDG_DATA_HOME:-$HOME/.local/share}/applications/regolith.desktop` from the shipped
+`AppDir/usr/share/applications/regolith.desktop` (appimagetool stamps its `X-AppImage-Version=` key only on
+the AppDir root copy) with `Exec=` rewritten to the quoted
 absolute path of the running AppImage plus `%F` and `Icon=regolith`, and copies the eight hicolor PNG sizes
 plus the scalable SVG from the AppDir into `${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor`. A relative or
 empty `XDG_DATA_HOME` falls back to `$HOME/.local/share` as the XDG base-directory spec requires; both the

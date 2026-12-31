@@ -205,8 +205,9 @@ def main() -> int:
         'XDG_DATA_HOME' in appimage
         and 'applications' in appimage
         and 'regolith.desktop' in appimage
-        and 'Icon=regolith' in appimage,
-        "AppRun registers regolith.desktop with Icon=regolith under XDG_DATA_HOME/applications",
+        and 'Icon=regolith' in appimage
+        and '"$HERE/usr/share/applications/regolith.desktop"' in appimage,
+        "AppRun registers the shipped usr/share/applications/regolith.desktop with Icon=regolith under XDG_DATA_HOME/applications",
     )
     check(
         'icons/hicolor' in appimage
