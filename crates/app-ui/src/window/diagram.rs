@@ -1168,7 +1168,8 @@ impl RootView {
             || (pointer.0 - drag.start.0).hypot(pointer.1 - drag.start.1)
                 > DIAGRAM_CONNECT_DRAG_THRESHOLD_PX;
         if cancelled {
-            self.log.event("diagram", "connect cancelled outside the canvas");
+            self.log
+                .event("diagram", "connect cancelled outside the canvas");
             if let Some(state) = self.diagram.as_mut() {
                 state.message = "connect cancelled".to_string();
             }
@@ -2479,7 +2480,12 @@ impl RootView {
             let (from_x, from_y) = parsed
                 .as_ref()
                 .and_then(|diagram| diagram.node(&drag.from))
-                .map(|node| (node.rect.x + node.rect.width / 2.0, node.rect.y + node.rect.height))
+                .map(|node| {
+                    (
+                        node.rect.x + node.rect.width / 2.0,
+                        node.rect.y + node.rect.height,
+                    )
+                })
                 .unwrap_or(drag.start);
             (
                 from_x,
@@ -2558,15 +2564,14 @@ impl RootView {
                             }
                         }
                         if let Some((from_x, from_y, to_x, to_y, target)) = drag_paint.clone() {
-                            let colour = if target.is_some() { p.success } else { p.accent };
-                            let start = point(
-                                bounds.origin.x + px(from_x),
-                                bounds.origin.y + px(from_y),
-                            );
-                            let end = point(
-                                bounds.origin.x + px(to_x),
-                                bounds.origin.y + px(to_y),
-                            );
+                            let colour = if target.is_some() {
+                                p.success
+                            } else {
+                                p.accent
+                            };
+                            let start =
+                                point(bounds.origin.x + px(from_x), bounds.origin.y + px(from_y));
+                            let end = point(bounds.origin.x + px(to_x), bounds.origin.y + px(to_y));
                             let mut path = PathBuilder::stroke(px(2.));
                             path.move_to(start);
                             path.line_to(end);
@@ -2669,13 +2674,7 @@ impl RootView {
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                         }))
-                        .child(
-                            div()
-                                .w(px(4.))
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(rgb(p.accent)),
-                        ),
+                        .child(div().w(px(4.)).h(px(4.)).rounded_full().bg(rgb(p.accent))),
                 );
             }
             board = board.child(node);
@@ -2722,9 +2721,7 @@ impl RootView {
             );
         }
         let mut column = div().flex_1().h_full().min_h(px(0.)).flex().flex_col();
-        if is_mermaid
-            && let Some(path) = file_path.as_ref()
-        {
+        if is_mermaid && let Some(path) = file_path.as_ref() {
             column = column.child(
                 div()
                     .id("diagram-file-path")
@@ -3758,8 +3755,7 @@ impl RootView {
                 ..Default::default()
             }
         } else {
-            ButtonState::disabled(true)
-                .tip(format!("{} ({card_why})", self.msg("canvas.link")))
+            ButtonState::disabled(true).tip(format!("{} ({card_why})", self.msg("canvas.link")))
         };
         let item = |this: &Self,
                     id: &'static str,

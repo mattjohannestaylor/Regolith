@@ -1302,14 +1302,21 @@ fn req_cmd_2_drawio_toolbar_uses_compact_two_row_layout() {
         let active: Vec<(usize, usize)> = flow
             .iter()
             .enumerate()
-            .flat_map(|(index, group)| {
-                (0..group.controls).map(move |control| (index, control))
-            })
+            .flat_map(|(index, group)| (0..group.controls).map(move |control| (index, control)))
             .collect();
-        assert_eq!(shown, active, "unit {unit}: every control once in flow order");
+        assert_eq!(
+            shown, active,
+            "unit {unit}: every control once in flow order"
+        );
         // Edit is split at the balanced boundary, repeating its label on the second row.
-        assert_eq!(layout.lines[0].segments.last().map(|s| s.id), Some("toolbar.group.edit"));
-        assert_eq!(layout.lines[1].segments.first().map(|s| s.id), Some("toolbar.group.edit"));
+        assert_eq!(
+            layout.lines[0].segments.last().map(|s| s.id),
+            Some("toolbar.group.edit")
+        );
+        assert_eq!(
+            layout.lines[1].segments.first().map(|s| s.id),
+            Some("toolbar.group.edit")
+        );
         assert!(layout.lines[1].segments[0].continuation);
     }
     // The shared untouched layout still gives Markdown the equal-slot fill at 1920.

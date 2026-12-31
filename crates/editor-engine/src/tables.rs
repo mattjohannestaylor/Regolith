@@ -308,8 +308,7 @@ impl EditorState {
     /// separator) — so Tab navigates cells instead of indenting.
     pub fn caret_in_table(&self) -> bool {
         let (row, _) = self.row_col(self.cursor_offset());
-        self.table_row_meta(row)
-            .is_some_and(|t| !t.is_separator)
+        self.table_row_meta(row).is_some_and(|t| !t.is_separator)
     }
 
     /// Cell-aware vertical caret move inside a table: keep the same column (cell +

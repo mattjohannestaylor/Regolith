@@ -945,8 +945,7 @@ fn req_toc_1_the_tree_collapses_and_the_collapsed_node_carries_the_highlight() {
 
 #[test]
 fn req_toc_4_the_outline_shows_only_headings_up_to_the_chosen_level() {
-    let note =
-        "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n## Seven\n# Eight\n";
+    let note = "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n## Seven\n# Eight\n";
     let o = build_outline(&scan(note).headings, note.len());
     assert_eq!(heading_count(&o), 8);
     let caret = note.find("#### Four").expect("Four") + 2;
@@ -961,11 +960,7 @@ fn req_toc_4_the_outline_shows_only_headings_up_to_the_chosen_level() {
     let expected: [(u8, &[&str], &str); 6] = [
         (1, &["One", "Eight"], "One"),
         (2, &["One", "Two", "Seven", "Eight"], "Two"),
-        (
-            3,
-            &["One", "Two", "Three", "Seven", "Eight"],
-            "Three",
-        ),
+        (3, &["One", "Two", "Three", "Seven", "Eight"], "Three"),
         (
             4,
             &["One", "Two", "Three", "Four", "Seven", "Eight"],
@@ -973,9 +968,7 @@ fn req_toc_4_the_outline_shows_only_headings_up_to_the_chosen_level() {
         ),
         (
             5,
-            &[
-                "One", "Two", "Three", "Four", "Five", "Seven", "Eight",
-            ],
+            &["One", "Two", "Three", "Four", "Five", "Seven", "Eight"],
             "Four",
         ),
         (
@@ -1074,7 +1067,10 @@ fn req_toc_6_the_outline_level_controls_are_wired_to_the_window() {
         "save_outline_max_level(level)",
         "self.outline_current = None",
     ] {
-        assert!(choose.contains(expected), "choose_outline_max_level: {expected}");
+        assert!(
+            choose.contains(expected),
+            "choose_outline_max_level: {expected}"
+        );
     }
     for expected in [
         "(\"outline-level\", level - 1)",
@@ -4560,7 +4556,11 @@ fn req_canvas_19_the_canvas_tab_uses_a_shared_two_row_editor_toolbar() {
         "the wrapped bar must build the Canvas mode groups"
     );
     let pane = fn_body(&source, "canvas_pane");
-    for old in ["\"canvas-add\"", "\"canvas-zoom-out\"", "\"canvas-zoom-readout\""] {
+    for old in [
+        "\"canvas-add\"",
+        "\"canvas-zoom-out\"",
+        "\"canvas-zoom-readout\"",
+    ] {
         assert!(
             !pane.contains(old),
             "the canvas pane still draws its own toolbar control {old}"
@@ -4735,7 +4735,11 @@ fn req_vis_4_the_top_row_save_controls_are_square_icons_without_brand_or_note_pa
         );
         paths.insert(icon.path);
     }
-    assert_eq!(paths.len(), 3, "the three top-row actions use distinct icons");
+    assert_eq!(
+        paths.len(),
+        3,
+        "the three top-row actions use distinct icons"
+    );
 
     let source = window_source();
     assert!(
@@ -5120,7 +5124,11 @@ fn req_dgm_6_mermaid_file_open_shows_the_file_path_and_name() {
     let state = DiagramState::new(DiagramDoc::Mermaid, sample.clone());
     assert_eq!(state.source, sample, "the file's own bytes are loaded");
     let parsed = state.parsed().expect("Sample.mermaid parses");
-    let labels: Vec<&str> = parsed.nodes.iter().map(|node| node.label.as_str()).collect();
+    let labels: Vec<&str> = parsed
+        .nodes
+        .iter()
+        .map(|node| node.label.as_str())
+        .collect();
     assert!(labels.contains(&"Start") && labels.contains(&"Finish"));
 }
 
@@ -5146,7 +5154,10 @@ fn req_dgm_6_socket_connect_drop_uses_real_ids_and_spawns_on_empty_canvas() {
         y: diagram.height + 100.0,
     };
     assert_eq!(diagram_connect_target_at(&diagram, "A", on_a), None);
-    assert_eq!(diagram_connect_target_at(&diagram, "A", on_b), Some("B".into()));
+    assert_eq!(
+        diagram_connect_target_at(&diagram, "A", on_b),
+        Some("B".into())
+    );
     assert_eq!(
         diagram_connect_drop(&diagram, "A", on_b, true),
         Some(DiagramConnectDrop::Edge {

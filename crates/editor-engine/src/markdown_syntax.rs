@@ -360,8 +360,7 @@ pub(crate) fn hidden_runs(
         // Every marker (formatting and structural) reveals when the caret's
         // construct contains it or a selection touches the line; a painted
         // gutter's prefix stays hidden behind its glyph while off the line.
-        let hidden = span.style.hide
-            && (force || (!reveal_inline && !in_construct && !in_prefix));
+        let hidden = span.style.hide && (force || (!reveal_inline && !in_construct && !in_prefix));
         if !hidden {
             segs.push((span.range.clone(), Some(&span.style), None));
         } else if let Some(rep) = span.style.replace.clone() {
@@ -3609,7 +3608,10 @@ pub(crate) mod tests {
             // Caret after the trailing ` x`: the construct stays rendered.
             let outside = Some(line.len() - 1);
             let (d, _, _) = hidden_runs(line, &font, c, &[], outside, 0, 0, false, &st);
-            assert!(!d.contains("**") && !d.contains('~') && !d.contains('`'), "{d:?}");
+            assert!(
+                !d.contains("**") && !d.contains('~') && !d.contains('`'),
+                "{d:?}"
+            );
         }
         // Structural constructs reveal the same way: a wiki link's brackets show
         // while the caret is inside it.

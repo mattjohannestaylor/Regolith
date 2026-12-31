@@ -1300,7 +1300,10 @@ impl RootView {
             let autosave_tip = if self.autosave {
                 self.msgf("action.autosave_on_tip", &[("interval", interval.as_str())])
             } else {
-                self.msgf("action.autosave_off_tip", &[("interval", interval.as_str())])
+                self.msgf(
+                    "action.autosave_off_tip",
+                    &[("interval", interval.as_str())],
+                )
             };
             let instant_save_tip = if self.instant_save {
                 self.msg("action.instant_save_on_tip")

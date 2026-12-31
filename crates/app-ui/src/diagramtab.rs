@@ -594,7 +594,11 @@ pub fn diagram_tab_title(path: Option<&str>, fallback: &str) -> String {
 
 /// The node id under a connection drag pointer, or `None` when the pointer is over empty canvas
 /// space or the source node itself. Pure geometry over the parsed layout.
-pub fn diagram_connect_target_at(diagram: &Diagram, source: &str, pointer: Point) -> Option<String> {
+pub fn diagram_connect_target_at(
+    diagram: &Diagram,
+    source: &str,
+    pointer: Point,
+) -> Option<String> {
     diagram
         .node_at(pointer.x, pointer.y)
         .filter(|node| node.id != source)

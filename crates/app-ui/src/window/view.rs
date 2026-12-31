@@ -657,9 +657,7 @@ impl Render for RootView {
                         Variant::Toggle,
                         Size::Sm,
                         ButtonState::on(active).tip(hint),
-                        act(move |this, _window, cx| {
-                            this.choose_outline_max_level(level_u8, cx)
-                        }),
+                        act(move |this, _window, cx| this.choose_outline_max_level(level_u8, cx)),
                         cx,
                     )
                     .flex_1()

@@ -416,7 +416,10 @@ const MESSAGES: &[(&str, &str)] = &[
     ("action.save", "Save"),
     ("action.cancel", "Cancel"),
     ("action.save_tip", "Save (Ctrl+S)"),
-    ("action.save_disabled_tip", "Save (Ctrl+S): open a note first"),
+    (
+        "action.save_disabled_tip",
+        "Save (Ctrl+S): open a note first",
+    ),
     // 2026-12-10: the two save toggles in the top row; their tooltips carry the on/off state.
     ("action.autosave", "Autosave"),
     (

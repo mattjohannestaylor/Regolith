@@ -185,12 +185,7 @@ pub fn outline_rows(
     collapsed: &BTreeSet<Vec<usize>>,
     caret: usize,
 ) -> Vec<OutlineRow> {
-    outline_rows_up_to(
-        outline,
-        collapsed,
-        caret,
-        DEFAULT_OUTLINE_MAX_LEVEL,
-    )
+    outline_rows_up_to(outline, collapsed, caret, DEFAULT_OUTLINE_MAX_LEVEL)
 }
 
 /// The rows to draw when the panel shows headings at levels 1 through `max_level` only. A deeper
@@ -253,14 +248,7 @@ pub fn outline_rows_up_to(
                 current: marked.as_deref() == Some(prefix.as_slice()),
             });
             if !is_collapsed {
-                walk(
-                    &n.children,
-                    prefix,
-                    collapsed,
-                    max_level,
-                    marked,
-                    out,
-                );
+                walk(&n.children, prefix, collapsed, max_level, marked, out);
             }
             prefix.pop();
         }

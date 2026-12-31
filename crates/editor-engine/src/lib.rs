@@ -6098,17 +6098,16 @@ impl EditorState {
         // the caret is inside a construct (or a selection touches the line) its
         // markers are visible, editable text, so backspace at one deletes it.
         let sel_empty = self.selected_range.is_empty();
-        let caret_col = (sel_empty
-            && self.cursor_offset() >= line_start
-            && self.cursor_offset() <= line_end)
-            .then(|| self.cursor_offset() - line_start);
+        let caret_col =
+            (sel_empty && self.cursor_offset() >= line_start && self.cursor_offset() <= line_end)
+                .then(|| self.cursor_offset() - line_start);
         let sel_touches = !sel_empty
             && self.selected_range.start <= line_end
             && self.selected_range.end >= line_start;
         let (_, _, map) = markdown_syntax::hidden_runs(
             line,
             &Font::default(),
-            &Hsla::default(),
+            Hsla::default(),
             &[],
             caret_col,
             0,
@@ -9839,10 +9838,7 @@ mod tests {
                 assert_eq!(e.wrapped[2].text.as_ref(), "");
             })
             .unwrap();
-        let click = gpui::point(
-            bounds.left() + px(40.),
-            bounds.top() + row_top + row_h / 2.,
-        );
+        let click = gpui::point(bounds.left() + px(40.), bounds.top() + row_top + row_h / 2.);
         cx.simulate_click(click, gpui::Modifiers::default());
         let row = window
             .update(&mut cx, |e, _, _| e.row_col(e.cursor_offset()).0)

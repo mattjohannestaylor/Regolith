@@ -3765,7 +3765,7 @@ fn shape_document(
         let table = regions
             .iter()
             .position(|r| r.lines.contains(&idx))
-            .filter(|&ri| !is_code && !source_rows[idx])
+            .filter(|_| !is_code && !source_rows[idx])
             .map(|ri| {
                 let r = &regions[ri];
                 TableRow {

@@ -2389,16 +2389,8 @@ impl RootView {
                 .px(px(8. * unit))
                 .rounded(self.metrics.radius())
                 .border_1()
-                .border_color(rgb(if active {
-                    p.accent
-                } else {
-                    p.border_subtle
-                }))
-                .bg(rgb(if active {
-                    p.selection
-                } else {
-                    p.control_fill
-                }))
+                .border_color(rgb(if active { p.accent } else { p.border_subtle }))
+                .bg(rgb(if active { p.selection } else { p.control_fill }))
                 .text_color(rgb(p.text))
                 .cursor_pointer()
                 .child(page_name),

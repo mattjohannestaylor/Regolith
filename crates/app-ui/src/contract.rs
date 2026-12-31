@@ -354,10 +354,22 @@ const CANVAS_EDIT: &[(&str, &str)] = &[
 ];
 const CANVAS_GROUP: &[(&str, &str)] = &[
     ("canvas-group-background", "canvas.group_background"),
-    ("canvas-group-background-cover", "canvas.group_background_cover"),
-    ("canvas-group-background-ratio", "canvas.group_background_ratio"),
-    ("canvas-group-background-repeat", "canvas.group_background_repeat"),
-    ("canvas-group-background-clear", "canvas.group_background_clear"),
+    (
+        "canvas-group-background-cover",
+        "canvas.group_background_cover",
+    ),
+    (
+        "canvas-group-background-ratio",
+        "canvas.group_background_ratio",
+    ),
+    (
+        "canvas-group-background-repeat",
+        "canvas.group_background_repeat",
+    ),
+    (
+        "canvas-group-background-clear",
+        "canvas.group_background_clear",
+    ),
 ];
 const CANVAS_VIEW: &[(&str, &str)] = &[
     ("canvas-zoom-out", "canvas.zoom_out"),

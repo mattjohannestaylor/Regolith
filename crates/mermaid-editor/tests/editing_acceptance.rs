@@ -180,9 +180,17 @@ fn req_dgm_6_add_connected_node_spawns_a_connected_node_in_one_edit() {
     let after = parse(&result.source).unwrap();
     let node = after.node("n2").expect("new node is drawn");
     assert_eq!(node.label, "New node");
-    assert!(after.edges.iter().any(|edge| edge.from == "A" && edge.to == "n2"));
     assert!(
-        after.edges.iter().any(|edge| edge.from == "A" && edge.to == "B"),
+        after
+            .edges
+            .iter()
+            .any(|edge| edge.from == "A" && edge.to == "n2")
+    );
+    assert!(
+        after
+            .edges
+            .iter()
+            .any(|edge| edge.from == "A" && edge.to == "B"),
         "the source keeps its old edges too"
     );
     let missing = apply_edit(
@@ -211,8 +219,14 @@ fn req_dgm_6_add_connected_node_spawns_a_connected_node_in_one_edit() {
 fn req_dgm_6_connected_node_edit_applies_to_every_relation_kind() {
     let cases = [
         ("flowchart TD\n  A --> B\n", "A"),
-        ("classDiagram\n  class Animal\n  Animal <|-- Dog\n", "Animal"),
-        ("stateDiagram-v2\n  [*] --> Idle\n  Idle --> Active : start\n", "Idle"),
+        (
+            "classDiagram\n  class Animal\n  Animal <|-- Dog\n",
+            "Animal",
+        ),
+        (
+            "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Active : start\n",
+            "Idle",
+        ),
         ("erDiagram\n  CUSTOMER ||--o{ ORDER : places\n", "CUSTOMER"),
         (
             "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: Must work\n    risk: medium\n    verifyMethod: test\n  }\n",
@@ -253,8 +267,7 @@ fn req_dgm_6_connected_node_edit_applies_to_every_relation_kind() {
         assert!(
             edge_present,
             "{:?} did not connect {from} -> {new_id}:\n{}",
-            diagram.kind,
-            result.source
+            diagram.kind, result.source
         );
     }
 }

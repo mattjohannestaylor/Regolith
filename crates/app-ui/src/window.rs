@@ -7758,9 +7758,10 @@ impl RootView {
             let mut widths: Vec<f32> = Vec::new();
             for group in &flow {
                 if group.section == crate::contract::ToolbarSection::Universal {
-                    widths.extend(
-                        std::iter::repeat_n(FORMAT_BAR_BUTTON_SIZE * unit, group.controls),
-                    );
+                    widths.extend(std::iter::repeat_n(
+                        FORMAT_BAR_BUTTON_SIZE * unit,
+                        group.controls,
+                    ));
                 } else if let Some(spec) = crate::contract::mode_toolbar_groups(ToolbarMode::Drawio)
                     .iter()
                     .find(|spec| spec.label_key == group.id)
@@ -7771,9 +7772,10 @@ impl RootView {
                         );
                     }
                 } else {
-                    widths.extend(
-                        std::iter::repeat_n(FORMAT_BAR_BUTTON_SIZE * unit, group.controls),
-                    );
+                    widths.extend(std::iter::repeat_n(
+                        FORMAT_BAR_BUTTON_SIZE * unit,
+                        group.controls,
+                    ));
                 }
             }
             crate::contract::drawio_toolbar_lines(&flow, &widths, room, unit)
@@ -7843,9 +7845,7 @@ impl RootView {
                 .when(!card, |r| r.min_h(px(FORMAT_BAR_ROW_HEIGHT * unit)))
                 .when(!card && !drawio_mode, |r| r.justify_between())
                 .when(drawio_mode, |r| {
-                    r.justify_start()
-                        .flex_wrap()
-                        .gap_y(px(FORMAT_GAP * unit))
+                    r.justify_start().flex_wrap().gap_y(px(FORMAT_GAP * unit))
                 });
             for (at, seg) in line.segments.iter().enumerate() {
                 if !card && (at > 0 || seg.divider_before) {
